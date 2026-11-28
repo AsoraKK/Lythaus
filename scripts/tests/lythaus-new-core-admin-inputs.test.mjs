@@ -100,6 +100,16 @@ test('the optional scoped membership read uses synthetic bytes and reports only 
   assert.ok(!JSON.stringify(denied).includes('private fixture detail'));
 });
 
+test('a pinned isolated CA is read directly and must match the authenticated origin', async () => {
+  const route = 'mtls_certificates/' + id;
+  const f = fixture({providers:{[route]:ca}});
+  assert.equal((await f.run({expectedCaId:id})).ready, true);
+  assert.ok(f.reads.includes(route));
+  assert.ok(!f.reads.includes('mtls_certificates'));
+  const wrong = fixture({providers:{[route]:{...ca,id:'b'.repeat(32)}}});
+  assert.equal((await wrong.run({expectedCaId:id})).ready, false);
+});
+
 test('inaccessible, invalid, wrong target, wrong role and rejected login are distinct',async () => {
   const unconfirmed=fixture();
   const readOnly=await unconfirmed.run({privateCredentialConfirmed:false});

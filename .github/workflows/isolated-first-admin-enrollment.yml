@@ -1,0 +1,147 @@
+name: Isolated first-admin enrollment
+run-name: ${{ inputs.operation }} isolated Admin at ${{ inputs.control_sha }}${{ inputs.stage_run && format(' after {0}', inputs.stage_run) || '' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Stage one non-serving version or authorize the owner's signed enrollment
+        type: choice
+        required: true
+        options:
+          - stage
+          - authorize-enrollment
+      control_sha:
+        description: Exact current reviewed protected main commit
+        type: string
+        required: true
+      stage_run:
+        description: For enrollment only, the reviewed stage run on unchanged protected controls
+        type: string
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: lythaus-new-core-isolated-setup
+  cancel-in-progress: false
+env:
+  REQUESTED_OPERATION: ${{ inputs.operation }}
+  REQUESTED_CONTROL_SHA: ${{ inputs.control_sha }}
+  PRIOR_STAGE_RUN: ${{ inputs.stage_run }}
+
+jobs:
+  control:
+    if: github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22.23.4'
+      - name: Verify protected dispatch and prior stage history
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/isolated-enrollment-gate.mjs before-review
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: inputs.operation == 'stage'
+        with:
+          ref: 796be6129e0da2dbccd3f285aa7c34c2f201433a
+          path: candidate
+          persist-credentials: false
+      - name: Build and verify the pinned module without provider credentials
+        if: inputs.operation == 'stage'
+        working-directory: candidate
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 796be6129e0da2dbccd3f285aa7c34c2f201433a
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm --prefix apps/control-panel ci --ignore-scripts --no-audit --no-fund
+          node scripts/check-npm-audit.js
+          node scripts/check-npm-audit.js apps/control-panel
+          npm --prefix apps/control-panel run build
+          node node_modules/wrangler/bin/wrangler.js deploy apps/lythaus-admin-api/src/control-worker.ts --dry-run \
+            --config apps/lythaus-admin-api/wrangler.jsonc --outdir "$RUNNER_TEMP/new-core-full-admin"
+          node "$GITHUB_WORKSPACE/scripts/ci/isolated-enrollment-stage.mjs" check-module "$RUNNER_TEMP/new-core-full-admin/control-worker.js"
+      - name: Retain the exact module for the protected runner
+        if: inputs.operation == 'stage'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: isolated-enrollment-module-${{ github.run_id }}-1
+          path: ${{ runner.temp }}/new-core-full-admin/control-worker.js
+          if-no-files-found: error
+          retention-days: 7
+
+  isolated:
+    name: Protected isolated operation
+    needs: control
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 276b43265584ec0dc158e67cbdb13cb58ece75db
+          path: worker-source
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22.23.4'
+      - name: Install locked dependencies without provider credentials
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Obtain exact run artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "$REQUESTED_OPERATION" == stage ]]; then
+            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "isolated-enrollment-module-$GITHUB_RUN_ID-1" --dir "$RUNNER_TEMP/new-core-full-admin"
+            node scripts/ci/isolated-enrollment-stage.mjs check-module "$RUNNER_TEMP/new-core-full-admin/control-worker.js"
+          else
+            gh run download "$PRIOR_STAGE_RUN" --repo "$GITHUB_REPOSITORY" --name "isolated-enrollment-stage-$PRIOR_STAGE_RUN-1" --dir "$RUNNER_TEMP/prior-stage"
+          fi
+      - name: Check owner approval, isolated target and unused enrollment
+        id: boundary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          LYTHAUS_NEW_CORE_ADMIN_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_ADMIN_DATABASE_URL }}
+          LYTHAUS_NEW_CORE_VERIFIER_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_VERIFIER_DATABASE_URL }}
+          LYTHAUS_NEW_CORE_OWNER_EMAIL: ${{ secrets.LYTHAUS_NEW_CORE_OWNER_EMAIL }}
+        run: node scripts/ci/isolated-enrollment-gate.mjs boundary
+      - name: Stage one zero-traffic version
+        if: inputs.operation == 'stage'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node scripts/ci/isolated-enrollment-stage.mjs stage "$RUNNER_TEMP/new-core-full-admin/control-worker.js" "$RUNNER_TEMP/isolated-enrollment-stage.json"
+      - name: Retain verified isolated stage receipt
+        if: inputs.operation == 'stage'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: isolated-enrollment-stage-${{ github.run_id }}-1
+          path: ${{ runner.temp }}/isolated-enrollment-stage.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Reconcile exact staged version and authorize owner session
+        if: inputs.operation == 'authorize-enrollment'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          STAGE_CONTROL_SHA: ${{ steps.boundary.outputs.stage_control_sha }}
+        run: |
+          set -euo pipefail
+          node scripts/ci/isolated-enrollment-stage.mjs verify "$RUNNER_TEMP/prior-stage/isolated-enrollment-stage.json" "$PRIOR_STAGE_RUN" "$STAGE_CONTROL_SHA"
+          echo 'The owner may now use the reviewed same-origin first-administrator POST in their signed isolated Access session.' >> "$GITHUB_STEP_SUMMARY"

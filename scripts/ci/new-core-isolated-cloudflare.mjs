@@ -5,6 +5,7 @@ export const ZONE = `/zones/${TARGET.zone}`;
 export const SCRIPT = `${ACCOUNT}/workers/scripts/${TARGET.worker}`;
 export const DRIVE = `${ACCOUNT}/hyperdrive/configs/${TARGET.hyperdrive}`;
 export const RECORDED_WORKER_ID = '89391a349e454b3994bd43299c6386ed';
+export const RECORDED_ROUTE_ID = 'dab9759ef67e45b7bafa07e25817f7f2';
 export const ROUTED_PARENT_ID = '44cd6e04-15d7-467c-9d93-ff59d5d4fe0c';
 export const ROUTED_CHILD_ID = '37f36eb4-911d-4c51-b723-751329cd1b92';
 export const ROUTED_REPAIR_ID = '193c3dcb-9238-4adc-8eab-48707fdd8b7e';
@@ -105,6 +106,7 @@ export function createSetupClient({token, fetchImpl = fetch, record, resumeWorke
     [new RegExp(`^${ACCOUNT}/mtls_certificates/${idSegment}$`), 'read_public_ca'],
   ];
   const fixedReads = new Map([[DRIVE,'hyperdrive'],[`${ZONE}/workers/routes`,'zone_routes'],
+    [`${ZONE}/workers/routes/${RECORDED_ROUTE_ID}`,'recorded_route'],
     [RECORDED_WORKER,'recorded_worker_details'],
     [`${SCRIPT}/script-settings`,'recorded_worker_script_settings'],
     [`${SCRIPT}/deployments`,'deployments'],[`${SCRIPT}/subdomain`,'worker_subdomain']]);

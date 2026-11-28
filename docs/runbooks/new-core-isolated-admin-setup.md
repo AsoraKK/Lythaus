@@ -252,6 +252,55 @@ Setup generates the subject key once in an unrouted parent version. Before routi
 
 Both the bootstrap handler and ordinary moderation reads use the signed Access `sub`. The isolated source rejects missing or blank subjects even when the assertion contains an email and requires RS256. Compared with schema-runner source `a3da5aa99054c6bd9e284ea716701ed7adaf1801`, only the verifier and its regression test changed. The Worker SHA-256 is `6a276e4b4ed3883b2c00c8b089149b7b14cfebf3ce3811f0a799ff686e9101b3`. The 30-file control-panel manifest retains SHA-256 `5c3969463149d5611e50b73fc030e1ae46e84aa08b27222c3122f9a17a9565c0`. The setup workflow runs the repository's dependency audit on the separately checked-out root and control-panel inputs before staging.
 
+### Isolated-only first administrator
+
+This alternative requires separate review on protected main. It changes the
+pre-enrollment staging requirement for the isolated panel only. Stage the
+exact full Admin module from `796be6129e0da2dbccd3f285aa7c34c2f201433a` at
+zero traffic with only isolated bindings. It inherits the subject key from
+serving version `260d15e3-dd61-47db-bbf4-5dd3839141a5` on the same Worker.
+Its missing release bindings and assets make this version ineligible for
+promotion. Production still requires its own fully configured candidate,
+connector evidence and review. The verified isolated build handles enrollment.
+
+1. Verify private issuance and delivery for the current new-core Admin credential
+   at its protected destination. Any replacement needs its own approval covering
+   the SQL-created service login, existing GitHub environment secret, isolated
+   Hyperdrive password and targeted pool restart. Check Workers plan headroom for
+   96 requests and 2,880,000 CPU milliseconds in the current billing period.
+   Keep the private issuance record and billing evidence with the operator.
+2. Once those prerequisites hold and the existing isolated workflow queue is
+   available, dispatch [Isolated first-admin enrollment](../../.github/workflows/isolated-first-admin-enrollment.yml)
+   on protected main with `operation=stage` and the exact current `control_sha`.
+   Review the run-specific statement printed in the control job summary.
+   The receipt binds the verified new version to this run, the exact module
+   and the existing key. The predecessor must still serve 100%. If the upload
+   acknowledgement or readback is uncertain, reconcile before another write.
+3. Dispatch a separate `authorize-enrollment` run with the current protected
+   `control_sha` and the successful numeric `stage_run`. If unrelated work
+   landed since staging, verify the prior protected commit and unchanged
+   enrollment controls before adopting its receipt. Give the owner that run's **Review
+   deployments** link. Obtain the distinct enrollment approval and wait for its
+   readbacks to pass. This job authorizes the human step. It authenticates the
+   scoped SQL login read-only and never holds the owner's Access assertion.
+4. In the owner's signed session on `https://admin-new-core-test.lythaus.co`,
+   verify the moderation API still returns `403 admin_role_required` on the
+   recorded build. After the successful approval, promptly submit the
+   same-origin `POST /api/admin/bootstrap/first-administrator` with the existing
+   confirmation `BOOTSTRAP FIRST ADMINISTRATOR`. The Worker derives membership
+   from the signed subject. Expect `201`. If the session or target changes,
+   or the result is uncertain, reconcile the aggregate state before continuing.
+5. End that session. In a fresh Access session verify the ordinary `/flags`
+   page and its own moderation GET with the existing browser verifier below.
+   Require 200 JSON, the exact Worker/source headers and the rendered cases
+   panel. Verify one active administrator and one total membership, one
+   consumed latch and one completion event on the new-core primary. After a
+   confirmed enrollment, the explicit closure check must return
+   `409 bootstrap_closed` with unchanged counts. Obtain a real signed non-admin
+   denial or a denied non-owner event for this Access application. Report the
+   anonymous Access challenge separately. Keep only aggregate results and
+   nonsecret deployment identifiers.
+
 In that fresh signed-in browser, the acceptance harness can call `verifyFlagsSession(page, {hostname, versionId, sourceSha})`. It reloads the ordinary page and observes the UI's own same-origin moderation request. The receipt contains only the serving identity and pass indicators. Bind those identifiers to Cloudflare's version-specific Hyperdrive readback and the immutable PlanetScale database and branch before accepting the result.
 
 The acceptance operator can start the headed browser with `node scripts/ci/verify-new-core-flags-session.mjs HOSTNAME VERSION_ID SOURCE_SHA ISSUER`. Supply the four nonsecret fields from the reviewed deployment and Access organization readback. The browser starts with a fresh cookie store, checks the challenge against that issuer and leaves sign-in to the owner.

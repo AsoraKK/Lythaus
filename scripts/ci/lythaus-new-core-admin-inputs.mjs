@@ -160,8 +160,11 @@ async function listSingle(get, route) {
   return result;
 }
 
-async function selectCa(get, issuers) {
-  const records = await listSingle(get,'mtls_certificates');
+async function selectCa(get, issuers, expectedId) {
+  if (expectedId !== undefined) requireCheck(idPattern.test(expectedId), 'certificate_id_invalid');
+  const records = expectedId === undefined ? await listSingle(get,'mtls_certificates')
+    : [(await get(`mtls_certificates/${expectedId}`)).result];
+  if (expectedId !== undefined) requireCheck(records[0]?.id === expectedId, 'certificate_id_mismatch');
   const matches = [];
   for (let cert of records) {
     requireCheck(typeof cert?.ca === 'boolean', 'certificate_inventory_invalid');
@@ -252,7 +255,7 @@ function capacityCheck(rows, now, subscription) {
 
 export async function collectAdminInputs({ env, createClient=createPg, parseTarget=branchQualifiedDatabaseTarget,
   readIssuers=verifiedOriginIssuers, fingerprintReaders, fetchImpl=fetch, now=Date.now(), expectedOwner=env.LYTHAUS_NEW_CORE_OWNER_EMAIL,
-  existingPlanConfirmedByOwner=false, privateCredentialConfirmed=false, previousInputs, onVerifiedCa, onVerifiedCaId, probeMembershipRead=false } = {}) {
+  existingPlanConfirmedByOwner=false, privateCredentialConfirmed=false, previousInputs, onVerifiedCa, onVerifiedCaId, expectedCaId, probeMembershipRead=false } = {}) {
   const deps = {createClient,parseTarget,readIssuers,fingerprintReaders,privateCredentialConfirmed,probeMembershipRead};
   const admin = await inspectDatabase(env.LYTHAUS_NEW_CORE_ADMIN_DATABASE_URL, 'lythaus_admin', deps);
   const verifier = await inspectDatabase(env.LYTHAUS_NEW_CORE_VERIFIER_DATABASE_URL, 'lythaus_verifier', deps);
@@ -291,7 +294,7 @@ export async function collectAdminInputs({ env, createClient=createPg, parseTarg
     }
     if (admin.report.verified) {
       try {
-        ca = await selectCa(get, admin.issuers);
+        ca = await selectCa(get, admin.issuers, expectedCaId);
         cf.caInventoryVerified = true;
         cf.matchingUploadedCa = ca.id !== null;
       } catch(error) { errors.push('ca_'+reason(error,'read_unavailable')); }
