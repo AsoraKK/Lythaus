@@ -9,7 +9,8 @@ import { PINS, REPOSITORY } from '../ci/lythaus-new-core-schema-install-control.
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { parse } from 'yaml';
-import { inspectPromotionSource, transition, validateProductionDatabaseMap, verifyIsolatedAdminBeforePromotion, verifyIsolatedAdminVersions } from '../ci/production-database-cutover.mjs';
+import { inspectPromotionSource, prepareIsolatedStageConfig, transition, validateProductionDatabaseMap, verifyIsolatedAdminBeforePromotion, verifyIsolatedAdminVersions } from '../ci/production-database-cutover.mjs';
+import { productionConfigs } from '../ci/verify-cloudflare-hyperdrive-targets.mjs';
 import { bindingRepairState } from '../ci/new-core-isolated-repair-state.mjs';
 import { TARGET } from '../ci/lythaus-new-core-isolation-review.mjs';
 import { createControlWorker } from '../../apps/lythaus-admin-api/src/control-worker.ts';
@@ -48,6 +49,47 @@ function fixture(destination = false) {
   }
   return { manifest, configs, plan };
 }
+
+test('staging uses the reviewed six-role references without changing a production configuration', () => {
+  const manifest = JSON.parse(fs.readFileSync('infrastructure/cloudflare/native-hyperdrive-production.json'));
+  const configs = productionConfigs();
+  const originalManifest = structuredClone(manifest);
+  const originalConfigs = structuredClone(configs);
+  const plan = structuredClone(transition);
+  for (const [i, role] of Object.keys(plan.destination.connectors).entries()) {
+    plan.destination.connectors[role] = String(i + 1).repeat(32);
+  }
+  const admin = prepareIsolatedStageConfig(manifest,configs,plan);
+  assert.equal(admin.name, TARGET.worker);
+  assert.equal(admin.main, 'src/control-worker.ts');
+  assert.deepEqual(admin.routes, []);
+  assert.deepEqual(admin.hyperdrive.map(row => row.id), [plan.destination.connectors.lythaus_admin,plan.destination.connectors.lythaus_privacy]);
+  assert.deepEqual(manifest, originalManifest);
+  assert.deepEqual(configs, originalConfigs);
+  for (const change of [
+    p => { p.destination.databaseId = p.rollback.databaseId; },
+    p => { p.destination.branchId = p.rollback.branchId; },
+    p => { p.destination.originSha256 = p.rollback.originSha256; },
+    p => { p.destination.ownerAccess.applicationId = '99999999-9999-4999-8999-999999999999'; },
+    p => { p.destination.ownerAccess.issuerSha256 = 'f'.repeat(64); },
+    p => { p.destination.ownerAccess.audienceSha256 = 'e'.repeat(64); },
+    p => { p.destination.connectors.lythaus_admin = TARGET.hyperdrive; },
+    p => { p.destination.connectors.lythaus_admin = p.rollback.connectors.lythaus_admin; },
+    p => { p.destination.connectors.lythaus_runtime = null; },
+    p => { p.destination.connectors.lythaus_jobs = p.destination.connectors.lythaus_privacy; },
+    p => { p.destination.connectors.unreviewed = 'e'.repeat(32); },
+    p => { delete p.destination.bindingRoles['apps/lythaus-jobs/wrangler.jsonc'].DB_PRIVACY_FRESH; },
+    p => { p.destination.bindingRoles['apps/lythaus-admin-api/wrangler.jsonc'].DB_PRIVACY_FRESH = 'lythaus_admin'; },
+    p => { p.destination.bindingRoles['apps/unreviewed/wrangler.jsonc'] = {DB_ADMIN_FRESH:'lythaus_admin'}; },
+  ]) {
+    const invalid = structuredClone(plan);
+    change(invalid);
+    assert.throws(() => prepareIsolatedStageConfig(manifest,configs,invalid));
+  }
+  const unexpected = structuredClone(configs);
+  unexpected.get('apps/lythaus-auth-acceptance-coordinator/wrangler.jsonc').hyperdrive[0].id = 'a'.repeat(32);
+  assert.throws(() => prepareIsolatedStageConfig(manifest,unexpected,plan));
+});
 
 test('checks six production references on the serving and proposed maps', () => {
   for (const replacement of [false, true]) {
@@ -373,6 +415,12 @@ test('the manual stage checks the destination before requesting protected inputs
   assert.ok(check?.run.includes('test "$REQUESTED_CONTROL_SHA" = "$GITHUB_SHA"'));
   assert.equal(stage.needs, 'preflight');
   assert.equal(stage.environment, 'production');
+  const build = stage.steps.find(step => step.name === 'Build the full Admin handler and assets without provider credentials');
+  assert.equal(build['working-directory'], undefined);
+  assert.equal(stage.defaults?.run?.['working-directory'], undefined);
+  assert.equal(workflow.defaults?.run?.['working-directory'], undefined);
+  const buildCommand = build.run.split('\n').map(line => line.trim().replace(/\\$/, '').trim()).join(' ');
+  assert.ok(buildCommand.includes('wrangler.js deploy apps/lythaus-admin-api/src/control-worker.ts --dry-run --config apps/lythaus-admin-api/wrangler.jsonc'));
 });
 
 test('full Admin staging requires the exact owner, protected main and an approved first attempt', async () => {

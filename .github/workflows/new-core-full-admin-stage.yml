@@ -87,7 +87,7 @@ jobs:
           node scripts/check-npm-audit.js
           node scripts/check-npm-audit.js apps/control-panel
           npm --prefix apps/control-panel run build
-          node node_modules/wrangler/bin/wrangler.js deploy --dry-run \
+          node node_modules/wrangler/bin/wrangler.js deploy apps/lythaus-admin-api/src/control-worker.ts --dry-run \
             --config apps/lythaus-admin-api/wrangler.jsonc --outdir "$RUNNER_TEMP/new-core-full-admin"
       - name: Upload the full Admin version without assigning traffic
         env:

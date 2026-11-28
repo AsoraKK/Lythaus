@@ -53,6 +53,12 @@
       "activationIntent": "217ba70a-1eac-4712-ac15-32020541d2d2",
       "servingDeploymentId": "9a2ebdb2-33e2-4c8c-8315-010140aeb6c0"
     },
+    "bindingRoles": {
+      "apps/lythaus-admin-api/wrangler.jsonc": {"DB_ADMIN_FRESH": "lythaus_admin", "DB_PRIVACY_FRESH": "lythaus_privacy"},
+      "apps/lythaus-auth-acceptance-coordinator/wrangler.jsonc": {"DB_ADMIN_FRESH": "lythaus_admin"},
+      "apps/lythaus-public-api/wrangler.jsonc": {"DB_APP_FRESH": "lythaus_runtime"},
+      "apps/lythaus-jobs/wrangler.jsonc": {"DB_JOBS_FRESH": "lythaus_jobs", "DB_PRIVACY_FRESH": "lythaus_privacy"}
+    },
     "connectors": {
       "lythaus_runtime": null,
       "lythaus_admin": null,

@@ -8,11 +8,10 @@ import { accessEvidence, createReadOnlyClient, hyperdriveEvidence, TARGET } from
 import { ACCOUNT, createSetupClient, RECORDED_WORKER, SCRIPT } from './new-core-isolated-cloudflare.mjs';
 import { readAssets, uploadAssets } from './new-core-isolated-worker.mjs';
 import { githubRead, sha256 } from './planetscale-native-restore-evidence.mjs';
-import { prepareReplacementAdminUpload, transition, validateProductionDatabaseMap, verifyFirstFullStageEvidence,
+import { prepareIsolatedStageConfig, prepareReplacementAdminUpload, transition, verifyFirstFullStageEvidence,
   verifyReplacementAdminUpload } from './production-database-cutover.mjs';
 import { productionConfigs } from './verify-cloudflare-hyperdrive-targets.mjs';
 
-const adminConfigPath = 'apps/lythaus-admin-api/wrangler.jsonc';
 const moduleName = 'control-worker.js';
 const deploymentPath = SCRIPT + '/deployments';
 const secretNames = ['CLOUDFLARE_ACCOUNT_ID','DATABASE_READINESS_TOKEN','PII_ENCRYPTION_KEY_V1','PII_HMAC_KEY_V1'];
@@ -152,10 +151,10 @@ async function main(env) {
     !execFileSync('git',['diff','--name-only','HEAD','--'],{encoding:'utf8'}).trim(),'full_admin_checkout_unverified');
   const configs = productionConfigs();
   const manifest = JSON.parse(await readFile('infrastructure/cloudflare/native-hyperdrive-production.json','utf8'));
-  validateProductionDatabaseMap(manifest,configs,transition,true,TARGET.worker);
+  const config = prepareIsolatedStageConfig(manifest,configs);
   const dir = join(env.RUNNER_TEMP,'new-core-full-admin');
   const receipt = await stageFullAdminVersion({
-    config:configs.get(adminConfigPath), secrets:Object.fromEntries(secretNames.map(name => [name,env[name]])),
+    config, secrets:Object.fromEntries(secretNames.map(name => [name,env[name]])),
     token:env.CLOUDFLARE_API_TOKEN, expectedOwner:env.LYTHAUS_NEW_CORE_OWNER_EMAIL,
     releaseSha:env.GITHUB_SHA, runId:env.GITHUB_RUN_ID,
     ...await loadFullAdminArtifacts(dir,'apps/control-panel/dist'),

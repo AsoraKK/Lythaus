@@ -204,12 +204,14 @@ export async function verifyHyperdriveTargets({ environment = process.env, fetch
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const requireDestination = process.argv.includes('--new-core-candidate');
   if (manifestOnly || requireDestination) {
-    if (requireDestination) {
-      const {validateProductionDatabaseMap} = await import('./production-database-cutover.mjs');
-      validateProductionDatabaseMap(manifest,productionConfigs(),undefined,true);
-    }
     assertManifestAndConfigs();
-    console.log(`Verified ${manifest.bindings.length} documented production Hyperdrive bindings, IDs and role classes.`);
+    if (requireDestination) {
+      const {prepareIsolatedStageConfig} = await import('./production-database-cutover.mjs');
+      prepareIsolatedStageConfig(manifest,productionConfigs());
+      console.log('Verified six isolated stage candidate bindings and four destination roles.');
+    } else {
+      console.log(`Verified ${manifest.bindings.length} documented production Hyperdrive bindings, IDs and role classes.`);
+    }
   } else {
     console.log(JSON.stringify(await verifyHyperdriveTargets()));
   }

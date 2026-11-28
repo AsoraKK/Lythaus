@@ -413,6 +413,54 @@ export async function verifyFirstFullStageEvidence({receipt, versionId, snapshot
   }
 }
 
+export function prepareIsolatedStageConfig(manifest, configs, plan = transition) {
+  const {destination, rollback} = plan;
+  const access = destination.ownerAccess;
+  if (plan.accountId !== TARGET.account || plan.organization !== 'lythaus' || plan.branch !== 'main' ||
+      plan.logicalDatabase !== 'postgres' || destination.database !== 'lythaus-new-core' ||
+      destination.databaseId !== '87dbkhprjh30' || destination.branchId !== TARGET.branch ||
+      destination.originSha256 !== TARGET.origin || manifest.planetScaleDatabase !== rollback.database ||
+      access.applicationId !== 'edd1c92d-bb85-4cd3-b31b-5971a7b12d13' ||
+      access.issuerSha256 !== '3f706c248a4d0dc0950dd428a993ab52eddc52ae0e93e42376a9a11b3386bdd8' ||
+      access.audienceSha256 !== '41aefd1d7abc6594af51c0e1e2d7f01b1842d051b0eeb4ab84ae9ab5fc4b0a9e') {
+    throw new Error('isolated stage target or owner Access receipt differs');
+  }
+  const baseline = structuredClone(manifest);
+  baseline.planetScaleDatabaseId ??= rollback.databaseId;
+  baseline.productionBranchId ??= rollback.branchId;
+  // Protected main records five bindings in its manifest. The coordinator has
+  // a sixth actual binding to the same Admin connector in its Wrangler config.
+  const coordinatorPath = 'apps/lythaus-auth-acceptance-coordinator/wrangler.jsonc';
+  if (!baseline.bindings.some(row => row.configPath === coordinatorPath)) {
+    const adminRow = baseline.bindings.find(row => row.binding === 'DB_ADMIN_FRESH');
+    baseline.bindings.push({...adminRow, configPath:coordinatorPath, worker:configs.get(coordinatorPath)?.name});
+  }
+  validateProductionDatabaseMap(baseline, configs, plan);
+
+  const candidate = structuredClone(configs);
+  const admin = candidate.get('apps/lythaus-admin-api/wrangler.jsonc');
+  Object.assign(admin, {name:TARGET.worker, main:'src/control-worker.ts', routes:[],
+    assets:{binding:'ASSETS',run_worker_first:true}});
+  Object.assign(admin.vars, {EXPECTED_HOSTNAMES:'control.lythaus.co', CORS_ALLOWED_ORIGINS:'https://control.lythaus.co',
+    ACCESS_REQUIRE_SIGNED_SUBJECT:'true', CONTROL_ACCESS_ISSUER_SHA256:access.issuerSha256,
+    CONTROL_ACCESS_AUDIENCE_SHA256:access.audienceSha256});
+  const bindings = [];
+  for (const [configPath, roles] of Object.entries(destination.bindingRoles)) {
+    for (const [binding, role] of Object.entries(roles)) {
+      const row = baseline.bindings.find(item => item.configPath === configPath && item.binding === binding);
+      if (!row || row.expectedRoleKey !== role) throw new Error('unreviewed isolated stage binding or role');
+      const config = candidate.get(configPath);
+      const drive = config.hyperdrive.find(item => item.binding === binding);
+      drive.id = destination.connectors[role];
+      bindings.push({...row, worker:config.name, hyperdriveId:drive.id});
+    }
+  }
+  const proposed = {...baseline, planetScaleDatabase:destination.database, planetScaleDatabaseId:destination.databaseId,
+    productionBranchId:destination.branchId, expectedMainOriginFingerprint:destination.originSha256, bindings};
+  validateProductionDatabaseMap(proposed, candidate, plan, true, TARGET.worker);
+  return admin;
+}
+
 export function validateProductionDatabaseMap(manifest, configs, plan = transition, requireDestination = false, releaseAdminWorker) {
   const replacement = manifest.planetScaleDatabase === plan.destination.database;
   const target = replacement ? plan.destination : plan.rollback;
@@ -424,6 +472,7 @@ export function validateProductionDatabaseMap(manifest, configs, plan = transiti
 
   const roles = new Set(Object.values(consumers).flatMap(Object.values));
   if (replacement) validateIsolatedVersions(target);
+  if (Object.keys(target.connectors).length !== roles.size) throw new Error('exactly four production connector roles are required');
   const ids = new Set();
   for (const role of roles) {
     const id = target.connectors[role];
