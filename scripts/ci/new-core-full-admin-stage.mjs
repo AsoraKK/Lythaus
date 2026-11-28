@@ -135,6 +135,17 @@ export async function stageFullAdminVersion({config, secrets, token, expectedOwn
   return receipt;
 }
 
+export async function loadFullAdminArtifacts(bundleDir, assetDir) {
+  const entries = await readdir(bundleDir,{withFileTypes:true});
+  requireStage(entries.some(entry => entry.isFile() && entry.name === moduleName) &&
+    entries.every(entry => entry.isFile() && [moduleName,moduleName+'.map','README.md'].includes(entry.name)),
+    'full_admin_bundle_layout_unverified');
+  return {
+    module: await readFile(join(bundleDir,moduleName)),
+    assets: new Map(await readAssets(assetDir)),
+  };
+}
+
 async function main(env) {
   await verifyStageGate(env);
   requireStage(execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim() === env.GITHUB_SHA &&
@@ -143,15 +154,11 @@ async function main(env) {
   const manifest = JSON.parse(await readFile('infrastructure/cloudflare/native-hyperdrive-production.json','utf8'));
   validateProductionDatabaseMap(manifest,configs,transition,true,TARGET.worker);
   const dir = join(env.RUNNER_TEMP,'new-core-full-admin');
-  const entries = await readdir(dir,{withFileTypes:true});
-  requireStage(entries.some(entry => entry.isFile() && entry.name === moduleName) &&
-    entries.every(entry => entry.isFile() && [moduleName,moduleName+'.map','README.md'].includes(entry.name)),
-    'full_admin_bundle_layout_unverified');
   const receipt = await stageFullAdminVersion({
     config:configs.get(adminConfigPath), secrets:Object.fromEntries(secretNames.map(name => [name,env[name]])),
     token:env.CLOUDFLARE_API_TOKEN, expectedOwner:env.LYTHAUS_NEW_CORE_OWNER_EMAIL,
-    releaseSha:env.GITHUB_SHA, runId:env.GITHUB_RUN_ID, module:await readFile(join(dir,moduleName)),
-    assets:await readAssets('apps/control-panel/dist'),
+    releaseSha:env.GITHUB_SHA, runId:env.GITHUB_RUN_ID,
+    ...await loadFullAdminArtifacts(dir,'apps/control-panel/dist'),
     journal:(status,evidence) => console.log(JSON.stringify({status,...evidence})),
   });
   await writeFile(join(dir,'first-full-admin.json'),JSON.stringify(receipt)+'\n',{flag:'wx',mode:0o600});

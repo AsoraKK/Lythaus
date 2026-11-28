@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { firstFullStage, loadFirstFullAdminReceipt } from '../ci/first-full-admin-receipt.mjs';
-import { stageFullAdminVersion, verifyStageGate } from '../ci/new-core-full-admin-stage.mjs';
+import { loadFullAdminArtifacts, stageFullAdminVersion, verifyStageGate } from '../ci/new-core-full-admin-stage.mjs';
 import { PINS, REPOSITORY } from '../ci/lythaus-new-core-schema-install-control.mjs';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
@@ -476,7 +478,7 @@ test('the canonical full Admin upload binds the attested key without reading it'
   await assert.rejects(prepareReplacementAdminUpload(next), /replacement Admin version/);
 });
 
-test('the full Admin stage uploads exactly one version without deployment writes and refuses a second stage', async () => {
+test('the full Admin stage uploads exactly one version without deployment writes and refuses a second stage', async t => {
   const d = isolatedEvidence();
   const {configs} = fixture(true);
   const script = '/workers/scripts/' + TARGET.worker;
@@ -506,7 +508,7 @@ test('the full Admin stage uploads exactly one version without deployment writes
       writes.push(path);
       const body = JSON.parse(init.body);
       if (path === script + '/assets-upload-session') {
-        assert.deepEqual(Object.keys(body.manifest),['/index.html']);
+        assert.deepEqual(Object.keys(body.manifest).sort(),['/assets/panel.js','/index.html']);
         return Response.json({success:true,result:{jwt:'eyJ0eXAiOiJKV1QifQ.e30.test',buckets:[]}});
       }
       assert.equal(path,immutable+'?deploy=false');
@@ -532,11 +534,23 @@ test('the full Admin stage uploads exactly one version without deployment writes
     } : {})});
   };
   const journal = [];
+  const build = fs.mkdtempSync(join(tmpdir(),'lythaus-full-admin-'));
+  t.after(() => fs.rmSync(build,{recursive:true,force:true}));
+  const bundleDir = join(build,'worker');
+  const assetDir = join(build,'dist');
+  fs.mkdirSync(bundleDir);
+  fs.mkdirSync(join(assetDir,'assets'),{recursive:true});
+  fs.writeFileSync(join(bundleDir,'control-worker.js'),'export default {}');
+  fs.writeFileSync(join(assetDir,'index.html'),'<html></html>');
+  fs.writeFileSync(join(assetDir,'_headers'),'/*\n  X-Content-Type-Options: nosniff');
+  fs.writeFileSync(join(assetDir,'_redirects'),'/* /index.html 200');
+  fs.writeFileSync(join(assetDir,'assets','panel.js'),'export {}');
+  const artifacts = await loadFullAdminArtifacts(bundleDir,assetDir);
+  assert.equal(artifacts.assets.get('assets/panel.js').toString(),'export {}');
   const args = {
     config:configs.get('apps/lythaus-admin-api/wrangler.jsonc'),destination:d.destination,fetchImpl,
     token:'fixture',expectedOwner:owner,releaseSha:'f'.repeat(40),runId:'123',
-    module:Buffer.from('export default {}'),assets:new Map([['index.html',Buffer.from('<html></html>')],
-      ['_headers',Buffer.from('/*\n  X-Content-Type-Options: nosniff')],['_redirects',Buffer.from('/* /index.html 200')]]),
+    ...artifacts,
     secrets:{CLOUDFLARE_ACCOUNT_ID:TARGET.account,DATABASE_READINESS_TOKEN:'fixture',
       PII_ENCRYPTION_KEY_V1:'fixture',PII_HMAC_KEY_V1:'fixture'},
     journal:(status,evidence) => journal.push({status,evidence}),
