@@ -61,6 +61,15 @@ function assertManifestAndConfigs() {
   }
 }
 
+export function productionConfigs() {
+  const configs = new Map();
+  for (const entry of fs.readdirSync(path.join(root, 'apps'), { withFileTypes: true })) {
+    const file = 'apps/' + entry.name + '/wrangler.jsonc';
+    if (entry.isDirectory() && fs.existsSync(path.join(root, file))) configs.set(file, parseJsonc(file));
+  }
+  return configs;
+}
+
 export async function verifyHyperdriveTargets({ environment = process.env, fetchImpl = fetch, readOnlyGetOnly = false } = {}) {
   assertManifestAndConfigs();
 
@@ -193,7 +202,12 @@ export async function verifyHyperdriveTargets({ environment = process.env, fetch
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (manifestOnly) {
+  const requireDestination = process.argv.includes('--new-core-candidate');
+  if (manifestOnly || requireDestination) {
+    if (requireDestination) {
+      const {validateProductionDatabaseMap} = await import('./production-database-cutover.mjs');
+      validateProductionDatabaseMap(manifest,productionConfigs(),undefined,true);
+    }
     assertManifestAndConfigs();
     console.log(`Verified ${manifest.bindings.length} documented production Hyperdrive bindings, IDs and role classes.`);
   } else {

@@ -50,16 +50,16 @@ export function accessEvidence(apps, policies, expectedOwner) {
     humanAllowCount: allow.length, denyCount: deny.length,
     bypassOrServicePolicyCount: policies.filter(p => ['bypass','service_auth'].includes(p.decision ?? p.action)).length };
 }
-export function hyperdriveEvidence(config) {
+export function hyperdriveEvidence(config, target = TARGET) {
   const o = config?.origin ?? {}, user = o.user ?? o.username ?? '';
-  const branchMatch = typeof user === 'string' && user.endsWith(`.${TARGET.branch}`);
+  const branchMatch = typeof user === 'string' && user.endsWith(`.${target.branch}`);
   const canonical = ['lythaus_migrations','lythaus_admin','lythaus_runtime','lythaus_jobs','lythaus_privacy','lythaus_verifier'];
   const ambiguousUser = o.user !== undefined && o.username !== undefined && o.user !== o.username;
-  const role = ambiguousUser ? null : canonical.find(r => user === `${r}.${TARGET.branch}`) ?? null;
+  const role = ambiguousUser ? null : canonical.find(r => user === `${r}.${target.branch}`) ?? null;
   const fingerprint = typeof o.host === 'string' && Number(o.port) === 5432 && o.scheme === 'postgres' && o.database === 'postgres'
     ? hash(JSON.stringify({ scheme:'postgres', host:o.host.toLowerCase(), port:5432, database:'postgres' })) : null;
-  return { exists:Boolean(config), idMatches:config?.id === TARGET.hyperdrive, branchMatches:branchMatch,
-    originMatches:fingerprint === TARGET.origin, logicalDatabaseMatches:o.database === 'postgres', scopedRole:role,
+  return { exists:Boolean(config), idMatches:config?.id === target.hyperdrive, branchMatches:branchMatch,
+    originMatches:fingerprint === target.origin, logicalDatabaseMatches:o.database === 'postgres', scopedRole:role,
     scopedAdminLogin:role === 'lythaus_admin', cacheDisabled:config?.caching?.disabled === true,
     verifyFullAndCaConfigured:config?.mtls?.sslmode === 'verify-full' && typeof config.mtls.ca_certificate_id === 'string' && config.mtls.ca_certificate_id.length > 0 };
 }
@@ -75,17 +75,20 @@ function allowedPath(path) {
   if (new RegExp(`^${ACCOUNT}/workers/scripts/[a-zA-Z0-9_-]+/(?:settings|deployments|subdomain|versions/[a-f0-9-]+)$`).test(path)) return true;
   return path === `${ZONE}/dns_records?name=${TARGET.hostname}&per_page=100&page=1`;
 }
-export function createReadOnlyClient(token, fetchImpl = fetch, connectorDiscovery = false) {
+export function createReadOnlyClient(token, fetchImpl = fetch, connectorDiscovery = false, onlyPaths) {
   const reads = [];
   const get = async (path, optional = false) => {
     const connectorPath = connectorDiscovery && (new RegExp('^' + ACCOUNT + '/hyperdrive/configs/[a-f0-9]{32}$').test(path)
       || new RegExp('^' + ACCOUNT + '/hyperdrive/configs\\?per_page=100&page=[1-9][0-9]?$').test(path));
-    if (!token || !(allowedPath(path) || connectorPath) || reads.length >= 160) fail('isolation_read_scope_blocked');
+    const permitted = onlyPaths ? onlyPaths.has(path) : allowedPath(path) || connectorPath;
+    if (!token || !permitted || reads.length >= 160) fail('isolation_read_scope_blocked');
     reads.push(path);
     const stage = path.includes('/hyperdrive/') ? 'hyperdrive' : path.includes('/policies?') ? 'access_policies'
-      : path.includes('/access/apps?') ? 'access_apps' : path.endsWith('/access/organizations') ? 'access_organization'
+      : path.includes('/access/apps') ? 'access_apps' : path.includes('/access/service_tokens?') ? 'access_service_tokens'
+        : path.endsWith('/access/organizations') ? 'access_organization'
         : path.endsWith('/settings') ? 'worker_settings' : path.endsWith('/deployments') ? 'worker_deployments'
           : path.endsWith('/subdomain') ? 'worker_subdomain' : path.includes('/versions/') ? 'worker_version'
+            : path.includes('/workers/workers/') ? 'worker_details'
             : path.includes('/workers/scripts?') ? 'worker_inventory' : path.includes('/dns_records?') ? 'dns'
               : path.endsWith('/workers/routes') ? 'routes' : 'zone';
     let response;

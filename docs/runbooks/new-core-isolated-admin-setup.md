@@ -240,6 +240,14 @@ On 26 November the owner’s fresh session on version `260d15e3-dd61-47db-bbf4-5
 
 The owner selected `control.lythaus.co` as the dedicated Admin hostname, with the panel at `/flags`. Keep public sites, APIs and callbacks on their current destinations. To verify actual hostname ownership and connector candidates before any routing change, dispatch **New-core isolated admin read-only review** from protected main with its exact current `control_sha`, `confirm_read_only=true` and `production_connector_discovery_only=true`. Leave the worker source input at its workflow default. The production environment owner reviews the bounded Cloudflare metadata GETs. A partial inventory identifies the read or scope that needs reconciliation. Treat returned connector matches as configuration evidence. Verify SQL logins, path ownership, identity-provider continuity and the full handler’s explicit key inheritance separately before the one-time grant. Bootstrap and production routing retain their own approvals.
 
+### Stage the full handler before enrollment
+
+Verify the protected commit with `node scripts/ci/verify-cloudflare-hyperdrive-targets.mjs --new-core-candidate --manifest-only` before dispatch. It requires four distinct reviewed destination Hyperdrive IDs for Admin, Privacy, Runtime and Jobs across all six consumer references. The isolated Admin connector is reserved for the serving rehearsal. Qualify the destination credentials and verify the protected inputs before requesting the owner's stage approval.
+
+**Stage first full new-core Admin** runs only on manual dispatch. It checks the commit and connector pins before queueing the protected job. Approval authorizes one non-serving version on the recorded Worker with its existing subject key inherited from the serving version. Retain the version ID, module and asset hashes, run link and receipt at the reviewed commit. The receipt is valid for that exact release SHA and its artifact expires after 30 days. Prepare any intended same-SHA receipt consumer before staging. Reconcile an interrupted upload against the provider version inventory before considering another dispatch.
+
+The staged full handler accepts `control.lythaus.co` and closes the bootstrap route. Keep version `260d15e3-dd61-47db-bbf4-5dd3839141a5` serving `admin-new-core-test.lythaus.co` for the one-time enrollment and fresh sign-in. The full-handler receipt gives neither traffic authority nor an active membership. [Isolated activation](https://github.com/AsoraKK/Lythaus/actions/runs/45758911466)
+
 Setup stops before the one-time bootstrap. Under its own approval the owner
 first establishes that a verified nonmember receives 403 on the moderation API.
 After bootstrap a fresh owner session must load the normal `/flags` page and
