@@ -1,5 +1,5 @@
 import { appendFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { verifyStageContinuity } from './isolated-control-history.mjs';
 import { pathToFileURL } from 'node:url';
 import { PINS, REPOSITORY, verifyEnvironment, verifyOwnerReview } from './lythaus-new-core-schema-install-control.mjs';
 import { verifyManagedSwitch, verifyLegacyIsolationQueue } from './isolated-credential-gate.mjs';
@@ -37,27 +37,7 @@ export function reviewComment(operation, sha, switchReceipt, prior = '', stageSh
     (prior ? ', stage ' + prior + ' at ' + stageSha : '') + '.';
 }
 
-const controlPaths = [workflow, '.github/workflows/isolated-admin-credential.yml', '.github/workflows/new-core-isolated-setup.yml',
-  'scripts/ci', 'scripts/planetscale', 'scripts/check-npm-audit.js',
-  ':(glob)**/package.json', ':(glob)**/package-lock.json', ':(glob)**/npm-shrinkwrap.json',
-  ':(glob)**/.npmrc', ':(glob)**/.gitattributes', 'tools/openapi/oasdiff', 'tools/openapi/spectral-glob'];
-
-export function verifyStageContinuity(stageSha, currentSha, cwd = process.cwd()) {
-  requireGate(sourceSha.test(stageSha ?? '') && sourceSha.test(currentSha ?? ''), 'isolated_stage_source_invalid');
-  if (stageSha === currentSha) return;
-  const git = (...args) => execFileSync('git', ['--no-replace-objects', ...args], {
-    cwd, env:{PATH:process.env.PATH, SystemRoot:process.env.SystemRoot}, encoding:'utf8',
-    stdio:['ignore','pipe','pipe'], timeout:20000, maxBuffer:4096,
-  }).trim();
-  requireGate(git('rev-parse', 'HEAD') === currentSha && git('rev-parse', '--is-shallow-repository') === 'false',
-    'isolated_stage_history_incomplete');
-  const range = stageSha + '..' + currentSha;
-  const distance = git('rev-list', '--first-parent', '--count', range);
-  requireGate(/^\d+$/.test(distance) && git('rev-parse', currentSha + '~' + distance) === stageSha,
-    'isolated_stage_first_parent_required');
-  requireGate(git('rev-list', '--first-parent', '--full-history', '--max-count=1', range, '--', ...controlPaths) === '',
-    'isolated_stage_control_changed_reconciliation_required');
-}
+export { verifyStageContinuity };
 
 function title(operation, sha, prior) {
   return operation + ' isolated Admin at ' + sha + (prior ? ' after ' + prior : '');

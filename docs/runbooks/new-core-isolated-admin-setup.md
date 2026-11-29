@@ -347,6 +347,19 @@ connector evidence and review. The verified isolated build handles enrollment.
    The receipt binds the verified new version to this run, the exact module
    and the existing key. The predecessor must still serve 100%. If the upload
    acknowledgement or readback is uncertain, reconcile before another write.
+
+   [Stage run 46249021062](https://github.com/AsoraKK/Lythaus/actions/runs/46249021062)
+   stopped in the control job with Node exit 13. GitHub skipped the protected
+   upload. Its signed post-restart membership read remains valid. For
+   [switch 46232057147](https://github.com/AsoraKK/Lythaus/actions/runs/46232057147),
+   the controller rechecks the original approved run, role, restart and artifact.
+   It verifies the repair is the immediate first-parent successor of the
+   original protected control, restricts the files it changed, and checks the
+   three controller files against the [reviewed Git blobs](receipts/isolated-switch-46232057147-control-blobs.txt)
+   recorded in that commit. Ordinary continuity checks apply from the repair
+   onward. Dispatch a fresh stage run with the original three-field switch
+   receipt. This recovery requires a new stage review and preserves the
+   existing connection and serving version.
 3. Dispatch a separate `authorize-enrollment` run with the current protected
    `control_sha`, the identical `switch_run`, `managed_role_id` and
    `switch_receipt`, and the successful numeric `stage_run`. If unrelated work
