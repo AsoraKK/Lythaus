@@ -64,6 +64,9 @@ jobs:
 
   isolated:
     name: Owner review for isolated setup
+    concurrency:
+      group: lythaus-isolated-admin-mutations
+      cancel-in-progress: false
     needs: control
     runs-on: ubuntu-latest
     timeout-minutes: 20

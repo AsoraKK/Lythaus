@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { inspectControlRouting } from './control-host-routing.mjs';
+import { managedAdminUsername } from './isolated-managed-admin-role.mjs';
 import { verifyExistingGate } from './lythaus-new-core-secret-preflight.mjs';
 
 export const TARGET = Object.freeze({
@@ -50,12 +51,14 @@ export function accessEvidence(apps, policies, expectedOwner) {
     humanAllowCount: allow.length, denyCount: deny.length,
     bypassOrServicePolicyCount: policies.filter(p => ['bypass','service_auth'].includes(p.decision ?? p.action)).length };
 }
-export function hyperdriveEvidence(config) {
+export function hyperdriveEvidence(config, managedAdmin) {
   const o = config?.origin ?? {}, user = o.user ?? o.username ?? '';
   const branchMatch = typeof user === 'string' && user.endsWith(`.${TARGET.branch}`);
   const canonical = ['lythaus_migrations','lythaus_admin','lythaus_runtime','lythaus_jobs','lythaus_privacy','lythaus_verifier'];
   const ambiguousUser = o.user !== undefined && o.username !== undefined && o.user !== o.username;
-  const role = ambiguousUser ? null : canonical.find(r => user === `${r}.${TARGET.branch}`) ?? null;
+  const role = ambiguousUser ? null : managedAdmin
+    ? (user === managedAdminUsername(managedAdmin) + '.' + TARGET.branch ? 'lythaus_admin' : null)
+    : canonical.find(r => user === `${r}.${TARGET.branch}`) ?? null;
   const fingerprint = typeof o.host === 'string' && Number(o.port) === 5432 && o.scheme === 'postgres' && o.database === 'postgres'
     ? hash(JSON.stringify({ scheme:'postgres', host:o.host.toLowerCase(), port:5432, database:'postgres' })) : null;
   return { exists:Boolean(config), idMatches:config?.id === TARGET.hyperdrive, branchMatches:branchMatch,
