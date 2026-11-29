@@ -53,7 +53,7 @@ const setup = (operation = 'stage', stageSha = sha, verifyContinuity = verifySta
   return {env, responses, history, check:afterReview => authorizeIsolatedEnrollment({env,get,afterReview,verifyContinuity,verifySwitch})};
 };
 
-test('stage before-review CLI verifies the completed switch before emitting the exact owner statement', t => {
+test('stage CLI verifies the switch, emits the owner statement and checks the provider target after approval', t => {
   const {env, responses} = setup();
   const switchPath = 'actions/runs/99';
   const operation = 'switch-managed-connection';
@@ -79,15 +79,16 @@ test('stage before-review CLI verifies the completed switch before emitting the 
   t.after(() => rmSync(cwd,{recursive:true,force:true}));
   const preload = new URL('./fixtures/isolated-stage-github-fetch.mjs',import.meta.url).href;
   const entry = fileURLToPath(new URL('../ci/isolated-enrollment-gate.mjs',import.meta.url));
-  const run = summary => {
-    const child = spawnSync(process.execPath,['--import',preload,entry,'before-review'],{
-      cwd, env:{...env,GITHUB_STEP_SUMMARY:summary}, input:JSON.stringify(responses), encoding:'utf8', timeout:10000,
+  const run = (phase,summary) => {
+    const child = spawnSync(process.execPath,['--import',preload,entry,phase],{
+      cwd, env:{...env,GITHUB_STEP_SUMMARY:summary,PLANETSCALE_API_TOKEN:'fixture-id:fixture-token'},
+      input:JSON.stringify(responses), encoding:'utf8', timeout:10000,
     });
     assert.ifError(child.error);
     return child;
   };
   const summary = join(cwd,'summary.md');
-  const accepted = run(summary);
+  const accepted = run('before-review',summary);
   assert.equal(accepted.status,0,accepted.stderr);
   const reads = new Set(accepted.stdout.trim().split(/\r?\n/));
   for (const resource of ['', '/approvals', '/attempts/1/jobs?per_page=100', '/artifacts?per_page=100']) {
@@ -96,9 +97,21 @@ test('stage before-review CLI verifies the completed switch before emitting the 
   assert.equal(readFileSync(summary,'utf8'),
     'If each statement is accurate, use this owner review comment.\n\n`' + reviewComment('stage',sha,reviewedConnection) + '`\n');
 
+  const database = 'https://api.planetscale.com/v1/organizations/lythaus/databases/lythaus-new-core';
+  const branch = database + '/branches/main';
+  responses[database] = {id:'wrong-database'};
+  responses[branch] = {id:'wrong-branch'};
+  const boundary = run('boundary',join(cwd,'boundary.md'));
+  assert.equal(boundary.status,1,boundary.stderr);
+  assert.match(boundary.stderr,/isolated_credential_provider_target_changed/);
+  const protectedReads = boundary.stdout.trim().split(/\r?\n/);
+  const reviewIndex = protectedReads.indexOf('actions/runs/101/approvals');
+  assert.ok(reviewIndex >= 0);
+  assert.ok(protectedReads.indexOf(database) > reviewIndex && protectedReads.indexOf(branch) > reviewIndex);
+
   artifact.expired = true;
   const rejectedSummary = join(cwd,'rejected.md');
-  const rejected = run(rejectedSummary);
+  const rejected = run('before-review',rejectedSummary);
   assert.equal(rejected.status,1,rejected.stderr);
   assert.match(rejected.stderr,/isolated_credential_receipt_missing/);
   assert.equal(existsSync(rejectedSummary),false);

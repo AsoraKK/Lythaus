@@ -355,7 +355,7 @@ connector evidence and review. The verified isolated build handles enrollment.
    the controller rechecks the original approved run, role, restart and artifact.
    It verifies the repair is the immediate first-parent successor of the
    original protected control, restricts the files it changed, and checks the
-   credential gate against the [reviewed Git blob](receipts/isolated-switch-46232057147-gate-blob.txt)
+   three controller files against the [reviewed Git blobs](receipts/isolated-switch-46232057147-control-blobs.txt)
    recorded in that commit. Ordinary continuity checks apply from the repair
    onward. Dispatch a fresh stage run with the original three-field switch
    receipt. This recovery requires a new stage review and preserves the

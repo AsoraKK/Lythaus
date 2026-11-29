@@ -4,10 +4,16 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { verifySwitchRepair } from '../ci/isolated-credential-gate.mjs';
+import { verifySwitchRepair } from '../ci/isolated-control-history.mjs';
 
 const gatePath = 'scripts/ci/isolated-credential-gate.mjs';
-const witnessPath = 'docs/runbooks/receipts/isolated-switch-46232057147-gate-blob.txt';
+const enrollmentPath = 'scripts/ci/isolated-enrollment-gate.mjs';
+const controlPaths = ['scripts/ci/isolated-control-history.mjs', gatePath, enrollmentPath];
+const witnessPath = 'docs/runbooks/receipts/isolated-switch-46232057147-control-blobs.txt';
+
+function reviewedContent(path) {
+  return '// reviewed ' + path + '\n';
+}
 
 function history(t) {
   const cwd = mkdtempSync(join(tmpdir(), 'isolated-switch-repair-'));
@@ -30,11 +36,13 @@ function history(t) {
   }
   git(['init','-b','main']);
   const oldBlob = stage(gatePath, 'export const gate = 1;\n');
+  stage(enrollmentPath, 'export const enrollment = 1;\n');
   const previous = commit('historical control');
-  function stageRepair(witnessBlob) {
-    const blob = stage(gatePath, 'export const gate = 2;\n');
-    stage(witnessPath, (witnessBlob ?? blob) + '\n');
-    return blob;
+  function stageRepair() {
+    const records = controlPaths.map(path => stage(path, reviewedContent(path)) + ' ' + path);
+    const witness = records.join('\n') + '\n';
+    stage(witnessPath, witness);
+    return witness;
   }
   return {cwd, git, stage, commit, previous, oldBlob, stageRepair};
 }
@@ -52,14 +60,33 @@ test('the reviewed first-parent repair and subsequent unrelated commits preserve
   assert.throws(() => verifySwitchRepair(f.previous, repair, f.cwd), /repair_history_incomplete/);
 });
 
-test('the witness must authenticate the gate blob at the repair commit itself', t => {
+for (const path of controlPaths) {
+  test('the witness must authenticate the immutable regular blob for ' + path, t => {
+    const f = history(t);
+    const witness = f.stageRepair();
+    const record = witness.split('\n').find(line => line.endsWith(' ' + path));
+    const blob = record.split(' ')[0];
+    f.stage(witnessPath, witness.replace(record, f.oldBlob + ' ' + path));
+    const incorrect = f.commit('incorrect blob for one reviewed file');
+    assert.throws(() => verifySwitchRepair(f.previous, incorrect, f.cwd), /repair_blob_unverified/);
+    f.stage(witnessPath, witness);
+    const later = f.commit('supply correct witness after the fact');
+    assert.throws(() => verifySwitchRepair(f.previous, later, f.cwd), /repair_blob_unverified/);
+
+    f.git(['switch','-c','file-mode-test',f.previous]);
+    f.stageRepair();
+    f.git(['update-index','--add','--cacheinfo','120000,' + blob + ',' + path]);
+    const symlink = f.commit('substitute a symlink with identical blob contents');
+    assert.throws(() => verifySwitchRepair(f.previous, symlink, f.cwd), /repair_blob_unverified/);
+  });
+}
+
+test('the receipt binds the exact order of the three reviewed paths', t => {
   const f = history(t);
-  const gate = f.stageRepair(f.oldBlob);
-  const repair = f.commit('incorrect witness');
-  assert.throws(() => verifySwitchRepair(f.previous, repair, f.cwd), /repair_blob_unverified/);
-  f.stage(witnessPath, gate + '\n');
-  const later = f.commit('change the witness after the fact');
-  assert.throws(() => verifySwitchRepair(f.previous, later, f.cwd), /repair_blob_unverified/);
+  const witness = f.stageRepair();
+  f.stage(witnessPath, witness.trimEnd().split('\n').reverse().join('\n') + '\n');
+  const reordered = f.commit('reorder the reviewed file records');
+  assert.throws(() => verifySwitchRepair(f.previous, reordered, f.cwd), /repair_blob_unverified/);
 });
 
 test('a repair that also changes another protected path fails closed', t => {
@@ -77,7 +104,7 @@ test('a later control change remains disqualifying after its original content is
   f.stage(gatePath, 'export const gate = 3;\n');
   const changed = f.commit('later control change');
   assert.throws(() => verifySwitchRepair(f.previous, changed, f.cwd), /control_changed/);
-  f.stage(gatePath, 'export const gate = 2;\n');
+  f.stage(gatePath, reviewedContent(gatePath));
   const restored = f.commit('restore the reviewed content');
   assert.throws(() => verifySwitchRepair(f.previous, restored, f.cwd), /control_changed/);
 });
