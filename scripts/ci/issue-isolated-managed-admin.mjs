@@ -91,7 +91,7 @@ function privateUrl(created, pin) {
 
 async function targetAndOperator(io) {
   const [user,database,main,github] = await Promise.all([io.psGet('user'), io.psGet(db), io.psGet(branch), io.githubUser()]);
-  requireIssue(user?.id === operatorId && github?.id === PINS.ownerId && github.login === 'AsoraKK', 'operator_changed');
+  requireIssue(user?.id === operatorId && github?.id === PINS.ownerId && github.login === REPOSITORY.split('/')[0], 'operator_changed');
   requireIssue(database?.id === '87dbkhprjh30' && database.name === 'lythaus-new-core'
     && main?.id === TARGET.branch && main.name === 'main', 'branch_changed');
 }

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {REPOSITORY} from '../ci/lythaus-new-core-schema-install-control.mjs';
 import {assertPrivateIssuerRuntime, classifyPrivateCommandFailure, grantManagedAdminSql, hasOwnerDeliveryCapability, issueManagedAdmin} from '../ci/issue-isolated-managed-admin.mjs';
 
 const input = {runId:'45567890123',controlSha:'a'.repeat(40),baselineRestart:'2026-11-23T10:00:00.000Z'};
@@ -22,7 +23,7 @@ function fixture() {
   const io = {
     checkCheckout:()=>{},
     preparation:async()=>({...input,operation:'prepare-managed-connection'}),
-    githubUser:async()=>({id:211295889,login:'AsoraKK'}),
+    githubUser:async()=>({id:211295889,login:REPOSITORY.split('/')[0]}),
     githubGet:async path=>{
       assert.equal(path,'environments/production/secrets/' + secretName);
       return {name:secretName,created_at:initial,updated_at:state.updatedAt};
@@ -84,7 +85,7 @@ test('qualifies one fixed new role before the single private delivery', async()=
 });
 
 test('private delivery requires affirmative owner OAuth scope and exact repository admin permission',()=>{
-  const repository={id:1010752912,full_name:'AsoraKK/Lythaus',permissions:{admin:true}};
+  const repository={id:1010752912,full_name:REPOSITORY,permissions:{admin:true}};
   assert.equal(hasOwnerDeliveryCapability('X-OAuth-Scopes: read:org, repo, workflow',repository),true);
   for (const headers of ['','X-OAuth-Scopes: public_repo','X-Accepted-OAuth-Scopes: repo','X-OAuth-Scopes: repo:status']) {
     assert.equal(hasOwnerDeliveryCapability(headers,repository),false);
@@ -108,7 +109,7 @@ test('issuer refuses preloading, inspection, TLS diagnostics, disk reports and c
 test('preparation, operator, secret and complete role inventory must agree before issuance', async()=>{
   for (const tamper of [
     ({io})=>{io.preparation=async()=>({...input,runId:'98765',operation:'prepare-managed-connection'});},
-    ({io})=>{io.githubUser=async()=>({id:1,login:'AsoraKK'});},
+    ({io})=>{io.githubUser=async()=>({id:1,login:REPOSITORY.split('/')[0]});},
     ({state})=>{state.updatedAt=savedAt;},
     ({state})=>{state.created=true;},
     ({io})=>{const get=io.psGet;io.psGet=async path=>path===rolePath?{...await get(path),next_page:2}:get(path);},
