@@ -4,6 +4,8 @@ Lythaus (formerly Asora) selected a private, encrypted logical backup in its exi
 
 ## Destination and access
 
+On 30 November 2026 the signed-in Lythaus dashboard confirmed creation of the EU Standard bucket, both enabled lock rules below, disabled public development access, zero custom domains and zero event notifications. The only lifecycle rule aborted incomplete multipart uploads after seven days. A separate account API read across nine serving Worker versions found zero bindings to the new bucket. These configuration observations do not establish successful archive retrieval. [Hosted bucket](https://dash.cloudflare.com/e5b7ae46e04698f507b7e4b3d4ef1af0/r2/eu/buckets/lythaus-cutover-recovery-eu)
+
 | Resource or actor | Contract and evidence required before real data |
 | --- | --- |
 | R2 destination | Account `e5b7ae46e04698f507b7e4b3d4ef1af0`, bucket `lythaus-cutover-recovery-eu`, EU jurisdiction, Standard storage. Record private provider readback of jurisdiction, storage class, locks, lifecycle, disabled `r2.dev`, no custom domains and no serving application binding. |
@@ -23,6 +25,10 @@ Keep the manifest **inside** the encrypted package. Record the source coordinate
 Verify the dump and object set, seal before upload, then independently fetch and verify the exact ciphertext. Use encrypted transient storage if streaming is impractical. The signed private operator receipt binds the ciphertext digest, bytes, object identity, source and approval. Public review gets only sanitized counts, status, timings and digests. A missing object, unsupported key version, unexpected source identity or changed snapshot blocks execution.
 
 ## Existing local evidence
+
+Run the repeatable [disposable PostgreSQL and R2 rehearsal](../../scripts/tests/recovery-r2/rehearsal.pg17.mjs) with Node 22.23.4. Install the root lockfile with `npm ci`, then `npm ci --prefix scripts/tests/recovery-r2 --ignore-scripts`. Set `PG_BINDIR` to the local PostgreSQL 17.12 binary directory containing `initdb`, `pg_ctl`, `pg_dump` and `pg_restore`. From the repository root, run `node scripts/tests/recovery-r2/rehearsal.pg17.mjs`. It creates its own loopback cluster and Miniflare storage and emits sanitized results.
+
+For the separately authorized hosted check, an existing private signer can pipe JSON with `operation=probe`, `putUrl` and `getUrl` to `node scripts/cloudflare/recovery-r2-canary.mjs` on private stdin. The two URLs must be path-style, expire within 15 minutes and cover the same unique `routine/synthetic/<UUIDv4>.bin` in the EU bucket. The PUT must sign the `If-None-Match: *` condition. Retain the initial key and digest receipt. If interrupted after sending, use `operation=reconcile`, `getUrl` and `expectedSha256` for that key. A dashboard upload can demonstrate private storage and integrity. Only a separate check with the scoped capabilities establishes the exporter and restore-client access boundaries.
 
 On 30 November 2026, a four-database PostgreSQL 17.12 rehearsal created two custom-format dumps, encrypted both, uploaded them to local Miniflare R2, retrieved them, decrypted them and restored each to a disposable database. Each restore matched 22 migrations, 102 table fingerprints and 135 validated foreign keys. A protected field and its lookup HMAC verified using the separate application key. The required held object was fetched by version and its SHA-256 matched. Wrong archive and field keys, altered ciphertext, wrong object version and duplicate immutable-key upload were rejected.
 
