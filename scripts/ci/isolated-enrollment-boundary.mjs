@@ -32,6 +32,7 @@ export function assertEnrollmentRouting({route, dns, subdomain, deployments}) {
 }
 
 export function assertEnrollmentAccess({app, policies, issuer, expectedOwner}) {
+  requireCheck(typeof expectedOwner === 'string' && /^[^@\s]+@[^@\s]+$/.test(expectedOwner), 'expected_owner_missing');
   requireCheck(Array.isArray(app?.allowed_idps), 'access_providers_changed');
   const idps = [...app.allowed_idps].sort();
   requireCheck(sha256(JSON.stringify(idps)) === '043b9abc9eb99a2f88dc399921c7bf390437f33b724d96ca9549a148493cc0fb',
@@ -44,11 +45,9 @@ export function assertEnrollmentAccess({app, policies, issuer, expectedOwner}) {
   const allow = policies.find(policy => policy.decision === 'allow' && policy.precedence === 1);
   requireCheck(allow?.id === '2e797698-f98b-4086-bc70-9df1f7877fe0'
     && allow.updated_at === '2026-11-24T06:21:36Z', 'reviewed_owner_policy_changed');
-  const selector = allow?.include?.[0]?.email;
-  const owner = expectedOwner || (typeof selector === 'string' ? selector : selector?.email);
   requireCheck(policies.some(p => ['deny','block'].includes(p.decision) && p.precedence === 2)
-    && accessEvidence([app], policies, owner).intendedOwnerVerified === true, 'owner_policy_changed');
-  return owner;
+    && accessEvidence([app], policies, expectedOwner).intendedOwnerVerified === true, 'owner_policy_changed');
+  return expectedOwner;
 }
 
 export async function readIsolatedServingBoundary({env,restartAt,managedAdmin,fetchImpl = fetch}) {

@@ -59,10 +59,10 @@ test('an enrollment switch receipt must match a successful role and pool-restart
 });
 test('only the exact historical read-only reconcile may overlap the new mutation lock', async () => {
   const sha='aaabc72bd0633c906fcb59db6b95f315d4416dca';
-  const row={id:46168974843,workflow_id:422884540,path:'.github/workflows/new-core-isolated-setup.yml',event:'workflow_dispatch',
+  const row={id:46168974843,status:'waiting',workflow_id:422884540,path:'.github/workflows/new-core-isolated-setup.yml',event:'workflow_dispatch',
     head_sha:sha,head_branch:'main',run_attempt:1,repository:{id:1010752912},actor:owner,triggering_actor:owner,
     display_title:'reconcile-isolated-repair admin-new-core-test.lythaus.co at ' + sha + ' from 45758911466'};
-  const get=async path => { const waiting=path.includes('status=waiting&'); return {total_count:waiting?1:0,workflow_runs:waiting?[row]:[]}; };
+  const get=async path => { assert.ok(path.endsWith('&page=1')); return {total_count:1,workflow_runs:[row]}; };
   await verifyLegacyIsolationQueue(get);
   row.display_title='activate-isolated-repair';
   await assert.rejects(() => verifyLegacyIsolationQueue(get),/legacy_mutation_in_flight/);

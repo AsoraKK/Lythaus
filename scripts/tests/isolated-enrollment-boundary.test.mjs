@@ -58,6 +58,12 @@ test('provider allow-list drift cannot be substituted with a new self-consistent
   }
 });
 
+test('an Access policy cannot supply its own expected owner when the protected input is missing', () => {
+  for (const expectedOwner of [undefined, '', ' ']) {
+    assert.throws(() => assertEnrollmentAccess({expectedOwner}), {message:'isolated_enrollment_expected_owner_missing'});
+  }
+});
+
 test('each owner confirmation is strictly required before reading credentials or contacting a provider', async () => {
   const approved = {privateCredentialConfirmed:true, existingPlanConfirmedByOwner:true, ownerSelectorConfirmed:true};
   for (const name of Object.keys(approved)) {

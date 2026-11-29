@@ -33,18 +33,26 @@ export const switchArtifact = (runId, roleId, restartAt) => 'isolated-switch-' +
 export async function verifyLegacyIsolationQueue(get) {
   const legacySha = 'aaabc72bd0633c906fcb59db6b95f315d4416dca';
   const legacyPath = '.github/workflows/new-core-isolated-setup.yml';
-  const states = ['requested','queued','pending','waiting','in_progress'];
-  const pages = await Promise.all(states.map(status => get('actions/workflows/new-core-isolated-setup.yml/runs?branch=main&event=workflow_dispatch&status=' + status + '&per_page=100')));
-  for (const page of pages) {
-    credentialCheck(Array.isArray(page.workflow_runs) && page.total_count === page.workflow_runs.length, 'legacy_queue_incomplete');
+  const seen = new Set();
+  let total;
+  for (let index = 1; index <= 10; index++) {
+    const page = await get('actions/workflows/new-core-isolated-setup.yml/runs?branch=main&event=workflow_dispatch&per_page=100&page=' + index);
+    total ??= page.total_count;
+    credentialCheck(Number.isSafeInteger(total) && total >= 0 && total <= 1000 && page.total_count === total &&
+      Array.isArray(page.workflow_runs) && page.workflow_runs.length === Math.min(100,total - seen.size), 'legacy_queue_incomplete');
     for (const run of page.workflow_runs) {
+      credentialCheck(Number.isSafeInteger(run.id) && run.id > 0 && !seen.has(run.id), 'legacy_queue_incomplete');
+      seen.add(run.id);
+      if (run.status === 'completed') continue;
       credentialCheck(run.id === 46168974843 && run.workflow_id === 422884540 && run.path === legacyPath && run.event === 'workflow_dispatch' &&
         run.head_sha === legacySha && run.head_branch === 'main' && run.run_attempt === 1 && run.repository?.id === 1010752912 &&
         run.actor?.id === PINS.ownerId && run.triggering_actor?.id === PINS.ownerId &&
         run.display_title === 'reconcile-isolated-repair admin-new-core-test.lythaus.co at ' + legacySha + ' from 45758911466',
       'legacy_mutation_in_flight');
     }
+    if (seen.size === total) return;
   }
+  credentialCheck(false,'legacy_queue_incomplete');
 }
 function approval(reviews, comment) {
   verifyOwnerReview(reviews);

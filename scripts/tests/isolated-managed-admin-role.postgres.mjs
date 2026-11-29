@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import pg from 'pg';
 import { grantManagedAdminSql } from '../ci/issue-isolated-managed-admin.mjs';
@@ -104,14 +103,16 @@ test('PG17 generated login inherits only the application contract and bootstraps
     const outsider = await connect('lythaus_privacy','fixture-outsider-only');
     clients.push(outsider);
     const bootstrap = 'SELECT identity.bootstrap_first_administrator($1,$2,$3,$4) AS created';
-    const params = [randomUUID(),Buffer.alloc(32,1),randomUUID(),'isolated-ci'];
+    const params = ['019386ea-03c0-7000-8000-000000000001',Buffer.alloc(32,1),
+      '019386ea-03c0-7000-8000-000000000002','isolated-ci'];
     await assert.rejects(outsider.query(bootstrap,params),{code:'42501'});
     const actor = await connect(login,'fixture-managed-only');
     clients.push(actor);
     await assert.rejects(actor.query('GRANT lythaus_admin TO lythaus_privacy'),{code:'42501'});
     await assert.rejects(actor.query('INSERT INTO identity.admin_memberships DEFAULT VALUES'),{code:'42501'});
     assert.equal((await actor.query(bootstrap,params)).rows[0].created,true);
-    assert.equal((await actor.query(bootstrap,[randomUUID(),Buffer.alloc(32,2),randomUUID(),'isolated-repeat'])).rows[0].created,false);
+    assert.equal((await actor.query(bootstrap,['019386ea-03c0-7000-8000-000000000003',Buffer.alloc(32,2),
+      '019386ea-03c0-7000-8000-000000000004','isolated-repeat'])).rows[0].created,false);
     assert.equal((await actor.query('SELECT role FROM identity.admin_memberships WHERE access_subject_hmac=$1',[params[1]])).rows[0].role,'administrator');
     assert.equal((await actor.query('SELECT role FROM identity.admin_memberships WHERE access_subject_hmac=$1',[Buffer.alloc(32,9)])).rowCount,0);
     assert.deepEqual((await root.query(`SELECT (SELECT count(*)::int FROM identity.admin_memberships) AS members,
