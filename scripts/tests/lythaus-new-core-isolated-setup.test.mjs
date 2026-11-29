@@ -9,29 +9,67 @@ import { createSetupClient, ACCOUNT, DRIVE, RECORDED_WORKER_ID, SCRIPT, ZONE } f
 import { inspectSetupInputs, runIsolatedSetup } from '../ci/lythaus-new-core-isolated-setup.mjs';
 import { TARGET } from '../ci/lythaus-new-core-isolation-review.mjs';
 import { recordStageReceipt,validateStageReceipt } from '../ci/new-core-stage-receipt.mjs';
-import { verifyFlagsSession } from '../ci/verify-new-core-flags-session.mjs';
+import { verifyFlagsSession, verifyNonmemberSession } from '../ci/verify-new-core-flags-session.mjs';
 
-test('flags acceptance requires the normal page and exact same-origin versioned cases JSON', async () => {
+function flagsFixture() {
   const candidate = {hostname:TARGET.hostname, versionId:'11111111-1111-4111-8111-111111111111', sourceSha:TARGET.candidate};
   const frame = {};
   const pageUrl = 'https://' + candidate.hostname + '/flags';
   const response = (url, type) => ({
     url:()=>url, status:()=>200, fromServiceWorker:()=>false, frame:()=>frame,
-    request:()=>({frame:()=>frame, method:()=>'GET', redirectedFrom:()=>null}),
+    request:()=>({frame:()=>frame, method:()=>'GET', resourceType:()=>'fetch', redirectedFrom:()=>null}),
     headerValue:async key => ({'content-type':type, 'x-lythaus-worker-version':candidate.versionId,
       'x-lythaus-source-sha':candidate.sourceSha})[key], json:async()=>({items:[]}),
   });
   const doc = response(pageUrl,'text/html');
   const api = response('https://' + candidate.hostname + '/api/admin/moderation/cases','application/json');
+  const health = {...response('https://' + candidate.hostname + '/api/admin/health','application/json'),
+    json:async()=>({status:'ok',database:{database_time:'2026-11-28T11:12:13.000Z'}})};
   const page = {url:()=>pageUrl, mainFrame:()=>frame, reload:async()=>doc,
-    waitForResponse:async pred=>{assert.ok(pred(api)); return api;},
     getByRole:()=>({waitFor:async()=>{}}), locator:()=>({count:async()=>0})};
-  assert.equal((await verifyFlagsSession(page,candidate)).sameOriginCasesJson,true);
+  const withReads = (healthResponse = health, casesResponse = api) => ({...page,
+    waitForResponse:async pred => {
+      if (pred(health)) return healthResponse;
+      assert.ok(pred(api));
+      return casesResponse;
+    }});
+  return {candidate, page, health, api, withReads};
+}
+
+test('flags acceptance observes both normal UI requests on the exact Worker version', async () => {
+  const {candidate, api, health, withReads} = flagsFixture();
+  const result = await verifyFlagsSession(withReads(),candidate);
+  assert.equal(result.sameOriginCasesJson,true);
+  assert.equal(result.sameOriginDatabaseHealthJson,true);
   for (const bad of [{status:()=>403}, {fromServiceWorker:()=>true}, {json:async()=>({healthy:true})},
     {url:()=>'https://admin.lythaus.co/api/admin/moderation/cases'},
     {headerValue:async key => key === 'content-type' ? 'text/html' : api.headerValue(key)},
     {headerValue:async key => key === 'x-lythaus-worker-version' ? null : api.headerValue(key)}]) {
-    await assert.rejects(verifyFlagsSession({...page, waitForResponse:async()=>({...api,...bad})},candidate));
+    await assert.rejects(verifyFlagsSession(withReads(health,{...api,...bad}),candidate));
+  }
+  for (const bad of [{status:()=>403}, {json:async()=>({status:'ok'})},
+    {json:async()=>({status:'ok',database:{database_time:'invalid'}})},
+    {headerValue:async key => key === 'content-type' ? 'text/html' : health.headerValue(key)},
+    {headerValue:async key => key === 'x-lythaus-source-sha' ? '1'.repeat(40) : health.headerValue(key)}]) {
+    await assert.rejects(verifyFlagsSession(withReads({...health,...bad}),candidate));
+  }
+});
+
+test('the signed nonmember read requires the tagged application denial and matching server receipt', async () => {
+  const {candidate, page, api} = flagsFixture();
+  const correlationId = '12345678-1234-4567-abcd-123456789abc';
+  const date = 'Sat, 28 Nov 2026 11:12:13 GMT';
+  const denied = {...api, status:()=>403, json:async()=>({error:'admin_role_required',correlationId}),
+    headerValue:async key => ({date,'x-correlation-id':correlationId,'cache-control':'private, no-store'})[key] ?? api.headerValue(key)};
+  const signed = response => ({...page, getByText:()=>({waitFor:async()=>{}}),
+    goto:async url=>{assert.equal(url,api.url()); return response;}});
+  assert.deepEqual(await verifyNonmemberSession(signed(denied),candidate),
+    {...candidate, workerReadAt:'2026-11-28T11:12:13.000Z',workerCorrelationId:correlationId,nonmemberDenied:true,apiStatus:403});
+  for (const bad of [{status:()=>200}, {json:async()=>({error:'access_denied',correlationId})},
+    {json:async()=>({error:'admin_role_required',correlationId:'different'})}, {fromServiceWorker:()=>true},
+    ...['content-type','date','x-lythaus-worker-version','cache-control','x-correlation-id']
+      .map(header=>({headerValue:async key=>key===header?null:denied.headerValue(key)}))]) {
+    await assert.rejects(verifyNonmemberSession(signed({...denied,...bad}),candidate));
   }
 });
 

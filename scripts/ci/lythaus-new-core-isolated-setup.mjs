@@ -223,8 +223,8 @@ async function verifiedCa(api, ca) {
   const fresh = await api.request(`${ACCOUNT}/mtls_certificates`, {method:'POST',body:{name:'lythaus-new-core-origin-issuer',ca:true,certificates:ca.pem}});
   return readCa(api,ca,fresh?.id);
 }
-export function checkOrigin(config, caId) {
-  const hd = hyperdriveEvidence(config);
+export function checkOrigin(config, caId, managedAdmin) {
+  const hd = hyperdriveEvidence(config, managedAdmin);
   check(hd.idMatches && hd.originMatches && hd.branchMatches && hd.logicalDatabaseMatches && hd.cacheDisabled
     && !config.origin.access_client_id && !config.origin.access_client_secret && !config.origin.vpc_service_id
     && !config.mtls?.mtls_certificate_id,'hyperdrive_identity');

@@ -15,6 +15,18 @@ on:
         description: Exact current reviewed protected main commit
         type: string
         required: true
+      switch_receipt:
+        description: Isolated Hyperdrive restarted_on, signed Worker read UTC and correlation UUID, separated by spaces
+        type: string
+        required: true
+      switch_run:
+        description: Successful protected switch-managed-connection run
+        type: string
+        required: true
+      managed_role_id:
+        description: Exact PlanetScale role ID authorized by that switch
+        type: string
+        required: true
       stage_run:
         description: For enrollment only, the reviewed stage run on unchanged protected controls
         type: string
@@ -24,11 +36,14 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: lythaus-new-core-isolated-setup
+  group: lythaus-isolated-admin-mutations
   cancel-in-progress: false
 env:
   REQUESTED_OPERATION: ${{ inputs.operation }}
   REQUESTED_CONTROL_SHA: ${{ inputs.control_sha }}
+  SWITCH_RECEIPT: ${{ inputs.switch_receipt }}
+  CONNECTION_SWITCH_RUN: ${{ inputs.switch_run }}
+  MANAGED_ROLE_ID: ${{ inputs.managed_role_id }}
   PRIOR_STAGE_RUN: ${{ inputs.stage_run }}
 
 jobs:
@@ -119,6 +134,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           LYTHAUS_NEW_CORE_ADMIN_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_ADMIN_DATABASE_URL }}
+          PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
           LYTHAUS_NEW_CORE_VERIFIER_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_VERIFIER_DATABASE_URL }}
           LYTHAUS_NEW_CORE_OWNER_EMAIL: ${{ secrets.LYTHAUS_NEW_CORE_OWNER_EMAIL }}
         run: node scripts/ci/isolated-enrollment-gate.mjs boundary
@@ -127,6 +143,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
         run: node scripts/ci/isolated-enrollment-stage.mjs stage "$RUNNER_TEMP/new-core-full-admin/control-worker.js" "$RUNNER_TEMP/isolated-enrollment-stage.json"
       - name: Retain verified isolated stage receipt
         if: inputs.operation == 'stage'
@@ -140,6 +157,7 @@ jobs:
         if: inputs.operation == 'authorize-enrollment'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
           STAGE_CONTROL_SHA: ${{ steps.boundary.outputs.stage_control_sha }}
         run: |
           set -euo pipefail

@@ -3,6 +3,7 @@ import { lstat, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
+import { parseSwitchReceipt } from './isolated-enrollment-gate.mjs';
 import { hyperdriveEvidence, TARGET } from './lythaus-new-core-isolation-review.mjs';
 import { createSetupClient, DRIVE, RECORDED_WORKER, RECORDED_WORKER_ID, ROUTED_BINDING_ID,
   ROUTED_CHILD_ID, ROUTED_PARENT_ID, ROUTED_REPAIR_ID, SCRIPT } from './new-core-isolated-cloudflare.mjs';
@@ -40,11 +41,12 @@ export function checkEnrollmentModule(worker) {
   requireStage(Buffer.isBuffer(worker) && worker.length === moduleBytes && digest(worker) === moduleSha256, 'module_pin');
 }
 
-function makeReceipt(runId, controlSha, versionId) {
+function makeReceipt(runId, controlSha, versionId, switchReceipt, managedAdmin) {
   requireStage(typeof runId === 'string' && /^[1-9][0-9]{0,17}$/.test(runId) &&
     typeof controlSha === 'string' && /^[a-f0-9]{40}$/.test(controlSha), 'control_identity');
   requireStage(typeof versionId === 'string' && uuid.test(versionId) && !previousVersions.includes(versionId), 'version_id');
-  return {schema:'lythaus-isolated-enrollment-stage-v1', runId, controlSha, fullSourceSha, moduleSha256,
+  requireStage(/^[a-z0-9]{12}$/.test(managedAdmin?.id ?? ''),'managed_role_required');
+  return {schema:'lythaus-isolated-enrollment-stage-v1', runId, controlSha, managedRoleId:managedAdmin.id, ...parseSwitchReceipt(switchReceipt), fullSourceSha, moduleSha256,
     workerId:RECORDED_WORKER_ID, parentVersionId, servingDeploymentId, versionId};
 }
 
@@ -73,12 +75,14 @@ function verifyCandidate(candidate, parent, receipt) {
     bindings.every(expected => candidate.bindings.some(actual => isDeepStrictEqual(actual, expected))), 'candidate_readback');
 }
 
-async function inspect(api, receipt) {
+async function inspect(api, restartAt, managedAdmin, receipt) {
   const worker = await api.request(RECORDED_WORKER);
   const boundary = workerBoundaryEvidence(worker, RECORDED_WORKER_ID, TARGET.worker);
   requireStage(Object.values(boundary.checks).every(Boolean) &&
     scriptLoggingEvidence(await api.request(SCRIPT + '/script-settings'), boundary).disabled, 'worker_boundary');
-  const drive = hyperdriveEvidence(await api.request(DRIVE));
+  const liveDrive = await api.request(DRIVE);
+  requireStage(liveDrive?.restarted_on === restartAt, 'pool_restart_changed');
+  const drive = hyperdriveEvidence(liveDrive,managedAdmin);
   requireStage(drive.idMatches && drive.branchMatches && drive.originMatches && drive.logicalDatabaseMatches &&
     drive.scopedAdminLogin && drive.cacheDisabled && drive.verifyFullAndCaConfigured, 'isolated_connector');
   const inventory = await api.list(versionsPath);
@@ -108,46 +112,52 @@ async function inspect(api, receipt) {
 const setupClient = (token, fetchImpl) => createSetupClient({token, fetchImpl, resumeWorker:true, singleStage:true,
   record:async () => {}});
 
-export async function verifyIsolatedEnrollmentWitness({token, receipt, runId, controlSha, fetchImpl = fetch}) {
-  requireStage(isDeepStrictEqual(receipt, makeReceipt(runId, controlSha, receipt?.versionId)), 'receipt_identity');
-  await inspect(setupClient(token, fetchImpl), receipt);
+export async function verifyIsolatedEnrollmentWitness({token, receipt, runId, controlSha, switchReceipt, managedAdmin, fetchImpl = fetch}) {
+  requireStage(isDeepStrictEqual(receipt, makeReceipt(runId, controlSha, receipt?.versionId, switchReceipt,managedAdmin)), 'receipt_identity');
+  await inspect(setupClient(token, fetchImpl), receipt.restartAt, managedAdmin, receipt);
   return receipt;
 }
 
-export async function stageIsolatedEnrollmentWitness({token, worker, runId, controlSha, beforeWrite, fetchImpl = fetch}) {
+export async function stageIsolatedEnrollmentWitness({token, worker, runId, controlSha, switchReceipt, managedAdmin, beforeWrite, fetchImpl = fetch}) {
   checkEnrollmentModule(worker);
-  requireStage(typeof beforeWrite === 'function' && typeof runId === 'string' && /^[1-9][0-9]{0,17}$/.test(runId) &&
+  const {restartAt} = parseSwitchReceipt(switchReceipt);
+  requireStage(/^[a-z0-9]{12}$/.test(managedAdmin?.id ?? '') && typeof beforeWrite === 'function' && typeof runId === 'string' && /^[1-9][0-9]{0,17}$/.test(runId) &&
     typeof controlSha === 'string' && /^[a-f0-9]{40}$/.test(controlSha), 'stage_inputs');
   const api = setupClient(token, fetchImpl);
-  await inspect(api);
+  await inspect(api, restartAt, managedAdmin);
   api.selectRecordedWorker();
   api.selectLineage(parentVersionId);
   await beforeWrite();
-  await inspect(api);
+  await inspect(api, restartAt, managedAdmin);
   const response = await api.request(versionsPath + '?deploy=false', {method:'POST', body:{
     annotations:annotations(runId, controlSha), ...compatibility, main_module:moduleName,
     modules:[{name:moduleName, content_type:'application/javascript+module', content_base64:worker.toString('base64')}],
     bindings:[...scopedBindings, {name:keyBinding.name, type:'inherit', version_id:parentVersionId}],
   }});
-  const receipt = makeReceipt(runId, controlSha, response?.id);
-  return await verifyIsolatedEnrollmentWitness({token, receipt, runId, controlSha, fetchImpl});
+  const receipt = makeReceipt(runId, controlSha, response?.id, switchReceipt,managedAdmin);
+  return await verifyIsolatedEnrollmentWitness({token, receipt, runId, controlSha, switchReceipt, managedAdmin, fetchImpl});
 }
 
 async function cli([action, file, outputOrRun, sha], env) {
   const info = await lstat(file);
   requireStage(info.isFile() && info.size > 0 && info.size <= (action === 'verify' ? 4096 : moduleBytes), 'input_file');
   const bytes = await readFile(file);
+  const readRole = async () => {
+    requireStage(/^[a-z0-9]{12}$/.test(env.MANAGED_ROLE_ID ?? ''),'managed_role_required');
+    const {readManagedRole} = await import('./isolated-credential-provider.mjs');
+    return readManagedRole({token:env.PLANETSCALE_API_TOKEN,roleId:env.MANAGED_ROLE_ID});
+  };
   if (action === 'check-module' && !outputOrRun && !sha) {
     checkEnrollmentModule(bytes);
     console.log(JSON.stringify({fullSourceSha, moduleSha256, moduleBytes}));
   } else if (action === 'verify' && outputOrRun && sha) {
     const receipt = await verifyIsolatedEnrollmentWitness({token:env.CLOUDFLARE_API_TOKEN,
-      receipt:JSON.parse(bytes.toString('utf8')), runId:outputOrRun, controlSha:sha});
+      receipt:JSON.parse(bytes.toString('utf8')), runId:outputOrRun, controlSha:sha, switchReceipt:env.SWITCH_RECEIPT, managedAdmin:await readRole()});
     console.log(JSON.stringify(receipt));
   } else if (action === 'stage' && outputOrRun && !sha && env.REQUESTED_OPERATION === 'stage') {
     const { authorizeIsolatedEnrollment } = await import('./isolated-enrollment-gate.mjs');
     const receipt = await stageIsolatedEnrollmentWitness({token:env.CLOUDFLARE_API_TOKEN, worker:bytes,
-      runId:env.GITHUB_RUN_ID, controlSha:env.GITHUB_SHA, beforeWrite:async () => {
+      runId:env.GITHUB_RUN_ID, controlSha:env.GITHUB_SHA, switchReceipt:env.SWITCH_RECEIPT, managedAdmin:await readRole(), beforeWrite:async () => {
         await authorizeIsolatedEnrollment();
         console.log(JSON.stringify({status:'stage_requested', runId:env.GITHUB_RUN_ID, controlSha:env.GITHUB_SHA,
           fullSourceSha, moduleSha256, workerId:RECORDED_WORKER_ID, parentVersionId, servingDeploymentId}));

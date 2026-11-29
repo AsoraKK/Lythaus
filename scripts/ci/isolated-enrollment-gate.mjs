@@ -2,12 +2,13 @@ import { appendFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { PINS, REPOSITORY, verifyEnvironment, verifyOwnerReview } from './lythaus-new-core-schema-install-control.mjs';
+import { verifyManagedSwitch, verifyLegacyIsolationQueue } from './isolated-credential-gate.mjs';
 
 const filename = 'isolated-first-admin-enrollment.yml';
 const workflow = '.github/workflows/' + filename;
 const protectedJob = 'Protected isolated operation';
 const stageStep = 'Stage one zero-traffic version';
-const attestation = 'I verified private issuance and delivery of the current scoped Admin credential, coverage for 96 Workers requests and 2880000 CPU-ms, and that the sole isolated Access allow selector is my intended sign-in identity.';
+const attestation = 'I verified both private destinations before issuance: the production environment secret LYTHAUS_NEW_CORE_ADMIN_DATABASE_URL and isolated Hyperdrive 7e39fc4a286147988ed12df7a6322616. I verified private delivery, direct least-privilege TLS login before the connector switch, and the signed isolated Worker membership read after the targeted pool restart. I verified coverage for 96 Workers requests and 2880000 CPU-ms and that the sole isolated Access allow selector is my intended sign-in identity.';
 const statements = {
   stage: 'I approve one zero-traffic isolated version with the existing identity key.',
   'authorize-enrollment': 'I approve one first-admin enrollment from my own signed isolated Access session.',
@@ -19,11 +20,25 @@ function requireGate(condition, code) {
   if (!condition) throw new Error(code);
 }
 
-export function reviewComment(operation, sha, prior, stageSha) {
-  return attestation + ' ' + statements[operation] + ' Control ' + sha + (prior ? ', stage ' + prior + ' at ' + stageSha : '') + '.';
+export function parseSwitchReceipt(value) {
+  const utc = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
+  const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){2}[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+  const fields = typeof value === 'string' ? value.split(' ') : [];
+  const [restartAt, workerReadAt, workerCorrelationId] = fields;
+  const timestamp = text => utc.test(text) && Number.isFinite(Date.parse(text)) &&
+    new Date(text).toISOString().slice(0, 19) === text.slice(0, 19);
+  requireGate(fields.length === 3 && timestamp(restartAt) && timestamp(workerReadAt) &&
+    Date.parse(workerReadAt) > Date.parse(restartAt) && uuid.test(workerCorrelationId), 'isolated_switch_receipt_invalid');
+  return {restartAt, workerReadAt, workerCorrelationId};
 }
 
-const controlPaths = [workflow, 'scripts/ci', 'scripts/planetscale', 'scripts/check-npm-audit.js',
+export function reviewComment(operation, sha, switchReceipt, prior = '', stageSha) {
+  return attestation + ' Switch receipt ' + switchReceipt + '. ' + statements[operation] + ' Control ' + sha +
+    (prior ? ', stage ' + prior + ' at ' + stageSha : '') + '.';
+}
+
+const controlPaths = [workflow, '.github/workflows/isolated-admin-credential.yml', '.github/workflows/new-core-isolated-setup.yml',
+  'scripts/ci', 'scripts/planetscale', 'scripts/check-npm-audit.js',
   ':(glob)**/package.json', ':(glob)**/package-lock.json', ':(glob)**/npm-shrinkwrap.json',
   ':(glob)**/.npmrc', ':(glob)**/.gitattributes', 'tools/openapi/oasdiff', 'tools/openapi/spectral-glob'];
 
@@ -96,9 +111,15 @@ async function excludeEarlierStage(get, id, workflowId) {
 }
 
 export async function authorizeIsolatedEnrollment({ env = process.env, afterReview = true,
-  get = path => githubGet(path, env), verifyContinuity = verifyStageContinuity } = {}) {
+  get = path => githubGet(path, env), verifyContinuity = verifyStageContinuity, verifySwitch = verifyManagedSwitch } = {}) {
   const id = env.GITHUB_RUN_ID, sha = env.GITHUB_SHA, operation = env.REQUESTED_OPERATION;
   const prior = env.PRIOR_STAGE_RUN || '';
+  const switchReceipt = env.SWITCH_RECEIPT;
+  const {restartAt, workerReadAt} = parseSwitchReceipt(switchReceipt);
+  const switchRun = env.CONNECTION_SWITCH_RUN, roleId = env.MANAGED_ROLE_ID;
+  requireGate(runId.test(switchRun ?? '') && runId.test(id ?? '') && BigInt(switchRun) < BigInt(prior || id)
+    && /^[a-z0-9]{12}$/.test(roleId ?? ''), 'isolated_switch_identity_invalid');
+  const reviewedConnection = switchReceipt + ' for managed role ' + roleId + ' after switch run ' + switchRun;
   requireGate(env.GITHUB_ACTIONS === 'true' && env.GITHUB_EVENT_NAME === 'workflow_dispatch'
     && env.GITHUB_REPOSITORY === REPOSITORY && env.GITHUB_REPOSITORY_ID === '1010752912'
     && env.GITHUB_REF === 'refs/heads/main' && env.GITHUB_REF_PROTECTED === 'true'
@@ -116,8 +137,12 @@ export async function authorizeIsolatedEnrollment({ env = process.env, afterRevi
   ]);
   verifyEnvironment(environment, policies);
   verifyRun(run, id, sha, title(operation, sha, prior));
+  requireGate(Math.floor(Date.parse(workerReadAt) / 1000) <= Math.floor(Date.parse(run.created_at) / 1000),
+    'isolated_switch_receipt_postdates_dispatch');
   requireGate(main.protected === true && main.commit?.sha === sha && Number.isSafeInteger(run.workflow_id)
     && run.status === 'in_progress', 'isolated_enrollment_head_or_run_changed');
+  await verifySwitch({get,controlSha:sha,runId:switchRun,roleId,restartAt});
+  await verifyLegacyIsolationQueue(get);
   let stageSha;
   if (operation === 'stage') await excludeEarlierStage(get, id, run.workflow_id);
   else {
@@ -128,7 +153,7 @@ export async function authorizeIsolatedEnrollment({ env = process.env, afterRevi
     stageSha = stage.head_sha;
     requireGate(sourceSha.test(stageSha ?? ''), 'isolated_stage_source_invalid');
     verifyRun(stage, prior, stageSha, title('stage', stageSha, ''));
-    verifyReview(approvals, reviewComment('stage', stageSha, ''));
+    verifyReview(approvals, reviewComment('stage', stageSha, reviewedConnection));
     requireGate(stage.status === 'completed' && stage.conclusion === 'success' && stage.workflow_id === run.workflow_id
       && job?.conclusion === 'success' && job.steps?.some(step => step.name === stageStep && step.conclusion === 'success'),
       'isolated_enrollment_stage_incomplete');
@@ -141,10 +166,10 @@ export async function authorizeIsolatedEnrollment({ env = process.env, afterRevi
       'isolated_enrollment_stage_receipt_missing');
     verifyContinuity(stageSha, sha);
   }
-  const comment = reviewComment(operation, sha, prior, stageSha);
+  const comment = reviewComment(operation, sha, reviewedConnection, prior, stageSha);
   if (afterReview) verifyReview(await get('actions/runs/' + id + '/approvals'), comment);
   return { privateCredentialConfirmed: afterReview, existingPlanConfirmedByOwner: afterReview,
-    ownerSelectorConfirmed: afterReview, comment, stageSha };
+    ownerSelectorConfirmed: afterReview, restartAt, comment, stageSha };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -8,6 +8,8 @@ import { authorizeIsolatedEnrollment, reviewComment, verifyStageContinuity } fro
 import { PINS, REPOSITORY } from '../ci/lythaus-new-core-schema-install-control.mjs';
 
 const sha = 'a'.repeat(40), filename = 'isolated-first-admin-enrollment.yml';
+const switchReceipt = '2026-11-29T01:10:03.077Z 2026-11-29T01:15:02.000Z 1cfbb442-5a21-43c8-a9ae-80afc3ee154a';
+const reviewedConnection = switchReceipt + ' for managed role fixture00001 after switch run 99';
 const workflow = '.github/workflows/' + filename, owner = {id:PINS.ownerId};
 const setup = (operation = 'stage', stageSha = sha, verifyContinuity = verifyStageContinuity) => {
   const prior = operation === 'stage' ? '' : '100';
@@ -15,10 +17,11 @@ const setup = (operation = 'stage', stageSha = sha, verifyContinuity = verifySta
     GITHUB_REPOSITORY_ID:'1010752912', GITHUB_REF:'refs/heads/main', GITHUB_REF_PROTECTED:'true',
     GITHUB_WORKFLOW_REF:REPOSITORY + '/' + workflow + '@refs/heads/main', GITHUB_RUN_ATTEMPT:'1',
     GITHUB_ACTOR_ID:String(PINS.ownerId), GITHUB_ACTOR:'owner', GITHUB_TRIGGERING_ACTOR:'owner',
-    GITHUB_RUN_ID:'101', GITHUB_SHA:sha, REQUESTED_CONTROL_SHA:sha, REQUESTED_OPERATION:operation, PRIOR_STAGE_RUN:prior };
+    GITHUB_RUN_ID:'101', GITHUB_SHA:sha, REQUESTED_CONTROL_SHA:sha, REQUESTED_OPERATION:operation, PRIOR_STAGE_RUN:prior,
+    SWITCH_RECEIPT:switchReceipt, MANAGED_ROLE_ID:'fixture00001', CONNECTION_SWITCH_RUN:'99' };
   const review = comment => [{state:'approved', user:owner, environments:[{id:PINS.environmentId}], comment}];
   const run = { id:101, repository:{id:1010752912}, path:workflow, event:'workflow_dispatch', head_sha:sha, head_branch:'main',
-    actor:owner, triggering_actor:owner, run_attempt:1, workflow_id:42, status:'in_progress',
+    actor:owner, triggering_actor:owner, run_attempt:1, workflow_id:42, status:'in_progress', created_at:'2026-11-29T01:20:00Z',
     display_title:operation + ' isolated Admin at ' + sha + (prior ? ' after ' + prior : '') };
   const history = 'actions/workflows/' + filename + '/runs?branch=main&event=workflow_dispatch&per_page=100';
   const responses = {
@@ -28,16 +31,24 @@ const setup = (operation = 'stage', stageSha = sha, verifyContinuity = verifySta
       deployment_branch_policy:{protected_branches:false,custom_branch_policies:true} },
     'environments/production/deployment-branch-policies?per_page=100':{total_count:1,branch_policies:[{name:'main',type:'branch'}]},
     [history]:{total_count:1,workflow_runs:[run]},
-    'actions/runs/101/approvals':review(reviewComment(operation,sha,prior,stageSha)),
+    'actions/runs/101/approvals':review(reviewComment(operation,sha,reviewedConnection,prior,stageSha)),
     'actions/runs/100':{...run,id:100,head_sha:stageSha,status:'completed',conclusion:'success',display_title:'stage isolated Admin at ' + stageSha},
-    'actions/runs/100/approvals':review(reviewComment('stage',stageSha,'')),
+    'actions/runs/100/approvals':review(reviewComment('stage',stageSha,reviewedConnection)),
     'actions/runs/100/attempts/1/jobs?per_page=100':{total_count:1,jobs:[{name:'Protected isolated operation',
       conclusion:'success',steps:[{name:'Stage one zero-traffic version',conclusion:'success'}]}]},
     'actions/runs/100/artifacts?per_page=100':{total_count:1,artifacts:[{name:'isolated-enrollment-stage-100-1',
       expired:false,size_in_bytes:512,workflow_run:{id:100,head_sha:stageSha,repository_id:1010752912}}]},
   };
-  const get = async path => { assert.ok(Object.hasOwn(responses,path), path); return responses[path]; };
-  return {env, responses, history, check:afterReview => authorizeIsolatedEnrollment({env,get,afterReview,verifyContinuity})};
+  const get = async path => {
+    if (path.startsWith('actions/workflows/new-core-isolated-setup.yml/runs?')) return {total_count:0,workflow_runs:[]};
+    assert.ok(Object.hasOwn(responses,path), path); return responses[path];
+  };
+  const verifySwitch = args => {
+    assert.equal(args.runId,'99');
+    assert.equal(args.roleId,'fixture00001');
+    assert.equal(args.controlSha,sha);
+  };
+  return {env, responses, history, check:afterReview => authorizeIsolatedEnrollment({env,get,afterReview,verifyContinuity,verifySwitch})};
 };
 
 test('only the separate owner-approved operation yields private custody and coverage evidence', async () => {
@@ -47,7 +58,7 @@ test('only the separate owner-approved operation yields private custody and cove
     assert.equal(before.privateCredentialConfirmed,false);
     assert.equal(before.ownerSelectorConfirmed,false);
     assert.equal((await fixture.check(true)).existingPlanConfirmedByOwner,true);
-    fixture.responses['actions/runs/101/approvals'][0].comment = reviewComment(operation === 'stage' ? 'authorize-enrollment' : 'stage',sha,'');
+    fixture.responses['actions/runs/101/approvals'][0].comment = reviewComment(operation === 'stage' ? 'authorize-enrollment' : 'stage',sha,switchReceipt);
     await assert.rejects(fixture.check(true), /attestation_required/);
   }
 });
@@ -74,6 +85,18 @@ test('a prior stage attempt with unknown write outcome prevents a second stage',
   await f.check(false);
 });
 
+test('the signed DB read must follow the current pool restart and precede dispatch', async () => {
+  for (const value of ['', switchReceipt.replace('01:10', '01:16'), switchReceipt.replace('01:15', '01:21'),
+    switchReceipt.replace('11-29', '11-31'), switchReceipt + ' extra', switchReceipt.replace(/ [a-f0-9-]+$/, ' invalid')]) {
+    const f = setup();
+    f.env.SWITCH_RECEIPT = value;
+    await assert.rejects(f.check(false), /switch_receipt/);
+  }
+  const f = setup('authorize-enrollment');
+  f.env.SWITCH_RECEIPT = switchReceipt.replace('01:10', '01:11');
+  await assert.rejects(f.check(false), /attestation_required/);
+});
+
 test('enrollment requires an attributable successful stage, its exact review and a current artifact', async () => {
   for (const change of [
     f => { f.responses['actions/runs/100'].head_sha = 'b'.repeat(40); },
@@ -93,7 +116,7 @@ test('enrollment binds the approved stage SHA to continuity checks, owner review
   const gate = await f.check(true);
   assert.equal(gate.stageSha, priorSha);
   assert.ok(gate.comment.endsWith('Control ' + sha + ', stage 100 at ' + priorSha + '.'));
-  f.responses['actions/runs/101/approvals'][0].comment = reviewComment('authorize-enrollment', sha, '100', sha);
+  f.responses['actions/runs/101/approvals'][0].comment = reviewComment('authorize-enrollment', sha, switchReceipt, '100', sha);
   await assert.rejects(f.check(true), /attestation_required/);
 });
 

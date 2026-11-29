@@ -7,12 +7,18 @@ import { DRIVE, RECORDED_WORKER, RECORDED_WORKER_ID, ROUTED_BINDING_ID,
   ROUTED_CHILD_ID, ROUTED_PARENT_ID, ROUTED_REPAIR_ID, SCRIPT } from '../ci/new-core-isolated-cloudflare.mjs';
 import { TARGET } from '../ci/lythaus-new-core-isolation-review.mjs';
 import { REPAIR_PINS } from '../ci/new-core-isolated-repair-pins.mjs';
+import { managedAdminPin } from '../ci/isolated-managed-admin-role.mjs';
 
 const parentId = '260d15e3-dd61-47db-bbf4-5dd3839141a5';
 const candidateId = 'aadb1c18-b40b-4b02-b9ad-b12345678901';
 const deploymentId = '9a2ebdb2-33e2-4c8c-8315-010140aeb6c0';
 const controlSha = 'd'.repeat(40);
 const runId = '123';
+const managedAdmin = managedAdminPin({id:'fixture00001',name:'lythaus-isolated-admin',base_username:'pscale_api_fixture00001',
+  username:'pscale_api_fixture00001.' + TARGET.branch,database_name:'postgres',branch:{id:TARGET.branch,name:'main'},ready:true,default:false,
+  expired:false,with_replication:false,ttl:0,expires_at:null,deleted_at:null,disabled_at:null,dropped_at:null,drop_failed:null,inherited_roles:[]},'fixture00001');
+const restartAt = '2026-11-29T01:10:03.077Z';
+const switchReceipt = restartAt + ' 2026-11-29T01:15:02.000Z 1cfbb442-5a21-43c8-a9ae-80afc3ee154a';
 const worker = Buffer.alloc(662124, 'w');
 const parentModule = Buffer.alloc(REPAIR_PINS.workerBytes, 'p');
 const headers = await readFile(new URL('../../apps/control-panel/public/_headers', import.meta.url));
@@ -48,7 +54,7 @@ function provider() {
         content_base64:Buffer.from("export { default } from './new-core-test-worker.js';\n").toString('base64')},
       {name:'_headers', content_type:'text/plain', content_base64:Buffer.from(headers.toString().replaceAll('\r\n', '\n')).toString('base64')}],
     bindings:[{name:'ACCESS_SUBJECT_HMAC_KEY', type:'secret_text'},{name:'DB_ADMIN_FRESH', type:'hyperdrive', id:TARGET.hyperdrive}]};
-  const state = {posts:0, loseAck:false, ids, parent, serving:parentId, candidate:null};
+  const state = {posts:0, loseAck:false, ids, parent, restartAt, serving:parentId, candidate:null};
   async function fetchImpl(url, {method, body}) {
     const path = url.slice('https://api.cloudflare.com/client/v4'.length);
     let result;
@@ -74,7 +80,7 @@ function provider() {
         subdomain:{enabled:false, previews_enabled:false}, tail_consumers:[], references:{domains:[]},
         observability:{enabled:false, logs:{enabled:false}}};
       else if (path === SCRIPT + '/script-settings') result = {logpush:false};
-      else if (path === DRIVE) result = {id:TARGET.hyperdrive, origin:{...origin, user:'lythaus_admin.' + TARGET.branch},
+      else if (path === DRIVE) result = {id:TARGET.hyperdrive, restarted_on:state.restartAt, origin:{...origin, user:managedAdmin.username + '.' + TARGET.branch},
         mtls:{sslmode:'verify-full', ca_certificate_id:'fixture'}, caching:{disabled:true}};
       else if (path === versionPath + '?per_page=100&page=1') result = ids.map(id => ({id}));
       else if (path === versionPath + '/' + parentId + '?include=modules') result = parent;
@@ -84,7 +90,7 @@ function provider() {
     }
     return Response.json({success:true, result});
   }
-  const options = {token:'local-test', controlSha, runId, fetchImpl};
+  const options = {token:'local-test', controlSha, runId, switchReceipt, managedAdmin, fetchImpl};
   return {state, stage:(beforeWrite = async () => {}) => stageIsolatedEnrollmentWitness({...options, worker, beforeWrite}),
     verify:receipt => verifyIsolatedEnrollmentWitness({...options, receipt})};
 }
@@ -96,6 +102,7 @@ test('one nonserving module inherits the existing key and verifies with independ
   assert.equal(reviews, 1);
   assert.equal(receipt.parentVersionId, parentId);
   assert.equal(receipt.versionId, candidateId);
+  assert.equal(receipt.restartAt, restartAt);
   assert.deepEqual(await verify(receipt), receipt);
   await assert.rejects(stage, /inventory_reconcile/);
   await assert.rejects(() => verify({...receipt, runId:'456'}), /receipt_identity/);
@@ -113,6 +120,10 @@ test('no upload after failed approval, changed inventory, or a serving deploymen
   switched.state.serving = candidateId;
   await assert.rejects(switched.stage, /deployment_changed/);
   assert.equal(switched.state.posts, 0);
+  const restarted = provider();
+  await assert.rejects(() => restarted.stage(async () => { restarted.state.restartAt = '2026-11-29T02:00:00Z'; }),
+    /pool_restart_changed/);
+  assert.equal(restarted.state.posts, 0);
 });
 
 test('lost upload acknowledgment prevents replay and requires reconciliation', async () => {

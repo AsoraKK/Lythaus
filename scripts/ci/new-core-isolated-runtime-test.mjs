@@ -131,8 +131,8 @@ try {
       assert.match(body.correlationId, /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/);
     }
   } else if (databaseTest) {
-    const read = async (label,path,expected) => {
-      const r = await local.dispatchFetch('https://' + host + path, { headers });
+    const read = async (label,path,expected,readHeaders = headers) => {
+      const r = await local.dispatchFetch('https://' + host + path, {headers:readHeaders});
       assert.equal(r.status, expected, label);
       assert.ok(r.headers.get('content-type').includes('application/json'));
       const data = await r.json();
@@ -149,6 +149,8 @@ try {
     for (const r of boots) await r.arrayBuffer();
     await read('health','/api/admin/health',200);
     await read('moderation','/api/admin/moderation/cases',200);
+    const nonmember = {'cf-access-jwt-assertion':assertion({sub:'local-second-reader'})};
+    await read('nonmember after enrollment','/api/admin/moderation/cases',403,nonmember);
     const closed = await bootstrap();
     assert.equal(closed.status,409);
     assert.equal((await closed.json()).error,'bootstrap_closed');

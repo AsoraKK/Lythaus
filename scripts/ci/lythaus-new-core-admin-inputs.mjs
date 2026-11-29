@@ -5,6 +5,7 @@ import tls from 'node:tls';
 import { pathToFileURL } from 'node:url';
 import { TARGET } from './lythaus-new-core-isolation-review.mjs';
 import { adminDatabaseConnectionConfig, branchQualifiedDatabaseTarget } from './planetscale-0021-target-identity.mjs';
+import { managedAdminUsername, qualifyManagedAdmin } from './isolated-managed-admin-role.mjs';
 
 const api = `https://api.cloudflare.com/client/v4/accounts/${TARGET.account}/`;
 const idPattern = /^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i;
@@ -45,7 +46,7 @@ export function verifiedOriginIssuers(stream, host) {
   return issuers;
 }
 
-const boundarySql = `SELECT current_database()='postgres' AND current_user=session_user AND current_user=$1
+const boundarySql = `SELECT current_database()='postgres' AND NOT pg_is_in_recovery() AND current_user=session_user AND current_user=$1
     AND current_setting('server_version_num')::int / 10000=17 AS session_matches,
   current_setting('transaction_read_only')='on' AS read_only,
   rolcanlogin AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls OR rolinherit)
@@ -63,6 +64,7 @@ const boundarySql = `SELECT current_database()='postgres' AND current_user=sessi
 
 async function inspectDatabase(raw, role, deps) {
   const isAdmin = role === 'lythaus_admin';
+  const managed = isAdmin && deps.managedAdmin !== undefined;
   const report = { bindingAccessible:Boolean(raw), urlValid:false, targetMatches:false, roleMatches:false, connectionAttempted:false, authenticated:false,
     verifiedTls:false, readOnly:false, restrictedRole:false, ddlDenied:false, directIdentityInsertsDenied:false,
     functionBoundaryVerified:false, ...(isAdmin ? {} : { receiptFingerprintsMatch:false, bootstrapClean:false }), verified:false };
@@ -78,7 +80,8 @@ async function inspectDatabase(raw, role, deps) {
     report.targetMatches = identity.branchId === TARGET.branch && identity.originFingerprint === TARGET.origin
       && identity.origin.port === 5432 && identity.sqlDatabaseName === 'postgres';
     requireCheck(report.targetMatches, 'target_mismatch');
-    report.roleMatches = identity.role === role;
+    const login = managed ? managedAdminUsername(deps.managedAdmin) : role;
+    report.roleMatches = identity.role === login;
     requireCheck(report.roleMatches, 'role_mismatch');
     if (isAdmin) requireCheck(deps.privateCredentialConfirmed === true, 'private_custody_unconfirmed');
     const config = adminDatabaseConnectionConfig(raw);
@@ -89,16 +92,21 @@ async function inspectDatabase(raw, role, deps) {
     catch (error) { throw new Failure(['28P01','28000'].includes(error?.code) ? 'authentication_rejected' : 'connection_unavailable'); }
     issuers = deps.readIssuers(client.connection.stream, identity.origin.host);
     report.verifiedTls = true;
-    const row = (await client.query(boundarySql, [role])).rows[0];
+    const row = (await client.query(boundarySql, [login])).rows[0];
     report.authenticated = row?.session_matches === true;
     report.readOnly = row?.read_only === true;
     report.restrictedRole = row?.restricted_role === true;
+    if (managed) {
+      try { await qualifyManagedAdmin(client, deps.managedAdmin, {session:true}); }
+      catch { throw new Failure('managed_role_boundary_unverified'); }
+      report.restrictedRole = true;
+    }
     report.ddlDenied = row?.ddl_denied === true;
     report.directIdentityInsertsDenied = row?.direct_inserts_denied === true;
     report.functionBoundaryVerified = row?.bootstrap_execute === isAdmin && row?.verifier_execute === !isAdmin;
     requireCheck(report.authenticated && report.readOnly && report.restrictedRole && report.ddlDenied
       && report.directIdentityInsertsDenied && report.functionBoundaryVerified, 'database_boundary_mismatch');
-    if (isAdmin && deps.probeMembershipRead) {
+    if (isAdmin && (managed || deps.probeMembershipRead)) {
       try {
         const result = await client.query(
           "SELECT user_id, role FROM identity.admin_memberships WHERE access_subject_hmac = decode($1, 'base64') AND active = true",
@@ -112,12 +120,22 @@ async function inspectDatabase(raw, role, deps) {
       }
       requireCheck(report.syntheticMembershipRead === 'no_match', 'membership_read_failed');
     }
-    if (!isAdmin) {
+    if (managed) {
+      const probe = await client.query(`SELECT c.id,c.content_type,c.content_id,c.state,c.policy_version,c.created_at,
+        c.resolved_at,c.source_event_id,f.id,f.content_type,f.content_id,d.id,d.case_id,d.created_at,
+        a.id,a.target_type,a.target_id,a.action,a.created_at FROM moderation.cases c
+        CROSS JOIN moderation.content_flags f CROSS JOIN moderation.decisions d CROSS JOIN system.audit_events a LIMIT 0`);
+      requireCheck(probe.rowCount === 0, 'moderation_read_unverified');
+      report.moderationRead = true;
+    }
+    if (!isAdmin || managed) {
       const readers = deps.fingerprintReaders ?? await loadReaders();
       const catalog = await readers.schemaDefinitionFingerprint(client);
       const acl = await readers.schemaGrantFingerprint(client);
       report.receiptFingerprintsMatch = catalog.sha256 === definition && acl.sha256 === grants;
       requireCheck(report.receiptFingerprintsMatch, 'schema_or_grants_changed');
+    }
+    if (!isAdmin) {
       const state = await client.query(`SELECT membership_count=0 AND active_admin_membership_count=0
         AND active_non_admin_membership_count=0 AND bootstrap_latch_count=1 AND bootstrap_consumed=false
         AND completion_audit_count=0 AND bootstrap_control_plane_count=0 AND bootstrap_consumer_material_count=0 AS clean
@@ -129,6 +147,24 @@ async function inspectDatabase(raw, role, deps) {
     return { report, issuers };
   } catch (error) { return { report, error:reason(error,'database_read_unavailable') }; }
   finally { if (client) await client.end().catch(() => {}); }
+}
+
+export async function verifyManagedAdminCandidate({raw, managedAdmin, privateCredentialConfirmed=false, createClient=createPg,
+  parseTarget=branchQualifiedDatabaseTarget, readIssuers=verifiedOriginIssuers, fingerprintReaders} = {}) {
+  managedAdminUsername(managedAdmin);
+  const result = await inspectDatabase(raw, 'lythaus_admin', {
+    managedAdmin, privateCredentialConfirmed, createClient, parseTarget, readIssuers, fingerprintReaders,
+  });
+  requireCheck(result.report.verified, result.error || 'managed_admin_qualification_failed');
+  return result;
+}
+
+export async function verifyIsolatedVerifier({raw, createClient=createPg, parseTarget=branchQualifiedDatabaseTarget,
+  readIssuers=verifiedOriginIssuers, fingerprintReaders} = {}) {
+  const result = await inspectDatabase(raw, 'lythaus_verifier', {createClient, parseTarget, readIssuers, fingerprintReaders});
+  requireCheck(result.report.verified && result.report.bootstrapClean && result.report.receiptFingerprintsMatch,
+    result.error || 'verifier_qualification_failed');
+  return result;
 }
 
 function accountReader(token, fetchImpl) {
@@ -160,7 +196,7 @@ async function listSingle(get, route) {
   return result;
 }
 
-async function selectCa(get, issuers, expectedId) {
+export async function selectCa(get, issuers, expectedId) {
   if (expectedId !== undefined) requireCheck(idPattern.test(expectedId), 'certificate_id_invalid');
   const records = expectedId === undefined ? await listSingle(get,'mtls_certificates')
     : [(await get(`mtls_certificates/${expectedId}`)).result];
@@ -255,8 +291,9 @@ function capacityCheck(rows, now, subscription) {
 
 export async function collectAdminInputs({ env, createClient=createPg, parseTarget=branchQualifiedDatabaseTarget,
   readIssuers=verifiedOriginIssuers, fingerprintReaders, fetchImpl=fetch, now=Date.now(), expectedOwner=env.LYTHAUS_NEW_CORE_OWNER_EMAIL,
-  existingPlanConfirmedByOwner=false, privateCredentialConfirmed=false, previousInputs, onVerifiedCa, onVerifiedCaId, expectedCaId, probeMembershipRead=false } = {}) {
-  const deps = {createClient,parseTarget,readIssuers,fingerprintReaders,privateCredentialConfirmed,probeMembershipRead};
+  existingPlanConfirmedByOwner=false, privateCredentialConfirmed=false, previousInputs, onVerifiedCa, onVerifiedCaId, expectedCaId,
+  probeMembershipRead=false, managedAdmin } = {}) {
+  const deps = {createClient,parseTarget,readIssuers,fingerprintReaders,privateCredentialConfirmed,probeMembershipRead,managedAdmin};
   const admin = await inspectDatabase(env.LYTHAUS_NEW_CORE_ADMIN_DATABASE_URL, 'lythaus_admin', deps);
   const verifier = await inspectDatabase(env.LYTHAUS_NEW_CORE_VERIFIER_DATABASE_URL, 'lythaus_verifier', deps);
   const errors = [admin.error && 'admin_'+admin.error, verifier.error && 'verifier_'+verifier.error].filter(Boolean);

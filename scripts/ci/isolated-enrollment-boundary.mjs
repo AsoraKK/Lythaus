@@ -51,10 +51,7 @@ export function assertEnrollmentAccess({app, policies, issuer, expectedOwner}) {
   return owner;
 }
 
-export async function verifyIsolatedEnrollmentBoundary({env, privateCredentialConfirmed, existingPlanConfirmedByOwner,
-  ownerSelectorConfirmed, fetchImpl = fetch}) {
-  requireCheck(privateCredentialConfirmed === true && existingPlanConfirmedByOwner === true
-    && ownerSelectorConfirmed === true, 'owner_review_required');
+export async function readIsolatedServingBoundary({env,restartAt,managedAdmin,fetchImpl = fetch}) {
   const get = (url, init) => {
     requireCheck(init?.method === 'GET', 'read_only');
     return fetchImpl(url, init);
@@ -69,15 +66,26 @@ export async function verifyIsolatedEnrollmentBoundary({env, privateCredentialCo
   const issuer = 'https://' + organization.auth_domain;
   const owner = assertEnrollmentAccess({app, policies, issuer, expectedOwner:env.LYTHAUS_NEW_CORE_OWNER_EMAIL});
   assertEnrollmentRouting({route, dns, subdomain, deployments});
-  checkOrigin(drive, caId);
-  requireCheck(Number.isFinite(Date.parse(drive.restarted_on)), 'pool_restart_unverified');
+  checkOrigin(drive, caId, managedAdmin);
+  requireCheck(Number.isFinite(Date.parse(restartAt)) && drive.restarted_on === restartAt, 'pool_restart_unverified');
   const version = await verifyWorkerVersion({request:api.request, workerId:RECORDED_WORKER_ID,
     versionId:servingVersion, issuer, audience:app.aud, pins:REPAIR_PINS});
   requireCheck(version.parentVersionId === ROUTED_BINDING_ID, 'key_lineage_changed');
   await verifyAnonymousTestGate(issuer, get);
+  return {api,drive,owner,get};
+}
+
+export async function verifyIsolatedEnrollmentBoundary({env, restartAt, privateCredentialConfirmed, existingPlanConfirmedByOwner,
+  ownerSelectorConfirmed, fetchImpl = fetch}) {
+  requireCheck(privateCredentialConfirmed === true && existingPlanConfirmedByOwner === true
+    && ownerSelectorConfirmed === true, 'owner_review_required');
+  const {readManagedRole} = await import('./isolated-credential-provider.mjs');
+  requireCheck(/^[a-z0-9]{12}$/.test(env.MANAGED_ROLE_ID ?? ''),'managed_role_required');
+  const managedAdmin = await readManagedRole({token:env.PLANETSCALE_API_TOKEN,roleId:env.MANAGED_ROLE_ID,fetchImpl});
+  const {api,owner,get} = await readIsolatedServingBoundary({env,restartAt,managedAdmin,fetchImpl});
   let ca;
   const inputs = await collectAdminInputs({env, privateCredentialConfirmed, existingPlanConfirmedByOwner,
-    expectedOwner:owner, fetchImpl:get, expectedCaId:caId, probeMembershipRead:true, onVerifiedCa:value => { ca = value; }});
+    expectedOwner:owner, fetchImpl:get, expectedCaId:caId, managedAdmin, probeMembershipRead:true, onVerifiedCa:value => { ca = value; }});
   requireCheck(inputs.ready && inputs.admin.syntheticMembershipRead === 'no_match'
     && inputs.verifier.bootstrapClean && ca?.id === caId, 'database_or_coverage_unverified');
   await readCa(api, ca, caId);
