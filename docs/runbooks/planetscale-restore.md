@@ -64,9 +64,11 @@ After specific recovery authorization:
    permissions and representative queries without publishing restored data.
    Run the approved native acceptance/smoke path and retain sanitized hashes,
    statuses, measured recovery duration and observed recovery point.
-7. Export an encrypted logical copy only to a specifically approved independent
-   destination with data handling, cost and retention controls. An R2 object in
-   the same account is not by itself proof of independent disaster recovery.
+7. Independent recovery evidence requires an approved independent destination
+   with data handling, cost and retention controls. For a separately approved
+   same-account rehearsal, follow the [R2 recovery procedure](new-core-r2-recovery-rehearsal.md).
+   Record that result under the same-account scope. The public release still
+   requires independent recovery.
 8. Cut over or change bindings only after separate approval and normal release
    gates. Retain the evidence packet. Delete a recovery resource only after its
    own dependency, retention and deletion approval; there is no automatic
