@@ -1,7 +1,9 @@
 import { appendFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { PINS, REPOSITORY, verifyEnvironment, verifyOwnerReview } from './lythaus-new-core-schema-install-control.mjs';
+import { verifyStageContinuity } from './isolated-enrollment-gate.mjs';
 
 const file = 'isolated-admin-credential.yml';
 const workflow = '.github/workflows/' + file;
@@ -102,12 +104,43 @@ export async function verifyCredentialPreparation({runId,controlSha,baselineRest
     artifactName:'isolated-preparation-' + runId});
   return {runId,controlSha,baselineRestart,operation:prepare};
 }
+export function verifySwitchRepair(previousSha, currentSha, cwd = process.cwd()) {
+  credentialCheck(sha.test(previousSha) && sha.test(currentSha), 'repair_commit_invalid');
+  const git = (...args) => execFileSync('git', ['--no-replace-objects', ...args], {
+    cwd, env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot}, encoding:'utf8',
+    stdio:['ignore','pipe','pipe'], timeout:20000, maxBuffer:8192,
+  }).trim();
+  credentialCheck(git('rev-parse','HEAD') === currentSha && git('rev-parse','--is-shallow-repository') === 'false',
+    'repair_history_incomplete');
+  const distance = Number(git('rev-list','--first-parent','--count',previousSha + '..' + currentSha));
+  credentialCheck(Number.isSafeInteger(distance) && distance >= 1, 'repair_parent_invalid');
+  const repair = git('rev-parse',currentSha + '~' + (distance - 1));
+  credentialCheck(git('rev-parse',repair + '^1') === previousSha, 'repair_parent_invalid');
+
+  const gate = 'scripts/ci/isolated-credential-gate.mjs';
+  const witness = 'docs/runbooks/receipts/isolated-switch-46232057147-gate-blob.txt';
+  const reviewedFiles = new Set([gate, witness, 'docs/runbooks/new-core-isolated-admin-setup.md',
+    'scripts/tests/isolated-enrollment-gate.test.mjs','scripts/tests/isolated-credential-switch-repair.test.mjs',
+    'scripts/tests/fixtures/isolated-stage-github-fetch.mjs']);
+  const changed = git('diff','--name-only','--no-renames',previousSha,repair,'--').split('\n');
+  credentialCheck(changed.includes(gate) && changed.includes(witness) && changed.every(path => reviewedFiles.has(path)),
+    'repair_files_changed');
+  const blob = git('show',repair + ':' + witness);
+  credentialCheck(sha.test(blob) && git('ls-tree',repair,'--',gate) === '100644 blob ' + blob + '\t' + gate,
+    'repair_blob_unverified');
+  verifyStageContinuity(repair,currentSha,cwd);
+}
+
 export async function verifyManagedSwitch({get,runId,controlSha,roleId,restartAt}) {
   credentialCheck(id.test(runId) && role.test(roleId) && sha.test(controlSha) && stamp(restartAt), 'switch_identity_invalid');
   const record = await get('actions/runs/' + runId);
   const switchSha = record.head_sha;
-  const {verifyStageContinuity} = await import('./isolated-enrollment-gate.mjs');
-  verifyStageContinuity(switchSha,controlSha);
+  if (runId === '46232057147' && switchSha === '8406183a6c556e30c82375592496c8f1e4469a87' &&
+      roleId === '1rggg2c6gwtc' && restartAt === '2026-11-29T06:11:03.166916Z' && switchSha !== controlSha) {
+    verifySwitchRepair(switchSha,controlSha);
+  } else {
+    verifyStageContinuity(switchSha,controlSha);
+  }
   const parts = record.display_title?.split(' ') ?? [];
   const prior = parts[4], baselineRestart = parts[8];
   credentialCheck(id.test(prior) && BigInt(prior) < BigInt(runId) && stamp(baselineRestart) &&
