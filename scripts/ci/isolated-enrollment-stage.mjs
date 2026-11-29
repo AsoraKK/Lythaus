@@ -13,8 +13,8 @@ import { scriptLoggingEvidence, workerBoundaryEvidence } from './new-core-isolat
 
 const moduleName = 'control-worker.js';
 const fullSourceSha = '796be6129e0da2dbccd3f285aa7c34c2f201433a';
-const moduleSha256 = '89d4a183d411c79df79d0b0ddb751881c063cf3e5f01d9f2868b166987213101';
-const moduleBytes = 662124;
+const moduleSha256 = 'd2b52cde8e65b21ee54ecd69f178dbfaeba23dd48588cecc10f0fe51d8baf044';
+const moduleBytes = 648761;
 const parentVersionId = '260d15e3-dd61-47db-bbf4-5dd3839141a5';
 const servingDeploymentId = '9a2ebdb2-33e2-4c8c-8315-010140aeb6c0';
 const parentEntry = Buffer.from("export { default } from './new-core-test-worker.js';\n");

@@ -72,20 +72,7 @@ jobs:
           persist-credentials: false
       - name: Build and verify the pinned module without provider credentials
         if: inputs.operation == 'stage'
-        working-directory: candidate
-        env:
-          WRANGLER_SEND_METRICS: 'false'
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = 796be6129e0da2dbccd3f285aa7c34c2f201433a
-          npm ci --ignore-scripts --no-audit --no-fund
-          npm --prefix apps/control-panel ci --ignore-scripts --no-audit --no-fund
-          node scripts/check-npm-audit.js
-          node scripts/check-npm-audit.js apps/control-panel
-          npm --prefix apps/control-panel run build
-          node node_modules/wrangler/bin/wrangler.js deploy apps/lythaus-admin-api/src/control-worker.ts --dry-run \
-            --config apps/lythaus-admin-api/wrangler.jsonc --outdir "$RUNNER_TEMP/new-core-full-admin"
-          node "$GITHUB_WORKSPACE/scripts/ci/isolated-enrollment-stage.mjs" check-module "$RUNNER_TEMP/new-core-full-admin/control-worker.js"
+        run: bash scripts/ci/build-isolated-enrollment-module.sh
       - name: Retain the exact module for the protected runner
         if: inputs.operation == 'stage'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

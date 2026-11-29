@@ -315,7 +315,10 @@ workflow inputs, comments and receipts.
 This alternative requires separate review on protected main. It changes the
 pre-enrollment staging requirement for the isolated panel only. Stage the
 exact full Admin module from `796be6129e0da2dbccd3f285aa7c34c2f201433a` at
-zero traffic with only isolated bindings. It inherits the subject key from
+zero traffic with only isolated bindings. Its clean, lockfile-installed
+build is 648,761 bytes with SHA-256
+`d2b52cde8e65b21ee54ecd69f178dbfaeba23dd48588cecc10f0fe51d8baf044`.
+It inherits the subject key from
 serving version `260d15e3-dd61-47db-bbf4-5dd3839141a5` on the same Worker.
 Its missing release bindings and assets make this version ineligible for
 promotion. Production still requires its own fully configured candidate,
@@ -351,7 +354,9 @@ connector evidence and review. The verified isolated build handles enrollment.
    enrollment controls before adopting its receipt. Give the owner that run's **Review
    deployments** link. Obtain the distinct enrollment approval and wait for its
    readbacks to pass. This job authorizes the human step. It authenticates the
-   scoped SQL login read-only and never holds the owner's Access assertion.
+   scoped SQL login read-only. The serving handler checks Access and the database
+   latch independently of GitHub. The operator checks the completed approval
+   before sending the POST and keeps the signed browser session on the isolated host.
 4. In the owner's signed session on `https://admin-new-core-test.lythaus.co`,
    verify the moderation API still returns `403 admin_role_required` on the
    recorded build. After the successful approval, promptly submit the

@@ -19,14 +19,14 @@ const managedAdmin = managedAdminPin({id:'fixture00001',name:'lythaus-isolated-a
   expired:false,with_replication:false,ttl:0,expires_at:null,deleted_at:null,disabled_at:null,dropped_at:null,drop_failed:null,inherited_roles:[]},'fixture00001');
 const restartAt = '2026-11-29T01:10:03.077Z';
 const switchReceipt = restartAt + ' 2026-11-29T01:15:02.000Z 1cfbb442-5a21-43c8-a9ae-80afc3ee154a';
-const worker = Buffer.alloc(662124, 'w');
+const worker = Buffer.alloc(648761, 'w');
 const parentModule = Buffer.alloc(REPAIR_PINS.workerBytes, 'p');
 const headers = await readFile(new URL('../../apps/control-panel/public/_headers', import.meta.url));
 const origin = {scheme:'postgres', host:'example.invalid', port:5432, database:'postgres'};
 const realHash = crypto.createHash.bind(crypto);
 const hash = bytes => realHash('sha256').update(bytes).digest('hex');
 const fixtureDigests = new Map([
-  [hash(worker), '89d4a183d411c79df79d0b0ddb751881c063cf3e5f01d9f2868b166987213101'],
+  [hash(worker), 'd2b52cde8e65b21ee54ecd69f178dbfaeba23dd48588cecc10f0fe51d8baf044'],
   [hash(parentModule), REPAIR_PINS.workerSha],
   [hash(JSON.stringify(origin)), TARGET.origin],
 ]);

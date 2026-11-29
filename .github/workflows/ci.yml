@@ -118,6 +118,8 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '22'
@@ -309,6 +311,14 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '22.23.4'
+      - name: Check out the reviewed full Admin candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 796be6129e0da2dbccd3f285aa7c34c2f201433a
+          path: candidate
+          persist-credentials: false
+      - name: Verify the exact full Admin module for isolated staging
+        run: bash scripts/ci/build-isolated-enrollment-module.sh
       - name: Rehearse signed owner and outsider sessions through the sealed Worker and disposable PG17
         env:
           WRANGLER_SEND_METRICS: 'false'
