@@ -223,9 +223,13 @@ describe('product-integrity OpenAPI parity', () => {
 
     const statusUpdate = spec.paths['/admin/waitlist/{waitlistId}/status'].post;
     expect(statusUpdate.security).toEqual([{ cloudflareAccess: [] }]);
-    expect(statusUpdate.deprecated).toBe(true);
+    expect(statusUpdate.deprecated).not.toBe(true);
     expect(statusUpdate.responses['409']).toBeDefined();
-    expect(statusUpdate.responses['200']).toBeUndefined();
+    expect(statusUpdate.responses['200'].content['application/json'].schema.$ref)
+      .toBe('#/components/schemas/WaitlistStatusResponse');
+    expect(statusUpdate.responses['200'].headers['Cache-Control'].schema.enum).toEqual(['private, no-store']);
+    expect(spec.components.schemas.WaitlistAdminResponse.required).not.toContain('manualStatusEnabled');
+    expect(spec.components.schemas.WaitlistAdminResponse.properties.manualStatusEnabled.type).toBe('boolean');
     expect(spec.components.schemas.WaitlistStatusUpdate.required).toEqual(['status', 'reasonCode', 'confirmation']);
     expect(spec.components.schemas.WaitlistRetentionHoldUpdate.required).toEqual(['active', 'reasonCode', 'confirmation']);
     expect(spec.paths['/admin/waitlist/{waitlistId}/invite'].post.requestBody.content['application/json'].schema.required)
@@ -326,6 +330,8 @@ describe('product-integrity OpenAPI parity', () => {
     expect(emailVerifyPost.responses['200'].content['application/json'].schema.$ref).toContain('EmailVerificationResponse');
     expect(emailVerifyPost.responses['200'].headers['Cache-Control'].schema.example).toBe('private, no-store');
     expect(spec.components.schemas.EmailVerificationResponse.properties.state.enum).toEqual(['verified']);
+    expect(spec.components.schemas.EmailVerificationRequest.required).toEqual(['token', 'password']);
+    expect(spec.components.schemas.EmailVerificationRequest.properties.email.format).toBe('email');
   });
 
   test('private image status cannot certify safety, human authorship or publication', () => {
