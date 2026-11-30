@@ -265,6 +265,7 @@ function assertUndiciOverrides(manifest) {
 }
 function assertRootToolingLockOnlyHasSecurityPatches(current = JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf8'))) {
   const original = JSON.parse(git('show', `${upstreamBaselineSha}:package-lock.json`));
+  assertReviewedWorkerToolchain(current.packages, original.packages);
   assertExactImageAndQuotingPatches(current, original, 'package-lock.json');
   assert.deepEqual(current.packages['node_modules/undici'], {
     version: '7.30.1',
@@ -304,6 +305,19 @@ function assertRootToolingLockOnlyHasSecurityPatches(current = JSON.parse(readFi
   assert.deepEqual(current, original, 'Root tooling lock may change only for the reviewed security patches');
 }
 const reviewedAstroPolicy = 'file:../../tools/marketing/astro-cache-policy';
+function assertReviewedWorkerToolchain(packages, original) {
+  const workerCliPackage = /^node_modules\/(?:wrangler(?:\/node_modules\/(?:esbuild|@esbuild\/[^/]+))?|esbuild|miniflare|workerd|@esbuild\/[^/]+|@cloudflare\/(?:unenv-preset|workerd-[^/]+))$/;
+  const toolchain = Object.fromEntries(Object.entries(packages).filter(([key]) => workerCliPackage.test(key)));
+  const digest = createHash('sha256').update(JSON.stringify(canonicalMetadata(toolchain))).digest('hex');
+  assert.equal(digest, '4c285b379cb2098fe196c75b9bb508ce9085126c7d353296a6f3a252cf2227b0',
+    'Root tooling lock may change only for the reviewed security patches and exact Wrangler toolchain');
+  for (const key of Object.keys(toolchain)) delete packages[key];
+  for (const [key, entry] of Object.entries(original)) {
+    if (workerCliPackage.test(key)) packages[key] = entry;
+  }
+  assert.equal(packages[''].devDependencies.wrangler, '^4.151.3', 'Use the reviewed Wrangler dependency');
+  packages[''].devDependencies.wrangler = original[''].devDependencies.wrangler;
+}
 function assertMarketingLockOnlyHasSecurityPatch(current = JSON.parse(readFileSync(path.join(root, 'apps/marketing-site/package-lock.json'), 'utf8'))) {
   const filename = 'apps/marketing-site/package-lock.json';
   const original = JSON.parse(git('show', `${baselineSha}:${filename}`));
@@ -869,6 +883,12 @@ test('Spectral security replacement rejects changed targets, metadata or resurre
   }
 });
 
+test('Worker toolchain check rejects an added binary platform', () => {
+  const lock = JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
+  lock.packages['node_modules/@cloudflare/workerd-unreviewed'] = { version: '1.0.0' };
+  assert.throws(() => assertRootToolingLockOnlyHasSecurityPatches(lock), /exact Wrangler toolchain/);
+});
+
 test('approved copy refresh preserves homepage scripts, waitlist controls and metadata wiring', () => {
   const read = filename => readFileSync(path.join(root, filename), 'utf8').replaceAll('\r\n', '\n');
   const scripts = source => [...source.replace(/<script\b[^>]*\/>/g, '').matchAll(/<script\b[^>]*>[\s\S]*?<\/script>/g)].map(match => match[0]).join('\n');
@@ -999,6 +1019,8 @@ export class AuthEmailEnvelope extends WorkerEntrypoint<EnvBindings> {
       before.overrides['fast-uri'] = '3.1.8';
       before.overrides['ip-address'] = '10.7.1';
       assertSpectralAdapterReference(after.devDependencies);
+      assert.equal(after.devDependencies.wrangler, '^4.151.3');
+      before.devDependencies.wrangler = '^4.151.3';
       assert.equal(after.overrides['fast-glob'], '$fast-glob', 'Spectral must retain the exact reviewed override');
       before.devDependencies['fast-glob'] = reviewedSpectralAdapter;
       before.overrides['fast-glob'] = '$fast-glob';
