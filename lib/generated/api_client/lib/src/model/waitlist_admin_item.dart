@@ -37,7 +37,7 @@ abstract class WaitlistAdminItem implements Built<WaitlistAdminItem, WaitlistAdm
   // enum statusEnum {  waiting,  invited,  converted,  unsubscribed,  };
 
   @BuiltValueField(wireName: r'inviteDeliveryState')
-  WaitlistAdminItemInviteDeliveryStateEnum get inviteDeliveryState;
+  WaitlistAdminItemInviteDeliveryStateEnum? get inviteDeliveryState;
   // enum inviteDeliveryStateEnum {  not_invited,  queued,  processing,  provider_accepted,  delivered,  deferred,  bounced,  rejected,  failed,  delivery_attention,  cancelled,  complained,  revoked,  redeemed,  expired,  };
 
   @BuiltValueField(wireName: r'source')
@@ -100,11 +100,13 @@ class _$WaitlistAdminItemSerializer implements PrimitiveSerializer<WaitlistAdmin
       object.status,
       specifiedType: const FullType(WaitlistAdminItemStatusEnum),
     );
-    yield r'inviteDeliveryState';
-    yield serializers.serialize(
-      object.inviteDeliveryState,
-      specifiedType: const FullType(WaitlistAdminItemInviteDeliveryStateEnum),
-    );
+    if (object.inviteDeliveryState != null) {
+      yield r'inviteDeliveryState';
+      yield serializers.serialize(
+        object.inviteDeliveryState,
+        specifiedType: const FullType(WaitlistAdminItemInviteDeliveryStateEnum),
+      );
+    }
     yield r'source';
     yield serializers.serialize(
       object.source_,

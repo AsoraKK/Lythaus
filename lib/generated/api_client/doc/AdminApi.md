@@ -1988,11 +1988,11 @@ Name | Type | Description  | Notes
 [[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
 
 # **adminWaitlistStatusUpdate**
-> adminWaitlistStatusUpdate(waitlistId, waitlistStatusUpdate)
+> WaitlistStatusResponse adminWaitlistStatusUpdate(waitlistId, waitlistStatusUpdate)
 
 Update a waitlist signup status
 
-Status is managed by provider acceptance, signup verification, and unsubscribe. Manual updates are rejected with waitlist_status_managed.
+An authorized administrator can record an allowed manual transition with its reason and confirmation before the invitation rollout. This action sends no email. Once the invitation system owns status, manual changes return waitlist_status_managed.
 
 ### Example
 ```dart
@@ -2007,7 +2007,8 @@ final String waitlistId = 38400000-8cf0-11bd-b23e-10b96e4ef00d; // String |
 final WaitlistStatusUpdate waitlistStatusUpdate = ; // WaitlistStatusUpdate |
 
 try {
-    api.adminWaitlistStatusUpdate(waitlistId, waitlistStatusUpdate);
+    final response = api.adminWaitlistStatusUpdate(waitlistId, waitlistStatusUpdate);
+    print(response);
 } catch on DioException (e) {
     print('Exception when calling AdminApi->adminWaitlistStatusUpdate: $e\n');
 }
@@ -2022,7 +2023,7 @@ Name | Type | Description  | Notes
 
 ### Return type
 
-void (empty response body)
+[**WaitlistStatusResponse**](WaitlistStatusResponse.md)
 
 ### Authorization
 

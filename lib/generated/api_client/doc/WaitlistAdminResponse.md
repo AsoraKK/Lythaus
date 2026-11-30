@@ -9,7 +9,8 @@ import 'package:lythaus_api_client/api.dart';
 Name | Type | Description | Notes
 ------------ | ------------- | ------------- | -------------
 **items** | [**BuiltList&lt;WaitlistAdminItem&gt;**](WaitlistAdminItem.md) |  |
-**inviteFeatureEnabled** | **bool** | Whether the invitation schema and send flow are enabled for this admin environment. |
+**inviteFeatureEnabled** | **bool** | Whether the invitation schema and send flow are enabled for this admin environment. | [optional]
+**manualStatusEnabled** | **bool** | Whether authorized administrators can record a manual waitlist status without sending an invitation. | [optional]
 **nextCursor** | **String** |  |
 **summary** | [**WaitlistAdminResponseSummary**](WaitlistAdminResponseSummary.md) |  |
 

@@ -1107,6 +1107,7 @@ components:
       additionalProperties: false
       required: [reasonCode, confirmation]
       properties:
+        status: { type: string, enum: [invited, converted, unsubscribed], description: Available when manual status updates are enabled. }
         source: { type: string, maxLength: 120 }
         reasonCode: { type: string, pattern: '^[A-Z0-9_.:-]{2,80}$' }
         confirmation: { type: string, enum: ['UPDATE WAITLIST'] }
@@ -1152,7 +1153,7 @@ components:
     WaitlistAdminItem:
       type: object
       additionalProperties: false
-      required: [id, email, status, inviteDeliveryState, source, createdAt, retentionHold]
+      required: [id, email, status, source, createdAt, retentionHold]
       properties:
         id: { type: string, format: uuid }
         email: { type: string, format: email, maxLength: 320 }
@@ -1176,7 +1177,7 @@ components:
     WaitlistAdminResponse:
       type: object
       additionalProperties: false
-      required: [items, nextCursor, summary, inviteFeatureEnabled]
+      required: [items, nextCursor, summary]
       properties:
         items:
           type: array
@@ -1184,6 +1185,9 @@ components:
         inviteFeatureEnabled:
           type: boolean
           description: Whether the invitation schema and send flow are enabled for this admin environment.
+        manualStatusEnabled:
+          type: boolean
+          description: Whether authorized administrators can record a manual waitlist status without sending an invitation.
         nextCursor:
           type: string
           nullable: true
@@ -1336,7 +1340,7 @@ components:
     EmailVerificationRequest:
       type: object
       additionalProperties: false
-      required: [token, password, email]
+      required: [token, password]
       properties:
         token:
           type: string
@@ -1355,7 +1359,7 @@ components:
           format: email
           maxLength: 320
           writeOnly: true
-          description: Must match the email address to which the one-time token was issued.
+          description: Required for a waitlist invitation. Ordinary verification links accept token and password alone. If supplied, the address must match the challenge.
     EmailVerificationResponse:
       type: object
       description: Private verification result. The response contains no user or email identifier.
@@ -1565,8 +1569,7 @@ paths:
     post:
       operationId: adminWaitlistStatusUpdate
       summary: Update a waitlist signup status
-      deprecated: true
-      description: Status is managed by provider acceptance, signup verification, and unsubscribe. Manual updates are rejected with waitlist_status_managed.
+      description: An authorized administrator can record an allowed manual transition with its reason and confirmation before the invitation rollout. This action sends no email. Once the invitation system owns status, manual changes return waitlist_status_managed.
       tags: [Admin]
       security:
         - cloudflareAccess: []
@@ -1582,6 +1585,15 @@ paths:
             schema:
               $ref: '#/components/schemas/WaitlistStatusUpdate'
       responses:
+        '200':
+          description: Waitlist status recorded.
+          headers:
+            Cache-Control:
+              schema: { type: string, enum: ['private, no-store'] }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WaitlistStatusResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1591,7 +1603,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: Waitlist status is managed by the system.
+          description: The transition is invalid or the invitation system manages the status.
           content:
             application/json:
               schema:

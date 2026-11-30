@@ -4008,7 +4008,7 @@ class AdminApi {
   }
 
   /// Update a waitlist signup status
-  /// Status is managed by provider acceptance, signup verification, and unsubscribe. Manual updates are rejected with waitlist_status_managed.
+  /// An authorized administrator can record an allowed manual transition with its reason and confirmation before the invitation rollout. This action sends no email. Once the invitation system owns status, manual changes return waitlist_status_managed.
   ///
   /// Parameters:
   /// * [waitlistId]
@@ -4020,10 +4020,9 @@ class AdminApi {
   /// * [onSendProgress] - A [ProgressCallback] that can be used to get the send progress
   /// * [onReceiveProgress] - A [ProgressCallback] that can be used to get the receive progress
   ///
-  /// Returns a [Future]
+  /// Returns a [Future] containing a [Response] with a [WaitlistStatusResponse] as data
   /// Throws [DioException] if API call or serialization fails
-  @Deprecated('This operation has been deprecated')
-  Future<Response<void>> adminWaitlistStatusUpdate({
+  Future<Response<WaitlistStatusResponse>> adminWaitlistStatusUpdate({
     required String waitlistId,
     required WaitlistStatusUpdate waitlistStatusUpdate,
     CancelToken? cancelToken,
@@ -4081,7 +4080,35 @@ class AdminApi {
       onReceiveProgress: onReceiveProgress,
     );
 
-    return _response;
+    WaitlistStatusResponse? _responseData;
+
+    try {
+      final rawResponse = _response.data;
+      _responseData = rawResponse == null ? null : _serializers.deserialize(
+        rawResponse,
+        specifiedType: const FullType(WaitlistStatusResponse),
+      ) as WaitlistStatusResponse;
+
+    } catch (error, stackTrace) {
+      throw DioException(
+        requestOptions: _response.requestOptions,
+        response: _response,
+        type: DioExceptionType.unknown,
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+
+    return Response<WaitlistStatusResponse>(
+      data: _responseData,
+      headers: _response.headers,
+      isRedirect: _response.isRedirect,
+      requestOptions: _response.requestOptions,
+      redirects: _response.redirects,
+      statusCode: _response.statusCode,
+      statusMessage: _response.statusMessage,
+      extra: _response.extra,
+    );
   }
 
   /// Read audited diagnostics and review history

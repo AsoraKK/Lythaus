@@ -16,6 +16,7 @@ part 'waitlist_admin_response.g.dart';
 /// Properties:
 /// * [items]
 /// * [inviteFeatureEnabled] - Whether the invitation schema and send flow are enabled for this admin environment.
+/// * [manualStatusEnabled] - Whether authorized administrators can record a manual waitlist status without sending an invitation.
 /// * [nextCursor]
 /// * [summary]
 @BuiltValue()
@@ -25,7 +26,11 @@ abstract class WaitlistAdminResponse implements Built<WaitlistAdminResponse, Wai
 
   /// Whether the invitation schema and send flow are enabled for this admin environment.
   @BuiltValueField(wireName: r'inviteFeatureEnabled')
-  bool get inviteFeatureEnabled;
+  bool? get inviteFeatureEnabled;
+
+  /// Whether authorized administrators can record a manual waitlist status without sending an invitation.
+  @BuiltValueField(wireName: r'manualStatusEnabled')
+  bool? get manualStatusEnabled;
 
   @BuiltValueField(wireName: r'nextCursor')
   String? get nextCursor;
@@ -61,11 +66,20 @@ class _$WaitlistAdminResponseSerializer implements PrimitiveSerializer<WaitlistA
       object.items,
       specifiedType: const FullType(BuiltList, [FullType(WaitlistAdminItem)]),
     );
-    yield r'inviteFeatureEnabled';
-    yield serializers.serialize(
-      object.inviteFeatureEnabled,
-      specifiedType: const FullType(bool),
-    );
+    if (object.inviteFeatureEnabled != null) {
+      yield r'inviteFeatureEnabled';
+      yield serializers.serialize(
+        object.inviteFeatureEnabled,
+        specifiedType: const FullType(bool),
+      );
+    }
+    if (object.manualStatusEnabled != null) {
+      yield r'manualStatusEnabled';
+      yield serializers.serialize(
+        object.manualStatusEnabled,
+        specifiedType: const FullType(bool),
+      );
+    }
     yield r'nextCursor';
     yield object.nextCursor == null ? null : serializers.serialize(
       object.nextCursor,
@@ -112,6 +126,13 @@ class _$WaitlistAdminResponseSerializer implements PrimitiveSerializer<WaitlistA
             specifiedType: const FullType(bool),
           ) as bool;
           result.inviteFeatureEnabled = valueDes;
+          break;
+        case r'manualStatusEnabled':
+          final valueDes = serializers.deserialize(
+            value,
+            specifiedType: const FullType(bool),
+          ) as bool;
+          result.manualStatusEnabled = valueDes;
           break;
         case r'nextCursor':
           final valueDes = serializers.deserialize(

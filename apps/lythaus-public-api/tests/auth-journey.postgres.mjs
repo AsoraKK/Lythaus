@@ -168,6 +168,12 @@ test('disposable PostgreSQL plus the actual HTTP verification handler redeems an
 
     const wrongEmail = await request('email/verify', { token, email: 'other@example.invalid', password });
     assert.equal((await expectStatus(wrongEmail, 400)).error, 'verification_token_invalid');
+    const missingEmail = await request('email/verify', { token, password });
+    assert.equal((await expectStatus(missingEmail, 400)).error, 'verification_token_invalid');
+    env.WAITLIST_INVITE_SCHEMA_ENABLED = 'false';
+    const missingAfterRollback = await request('email/verify', { token, password });
+    assert.equal((await expectStatus(missingAfterRollback, 400)).error, 'verification_token_invalid');
+    env.WAITLIST_INVITE_SCHEMA_ENABLED = 'true';
     const originalTokenHash = hashAuthToken(token, 'verification');
     assert.equal((await sql(`SELECT consumed_at FROM identity.email_verification_tokens WHERE token_hash=decode($1,'base64')`,
       [originalTokenHash])).rows[0].consumed_at, null);
@@ -508,9 +514,10 @@ test('next-day resend and duplicate signup retain identity and create fresh veri
   const delivered=mailbox.filter(message=>message.to===email);
   assert.equal(delivered.length,2,'Only a fresh valid intent is sent, once');
   assert.notEqual(tokenOf(delivered[1]),tokenOf(original));
-  await expectStatus(await request('email/verify',{token:tokenOf(original),email,password}),400);
-  await expectStatus(await request('email/verify',{token:tokenOf(delivered[1]),email,password}),200);
-  await expectStatus(await request('email/verify',{token:tokenOf(delivered[1]),email,password}),400);
+  // A cached pre-invite verification page submits only its emailed token and a password.
+  await expectStatus(await request('email/verify',{token:tokenOf(original),password}),400);
+  await expectStatus(await request('email/verify',{token:tokenOf(delivered[1]),password}),200);
+  await expectStatus(await request('email/verify',{token:tokenOf(delivered[1]),password}),400);
   await expectStatus(await request('email',resend),202);
   await expectStatus(await request('email',signup),202);
   assert.equal((await sql('SELECT count(*)::int n FROM system.transactional_email_outbox WHERE user_id=$1',[id])).rows[0].n,3,'A verified account receives a neutral response without another verification email');
@@ -592,6 +599,25 @@ test('real handler idempotency, concurrent registration and resend preserve iden
   await expectStatus(await request('userinfo',undefined,{access:login.accessToken}),401);
 });
 
+test('a verification link issued before the invite rollout accepts the original token and password form once', async () => {
+  fixtureIp = `2001:db8::${randomBytes(2).toString('hex')}`;
+  const userId = uuidv7();
+  const email = `synthetic-predeployment-${uuidv7()}@example.invalid`;
+  const password = 'synthetic previously issued link passphrase';
+  const token = randomBytes(32).toString('base64url');
+  const encrypted = await encryptField(email, env.PII_ENCRYPTION_KEY_V1, 'v1');
+  await sql("INSERT INTO identity.users(id,status) VALUES($1,'relink_required')", [userId]);
+  await sql(`INSERT INTO identity.contact_emails(user_id,email_ciphertext,email_lookup_hmac,encryption_key_version,source_provider,verified_at)
+    VALUES ($1,convert_to($2,'utf8'),decode($3,'base64'),'v1','email',now())`,
+  [userId, encrypted.ciphertext, hmacLookup(email, env.PII_HMAC_KEY_V1)]);
+  await sql(`INSERT INTO identity.email_verification_tokens(id,user_id,token_hash,expires_at)
+    VALUES ($1,$2,decode($3,'base64'),now()+interval '30 minutes')`, [uuidv7(), userId, hashAuthToken(token, 'verification')]);
+
+  await expectStatus(await request('email/verify', { token, password }), 200);
+  await expectStatus(await request('email/verify', { token, password }), 400);
+  assert.equal((await sql('SELECT user_id FROM identity.email_credentials WHERE user_id=$1', [userId])).rows[0].user_id, userId);
+});
+
 test('legacy mailbox setup preserves the original user and restricted/unknown intake remains neutral', async () => {
   fixtureIp=`2001:db8::${randomBytes(2).toString('hex')}`;
   const email=`synthetic-${uuidv7()}@example.invalid`,id=uuidv7();
@@ -606,7 +632,7 @@ test('legacy mailbox setup preserves the original user and restricted/unknown in
   const mail=mailbox.find(message=>message.to===email);
   assert.ok(mail.subject.includes('Verify'));
   const password='synthetic recovered passphrase';
-  await expectStatus(await request('email/verify',{token:tokenOf(mail),email,password}),200);
+  await expectStatus(await request('email/verify',{token:tokenOf(mail),password}),200);
   const login=await expectStatus(await request('email',{mode:'login',email,password}),200);
   assert.equal((await expectStatus(await request('userinfo',undefined,{access:login.accessToken}),200)).id,id);
   for(const olderPassword of ['olderpass12!','olderpass123!','olderpass1234!']) {

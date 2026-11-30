@@ -334,9 +334,9 @@ void main() {
 
     // Update a waitlist signup status
     //
-    // Status is managed by provider acceptance, signup verification, and unsubscribe. Manual updates are rejected with waitlist_status_managed.
+    // An authorized administrator can record an allowed manual transition with its reason and confirmation before the invitation rollout. This action sends no email. Once the invitation system owns status, manual changes return waitlist_status_managed.
     //
-    //Future adminWaitlistStatusUpdate(String waitlistId, WaitlistStatusUpdate waitlistStatusUpdate) async
+    //Future<WaitlistStatusResponse> adminWaitlistStatusUpdate(String waitlistId, WaitlistStatusUpdate waitlistStatusUpdate) async
     test('test adminWaitlistStatusUpdate', () async {
       // TODO
     });

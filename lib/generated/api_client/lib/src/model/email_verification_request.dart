@@ -13,7 +13,7 @@ part 'email_verification_request.g.dart';
 /// Properties:
 /// * [token] - Single-use opaque email-verification token.
 /// * [password] - Mailbox owner chooses the usable credential here, preventing activation of an attacker-chosen pre-registration password. Unicode code points are preserved, not normalized.
-/// * [email] - Must match the email address to which the one-time token was issued.
+/// * [email] - Required for a waitlist invitation. Ordinary verification links accept token and password alone. If supplied, the address must match the challenge.
 @BuiltValue()
 abstract class EmailVerificationRequest implements Built<EmailVerificationRequest, EmailVerificationRequestBuilder> {
   /// Single-use opaque email-verification token.
@@ -24,9 +24,9 @@ abstract class EmailVerificationRequest implements Built<EmailVerificationReques
   @BuiltValueField(wireName: r'password')
   String get password;
 
-  /// Must match the email address to which the one-time token was issued.
+  /// Required for a waitlist invitation. Ordinary verification links accept token and password alone. If supplied, the address must match the challenge.
   @BuiltValueField(wireName: r'email')
-  String get email;
+  String? get email;
 
   EmailVerificationRequest._();
 
@@ -61,11 +61,13 @@ class _$EmailVerificationRequestSerializer implements PrimitiveSerializer<EmailV
       object.password,
       specifiedType: const FullType(String),
     );
-    yield r'email';
-    yield serializers.serialize(
-      object.email,
-      specifiedType: const FullType(String),
-    );
+    if (object.email != null) {
+      yield r'email';
+      yield serializers.serialize(
+        object.email,
+        specifiedType: const FullType(String),
+      );
+    }
   }
 
   @override

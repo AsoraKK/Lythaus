@@ -780,13 +780,25 @@ async function verifyEmail(request: Request, env: Env): Promise<Response> {
   const token = requireToken(url.searchParams.get('token') ?? input.token, 'verification_token_invalid');
   if (input.password === undefined) throw new Error('password_setup_required');
   const secrets = requireAuthSecrets(env);
+  const tokenHash = hashAuthToken(token, 'verification');
   let emailLookup: string;
-  try { emailLookup = hmacLookup(normalizeEmailAddress(input.email), secrets.hmacKey); }
-  catch { throw new Error('verification_token_invalid'); }
+  if (input.email === undefined) {
+    // Older verification pages submit only the token and chosen password.
+    // Charge the same address limit before checking ordinary or invited ownership.
+    const contact = await query<{ lookup: string }>(env.DB_APP_FRESH,
+      `SELECT encode(c.email_lookup_hmac, 'base64') AS lookup
+         FROM identity.email_verification_tokens t
+         JOIN identity.contact_emails c ON c.user_id = t.user_id
+        WHERE t.token_hash = decode($1, 'base64')`, [tokenHash]);
+    if (!contact.rows[0]?.lookup) throw new Error('verification_token_invalid');
+    emailLookup = contact.rows[0].lookup;
+  } else {
+    try { emailLookup = hmacLookup(normalizeEmailAddress(input.email), secrets.hmacKey); }
+    catch { throw new Error('verification_token_invalid'); }
+  }
   await enforceRateLimit(request, env, 'auth-address:email_verify', 10, emailLookup);
   const password = await requireUncompromisedPassword(input.password);
   const passwordHash = hashConfiguredPassword(env, password, secrets.pepper);
-  const tokenHash = hashAuthToken(token, 'verification');
   const sourceEventId = uuidv7();
   await transaction(env.DB_APP_FRESH, async (client) => {
     const owner = await client.query<{ user_id: string; challenge_id: string }>(
@@ -809,6 +821,7 @@ async function verifyEmail(request: Request, env: Env): Promise<Response> {
     const inviteSchemaPresent = await waitlistInviteSchemaInstalled(client, env.WAITLIST_INVITE_SCHEMA_ENABLED === 'true');
     if (inviteSchemaPresent) {
       if (await hasWaitlistInviteForVerification(client, userId)) {
+        if (input.email === undefined) throw new Error('verification_token_invalid');
         const invite = await client.query<{ found: boolean; valid: boolean }>(
           `SELECT found, valid FROM marketing.lock_waitlist_invite_for_verification($1, $2, decode($3, 'base64'))`,
           [userId, owner.rows[0].challenge_id, emailLookup],

@@ -18,6 +18,12 @@ void main() {
       // TODO
     });
 
+    // Whether authorized administrators can record a manual waitlist status without sending an invitation.
+    // bool manualStatusEnabled
+    test('to test the property `manualStatusEnabled`', () async {
+      // TODO
+    });
+
     // String nextCursor
     test('to test the property `nextCursor`', () async {
       // TODO
