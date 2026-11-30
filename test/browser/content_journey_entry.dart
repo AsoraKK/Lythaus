@@ -12,10 +12,12 @@ import 'package:lythaus/design_system/theme/lyth_theme.dart';
 import 'package:lythaus/features/auth/application/auth_providers.dart';
 import 'package:lythaus/features/auth/domain/user.dart';
 import 'package:lythaus/features/feed/application/content_mutation.dart';
+import 'package:lythaus/features/feed/application/feed_read_session.dart';
 import 'package:lythaus/features/feed/application/post_creation_providers.dart';
 import 'package:lythaus/features/feed/application/post_repository_impl.dart';
 import 'package:lythaus/features/feed/application/social_feed_providers.dart';
 import 'package:lythaus/features/feed/application/social_feed_service.dart';
+import 'package:lythaus/features/feed/application/feed_actions_service.dart';
 import 'package:lythaus/features/feed/presentation/create_post_screen.dart';
 import 'package:lythaus/features/feed/presentation/comment_thread_screen.dart';
 import 'package:lythaus/features/feed/presentation/post_detail_screen.dart';
@@ -26,6 +28,7 @@ import 'package:lythaus/features/feed/domain/models.dart' as domain;
 import 'package:lythaus/state/providers/feed_providers.dart';
 import 'package:lythaus/state/providers/settings_providers.dart';
 import 'package:lythaus/ui/screens/home/home_feed_navigator.dart';
+import '../helpers/feed_session.dart';
 
 const discover = FeedModel(
   id: 'discover',
@@ -102,19 +105,21 @@ void main() {
   runApp(
     ProviderScope(
       overrides: [
-        currentUserProvider.overrideWith((ref) {
+        authStateProvider.overrideWith((ref) {
           final actor = ref.watch(fixtureActorProvider);
-          return actor == 'guest'
-              ? null
-              : User(
-                  id: actor,
-                  email: '$actor@example.invalid',
-                  role: UserRole.user,
-                  tier: UserTier.bronze,
-                  reputationScore: 0,
-                  createdAt: DateTime.utc(2026),
-                  lastLoginAt: DateTime.utc(2026),
-                );
+          return FeedTestAuth(
+            actor == 'guest'
+                ? null
+                : User(
+                    id: actor,
+                    email: '$actor@example.invalid',
+                    role: UserRole.user,
+                    tier: UserTier.bronze,
+                    reputationScore: 0,
+                    createdAt: DateTime.utc(2026),
+                    lastLoginAt: DateTime.utc(2026),
+                  ),
+          );
         }),
         canCreatePostProvider.overrideWith(
           (ref) => ref.watch(currentUserProvider) != null,
@@ -124,6 +129,9 @@ void main() {
           return actor == 'guest' ? null : 'synthetic-$actor';
         }),
         secureDioProvider.overrideWithValue(dio),
+        // This content/history fixture does not exercise private saved-post reads.
+        // The feed redesign fixture covers the canonical bookmark API separately.
+        feedBookmarksProvider.overrideWith((ref) async => <String>{}),
         postRepositoryProvider.overrideWithValue(PostRepositoryImpl(dio)),
         analyticsClientProvider.overrideWithValue(const NullAnalyticsClient()),
         settingsProvider.overrideWith((ref) => SettingsController()),
@@ -141,7 +149,7 @@ void main() {
           ),
         liveFeedStateProvider.overrideWith(
           (ref, feed) => Uri.base.queryParameters['scenario'] == 'appeal'
-              ? LiveFeedNotifier(ref, feed)
+              ? LiveFeedNotifier(ref, feed, ref.watch(feedReadSessionProvider))
               : FixtureFeed(dio),
         ),
       ],

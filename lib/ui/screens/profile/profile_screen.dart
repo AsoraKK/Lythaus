@@ -3,6 +3,7 @@
 // ignore_for_file: use_build_context_synchronously
 
 import 'package:flutter/material.dart';
+import 'package:lythaus/design_system/tokens/semantic_colors.dart';
 import 'package:dio/dio.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lythaus/design_system/components/lyth_avatar.dart';
@@ -28,6 +29,7 @@ import 'package:lythaus/features/profile/domain/owner_profile.dart';
 import 'package:lythaus/features/profile/domain/owner_post.dart';
 import 'package:lythaus/features/feed/presentation/post_detail_screen.dart';
 import 'package:lythaus/features/profile/presentation/profile_tab_view.dart';
+import 'package:lythaus/features/profile/presentation/profile_content_status.dart';
 import 'package:lythaus/features/auth/application/auth_session_revision.dart';
 import 'package:lythaus/features/moderation/presentation/moderation_console/moderation_console_screen.dart';
 import 'package:lythaus/design_system/components/lyth_button.dart';
@@ -283,6 +285,25 @@ class ProfileScreen extends ConsumerWidget {
                   style: Theme.of(context).textTheme.bodyLarge,
                 ),
               ],
+              if (isOwner && owner != null && owner.hasDetails) ...[
+                const SizedBox(height: Spacing.lg),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(Spacing.md),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Profile visibility & review',
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                        const SizedBox(height: Spacing.xs),
+                        Text(owner.statusMessage),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
               if (isOwner) ...[
                 if (profile.bio?.trim().isNotEmpty != true) ...[
                   const SizedBox(height: Spacing.lg),
@@ -305,8 +326,6 @@ class ProfileScreen extends ConsumerWidget {
                   subtitle: const Text('Security, privacy and notifications'),
                   onTap: () => _openSettings(context),
                 ),
-                if (owner != null && owner.hasDetails)
-                  Text(owner.statusMessage),
                 const Divider(),
                 ListTile(
                   leading: const Icon(Icons.edit_outlined),
@@ -469,32 +488,30 @@ class _OwnerPostsSection extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Your posts', style: Theme.of(context).textTheme.titleLarge),
+        Semantics(
+          container: true,
+          header: true,
+          child: Text(
+            'Your posts',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+        ),
         const SizedBox(height: Spacing.sm),
         postsState.when(
-          loading: () => Padding(
-            padding: const EdgeInsets.symmetric(vertical: Spacing.md),
-            child: Semantics(
-              label: 'Loading your posts',
-              child: const LinearProgressIndicator(minHeight: 2),
-            ),
+          loading: () => const ProfileContentStatus(
+            title: 'Loading your posts',
+            icon: Icons.article_outlined,
+            loading: true,
           ),
-          error: (error, stackTrace) => Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                ownerContentIsOffline(error)
-                    ? 'You appear to be offline. Connect to load your posts.'
-                    : 'Unable to load your posts. Your profile is still available.',
-              ),
-              TextButton.icon(
-                onPressed: () => ref
-                    .read(ownerPostsTimelineProvider(key).notifier)
-                    .refresh(),
-                icon: const Icon(Icons.refresh),
-                label: const Text('Retry posts'),
-              ),
-            ],
+          error: (error, stackTrace) => ProfileContentStatus(
+            title: 'Posts could not be loaded',
+            icon: Icons.article_outlined,
+            message: ownerContentIsOffline(error)
+                ? 'You appear to be offline. Connect to load your posts.'
+                : 'Unable to load your posts. Your profile is still available.',
+            onRetry: () =>
+                ref.read(ownerPostsTimelineProvider(key).notifier).refresh(),
+            retryLabel: 'Retry posts',
           ),
           data: (timeline) => _buildTimeline(context, ref, key, timeline),
         ),
@@ -509,14 +526,10 @@ class _OwnerPostsSection extends ConsumerWidget {
     OwnerPostsTimeline timeline,
   ) {
     if (timeline.items.isEmpty && !timeline.hasMore) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: Spacing.sm),
-        child: Text(
-          'No posts are available in this list.',
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
-        ),
+      return const ProfileContentStatus(
+        title: 'No posts to show',
+        icon: Icons.article_outlined,
+        message: 'No posts are available in this list.',
       );
     }
     return Column(
@@ -689,7 +702,7 @@ class _OwnerPostCardState extends State<_OwnerPostCard> {
                   (states) => BorderSide(
                     color: states.contains(WidgetState.focused)
                         ? theme.colorScheme.primary
-                        : Colors.transparent,
+                        : LythSemanticColors.clear,
                     width: 2,
                   ),
                 ),

@@ -34,6 +34,8 @@ jobs:
         run: scripts/secret-scan.sh
       - name: Reject retired provider dependencies
         run: node scripts/validate-no-retired-provider-dependencies.mjs
+      - name: Validate marketing presentation release boundary
+        run: node --test scripts/tests/marketing-presentation-release.test.mjs
 
   workflow_lint:
     name: Workflow lint
@@ -63,12 +65,41 @@ jobs:
         run: npm run validate:production-release-contract
       - name: Validate bounded Jobs Hyperdrive origin diagnostic
         run: node --test scripts/tests/jobs-hyperdrive-origin.test.mjs
+      - name: Validate read-only Cloudflare billing diagnostic
+        run: node --test scripts/tests/cloudflare-billing-diagnostic.test.mjs
+      - name: Validate fixed read-only native restore inventory
+        run: node --test scripts/tests/planetscale-native-restore-inventory.test.mjs
+      - name: Validate private migration target comparison without connections
+        run: node --test scripts/tests/admin-subject-rebind-target-diagnostic.test.mjs
+      - name: Validate migration role audit and dormant credential probe
+        run: node --test scripts/tests/planetscale-migration-role-probe.test.mjs
+      - name: Validate read-only rebind service-token audit
+        run: node --test scripts/tests/admin-subject-rebind-service-token.test.mjs
+      - name: Verify fixed native restore runner without provider access
+        run: node --test scripts/tests/planetscale-native-restore-plan.test.mjs scripts/tests/planetscale-native-restore-check.test.mjs scripts/tests/planetscale-native-restore-cleanup.test.mjs scripts/tests/planetscale-native-restore-run12-reconciliation.test.mjs scripts/tests/planetscale-native-restore-run12-history.test.mjs scripts/tests/planetscale-native-restore-run14-reconciliation.test.mjs scripts/tests/planetscale-native-restore-early-history.test.mjs
+      - name: Verify reviewed restore cleanup transport and staged Actions handoff
+        run: node --test scripts/tests/planetscale-native-restore-unmerged-cleanup-prototype.test.mjs scripts/tests/planetscale-native-restore-unmerged-reconciliation.test.mjs scripts/tests/planetscale-native-restore-unmerged-cleanup-command-prototype.test.mjs scripts/tests/planetscale-native-restore-cleanup-artifact-transport.test.mjs scripts/tests/planetscale-native-restore-reviewed-cleanup.test.mjs scripts/tests/native-restore-artifact-transport-rehearsal.test.mjs
       - name: Validate protected Jobs session lifecycle without provider access
         run: node --experimental-strip-types --test scripts/tests/jobs-session-executor.test.mjs
       - name: Validate read-only Cloudflare audit contract
-        run: node --test scripts/tests/cloudflare-audit-contract.test.mjs scripts/tests/attach-auth-email-consumer.test.mjs
+        run: node --test scripts/tests/cloudflare-audit-contract.test.mjs scripts/tests/attach-auth-email-consumer.test.mjs scripts/tests/admin-identity-audit.test.mjs
+      - name: Validate read-only Pages alias observation
+        run: node --test scripts/tests/pages-alias-evidence.test.mjs scripts/tests/pages-alias-collector.test.mjs scripts/tests/production-pages-rollback.test.mjs
       - name: Validate read-only GitHub controls audit contract
         run: node --test scripts/tests/github-controls-audit.test.mjs
+      - name: Validate the owner-reviewed new-core secret preflight without credentials
+        run: node --test scripts/tests/lythaus-new-core-secret-preflight.test.mjs
+      - name: Validate schema-install control and receipt reuse without credentials
+        run: node --test scripts/tests/lythaus-new-core-schema-install-control.test.mjs
+      - name: Validate the isolated admin metadata inspector without credentials
+        run: node --test scripts/tests/lythaus-new-core-isolation-review.test.mjs scripts/tests/control-host-routing.test.mjs
+      - name: Validate the combined isolated setup without credentials
+        run: node --experimental-test-module-mocks --test scripts/tests/lythaus-new-core-admin-inputs.test.mjs scripts/tests/lythaus-new-core-isolated-setup.test.mjs scripts/tests/new-core-setup-control.test.mjs scripts/tests/new-core-admin-read-diagnostic.test.mjs scripts/tests/new-core-isolated-repair.test.mjs scripts/tests/new-core-repair-control.test.mjs scripts/tests/new-core-repair-receipt.test.mjs
+      - name: Verify the isolated first-admin enrollment gates without credentials
+        run: >-
+          node --experimental-test-module-mocks --test scripts/tests/isolated-enrollment-*.test.mjs
+          scripts/tests/isolated-credential-*.test.mjs scripts/tests/isolated-managed-admin-role.test.mjs
+          scripts/tests/issue-isolated-managed-admin.test.mjs
 
   native_runtime:
     name: Native Workers and PlanetScale
@@ -77,21 +108,56 @@ jobs:
       postgres:
         image: postgres:17
         env:
-          POSTGRES_USER: postgres
+          POSTGRES_USER: fixture_root
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: lythaus_auth_test_post_control
+          POSTGRES_INITDB_ARGS: '--set=cluster_name=fixture-vqa2g2xc9wsl'
         ports: ['5432:5432']
         options: >-
-          --health-cmd "pg_isready -U postgres -d lythaus_auth_test_post_control"
+          --health-cmd "pg_isready -U fixture_root -d lythaus_auth_test_post_control"
           --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '22'
           cache: npm
       - run: npm ci --ignore-scripts --no-audit
+      - name: Prepare a disposable non-bootstrap postgres owner for managed-role tests
+        run: |
+          node --input-type=module <<'JS'
+          import pg from 'pg';
+          const client=new pg.Client({connectionString:'postgresql://fixture_root:postgres@127.0.0.1:5432/postgres'});
+          await client.connect();
+          try {
+            await client.query("CREATE ROLE postgres LOGIN SUPERUSER PASSWORD 'postgres'");
+            await client.query('ALTER DATABASE postgres OWNER TO postgres');
+            await client.query('ALTER DATABASE lythaus_auth_test_post_control OWNER TO postgres');
+          } finally { await client.end(); }
+          JS
+      - name: Verify isolated managed login and bootstrap on disposable PG17
+        env:
+          ISOLATED_MANAGED_PG17_PORT: '5432'
+        run: node --test scripts/tests/isolated-managed-admin-role.postgres.mjs
       - run: npm run validate:cloudflare-hyperdrive-targets:manifest
+      - name: Verify migration probe privilege oracle on disposable PG17
+        env:
+          SYNTHETIC_PG_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+        run: node --test scripts/tests/planetscale-migration-role-probe-pg17.test.mjs
+      - name: Verify read-only mapped product privilege preflight
+        env:
+          PLANETSCALE_PG17_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/lythaus_auth_test_post_control
+        run: node --test --test-concurrency=1 scripts/tests/product-privilege-preflight.test.mjs scripts/tests/product-privilege-preflight.postgres.mjs
+      - name: Verify bounded approved product grant execution on disposable PG17
+        env:
+          PLANETSCALE_PG17_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/lythaus_auth_test_post_control
+        run: node --test --test-concurrency=1 scripts/tests/product-privilege-grants.test.mjs scripts/tests/product-privilege-grants.postgres.mjs
+      - name: Verify restored-target catalogs and actual Worker readiness on disposable PG17
+        env:
+          PLANETSCALE_PG17_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/lythaus_auth_test_post_control
+        run: node --test scripts/tests/planetscale-native-restore-check.postgres.mjs
       - run: npm run validate:ai-gateway-paths
       - run: npm run typecheck:native
       - name: Verify file-object safety with synthetic local fixtures
@@ -102,10 +168,12 @@ jobs:
         run: node --test --test-timeout=60000 apps/lythaus-public-api/tests/owner-content-reader.workerd.mjs
       - name: Verify mailbox provider observation in workerd
         run: node --test --test-timeout=60000 apps/lythaus-auth-acceptance-coordinator/tests/mailbox-provider.workerd.mjs
-      - run: node --experimental-strip-types --test packages/security/tests/critical-security-policy.test.mjs
+      - run: node --experimental-strip-types --test packages/security/tests/critical-security-policy.test.mjs packages/security/tests/recent-account-authentication.test.mjs
       - name: Verify credential-bearing provider redirect boundaries in workerd
         run: node --test --test-timeout=60000 scripts/tests/auth-provider-redirects.workerd.mjs
       - run: npm run test:native-architecture
+      - name: Verify resolved moderation re-review authorization and request contract
+        run: node --experimental-strip-types --experimental-test-module-mocks --test apps/lythaus-admin-api/tests/moderation-rereview-handler.test.mjs
       - name: Verify owner-only read-only account support
         run: node --experimental-strip-types --experimental-test-module-mocks --test packages/contracts/tests/account-support.test.mjs apps/lythaus-admin-api/tests/account-support-runtime.test.mjs apps/lythaus-admin-api/tests/account-support-handler.test.mjs
       - name: Verify bounded owner-only Overview analytics
@@ -113,6 +181,7 @@ jobs:
       - name: Verify owner-testing authentication release scope
         run: node --test scripts/tests/owner-testing-auth-scope.test.mjs
       - run: node --test scripts/tests/real-email-acceptance-evidence.test.mjs
+      - run: node --test scripts/tests/public-read-only-browser-policy.test.mjs
       - run: npm run test:product-integrity-runtime
       - run: npm run test:product-contracts
       - name: Verify monthly reputation and candidate peer policy
@@ -123,8 +192,16 @@ jobs:
           --test packages/contracts/tests/monthly-reputation.test.mjs
           packages/contracts/tests/monthly-peer-appeal.test.mjs
           packages/contracts/tests/monthly-earning.test.mjs
+          packages/contracts/tests/monthly-earning-human-eligibility.test.mjs
           packages/contracts/tests/monthly-maintenance.test.mjs
+      - name: Verify monthly response and projection contracts
+        run: >-
+          node --experimental-strip-types --test
+          packages/contracts/tests/monthly-rewards-response-preparation.test.mjs
+          apps/lythaus-public-api/tests/monthly-reputation-projection.test.mjs
       - run: npm run test:critical-coverage
+      - name: Verify text revision evidence, decision binding and account fencing
+        run: npm run test:text-review
       - name: Verify disabled post media attachment validation
         run: >-
           node --experimental-strip-types --test
@@ -134,16 +211,41 @@ jobs:
         env:
           PLANETSCALE_PG17_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/lythaus_auth_test_post_control
         run: npm run test:publication:pg17
+      - name: Verify isolated rewards, manual membership and disabled payments on PG17 and Workerd
+        env:
+          PLANETSCALE_PG17_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/lythaus_auth_test_post_control
+        run: node scripts/ci/run-publication-pg17.mjs --membership-rewards
+      - name: Verify comment propagation and native post reads on PG17 and Workerd
+        env:
+          PLANETSCALE_PG17_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/lythaus_auth_test_post_control
+        run: node scripts/ci/run-publication-pg17.mjs --comments
+      - name: Verify gated standard image integrity and unchanged role boundaries
+        env:
+          PLANETSCALE_PG17_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/lythaus_auth_test_post_control
+        run: >-
+          node --experimental-strip-types --test --test-concurrency=1
+          packages/media/tests/standard-upload.test.mjs
+          packages/media/tests/standard-upload.workerd.mjs
+          packages/media/tests/standard-upload.postgres.mjs
+      - name: Verify inactive image orchestration, deletion and retries on PG17 and Workerd
+        env:
+          PLANETSCALE_PG17_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/lythaus_auth_test_post_control
+        run: >-
+          node --experimental-strip-types --test --test-concurrency=1
+          packages/authenticity/tests/image-detection-contract.test.mjs
+          packages/db/tests/image-detection.postgres.mjs
       - name: Verify publication CI target isolation
         env:
           PLANETSCALE_PG17_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/lythaus_auth_test_post_control
         run: node --test --test-concurrency=1 scripts/tests/publication-pg17-runner.test.mjs scripts/tests/publication-pg17-runner.postgres.mjs
+      - name: Verify isolated reputation cleanup and Jobs lifecycle on PostgreSQL 17
+        run: npm run test:reputation:pg17
       - run: npm run test:authenticity-foundation
       - run: npm run test:database-identity
       - run: npm run test:budget
       - run: npm ci --ignore-scripts --prefix apps/lythaus-authenticity-runtime
       - run: npx tsc -p apps/lythaus-authenticity-runtime/tsconfig.json --noEmit
-      - run: node --experimental-strip-types --test packages/authenticity/tests/beta.test.mjs packages/authenticity/tests/wp005a.test.mjs packages/authenticity/tests/wp005b.test.mjs
+      - run: node --experimental-strip-types --experimental-test-module-mocks --test packages/authenticity/tests/beta.test.mjs packages/authenticity/tests/beta-cache-fence.test.mjs packages/authenticity/tests/wp005a.test.mjs packages/authenticity/tests/wp005b.test.mjs
       - name: Exercise private alpha hardening regressions
         run: npm run test:authenticity-private-alpha
       - run: node --test scripts/tests/authenticity-beta-release.test.mjs
@@ -168,12 +270,63 @@ jobs:
       - run: npm run validate:planetscale-migrations
       - run: node scripts/ci/verify-planetscale-production-schema.mjs --manifest-only
       - run: npm run test:planetscale-production-migrations
+      - run: node --test scripts/tests/planetscale-cutover-identity-preflight.test.mjs
+      - run: node --test scripts/tests/planetscale-verifier-stats.test.mjs
+      - name: Prove bounded verifier stats grant and rollback on disposable PG17
+        env:
+          PLANETSCALE_PG17_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/lythaus_auth_test_post_control
+        run: node --test scripts/tests/planetscale-verifier-stats.postgres.mjs
+      - run: node --test scripts/tests/planetscale-0021-restore-evidence-loader.test.mjs
+      - name: Verify bounded owner recovery exception and required CI registration
+        run: node --test scripts/tests/owner-recovery-exception.test.mjs scripts/tests/owner-recovery-ci-registration.test.mjs
       - run: npm run validate:planetscale-extensions
       - run: node --test scripts/tests/provider-audit-contract.test.mjs
       - run: node --test scripts/tests/production-worker-probe.test.mjs
       - run: node --test scripts/tests/production-gates.test.mjs
       - run: npm run validate:production-gates
       - run: node --test scripts/tests/public-waitlist-cutover.test.mjs
+      - name: Verify protected Admin diagnostic and serving bindings
+        run: >-
+          node --experimental-test-module-mocks --experimental-strip-types --test
+          apps/lythaus-admin-api/tests/solo-recovery-diagnostic.test.mjs
+          apps/lythaus-admin-api/tests/new-core-admin-read-errors.test.mjs
+          scripts/tests/prepare-subject-diagnostic-policy.test.mjs
+          scripts/tests/subject-diagnostic-release-contract.test.mjs
+          scripts/tests/admin-runtime-target-pass-fail.test.mjs
+          scripts/tests/admin-health-request-receipt.test.mjs
+      - name: Verify disabled admin identity rebind on isolated PG17
+        env:
+          PLANETSCALE_PG17_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+          LYTHAUS_LOCAL_REBIND_PROPOSAL_TEST: synthetic
+        run: |
+          npm run validate:planetscale-postgres17
+          node --experimental-test-module-mocks --experimental-strip-types --test --test-concurrency=1 scripts/tests/admin-subject-rebind-capability.test.mjs scripts/tests/admin-subject-rebind-executor.test.mjs scripts/tests/admin-subject-rebind-connection.test.mjs scripts/tests/admin-subject-rebind-install-cli.test.mjs scripts/tests/admin-subject-rebind-install-packet.test.mjs scripts/tests/admin-subject-rebind-recovery.test.mjs scripts/tests/admin-subject-rebind-activation.test.mjs scripts/tests/admin-subject-rebind-activation.postgres.mjs apps/lythaus-admin-api/tests/admin-subject-rebind-protocol.test.mjs apps/lythaus-admin-api/tests/admin-subject-rebind-page.test.mjs apps/lythaus-admin-api/tests/admin-subject-rebind.pg17.mjs
+
+      - name: Check out the serving isolated Worker source for the signed-session rehearsal
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: fc1dce9683219edee3312cf339526b2850385aa2
+          path: isolated-worker-fixture
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22.23.4'
+      - name: Check out the reviewed full Admin candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 796be6129e0da2dbccd3f285aa7c34c2f201433a
+          path: candidate
+          persist-credentials: false
+      - name: Verify the exact full Admin module for isolated staging
+        run: bash scripts/ci/build-isolated-enrollment-module.sh
+      - name: Rehearse signed owner and outsider sessions through the sealed Worker and disposable PG17
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          npm --prefix isolated-worker-fixture ci --ignore-scripts --no-audit --no-fund
+          npm --prefix isolated-worker-fixture/apps/control-panel ci --ignore-scripts --no-audit --no-fund
+          node scripts/ci/new-core-isolated-repair-pins.mjs prepare isolated-worker-fixture "$RUNNER_TEMP/isolated-worker-fixture"
+          bash scripts/ci/new-core-isolated-pg-test.sh isolated-worker-fixture "$RUNNER_TEMP/isolated-worker-fixture" --binding-fix
 
   activity_pilot:
     name: Disabled activity pilot integration
@@ -372,7 +525,12 @@ jobs:
             -g '!.dart_tool/**' \
             | xargs -r dart format --output=none --set-exit-if-changed
       - run: flutter analyze
-      - run: node --test scripts/tests/version-web-entrypoints.test.mjs
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit
+      - run: node --test scripts/tests/version-web-entrypoints.test.mjs scripts/tests/approved-brand-assets.test.mjs scripts/tests/flutter-bootstrap.test.mjs
       - run: bash scripts/test-with-coverage.sh
       - run: bash scripts/check_coverage_gates.sh
       - name: Build immutable web release artifact
@@ -398,17 +556,81 @@ jobs:
           path: build/web
           if-no-files-found: error
           retention-days: 7
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with:
-          node-version: '22'
-          cache: npm
-      - run: npm ci --ignore-scripts --no-audit
       - name: Enforce per-module authentication coverage
         run: node scripts/check-auth-flutter-coverage.mjs
       - name: Install authentication test browsers
         run: npx playwright install --with-deps chromium webkit
+      - name: Build live reload gate Flutter fixture
+        run: flutter build web --debug --no-pub --no-wasm-dry-run --no-web-resources-cdn --target test/browser/web_release_gate_entry.dart --output build/web-release-gate-fixture
+      - name: Verify compiled Flutter reload gate and bridge
+        run: node scripts/tests/web-release-gate.browser.mjs
+      - name: Build adaptive shell regression fixture
+        run: flutter build web --debug --no-pub --no-wasm-dry-run --no-web-resources-cdn --target test/browser/adaptive_shell_entry.dart --output build/adaptive-shell-web
+      - name: Verify adaptive composer survival in Chromium and WebKit
+        env:
+          NAVIGATION_SOURCE: ${{ github.sha }}
+        run: |
+          node scripts/tests/adaptive-shell.browser.mjs
+          NAVIGATION_BROWSER=webkit node scripts/tests/adaptive-shell.browser.mjs
+      - name: Upload adaptive shell evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: adaptive-shell-browser-evidence
+          path: build/adaptive-shell-evidence
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Build approved brand browser fixtures
+        run: |
+          python3 scripts/tests/approved-brand-path-generator.test.py
+          node --test scripts/tests/brand-artwork-pixels.test.mjs scripts/tests/brand-diagnostic-pair.test.mjs scripts/tests/full-login-source.test.mjs scripts/tests/full-login-pixels.test.mjs scripts/tests/full-login-startup-contract.test.mjs scripts/tests/frame-dwell-contract.test.mjs
+          python3 scripts/generate-approved-brand-paths.py --check
+          flutter build web --release --no-pub --no-tree-shake-icons --no-wasm-dry-run --no-web-resources-cdn --target test/browser/approved_brand_entry.dart --output build/brand-web
+          node --test scripts/tests/brand-login-contracts.test.mjs scripts/tests/brand-login-draft.test.mjs
+          bash scripts/build-brand-login-fixtures.sh
+          node --test scripts/tests/brand-onboarding-contracts.test.mjs
+          bash scripts/build-brand-onboarding-fixtures.sh
+          npm ci --ignore-scripts --no-audit --prefix apps/control-panel
+          npm run build --prefix apps/control-panel
+      - name: Verify approved brand rendering in Chromium and WebKit
+        id: approved_brand_gate
+        env:
+          BRAND_SOURCE: ${{ github.sha }}
+        run: |
+          brand_status=0
+          BRAND_BROWSER=chromium BRAND_CASE=login-dark-390 \
+            BRAND_EVIDENCE=build/brand-evidence/login-dark390-repro \
+            node scripts/tests/approved-brand.browser.mjs || brand_status=$?
+          node scripts/tests/approved-brand.browser.mjs || brand_status=$?
+          BRAND_BROWSER=webkit node scripts/tests/approved-brand.browser.mjs || brand_status=$?
+          exit "$brand_status"
+      - name: Diagnose failed brand gate in hosted WPE
+        if: ${{ failure() && steps.approved_brand_gate.outcome == 'failure' }}
+        timeout-minutes: 15
+        env:
+          DIAGNOSTIC_REVIEW_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          FULL_LOGIN_ENGINE: webkit
+        run: bash scripts/run-full-login-scale-diagnostic.sh
+      - name: Upload failure-only WPE diagnosis
+        if: ${{ always() && steps.approved_brand_gate.outcome == 'failure' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: full-login-scale-wpe
+          path: build/full-login-scale
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Upload approved brand screenshots
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: approved-brand-browser-evidence
+          path: build/brand-evidence
+          if-no-files-found: warn
+          retention-days: 7
       - name: Verify rendered Flutter authentication journey
         run: node --experimental-strip-types --test --test-timeout=600000 scripts/tests/flutter-auth.browser.mjs scripts/tests/optional-profile.browser.mjs scripts/tests/guest-account-entry.browser.mjs scripts/tests/native-notifications.browser.mjs scripts/tests/privacy-requests.browser.mjs
+      - name: Verify public read-only browser redirect boundary
+        run: node --test scripts/tests/public-read-only-browser-policy.browser.mjs
       - name: Upload guest tag search browser evidence
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
@@ -482,7 +704,17 @@ jobs:
       - name: Verify existing browsers receive new app entrypoints
         run: node scripts/tests/web-release-cache.browser.mjs
       - name: Verify homepage optical and accessibility contracts
+        env:
+          HOMEPAGE_QA_DIR: ${{ runner.temp }}/lythaus-marketing-brand-evidence
         run: npm run marketing:test:browser
+      - name: Upload marketing brand browser evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: marketing-brand-browser-evidence
+          path: ${{ runner.temp }}/lythaus-marketing-brand-evidence
+          if-no-files-found: warn
+          retention-days: 7
       - name: Verify rendered email authentication controls
         run: |
           node --test --test-name-pattern='^chromium ' --test-timeout=60000 apps/marketing-site/tests/auth-journey.browser.mjs

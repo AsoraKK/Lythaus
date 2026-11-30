@@ -1,8 +1,11 @@
 // ignore_for_file: public_member_api_docs
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:lythaus/features/auth/domain/auth_required_exception.dart';
 import 'package:lythaus/features/feed/domain/social_feed_repository.dart';
 import 'package:lythaus/features/auth/application/auth_providers.dart';
 import 'package:lythaus/features/feed/application/social_feed_providers.dart';
@@ -10,6 +13,7 @@ import 'package:lythaus/design_system/components/lyth_empty_state.dart';
 import 'package:lythaus/state/models/post_feed_item_mapper.dart';
 import 'package:lythaus/ui/components/feed_card.dart';
 import 'package:lythaus/ui/components/reading_pane.dart';
+import 'package:lythaus/ui/components/sign_in_required.dart';
 import 'package:lythaus/ui/theme/spacing.dart';
 
 class FeedSearchScreen extends ConsumerStatefulWidget {
@@ -263,7 +267,11 @@ class _FeedSearchScreenState extends ConsumerState<FeedSearchScreen> {
     );
   }
 
-  void _retrySearch() => ref.invalidate(feedSearchProvider(_searchKey));
+  void _retrySearch([FeedSearchKey? key]) {
+    unawaited(
+      ref.read(feedSearchProvider(key ?? _searchKey).notifier).refresh(),
+    );
+  }
 
   Widget _scrollableResultState(Widget child) => LayoutBuilder(
     builder: (context, constraints) => SingleChildScrollView(
@@ -276,6 +284,13 @@ class _FeedSearchScreenState extends ConsumerState<FeedSearchScreen> {
   );
 
   Widget _searchError(Object error, FeedSearchKey key) {
+    if (error is AuthRequiredException) {
+      return SignInRequired(
+        message:
+            'Your session could not be verified. Sign in again or continue as a guest.',
+        returnTo: _location,
+      );
+    }
     if (error is SocialFeedException) {
       switch (error.code) {
         case 'invalid_tag_search':
@@ -291,7 +306,7 @@ class _FeedSearchScreenState extends ConsumerState<FeedSearchScreen> {
             title: 'Tag search is temporarily unavailable.',
             subtitle: 'Try again in a moment.',
             actionLabel: 'Retry search',
-            onAction: _retrySearch,
+            onAction: () => _retrySearch(key),
           );
         case 'rate_limit_exceeded':
           return LythEmptyState(
@@ -299,7 +314,7 @@ class _FeedSearchScreenState extends ConsumerState<FeedSearchScreen> {
             title: 'You are searching too quickly.',
             subtitle: 'Wait a moment, then try again.',
             actionLabel: 'Try again',
-            onAction: _retrySearch,
+            onAction: () => _retrySearch(key),
           );
         case 'FEED_UNAVAILABLE':
           return _retryableError('This search service is not available.', key);
@@ -318,7 +333,7 @@ class _FeedSearchScreenState extends ConsumerState<FeedSearchScreen> {
             Text(message),
             const SizedBox(height: Spacing.md),
             FilledButton(
-              onPressed: () => ref.invalidate(feedSearchProvider(key)),
+              onPressed: () => _retrySearch(key),
               child: const Text('Retry search'),
             ),
           ],
@@ -328,11 +343,6 @@ class _FeedSearchScreenState extends ConsumerState<FeedSearchScreen> {
   }
 
   Future<void> _refreshSearch(FeedSearchKey key) async {
-    ref.invalidate(feedSearchProvider(key));
-    try {
-      await ref.read(feedSearchProvider(key).future);
-    } catch (_) {
-      // The provider retains the error for its explicit retry state.
-    }
+    await ref.read(feedSearchProvider(key).notifier).refresh();
   }
 }

@@ -29,6 +29,7 @@ const internalRouteKeys = new Set([
   'GET /internal/readiness/database-identity',
   'POST /internal/readiness/transactional-email-key-compatibility',
   'POST /internal/production-auth-acceptance/resend-fixture',
+  'POST /internal/production-auth-acceptance/age-resend-fixture',
   'POST /internal/production-auth-acceptance/challenge-observation',
 ]);
 const intentionalStartsWithPrefixes = new Set([
@@ -368,9 +369,11 @@ describe('source-derived OpenAPI route parity', () => {
       public: publicExtraction.routes.filter((route) => !internalRouteKeys.has(routeKey(route))).length,
       admin: adminExtraction.routes.filter((route) => !internalRouteKeys.has(routeKey(route))).length,
     };
-    expect(routeCounts).toEqual({ public: 128, admin: 64 });
+    expect(routeCounts).toEqual({ public: 130, admin: 65 });
     expect(runtimeRoutes.map(routeKey)).toEqual(expect.arrayContaining([
       'GET /.well-known/jwks.json',
+      'PUT /media/uploads/{param}/bytes',
+      'GET /media/uploads/{param}',
       'GET /users/me/posts',
       'GET /users/me/comments',
       'GET /analytics/activity-consent',
@@ -398,6 +401,7 @@ describe('source-derived OpenAPI route parity', () => {
       'GET /admin/appeals/community/queue',
       'GET /admin/appeals/{param}/evidence',
       'POST /admin/appeals/{param}/triage',
+      'POST /admin/moderation/cases/{param}/rereview',
       'POST /admin/reputation/comments/{param}/context-review',
       'PUT /admin/reviewers/{param}/qualification',
     ]));

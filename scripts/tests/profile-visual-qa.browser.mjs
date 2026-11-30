@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
@@ -24,6 +25,9 @@ const mime = {
   '.woff2': 'font/woff2',
 };
 const accessToken = 'synthetic-profile-visual-token';
+const contentFont = JSON.parse(await readFile(new URL('./fixtures/content-engine-font.json', import.meta.url), 'utf8'));
+const contentFontBody = Buffer.from(contentFont.base64, 'base64');
+assert.equal(createHash('sha256').update(contentFontBody).digest('hex'), contentFont.sha256);
 const owner = {
   id: '018f0000-0000-7000-8000-000000000001',
   email: 'profile-owner@example.invalid',
@@ -169,6 +173,10 @@ test(
         let commentsMode = 'empty';
         let postErrorsRemaining = 0;
         let ownerProfileReadDelay = 0;
+        let feedMode = 'empty';
+        let rewardsMode = 'error';
+        let rewardsRetryGate = null;
+        let rewardsReads = 0;
         const apiCalls = [];
         const runtimeErrors = [];
         const ownerPostsCalls = [];
@@ -350,6 +358,43 @@ test(
               promotionBlockers: [],
               evaluatedAt: null,
             };
+          } else if (requestUrl.pathname === '/api/bookmarks') {
+            assert.equal(request.method(), 'GET');
+            assert.equal(requestHeaders.authorization, `Bearer ${accessToken}`);
+            body = { items: [] };
+          } else if (requestUrl.pathname === '/api/subscription/status') {
+            body = {
+              tier: 'free',
+              entitlements: { maxCustomFeeds: 1, newsBoardAccess: 'none' },
+            };
+          } else if (requestUrl.pathname === '/api/feed/discover') {
+            body = {
+              items: feedMode === 'single'
+                ? [{ ...firstPage[0], authorUsername: owner.displayName }]
+                : [],
+              hasMore: false,
+              nextCursor: null,
+            };
+          } else if (requestUrl.pathname === '/api/rewards/me') {
+            assert.equal(request.method(), 'GET');
+            assert.equal(requestHeaders.authorization, `Bearer ${accessToken}`);
+            rewardsReads += 1;
+            if (rewardsRetryGate) await rewardsRetryGate;
+            status = rewardsMode === 'error' ? 503 : 200;
+            body = status === 503 ? { error: 'synthetic_service_failure' } : {
+              subscriptionTier: 'free',
+              reputationLevel: 0,
+              reputationBand: 'Synthetic fixture band',
+              availableRewardLevels: [],
+              maxOptionsPerLevel: 0,
+              redemptionStatus: 'restricted',
+              fraudRiskStatus: 'normal',
+              offers: [],
+              redemptionHistory: [],
+              affiliateDisclosure: '',
+            };
+          } else if (/^\/api\/reputation\/me\/reports\/monthly\/\d{4}-\d{2}$/.test(requestUrl.pathname)) {
+            body = { reportState: 'pending', reasonCode: 'approval_unavailable', report: null };
           } else if (requestUrl.pathname === '/api/rewards/me/monthly') {
             body = {
               state: 'pending',
@@ -401,6 +446,10 @@ test(
             ignoreHTTPSErrors: true,
           });
           await installFlutterEngineFonts(context);
+          await context.route(contentFont.source, route => route.fulfill({
+            contentType: 'font/woff2', body: contentFontBody,
+            headers: { 'access-control-allow-origin': '*' },
+          }));
           const page = await context.newPage();
           page.setDefaultTimeout(30000);
           page.on('pageerror', (error) => runtimeErrors.push(error.message));
@@ -416,12 +465,18 @@ test(
             const expectedHiddenProfile =
               location.url === `https://api.lythaus.co/api/users/${hiddenMember.id}` &&
               /^Failed to load resource:.*404/.test(message.text());
+            const expectedRewardsError =
+              location.url === 'https://api.lythaus.co/api/rewards/me' &&
+              /^Failed to load resource:.*503/.test(message.text());
             if (
               !expectedRefreshRejection &&
               !expectedProfileError &&
+              !expectedRewardsError &&
               !expectedHiddenProfile
             ) {
-              runtimeErrors.push(message.text());
+              const detail = `${message.text()} (${location.url})`;
+              if (!runtimeErrors.includes(detail)) t.diagnostic(detail);
+              runtimeErrors.push(detail);
             }
           });
 
@@ -484,7 +539,7 @@ test(
               })
               .click();
             const profileTab = page
-              .getByRole('button', { name: /^Profile(?:\b|$)/ })
+              .getByRole('button', { name: /^Profile(?:$|\s+Tab)/ })
               .first();
             await profileTab.waitFor({ timeout: 90000 });
             await profileTab.click();
@@ -612,8 +667,98 @@ test(
           assert.equal(ownProfile.presentationPreferences.horizontalSwipeEnabled, true);
           await openApp();
           await signIn();
+          const nav = (name) => page.getByRole('button', {
+            name: new RegExp(`^${name}(?:$|\\s+Tab)`),
+          }).and(page.locator(':not([aria-disabled="true"])')).first();
+          await nav('Discover').click();
+          const emptyFeed = page.locator('flt-semantics').getByText('No public posts yet', { exact: true });
+          await emptyFeed.waitFor();
+          await page.getByText(
+            'Only public posts appear in Discover. Your private and pending posts are in Profile.',
+            { exact: true },
+          ).waitFor();
+          const wordmarks = page.getByRole('img', { name: 'Lythaus', exact: true });
+          await wordmarks.first().waitFor();
+          const wordmarkBoxes = await Promise.all(
+            (await wordmarks.all()).map(mark => mark.boundingBox()),
+          );
+          assert.ok(wordmarkBoxes.some(box => box && box.y < 100 && box.height >= 35),
+            'An approved Lythaus wordmark is visible in the header');
+          const discoveryFeed = page.getByLabel('Discovery', { exact: true });
+          await discoveryFeed.waitFor();
+          assert.equal(await discoveryFeed.count(), 1,
+            'The feed carousel has one accessible Discovery control');
+          assert.equal(await page.getByText('Some feeds could not be loaded.', { exact: true }).count(), 0,
+            'Valid empty custom feeds and free entitlements load without an error');
+          assert.equal(await nav('Discover').count(), 1,
+            'Discover navigation remains available beside the branded header');
+          await screenshot('feed-branded-empty');
+          feedMode = 'single';
+          await page.getByRole('button', { name: 'Check for posts', exact: true }).click();
+          await page.getByRole('button', { name: 'Post actions', exact: true }).waitFor();
+          assert.equal(await emptyFeed.count(), 0);
+          assert.doesNotMatch(await profileText(), /watering rota|Draft planting schedule|private reminder/);
+          await screenshot('feed-branded-single');
+
+          ownProfile.moderationState = 'under_review';
+          await openApp('/?tab=profile');
+          const reviewNotice = page.locator('flt-semantics').getByText(
+            'Profile visibility & review', { exact: false },
+          ).last();
+          await reviewNotice.waitFor();
+          assert.ok((await reviewNotice.textContent()).includes(
+            'Saved, under review. Your profile changes are not public yet.',
+          ));
+          const noticeBox = await reviewNotice.boundingBox();
+          const bioBox = await page.getByText(owner.bio, { exact: true }).boundingBox();
+          const settingsBox = await page.getByRole('button', {
+            name: /^Settings[\s\S]*Security, privacy and notifications/,
+          }).boundingBox();
+          assert.ok(bioBox && noticeBox && settingsBox &&
+            bioBox.y < noticeBox.y && noticeBox.y + noticeBox.height <= settingsBox.y,
+          'Profile moderation notice belongs below the bio and above Settings');
+          await screenshot('owner-profile-review-notice');
+
+          await nav('Rewards').click();
+          const rewardRetry = page.getByRole('button', { name: 'Retry', exact: true });
+          const rewardError = page.getByText('Rewards could not be loaded', { exact: true });
+          await rewardError.waitFor();
+          await page.getByText('The Rewards service could not complete the request. Try again later.', { exact: true }).waitFor();
+          const assertNoRewardFallback = async () => {
+            assert.doesNotMatch(await profileText(), /Your rewards status|Subscription tier:|Reputation level:|No reward offers are currently available\.|No rewards redeemed yet\.|synthetic_service_failure/);
+            assert.equal(await page.getByRole('button', { name: 'Redeem', exact: true }).count(), 0);
+          };
+          await assertNoRewardFallback();
+          await screenshot('rewards-service-error');
+          const readsBeforeRetry = rewardsReads;
+          let releaseRetry;
+          rewardsRetryGate = new Promise(resolve => { releaseRetry = resolve; });
+          await rewardRetry.click();
+          try {
+            await page.getByText('Loading your rewards…', { exact: true }).waitFor();
+            assert.equal(await rewardRetry.count(), 0);
+            await assertNoRewardFallback();
+            await screenshot('rewards-retry-loading');
+          } finally {
+            rewardsRetryGate = null;
+            releaseRetry();
+          }
+          await rewardError.waitFor();
+          assert.ok(rewardsReads > readsBeforeRetry, 'Retry performs a fresh Rewards read');
+          await assertNoRewardFallback();
+          await screenshot('rewards-repeated-error');
+          rewardsMode = 'recovered';
+          await rewardRetry.click();
+          await page.locator('flt-semantics').getByText('Reputation band: Synthetic fixture band', { exact: false }).last().waitFor();
+          assert.ok((await profileText()).includes('Redemption status: restricted'));
+          assert.equal(await rewardError.count(), 0);
+          assert.equal(await page.getByRole('button', { name: 'Redeem', exact: true }).count(), 0);
+          await screenshot('rewards-recovered');
+          ownProfile.moderationState = 'allowed';
+          await openApp('/?tab=profile');
+          await page.getByRole('button', { name: /^Edit profile(?:\b|$)/ }).waitFor();
           const profileTab = page
-            .getByRole('button', { name: /^Profile(?:\b|$)/ })
+            .getByRole('button', { name: /^Profile(?:$|\s+Tab)/ })
             .first();
           assert.ok(await profileTab.isVisible());
           assert.ok(await page.getByText(owner.displayName, { exact: true }).count() >= 1);
@@ -640,6 +785,7 @@ test(
           const loadedCommentsCalls = ownerCommentsCalls.length;
           await page.getByRole('tab', { name: /^Posts/ }).click();
           await moveHeadingNearTop('Your posts');
+          await page.getByText('No posts are available in this list.', { exact: false }).waitFor();
           assert.ok((await profileText()).includes('No posts are available in this list.'));
           await screenshot('owner-empty');
           await page.getByRole('tab', { name: /^Comments/ }).click();
@@ -764,12 +910,53 @@ test(
           assert.equal(ownerPostsCalls.length, ownerCallCount);
           await screenshot('other-profile-public');
           const otherProfileUrl = page.url();
-          await page.getByRole('button', { name: 'Back', exact: true }).click();
-          await page.waitForFunction(
-            (currentUrl) => window.location.href !== currentUrl,
-            otherProfileUrl,
-            { timeout: 10000 },
-          );
+          const backReads = [];
+          const observeBackRead = (request) => {
+            const url = new URL(request.url());
+            if (request.method() === 'GET' && url.hostname === 'api.lythaus.co' &&
+                ['/api/subscription/status', '/api/custom-feeds', '/api/feed/discover'].includes(url.pathname)) {
+              backReads.push(request);
+            }
+          };
+          let backDeadline;
+          page.on('request', observeBackRead);
+          try {
+            await Promise.race([
+              (async () => {
+                await page.getByRole('button', { name: 'Back', exact: true }).click();
+                await page.waitForFunction(
+                  (currentUrl) => window.location.href !== currentUrl,
+                  otherProfileUrl,
+                  { timeout: 10000 },
+                );
+                await page.locator('flt-semantics').getByText(
+                  'Public posts, newest first.', { exact: true },
+                ).waitFor({ timeout: 10000 });
+                await page.getByRole('button', {
+                  name: 'Post actions', exact: true,
+                }).waitFor({ timeout: 10000 });
+                await page.locator('flt-semantics').getByText(
+                  'Loading posts', { exact: true },
+                ).waitFor({ state: 'hidden', timeout: 10000 });
+                let completed = 0;
+                while (completed < backReads.length) {
+                  const request = backReads[completed++];
+                  const response = await request.response();
+                  assert.ok(response?.ok(), `Back navigation read failed: ${request.url()}`);
+                  assert.equal(await response.finished(), null,
+                    `Back navigation read did not finish: ${request.url()}`);
+                }
+              })(),
+              new Promise((_, reject) => {
+                backDeadline = setTimeout(() => reject(new Error(
+                  'Back navigation and its observed fixture reads did not complete within 10 seconds',
+                )), 10000);
+              }),
+            ]);
+          } finally {
+            clearTimeout(backDeadline);
+            page.off('request', observeBackRead);
+          }
           const ownerCallCountAfterBack = ownerPostsCalls.length;
 
           await openApp(`/user/${hiddenMember.id}`);
@@ -808,7 +995,7 @@ test(
             height: window.innerHeight,
           }));
           const zoomedNavBox = await page
-            .getByRole('button', { name: /^Profile(?:\b|$)/ })
+            .getByRole('button', { name: /^Profile(?:$|\s+Tab)/ })
             .first()
             .boundingBox();
           const contentBottom = zoomedNavBox?.y ?? zoomViewport.height;
@@ -906,6 +1093,7 @@ test(
             theme,
             viewport: size.name,
             ownerProfileReloadDelayMs: ownerProfileReadDelay,
+            rewardsReads,
             ownerPostsRequests: ownerPostsCalls.length,
             ownerCommentsRequests: ownerCommentsCalls.length,
             ownerCommentsCursors: ownerCommentsCalls.map(({ cursor }) => cursor),
@@ -931,8 +1119,11 @@ test(
                   requestPath !== '/api/reputation/me' &&
                   requestPath !== '/api/users/me/reputation' &&
                   requestPath !== '/api/rewards/me/monthly' &&
+                  requestPath !== '/api/rewards/me' &&
+                  !/^\/api\/reputation\/me\/reports\/monthly\/\d{4}-\d{2}$/.test(requestPath) &&
                   ![
                     '/api/feed/discover',
+                    '/api/bookmarks',
                     '/api/custom-feeds',
                     '/api/subscription/status',
                   ].includes(requestPath) &&
@@ -975,7 +1166,7 @@ test(
         2,
       ),
     );
-    const expectedCaptures = selectedThemes.length * selectedSizes.length * 19;
+    const expectedCaptures = selectedThemes.length * selectedSizes.length * (19 + 7);
     assert.equal(captures.length, expectedCaptures, 'Every profile state screenshot must be captured');
     assert.deepEqual(
       configResults.flatMap(({ errors }) => errors),

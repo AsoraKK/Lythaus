@@ -102,6 +102,7 @@ import 'package:lythaus_api_client/src/model/comment.dart';
 import 'package:lythaus_api_client/src/model/comment_create_request.dart';
 import 'package:lythaus_api_client/src/model/comment_delete_response.dart';
 import 'package:lythaus_api_client/src/model/comment_page.dart';
+import 'package:lythaus_api_client/src/model/comment_page_all_of_capabilities.dart';
 import 'package:lythaus_api_client/src/model/comment_submission.dart';
 import 'package:lythaus_api_client/src/model/comment_update_request.dart';
 import 'package:lythaus_api_client/src/model/comment_update_response.dart';
@@ -158,17 +159,24 @@ import 'package:lythaus_api_client/src/model/legacy_appeal_vote_response.dart';
 import 'package:lythaus_api_client/src/model/legacy_refresh_token_request.dart';
 import 'package:lythaus_api_client/src/model/legal_hold_create.dart';
 import 'package:lythaus_api_client/src/model/legal_hold_response.dart';
+import 'package:lythaus_api_client/src/model/media_upload_bytes_response.dart';
 import 'package:lythaus_api_client/src/model/media_upload_finalise_response.dart';
 import 'package:lythaus_api_client/src/model/media_upload_session_create_request.dart';
 import 'package:lythaus_api_client/src/model/media_upload_session_created.dart';
+import 'package:lythaus_api_client/src/model/media_upload_status.dart';
+import 'package:lythaus_api_client/src/model/media_upload_status_publication.dart';
+import 'package:lythaus_api_client/src/model/media_upload_status_safety.dart';
 import 'package:lythaus_api_client/src/model/member_detail.dart';
 import 'package:lythaus_api_client/src/model/member_mutation_result.dart';
 import 'package:lythaus_api_client/src/model/member_problem_request.dart';
 import 'package:lythaus_api_client/src/model/member_request_page.dart';
 import 'package:lythaus_api_client/src/model/member_suggestion_request.dart';
 import 'package:lythaus_api_client/src/model/member_support_request.dart';
+import 'package:lythaus_api_client/src/model/moderation_case_revision.dart';
 import 'package:lythaus_api_client/src/model/moderation_decision_request.dart';
 import 'package:lythaus_api_client/src/model/moderation_decision_response.dart';
+import 'package:lythaus_api_client/src/model/moderation_rereview_request.dart';
+import 'package:lythaus_api_client/src/model/moderation_rereview_response.dart';
 import 'package:lythaus_api_client/src/model/moderation_state.dart';
 import 'package:lythaus_api_client/src/model/monthly_context_review_error.dart';
 import 'package:lythaus_api_client/src/model/monthly_context_review_request.dart';
@@ -217,6 +225,7 @@ import 'package:lythaus_api_client/src/model/personal_feed_page.dart';
 import 'package:lythaus_api_client/src/model/post.dart';
 import 'package:lythaus_api_client/src/model/post_revision.dart';
 import 'package:lythaus_api_client/src/model/post_revision_response.dart';
+import 'package:lythaus_api_client/src/model/posts_comments_list503_response.dart';
 import 'package:lythaus_api_client/src/model/posts_delete200_response.dart';
 import 'package:lythaus_api_client/src/model/posts_get200_response.dart';
 import 'package:lythaus_api_client/src/model/posts_owner_view200_response.dart';
@@ -269,6 +278,8 @@ import 'package:lythaus_api_client/src/model/simple_error.dart';
 import 'package:lythaus_api_client/src/model/storage_usage_get200_response.dart';
 import 'package:lythaus_api_client/src/model/storage_usage_get200_response_storage.dart';
 import 'package:lythaus_api_client/src/model/subscription_status.dart';
+import 'package:lythaus_api_client/src/model/subscription_status401_response.dart';
+import 'package:lythaus_api_client/src/model/subscription_status500_response.dart';
 import 'package:lythaus_api_client/src/model/subscription_status_entitlements.dart';
 import 'package:lythaus_api_client/src/model/suggestion_submission.dart';
 import 'package:lythaus_api_client/src/model/support_error.dart';
@@ -391,6 +402,7 @@ part 'serializers.g.dart';
   CommentCreateRequest,
   CommentDeleteResponse,
   CommentPage,
+  CommentPageAllOfCapabilities,
   CommentSubmission,
   CommentUpdateRequest,
   CommentUpdateResponse,
@@ -447,17 +459,24 @@ part 'serializers.g.dart';
   LegacyRefreshTokenRequest,
   LegalHoldCreate,
   LegalHoldResponse,
+  MediaUploadBytesResponse,
   MediaUploadFinaliseResponse,
   MediaUploadSessionCreateRequest,
   MediaUploadSessionCreated,
+  MediaUploadStatus,
+  MediaUploadStatusPublication,
+  MediaUploadStatusSafety,
   MemberDetail,
   MemberMutationResult,
   MemberProblemRequest,
   MemberRequestPage,
   MemberSuggestionRequest,
   MemberSupportRequest,
+  ModerationCaseRevision,
   ModerationDecisionRequest,
   ModerationDecisionResponse,
+  ModerationRereviewRequest,
+  ModerationRereviewResponse,
   ModerationState,
   MonthlyContextReviewError,
   MonthlyContextReviewRequest,
@@ -506,6 +525,7 @@ part 'serializers.g.dart';
   Post,
   PostRevision,
   PostRevisionResponse,
+  PostsCommentsList503Response,
   PostsDelete200Response,
   PostsGet200Response,
   PostsOwnerView200Response,
@@ -558,6 +578,8 @@ part 'serializers.g.dart';
   StorageUsageGet200Response,
   StorageUsageGet200ResponseStorage,
   SubscriptionStatus,
+  SubscriptionStatus401Response,
+  SubscriptionStatus500Response,
   SubscriptionStatusEntitlements,
   SuggestionSubmission,
   SupportError,

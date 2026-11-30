@@ -54,8 +54,12 @@ on:
       - 'packages/contracts/fixtures/monthly-rewards-response-preparation.mjs'
       - 'apps/lythaus-public-api/src/monthly-reputation-routes.ts'
       - 'apps/lythaus-public-api/tests/monthly-reputation-routes.test.mjs'
+      - 'apps/lythaus-public-api/src/monthly-reputation-projection.ts'
+      - 'apps/lythaus-public-api/tests/monthly-reputation-projection.test.mjs'
       - 'apps/lythaus-jobs/tests/monthly-reputation-dsr.test.mjs'
       - 'packages/db/src/monthly-earning.ts'
+      - 'packages/db/src/monthly-assembly.ts'
+      - 'packages/db/src/monthly-peer-participation.ts'
       - 'packages/db/src/monthly-context*.ts'
       - 'packages/db/src/monthly-publication.ts'
       - 'packages/db/src/monthly-reward-*.ts'
@@ -67,12 +71,16 @@ on:
       - 'apps/lythaus-jobs/src/index.ts'
       - 'apps/lythaus-jobs/tests/monthly-reputation.postgres.mjs'
       - 'apps/lythaus-jobs/tests/monthly-earning.postgres.mjs'
+      - 'apps/lythaus-public-api/tests/community-appeals.postgres.mjs'
       - 'apps/lythaus-jobs/tests/monthly-context.postgres.mjs'
       - 'apps/lythaus-jobs/tests/monthly-reward-*.postgres.mjs'
       - 'apps/lythaus-jobs/tests/monthly-reward-*.cases.mjs'
       - 'apps/lythaus-jobs/tests/monthly-reputation-report.cases.mjs'
       - 'apps/lythaus-public-api/src/monthly-reputation-report-export.ts'
       - 'scripts/ci/planetscale-migration-*.mjs'
+      - 'scripts/ci/planetscale-media-quarantine-*.mjs'
+      - 'scripts/ci/apply-planetscale-production-migrations.mjs'
+      - 'scripts/tests/planetscale-media-quarantine.postgres.mjs'
       - 'scripts/ci/auth-incident-database-contract.mjs'
       - 'scripts/ci/audit-production-auth-incident.mjs'
       - 'scripts/ci/reconcile-planetscale-schema-verifier.mjs'
@@ -116,6 +124,18 @@ jobs:
         env:
           PLANETSCALE_PG17_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
         run: npm run validate:planetscale-postgres17
+      - name: Verify membership entitlement boundaries on disposable PostgreSQL 17
+        env:
+          PLANETSCALE_PG17_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+        run: >-
+          node --experimental-strip-types --experimental-test-module-mocks
+          --test --test-concurrency=1
+          apps/lythaus-admin-api/tests/membership-entitlements.postgres.mjs
+          apps/lythaus-public-api/tests/membership-entitlements.postgres.mjs
+      - name: Prove staged 0021 effective progress visibility and marker drift refusal
+        env:
+          PLANETSCALE_PG17_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+        run: node --test scripts/tests/planetscale-media-quarantine.postgres.mjs
       - name: Validate disabled monthly rewards response contracts and adapters
         run: >-
           node --experimental-strip-types --experimental-test-coverage
@@ -204,10 +224,12 @@ jobs:
           '--test-coverage-include=packages/db/src/monthly-reward-claims.ts'
           '--test-coverage-include=packages/db/src/monthly-reputation-report.ts'
           '--test-coverage-include=apps/lythaus-public-api/src/monthly-reputation-report-export.ts'
+          '--test-coverage-include=apps/lythaus-public-api/src/monthly-reputation-projection.ts'
           --test-coverage-lines=80 --test-coverage-branches=80
           --test apps/lythaus-jobs/tests/monthly-reward-selections.postgres.mjs
           packages/db/tests/monthly-reputation-report-config.test.mjs
           apps/lythaus-public-api/tests/monthly-reputation-routes.test.mjs
+          apps/lythaus-public-api/tests/monthly-reputation-projection.test.mjs
           apps/lythaus-jobs/tests/monthly-reputation-dsr.test.mjs
       - name: Prove column-only incident audit grants on real PostgreSQL
         env:
@@ -241,6 +263,13 @@ jobs:
         env:
           PLANETSCALE_PG17_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
         run: node --experimental-strip-types --experimental-test-module-mocks scripts/ci/validate-authenticity-alpha-postgres17.mjs
+      - name: Verify administrator rebind refuses a different PostgreSQL primary
+        env:
+          PLANETSCALE_PG17_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+          LYTHAUS_LOCAL_REBIND_PROPOSAL_TEST: synthetic-other-primary
+        run: >-
+          node --experimental-strip-types --experimental-test-module-mocks --test
+          apps/lythaus-admin-api/tests/admin-subject-rebind.pg17.mjs
 
   settled-clock:
     name: Monthly snapshots isolated settled clock

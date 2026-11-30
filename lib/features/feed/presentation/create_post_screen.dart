@@ -9,6 +9,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:lythaus/design_system/tokens/semantic_colors.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lythaus/design_system/theme/theme_build_context_x.dart';
@@ -23,6 +24,8 @@ import 'package:lythaus/core/analytics/analytics_events.dart';
 import 'package:lythaus/core/analytics/analytics_providers.dart';
 import 'package:lythaus/features/auth/application/auth_providers.dart';
 import 'package:lythaus/services/appeal_provider.dart';
+import 'package:lythaus/features/media/application/private_image_upload.dart';
+import 'package:lythaus/features/media/presentation/private_image_upload_card.dart';
 
 /// Screen for creating a new post
 class CreatePostScreen extends ConsumerStatefulWidget {
@@ -43,7 +46,24 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
 
   final _textController = TextEditingController();
   final _focusNode = FocusNode();
-  bool _memberDialogOpen = false;
+  Object? _memberDialogOwner;
+  Object? _appealDialogOwner;
+  Object? _appealDialogRouteOwner;
+  NavigatorState? _appealDialogNavigator;
+  Route<dynamic>? _appealDialogRoute;
+
+  bool get _memberDialogOpen => _memberDialogOwner != null;
+
+  Object? _claimMemberDialog() {
+    if (_memberDialogOpen) return null;
+    final owner = Object();
+    _memberDialogOwner = owner;
+    return owner;
+  }
+
+  void _releaseMemberDialog(Object owner) {
+    if (identical(_memberDialogOwner, owner)) _memberDialogOwner = null;
+  }
 
   @override
   void initState() {
@@ -59,6 +79,7 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
 
   @override
   void dispose() {
+    _dismissAppealDialog();
     _textController.dispose();
     _focusNode.dispose();
     super.dispose();
@@ -72,7 +93,22 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
         (registry) => registry.sessionEpoch,
       ),
     );
+    ref.listen<int>(
+      contentMutationRegistryProvider.select(
+        (registry) => registry.sessionEpoch,
+      ),
+      (previous, next) {
+        if (previous != null && previous != next) {
+          _dismissAppealDialog();
+        }
+      },
+    );
     final canCreate = ref.watch(canCreatePostProvider);
+    final privateImagesEnabled = ref.watch(privateImageUploadsEnabledProvider);
+    final imageBlocksPost =
+        privateImagesEnabled &&
+        canCreate &&
+        ref.watch(privateImageUploadProvider).blocksPost;
     final theme = Theme.of(context);
     final isAssisted = state.aiLabel == 'assisted';
     final canEdit =
@@ -113,7 +149,10 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
     });
 
     return PopScope(
-      canPop: !state.isSubmitting && (state.text.isEmpty || state.isSuccess),
+      canPop:
+          !imageBlocksPost &&
+          !state.isSubmitting &&
+          (state.text.isEmpty || state.isSuccess),
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _handleClose(context);
       },
@@ -133,6 +172,7 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
                   onPressed:
                       state.isSubmitting ||
                           state.isRestoring ||
+                          imageBlocksPost ||
                           !state.isValid ||
                           !canCreate
                       ? null
@@ -315,16 +355,20 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
                               ),
                             ),
                           const SizedBox(height: 12),
-                          Text(
-                            'Photos are not available yet',
-                            style: context.textTheme.titleSmall,
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Image sharing will open after the required safety '
-                            'and authenticity checks are ready. You can submit text for review.',
-                            style: context.textTheme.bodySmall,
-                          ),
+                          if (privateImagesEnabled && canCreate)
+                            PrivateImageUploadCard(canEdit: canEdit)
+                          else ...[
+                            Text(
+                              'Photos are not available yet',
+                              style: context.textTheme.titleSmall,
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Image sharing will open after the required safety '
+                              'and authenticity checks are ready. You can submit text for review.',
+                              style: context.textTheme.bodySmall,
+                            ),
+                          ],
                           const SizedBox(height: 12),
                           Text(
                             'Submissions stay private while publication checks are pending. '
@@ -375,8 +419,8 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
   }
 
   void _showPostingPolicy() {
-    if (_memberDialogOpen) return;
-    _memberDialogOpen = true;
+    final owner = _claimMemberDialog();
+    if (owner == null) return;
     showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -390,7 +434,7 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
           ),
         ],
       ),
-    ).whenComplete(() => _memberDialogOpen = false);
+    ).whenComplete(() => _releaseMemberDialog(owner));
   }
 
   void _handleSubmit() async {
@@ -417,6 +461,15 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
   }
 
   void _handleClose(BuildContext context) {
+    if (ref.read(privateImageUploadsEnabledProvider) &&
+        ref.read(privateImageUploadProvider).blocksPost) {
+      LythSnackbar.info(
+        context: context,
+        message:
+            'Finish or clear the private image selection before closing. Uploaded images remain private.',
+      );
+      return;
+    }
     if (_memberDialogOpen) return;
     final state = ref.read(postCreationProvider);
     if (state.isSubmitting) {
@@ -452,14 +505,17 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
   }
 
   void _showDiscardDialog(BuildContext context) {
-    if (_memberDialogOpen) return;
-    _memberDialogOpen = true;
+    final owner = _claimMemberDialog();
+    if (owner == null) return;
     final registry = ref.read(contentMutationRegistryProvider);
+    final reloadBlockKey = 'post-discard:${identityHashCode(owner)}';
+    registry.setReloadBlocked(reloadBlockKey, true);
     final epoch = registry.sessionEpoch;
     final actor = ref.read(currentUserProvider)?.id ?? 'session';
     var saving = false;
     String? error;
-    showDialog<void>(
+    late final Future<void> dialogFuture;
+    dialogFuture = showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) => StatefulBuilder(
@@ -527,6 +583,9 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
                         }
                         ref.read(postCreationProvider.notifier).reset();
                         Navigator.of(dialogContext).pop();
+                        await dialogFuture;
+                        await WidgetsBinding.instance.endOfFrame;
+                        if (!mounted) return;
                         _leaveComposer();
                       },
                 child: Text(saving ? 'Discarding…' : 'Discard'),
@@ -535,7 +594,11 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
           ),
         ),
       ),
-    ).whenComplete(() => _memberDialogOpen = false);
+    );
+    dialogFuture.whenComplete(() {
+      registry.setReloadBlocked(reloadBlockKey, false);
+      _releaseMemberDialog(owner);
+    });
   }
 
   void _onPostCreated(BuildContext context, CreatePostSuccess result) {
@@ -589,66 +652,163 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
   }
 
   Future<void> _submitBlockedAppeal(String caseId) async {
-    final controller = TextEditingController();
-    final statement = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
-        title: Text(
-          'Request an appeal review',
-          style: context.textTheme.headlineSmall,
-        ),
-        content: TextField(
-          controller: controller,
-          minLines: 3,
-          maxLines: 6,
-          decoration: const InputDecoration(
-            border: OutlineInputBorder(),
-            hintText:
-                'Briefly explain why this moderation case should be reviewed.',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(controller.text.trim()),
-            child: const Text('Submit'),
-          ),
-        ],
-      ),
-    );
-    controller.dispose();
+    if (!mounted || _memberDialogOpen) return;
+    final blocked = ref.read(postCreationProvider).blockedResult;
+    if (blocked?.appealEligible != true || blocked?.appealCaseId != caseId) {
+      return;
+    }
 
-    if (!mounted) return;
-    if (statement == null || statement.trim().length < 10) {
+    final owner = _claimMemberDialog();
+    if (owner == null) return;
+    _appealDialogOwner = owner;
+    final registry = ref.read(contentMutationRegistryProvider);
+    final reloadBlockKey = 'post-appeal:${identityHashCode(owner)}';
+    registry.setReloadBlocked(reloadBlockKey, true);
+    final sessionEpoch = registry.sessionEpoch;
+    var statementValue = '';
+    try {
+      final navigator = Navigator.of(context, rootNavigator: true);
+      final route = DialogRoute<String>(
+        context: context,
+        builder: (dialogContext) {
+          if (!identical(_appealDialogOwner, owner) ||
+              sessionEpoch != registry.sessionEpoch) {
+            return const SizedBox.shrink();
+          }
+          return AlertDialog(
+            scrollable: true,
+            title: Text(
+              'Request an appeal review',
+              style: dialogContext.textTheme.headlineSmall,
+            ),
+            content: TextField(
+              onChanged: (value) => statementValue = value,
+              minLines: 3,
+              maxLines: 6,
+              decoration: const InputDecoration(
+                border: OutlineInputBorder(),
+                hintText:
+                    'Briefly explain why this moderation case should be reviewed.',
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () =>
+                    Navigator.of(dialogContext).pop(statementValue.trim()),
+                child: const Text('Submit'),
+              ),
+            ],
+          );
+        },
+        barrierColor:
+            DialogTheme.of(context).barrierColor ??
+            Theme.of(context).dialogTheme.barrierColor ??
+            LythSemanticColors.canvas.withValues(alpha: 0.54),
+        barrierDismissible: true,
+        barrierLabel: MaterialLocalizations.of(
+          context,
+        ).modalBarrierDismissLabel,
+        useSafeArea: true,
+        themes: InheritedTheme.capture(from: context, to: navigator.context),
+        traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
+      );
+      _appealDialogRouteOwner = owner;
+      _appealDialogNavigator = navigator;
+      _appealDialogRoute = route;
+      final statement = await navigator.push<String>(route);
+      if (identical(_appealDialogRouteOwner, owner)) {
+        _appealDialogRouteOwner = null;
+        _appealDialogNavigator = null;
+        _appealDialogRoute = null;
+      }
+
+      if (!mounted ||
+          sessionEpoch != registry.sessionEpoch ||
+          statement == null) {
+        return;
+      }
+      final currentBlocked = ref.read(postCreationProvider).blockedResult;
+      if (currentBlocked?.appealEligible != true ||
+          currentBlocked?.appealCaseId != caseId) {
+        return;
+      }
+      if (statement.trim().length < 10) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Please provide at least 10 characters for your appeal.',
+              style: context.textTheme.bodyMedium,
+            ),
+          ),
+        );
+        return;
+      }
+
+      bool success;
+      try {
+        success = await ref.read(appealProvider).submit(caseId, statement);
+      } catch (_) {
+        if (!mounted || sessionEpoch != registry.sessionEpoch) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Failed to submit appeal. Please try again.',
+              style: context.textTheme.bodyMedium,
+            ),
+          ),
+        );
+        return;
+      }
+      if (!mounted || sessionEpoch != registry.sessionEpoch) return;
+
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Please provide at least 10 characters for your appeal.',
+            success
+                ? 'Appeal submitted for independent trained-reviewer and '
+                      'adjudicator review. We will notify you when there is an update.'
+                : 'Failed to submit appeal. Please try again.',
             style: context.textTheme.bodyMedium,
           ),
         ),
       );
-      return;
+    } finally {
+      registry.setReloadBlocked(reloadBlockKey, false);
+      if (identical(_appealDialogOwner, owner)) {
+        _appealDialogOwner = null;
+      }
+      if (identical(_appealDialogRouteOwner, owner)) {
+        _appealDialogRouteOwner = null;
+        _appealDialogNavigator = null;
+        _appealDialogRoute = null;
+      }
+      _releaseMemberDialog(owner);
+    }
+  }
+
+  void _dismissAppealDialog() {
+    final owner = _appealDialogOwner;
+    if (owner != null) {
+      _appealDialogOwner = null;
+      _releaseMemberDialog(owner);
     }
 
-    final success = await ref.read(appealProvider).submit(caseId, statement);
-    if (!mounted) return;
+    if (_appealDialogRouteOwner == null) return;
+    final navigator = _appealDialogNavigator;
+    final route = _appealDialogRoute;
+    _appealDialogRouteOwner = null;
+    _appealDialogNavigator = null;
+    _appealDialogRoute = null;
+    if (navigator == null || route == null) return;
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          success
-              ? 'Appeal submitted for independent trained-reviewer and '
-                    'adjudicator review. We will notify you when there is an update.'
-              : 'Failed to submit appeal. Please try again.',
-          style: context.textTheme.bodyMedium,
-        ),
-      ),
-    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!navigator.mounted || !route.isActive) return;
+      navigator.removeRoute(route);
+    });
   }
 }
 

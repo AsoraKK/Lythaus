@@ -1,7 +1,11 @@
+import { readCommentThread, commentThreadErrorStatus } from './comment-thread-reader.ts';
+import { commentReplyTargetQuery, nestedReplyDepth } from '../../../packages/db/src/comment-visibility.ts';
+import { commentNotificationVisibilitySql } from '../../../packages/db/src/comment-notifications.ts';
 import { databaseExpectationsFromEnv, databaseReadinessResponse, enqueueTransactionalEmailIntent, inspectDatabaseIdentity, listUserActivity, recordUserActivity, transaction, query, createSupportFeedbackRuntime, handleSupportFeedbackRequest, isSupportFeedbackPath, supportAuthentication, type DatabaseClient, type HyperdriveBinding } from '@lythaus/db';
 import type { EnvBindings } from '@lythaus/cloudflare-env';
 import { APPEAL_POLICY, PLATFORM_SAFETY_LIMITS, REPUTATION_POLICY, REWARD_ACCESS_POLICY, REWARD_CATALOG, normalizeUserTier, validateTurnstileResponse, type ActivityCategory, type ActivityEventType, type CreatePostInput, type ReputationEffect, type UserTier } from '@lythaus/contracts';
-import { createPresignedPutUrl, ALLOWED_IMAGE_TYPES, MAX_IMAGE_BYTES, type AllowedImageType } from '@lythaus/media';
+import { MAX_IMAGE_BYTES } from '@lythaus/media';
+import { parseStandardUpload, verifyStandardUploadBytes, UploadIntegrityError, readBoundedRequestBody } from '../../../packages/media/src/standard-upload.ts';
 import { assertExpectedHostname, correlationId, json, logEvent } from '@lythaus/observability';
 import { constantTimeEqual, decryptField, encryptField, hashAuthToken, hashPassword, hashResetToken, hmacLookup, needsPasswordRehash, randomToken, signAccessToken, uuidv7, verifyAccessToken, verifyLoginPassword, verifyPassword, type PasswordHash, type Principal } from '@lythaus/security';
 import { classifyPublicError, idempotencyKey, isCurrentActivePrincipal, normalizeEmailAddress, planEmailLogin, planEmailRegistration, planExistingIdempotencyRecord, prepareEmailAuthAttempt, rateLimitPlan, requireAuthSecrets, requireRefreshToken, requireResetPassword, requireToken, requiresTurnstileVerification } from './auth-runtime-policy.ts';
@@ -21,7 +25,8 @@ import { assertDistinctReactionAuthor, contentDeletionPlan, planCommentCreation,
 import { assertCommentFeedItemEligibility, assertCustomFeedAvailable, assertFeedItemEligibility, assertNewsBoardItemEligibility, commentPublicLabel, entitlementsForTier, feedResponsePlan, requireFeedPostId, requireNewsBoardAccess, type FeedSurface } from './feed-runtime-policy.ts';
 import { optionalPrivacyRequestType, privacyExportAccessActivity, privacyExportRetryAfter, privacyRequestPlan, requirePrivacyExportDependencies, requirePrivacyExportObject, requirePrivacyExportRequestId, retentionRulePlan } from './privacy-runtime-policy.ts';
 import { normalizeNotificationDevice, normalizeNotificationPreferences } from './notification-policy.ts';
-import { encodeCursor, enforceContentDeclaration, normalizeCustomFeedRules, pageRequest, reputationBand } from './product-policy.ts';
+import { assertTextOnlyPostInput, encodeCursor, enforceContentDeclaration, normalizeCustomFeedRules, pageRequest, reputationBand } from './product-policy.ts';
+import { readStandardMediaStatus } from './standard-media-status.ts';
 import {
   enforcePostTagLimit,
   normalizeTagSearchQuery,
@@ -354,6 +359,7 @@ async function queueTransactionalEmail(
     deliveryEncryptionKey: string;
     correlationId: string;
     acceptance?: AcceptanceContext;
+    recordAcceptanceEvent?: boolean;
   },
 ): Promise<string> {
   const envelope = await encryptField(JSON.stringify({
@@ -374,7 +380,7 @@ async function queueTransactionalEmail(
     acceptanceRunId: input.acceptance?.runId,
     correlationId: input.correlationId,
   });
-  if (input.acceptance && ['verification', 'password_reset'].includes(input.purpose)) {
+  if (input.acceptance && input.recordAcceptanceEvent !== false && ['verification', 'password_reset'].includes(input.purpose)) {
     await client.query(
       `INSERT INTO system.production_auth_acceptance_events (id, run_id, event_type)
        SELECT $1, id, CASE WHEN $2='password_reset' THEN 'password_reset_requested'
@@ -609,6 +615,7 @@ async function createAcceptanceResendFixture(request: Request, env: Env): Promis
   const input = await readJson<{ email?: string }>(request, 8 * 1024);
   const email = normalizeEmailAddress(input.email);
   const secrets = requireAuthSecrets(env);
+  let outboxId: string | undefined;
   await transaction(env.DB_APP_FRESH, async (client) => {
     const run = await client.query<{
       resend_fixture_user_id: string | null;
@@ -624,6 +631,11 @@ async function createAcceptanceResendFixture(request: Request, env: Env): Promis
     if (row.resend_fixture_user_id) return;
     const userId = uuidv7();
     const challengeId = uuidv7();
+    const token = randomToken(32);
+    const challengeCreatedAt = new Date().toISOString();
+    // Keep the fixture deliverable. The protected Keeper ages the challenge
+    // only after the provider has delivered its email.
+    const challengeExpiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
     await client.query(`INSERT INTO identity.users (id, status, is_production_acceptance) VALUES ($1, 'relink_required', true)`, [userId]);
     await client.query(
       `INSERT INTO identity.contact_emails (user_id, email_ciphertext, email_lookup_hmac, encryption_key_version, source_provider, verified_at)
@@ -631,9 +643,9 @@ async function createAcceptanceResendFixture(request: Request, env: Env): Promis
       [userId, (await encryptField(email, secrets.encryptionKey, 'v1')).ciphertext, hmacLookup(email, secrets.hmacKey)],
     );
     await client.query(
-      `INSERT INTO identity.email_verification_tokens (id, user_id, token_hash, expires_at)
-       VALUES ($1, $2, decode($3, 'base64'), now() + interval '30 minutes')`,
-      [challengeId, userId, hashAuthToken(randomToken(32), 'verification')],
+      `INSERT INTO identity.email_verification_tokens (id, user_id, token_hash, created_at, expires_at)
+       VALUES ($1, $2, decode($3, 'base64'), $4::timestamptz, $5::timestamptz)`,
+      [challengeId, userId, hashAuthToken(token, 'verification'), challengeCreatedAt, challengeExpiresAt],
     );
     await client.query(
       `UPDATE system.production_auth_acceptance_runs
@@ -647,12 +659,70 @@ async function createAcceptanceResendFixture(request: Request, env: Env): Promis
        ON CONFLICT (run_id, event_type) DO NOTHING`,
       [uuidv7(), acceptance.runId],
     );
+    outboxId = await queueTransactionalEmail(client, {
+      userId,
+      purpose: 'verification',
+      challengeId,
+      token,
+      recipient: email,
+      deliveryEncryptionKey: requiredTransactionalEmailKey(env),
+      correlationId: acceptance.runId,
+      acceptance,
+      recordAcceptanceEvent: false,
+    });
   });
+  await publishCommittedEmailDispatch(env, outboxId);
   const cooldown = await query<{ seconds: number }>(env.DB_APP_FRESH,
     `SELECT GREATEST(0, CEIL(EXTRACT(EPOCH FROM t.created_at + interval '30 seconds' - now())))::integer AS seconds
-     FROM system.production_auth_acceptance_runs r JOIN identity.email_verification_tokens t ON t.id=r.resend_previous_challenge_id
+     FROM system.production_auth_acceptance_runs r
+     JOIN identity.email_verification_tokens t ON t.id=COALESCE(r.resend_verification_challenge_id,r.resend_previous_challenge_id)
      WHERE r.id=$1`, [acceptance.runId]);
-  return privateResponse(request, env, { state: 'resend_fixture_ready', retryAfterSeconds: cooldown.rows[0]?.seconds ?? 30 }, { status: 202 });
+  return privateResponse(request, env, { state: 'resend_fixture_ready', retryAfterSeconds: cooldown.rows[0]?.seconds ?? 0 }, { status: 202 });
+}
+
+async function ageAcceptanceResendFixture(request: Request, env: Env): Promise<Response> {
+  const acceptance = await acceptanceContext(request, env);
+  if (!acceptance) throw new Error('authentication_required');
+  const input = await readJson<{ token?: string }>(request, 8 * 1024);
+  const token = requireToken(input.token, 'verification_token_invalid');
+  await transaction(env.DB_APP_FRESH, async (client) => {
+    const result = await client.query<{ id: string; created_at: Date | string; expires_at: Date | string; delivered: boolean; consumed: boolean; superseded: boolean }>(
+      `SELECT t.id, t.created_at, t.expires_at,
+         o.state='delivered' AND o.provider='cloudflare-email' AND o.provider_message_id IS NOT NULL
+           AND o.accepted_at IS NOT NULL AND o.delivered_at IS NOT NULL AND o.delivered_at<=now() AS delivered,
+         t.consumed_at IS NOT NULL AS consumed,
+         t.superseded_at IS NOT NULL AS superseded
+       FROM system.production_auth_acceptance_runs r
+       JOIN identity.email_verification_tokens t
+         ON t.id=r.resend_previous_challenge_id AND t.user_id=r.resend_fixture_user_id
+       JOIN system.transactional_email_outbox o
+         ON o.challenge_id=t.id AND o.acceptance_run_id=r.id AND o.purpose='verification'
+       WHERE r.id=$1 AND t.token_hash=decode($2,'base64')
+       FOR UPDATE OF t`,
+      [acceptance.runId, hashAuthToken(token, 'verification')],
+    );
+    const fixture = result.rows[0];
+    const createdAt = fixture ? new Date(fixture.created_at).getTime() : Number.NaN;
+    const expiresAt = fixture ? new Date(fixture.expires_at).getTime() : Number.NaN;
+    const now = Date.now();
+    const needsAging = Number.isFinite(createdAt) && Number.isFinite(expiresAt) && createdAt <= now && expiresAt > now;
+    const alreadyAged = Number.isFinite(createdAt) && Number.isFinite(expiresAt)
+      && createdAt <= now - 24 * 60 * 60 * 1000 && expiresAt <= now;
+    if (!fixture || !fixture.delivered || fixture.consumed || fixture.superseded
+      || (!needsAging && !alreadyAged)) {
+      throw new Error('acceptance_expired_fixture_not_delivered');
+    }
+    if (needsAging) {
+      await client.query(
+        `UPDATE identity.email_verification_tokens
+            SET created_at=clock_timestamp() - interval '25 hours',
+                expires_at=clock_timestamp() - interval '24 hours 30 minutes'
+          WHERE id=$1 AND consumed_at IS NULL AND superseded_at IS NULL`,
+        [fixture.id],
+      );
+    }
+  });
+  return privateResponse(request, env, { state: 'expired_resend_fixture_aged' }, { status: 202 });
 }
 
 async function observeAcceptanceChallenge(request: Request, env: Env): Promise<Response> {
@@ -662,17 +732,20 @@ async function observeAcceptanceChallenge(request: Request, env: Env): Promise<R
   if (!['verification', 'password_reset'].includes(input.purpose ?? '')) throw new Error('invalid_request');
   const reset = input.purpose === 'password_reset';
   const token = requireToken(input.token, reset ? 'reset_token_invalid' : 'verification_token_invalid');
-  const result = await query<{ flow: string; delivered: boolean; consumed: boolean; legacy_recovered: boolean }>(env.DB_APP_FRESH,
+  const result = await query<{ flow: string; delivered: boolean; consumed: boolean; expired: boolean; superseded: boolean; legacy_recovered: boolean }>(env.DB_APP_FRESH,
     `SELECT CASE WHEN t.id=r.initial_verification_challenge_id THEN 'initial'
+       WHEN t.id=r.resend_previous_challenge_id THEN 'expired_resend_fixture'
        WHEN t.id=r.resend_verification_challenge_id THEN 'resend' ELSE 'reset' END AS flow,
        o.state='delivered' AND o.provider='cloudflare-email' AND o.provider_message_id IS NOT NULL
          AND o.accepted_at IS NOT NULL AND o.delivered_at IS NOT NULL AND o.delivered_at<=now() AS delivered,
        t.consumed_at IS NOT NULL AS consumed,
+       t.expires_at <= now() AS expired,
+       t.superseded_at IS NOT NULL AS superseded,
        u.is_production_acceptance AND u.status='active' AND c.verified_at IS NOT NULL
          AND u.id=r.resend_fixture_user_id AS legacy_recovered
      FROM system.production_auth_acceptance_runs r
      JOIN identity.${reset ? 'password_reset_tokens' : 'email_verification_tokens'} t ON
-       t.id=ANY(ARRAY[${reset ? 'r.password_reset_challenge_id' : 'r.initial_verification_challenge_id,r.resend_verification_challenge_id'}])
+       t.id=ANY(ARRAY[${reset ? 'r.password_reset_challenge_id' : 'r.initial_verification_challenge_id,r.resend_previous_challenge_id,r.resend_verification_challenge_id'}])
      JOIN identity.users u ON u.id=t.user_id
      LEFT JOIN identity.email_credentials c ON c.user_id=u.id
      JOIN system.transactional_email_outbox o ON o.challenge_id=t.id AND o.acceptance_run_id=r.id
@@ -680,7 +753,7 @@ async function observeAcceptanceChallenge(request: Request, env: Env): Promise<R
     [acceptance.runId, hashAuthToken(token, reset ? 'password_reset' : 'verification')]);
   if (result.rows.length !== 1) throw new Error('authentication_required');
   const row = result.rows[0];
-  return privateResponse(request, env, { flow: row.flow, delivered: row.delivered, consumed: row.consumed, legacyRecovered: row.legacy_recovered });
+  return privateResponse(request, env, { flow: row.flow, delivered: row.delivered, consumed: row.consumed, expired: row.expired, superseded: row.superseded, legacyRecovered: row.legacy_recovered });
 }
 
 async function verifyEmail(request: Request, env: Env): Promise<Response> {
@@ -1178,9 +1251,10 @@ async function idempotentMutation(
 }
 
 async function createPost(request: Request, env: Env, user: Principal): Promise<Response> {
-  await enforceDailyAction(env, user.userId, 'post');
   const input = await readJson<CreatePostInput>(request, 64 * 1024);
+  assertTextOnlyPostInput(input);
   const declaration = enforceContentDeclaration(input);
+  await enforceDailyAction(env, user.userId, 'post');
   const tagSearchMaintenanceEnabled = env.TAG_SEARCH_INDEX_MAINTENANCE_ENABLED === 'true';
   const maxDistinctTags = tagSearchMaintenanceEnabled
     ? TAG_SEARCH_PROPOSED_MAX_DISTINCT_TAGS_PER_POST
@@ -1260,35 +1334,26 @@ async function createPost(request: Request, env: Env, user: Principal): Promise<
 
 async function createUploadSession(request: Request, env: Env, user: Principal): Promise<Response> {
   await enforceDailyAction(env, user.userId, 'media');
-  const input = await readJson<{ contentType?: string; size?: number }>(request, 16 * 1024);
-  if (!input.contentType || !ALLOWED_IMAGE_TYPES.includes(input.contentType as AllowedImageType)) {
-    throw new Error('unsupported_media_type');
-  }
-  if (!input.size || input.size < 1 || input.size > MAX_IMAGE_BYTES) throw new Error('media_size_exceeded');
+  const input = parseStandardUpload(await readJson(request, 16 * 1024));
   const requestedBytes = input.size;
-  const requestedContentType = input.contentType as AllowedImageType;
-  const checksumSha256 = typeof (input as { checksumSha256?: unknown }).checksumSha256 === 'string'
-    ? (input as { checksumSha256: string }).checksumSha256.toLowerCase()
-    : '';
-  if (!/^[0-9a-f]{64}$/.test(checksumSha256)) throw new Error('checksum_required');
-  if (!env.R2_ACCESS_KEY_ID || !env.R2_SECRET_ACCESS_KEY) throw new Error('media_signing_not_configured');
+  const requestedContentType = input.contentType;
+  const checksumSha256 = input.checksumSha256;
   const quotaBytes = Number(env.MEDIA_QUOTA_BYTES);
   if (!Number.isSafeInteger(quotaBytes) || quotaBytes < 1) throw new Error('storage_quota_not_configured');
   const uploadSessionId = uuidv7();
   const objectKey = `quarantine/${user.userId}/${uploadSessionId}`;
-  const signed = await createPresignedPutUrl({
-    accountId: env.R2_ACCOUNT_ID,
-    bucket: env.MEDIA_QUARANTINE_BUCKET ?? 'lythaus-media-quarantine',
-    key: objectKey,
-    contentType: input.contentType as AllowedImageType,
-    accessKeyId: env.R2_ACCESS_KEY_ID,
-    secretAccessKey: env.R2_SECRET_ACCESS_KEY,
-  });
+  const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
   await transaction(env.DB_APP_FRESH, async (client) => {
+    await client.query(`INSERT INTO media.storage_ledger (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING`, [user.userId]);
     const ledger = await client.query<{ bytes_reserved: number; bytes_approved: number }>(
       `SELECT bytes_reserved, bytes_approved FROM media.storage_ledger WHERE user_id = $1 FOR UPDATE`, [user.userId]);
     const current = ledger.rows[0] ?? { bytes_reserved: 0, bytes_approved: 0 };
-    if (Number(current.bytes_reserved) + Number(current.bytes_approved) + requestedBytes > quotaBytes) throw new Error('storage_quota_exceeded');
+    const cleanup = await client.query<{ cleanup_bytes: string }>(
+      `SELECT COALESCE(sum(expected_bytes), 0) AS cleanup_bytes FROM media.upload_sessions
+        WHERE user_id = $1 AND purpose = 'standard' AND quarantine_deleted_at IS NULL
+          AND status IN ('approved', 'rejected', 'expired', 'cancelled')`, [user.userId]);
+    if (Number(current.bytes_reserved) + Number(current.bytes_approved)
+      + Number(cleanup.rows[0]?.cleanup_bytes ?? 0) + requestedBytes > quotaBytes) throw new Error('storage_quota_exceeded');
     await client.query(
       `INSERT INTO media.storage_ledger (user_id, bytes_reserved) VALUES ($1, $2)
        ON CONFLICT (user_id) DO UPDATE SET bytes_reserved = media.storage_ledger.bytes_reserved + EXCLUDED.bytes_reserved`,
@@ -1297,7 +1362,7 @@ async function createUploadSession(request: Request, env: Env, user: Principal):
     await client.query(
       `INSERT INTO media.upload_sessions (id, user_id, object_key, content_type, expected_bytes, checksum_sha256, expires_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [uploadSessionId, user.userId, objectKey, requestedContentType, requestedBytes, checksumSha256, signed.expiresAt]
+      [uploadSessionId, user.userId, objectKey, requestedContentType, requestedBytes, checksumSha256, expiresAt]
     );
     await writeActivity(client, request, user, uploadSessionId, {
       eventType: 'content.media_upload_started', category: 'content',
@@ -1309,41 +1374,172 @@ async function createUploadSession(request: Request, env: Env, user: Principal):
   });
   return privateResponse(request, env, {
     uploadSessionId,
-    objectKey,
-    putUrl: signed.url,
-    expiresAt: signed.expiresAt,
+    uploadUrl: new URL(`/api/media/uploads/${uploadSessionId}/bytes`, request.url).toString(),
+    expiresAt,
     contentType: input.contentType,
     maxBytes: MAX_IMAGE_BYTES,
     checksumSha256,
   }, { status: 201 });
 }
 
+async function uploadSessionStatus(request: Request, env: Env, user: Principal, sessionId: string): Promise<Response> {
+  const status = await readStandardMediaStatus(env.DB_APP_FRESH, user.userId, sessionId);
+  return privateResponse(request, env, status ?? { error: 'not_found' }, { status: status ? 200 : 404 });
+}
+
+async function uploadSessionBytes(request: Request, env: Env, user: Principal, sessionId: string): Promise<Response> {
+  const sessionResult = await query<{
+    object_key: string; expected_bytes: number; checksum_sha256: string; content_type: string; status: string; unexpired: boolean;
+  }>(env.DB_APP_FRESH,
+    `SELECT object_key, expected_bytes, checksum_sha256, content_type, status,
+            expires_at > clock_timestamp() AS unexpired
+       FROM media.upload_sessions WHERE id = $1 AND user_id = $2 AND purpose = 'standard'`,
+    [sessionId, user.userId]);
+  const session = sessionResult.rows[0];
+  if (!session || session.status !== 'pending' || session.unexpired !== true) {
+    return privateResponse(request, env, { error: 'upload_session_invalid' }, { status: 409 });
+  }
+  const account = await query<{ status: string; deleted_at: string | null }>(env.DB_APP_FRESH,
+    `SELECT status, deleted_at FROM identity.users WHERE id = $1`, [user.userId]);
+  if (!account.rows[0] || account.rows[0].status !== 'active' || account.rows[0].deleted_at !== null) {
+    return privateResponse(request, env, { error: 'upload_session_invalid' }, { status: 409 });
+  }
+  const requestContentType = request.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+  if (requestContentType !== session.content_type) {
+    return privateResponse(request, env, { error: 'unsupported_media_type' }, { status: 415 });
+  }
+
+  let bytes: Uint8Array;
+  try {
+    bytes = await readBoundedRequestBody(request, Math.min(Number(session.expected_bytes), MAX_IMAGE_BYTES));
+  } catch (error) {
+    if (error instanceof Error && error.message === 'media_size_limit_exceeded') {
+      return privateResponse(request, env, { error: 'media_size_exceeded' }, { status: 413 });
+    }
+    throw error;
+  }
+  try {
+    await verifyStandardUploadBytes({ size: bytes.byteLength, body: new Response(bytes).body! }, session);
+  } catch (error) {
+    if (error instanceof UploadIntegrityError) {
+      return privateResponse(request, env, { error: error.message }, { status: 400 });
+    }
+    throw error;
+  }
+
+  const stored = await transaction<'stored' | 'expired' | 'invalid'>(env.DB_APP_FRESH, async (client) => {
+    const locked = await client.query<{
+      object_key: string; expected_bytes: number; checksum_sha256: string; content_type: string; status: string; unexpired: boolean;
+    }>(
+      `SELECT object_key, expected_bytes, checksum_sha256, content_type, status,
+              expires_at > clock_timestamp() AS unexpired
+         FROM media.upload_sessions
+        WHERE id = $1 AND user_id = $2 AND purpose = 'standard'
+        FOR UPDATE NOWAIT`,
+      [sessionId, user.userId]);
+    const current = locked.rows[0];
+    if (!current) return 'invalid';
+    if (current.status !== 'pending' || current.unexpired !== true) return 'invalid';
+    const active = await client.query<{ status: string; deleted_at: string | null }>(
+      `SELECT status, deleted_at FROM identity.users WHERE id = $1`, [user.userId]);
+    if (!active.rows[0] || active.rows[0].status !== 'active' || active.rows[0].deleted_at !== null) {
+      const expired = await client.query(
+        `UPDATE media.upload_sessions SET status = 'expired'
+          WHERE id = $1 AND user_id = $2 AND purpose = 'standard' AND status = 'pending' RETURNING id`,
+        [sessionId, user.userId]);
+      if (expired.rowCount === 1) {
+        const released = await client.query(
+          `UPDATE media.storage_ledger SET bytes_reserved = bytes_reserved - $1, last_reconciled_at = now()
+            WHERE user_id = $2 AND bytes_reserved >= $1 RETURNING user_id`,
+          [current.expected_bytes, user.userId]);
+        if (released.rowCount !== 1) throw new Error('media_reservation_unavailable');
+      }
+      return 'expired';
+    }
+
+    const existing = await env.MEDIA_QUARANTINE.get(current.object_key);
+    if (existing) {
+      if (!existing.body) throw new Error('upload_object_conflict');
+      try {
+        await verifyStandardUploadBytes(existing, current);
+      } catch {
+        throw new Error('upload_object_conflict');
+      }
+    } else {
+      const created = await env.MEDIA_QUARANTINE.put(current.object_key, bytes, {
+        onlyIf: { etagDoesNotMatch: '*' },
+        httpMetadata: { contentType: current.content_type },
+        customMetadata: { uploadSessionId: sessionId, checksumSha256: current.checksum_sha256 },
+      });
+      if (!created) {
+        const winner = await env.MEDIA_QUARANTINE.get(current.object_key);
+        if (!winner?.body) throw new Error('upload_object_conflict');
+        try {
+          await verifyStandardUploadBytes(winner, current);
+        } catch {
+          throw new Error('upload_object_conflict');
+        }
+      }
+    }
+    const observed = await client.query(
+      `UPDATE media.upload_sessions SET observed_bytes = $1
+        WHERE id = $2 AND user_id = $3 AND status = 'pending' AND purpose = 'standard'
+          AND expires_at > clock_timestamp() RETURNING id`,
+      [bytes.byteLength, sessionId, user.userId]);
+    if (observed.rowCount !== 1) throw new Error('upload_session_changed');
+    return 'stored';
+  });
+  if (stored !== 'stored') return privateResponse(request, env, { error: 'upload_session_invalid' }, { status: 409 });
+  return privateResponse(request, env, { uploadSessionId: sessionId, status: 'stored' }, { status: 201 });
+}
+
 async function finaliseUpload(request: Request, env: Env, user: Principal, sessionId: string): Promise<Response> {
-  const result = await query<{ object_key: string; expected_bytes: number; checksum_sha256: string; status: string }>(env.DB_APP_FRESH,
-    `SELECT object_key, expected_bytes, checksum_sha256, status FROM media.upload_sessions WHERE id = $1 AND user_id = $2 AND purpose = 'standard'`,
+  const result = await query<{ object_key: string; expected_bytes: number; checksum_sha256: string; content_type: string; status: string; unexpired: boolean }>(env.DB_APP_FRESH,
+    `SELECT object_key, expected_bytes, checksum_sha256, content_type, status, expires_at > clock_timestamp() AS unexpired
+       FROM media.upload_sessions WHERE id = $1 AND user_id = $2 AND purpose = 'standard'`,
     [sessionId, user.userId]
   );
   const session = result.rows[0];
-  if (!session || session.status !== 'pending') throw new Error('upload_session_invalid');
-  const object = await env.MEDIA_QUARANTINE.head(session.object_key);
-  if (!object || object.size !== Number(session.expected_bytes)) {
-    await rejectUploadReservation(env, user.userId, sessionId, Number(session.expected_bytes));
-    throw new Error('upload_object_invalid');
+  if (!session) throw new Error('upload_session_invalid');
+  if (session.status === 'queued' || session.status === 'approved') {
+    const receipt = await query<{ id: string }>(env.DB_APP_FRESH,
+      `SELECT id FROM system.outbox_events
+        WHERE actor_id = $1 AND aggregate_id = $2 AND aggregate_type = 'upload_session'
+          AND event_type = 'media.upload.finalised'
+          AND payload ->> 'uploadSessionId' = $2::text AND payload ->> 'objectKey' = $3
+        LIMIT 2`, [user.userId, sessionId, session.object_key]);
+    if (receipt.rows.length !== 1) throw new Error('upload_session_invalid');
+    return privateResponse(request, env, { uploadSessionId: sessionId, status: 'queued', eventId: receipt.rows[0].id });
+  }
+  if (session.status === 'expired' || session.status === 'rejected' || session.status === 'cancelled') {
+    await env.MEDIA_QUARANTINE.delete(session.object_key);
+    throw new Error('upload_session_invalid');
+  }
+  if (session.status !== 'pending') throw new Error('upload_session_invalid');
+  if (session.unexpired !== true) {
+    const expired = await expirePendingUploadReservation(env, user.userId, sessionId, Number(session.expected_bytes));
+    if (expired) await env.MEDIA_QUARANTINE.delete(session.object_key);
+    throw new Error('upload_session_invalid');
   }
   const source = await env.MEDIA_QUARANTINE.get(session.object_key);
   if (!source) throw new Error('upload_object_invalid');
-  const digest = await crypto.subtle.digest('SHA-256', await new Response(source.body).arrayBuffer());
-  const checksum = Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, '0')).join('');
-  if (checksum !== session.checksum_sha256) {
-    await rejectUploadReservation(env, user.userId, sessionId, Number(session.expected_bytes));
-    throw new Error('upload_checksum_invalid');
+  try {
+    await verifyStandardUploadBytes(source, session);
+  } catch (error) {
+    if (error instanceof UploadIntegrityError) {
+      const rejected = await rejectUploadReservation(env, user.userId, sessionId, Number(session.expected_bytes));
+      if (rejected) await env.MEDIA_QUARANTINE.delete(session.object_key);
+    }
+    throw error;
   }
   const eventId = uuidv7();
   await transaction(env.DB_APP_FRESH, async (client) => {
     const updated = await client.query(
       `UPDATE media.upload_sessions SET status = 'queued', observed_bytes = $1, finalised_at = now()
-        WHERE id = $2 AND user_id = $3 AND status = 'pending'`,
-      [object.size, sessionId, user.userId]
+        WHERE id = $2 AND user_id = $3 AND status = 'pending' AND purpose = 'standard'
+          AND expires_at > clock_timestamp() AND object_key = $4 AND expected_bytes = $1
+          AND checksum_sha256 = $5 AND content_type = $6`,
+      [source.size, sessionId, user.userId, session.object_key, session.checksum_sha256, session.content_type]
     );
     if (updated.rowCount === 0) throw new Error('upload_session_invalid');
     await client.query(
@@ -1362,14 +1558,34 @@ async function finaliseUpload(request: Request, env: Env, user: Principal, sessi
   return privateResponse(request, env, { uploadSessionId: sessionId, status: 'queued', eventId });
 }
 
-async function rejectUploadReservation(env: Env, userId: string, sessionId: string, bytes: number): Promise<void> {
-  await transaction(env.DB_APP_FRESH, async (client) => {
+async function expirePendingUploadReservation(env: Env, userId: string, sessionId: string, bytes: number): Promise<boolean> {
+  return transaction(env.DB_APP_FRESH, async (client) => {
     const updated = await client.query(
-      `UPDATE media.upload_sessions SET status = 'rejected' WHERE id = $1 AND user_id = $2 AND status = 'pending'`,
+      `UPDATE media.upload_sessions SET status = 'expired'
+        WHERE id = $1 AND user_id = $2 AND status = 'pending' AND purpose = 'standard'
+          AND expires_at <= clock_timestamp() RETURNING id`,
       [sessionId, userId]);
-    if (updated.rowCount !== 0) await client.query(
-      `UPDATE media.storage_ledger SET bytes_reserved = greatest(bytes_reserved - $1, 0), bytes_rejected = bytes_rejected + $1, last_reconciled_at = now() WHERE user_id = $2`,
-      [bytes, userId]);
+    if (updated.rowCount === 0) return false;
+    const released = await client.query(
+      `UPDATE media.storage_ledger SET bytes_reserved = bytes_reserved - $1, last_reconciled_at = now()
+        WHERE user_id = $2 AND bytes_reserved >= $1 RETURNING user_id`, [bytes, userId]);
+    if (released.rowCount !== 1) throw new Error('media_reservation_unavailable');
+    return true;
+  });
+}
+
+async function rejectUploadReservation(env: Env, userId: string, sessionId: string, bytes: number): Promise<boolean> {
+  return transaction(env.DB_APP_FRESH, async (client) => {
+    const updated = await client.query(
+      `UPDATE media.upload_sessions SET status = 'rejected'
+        WHERE id = $1 AND user_id = $2 AND status = 'pending' AND purpose = 'standard' RETURNING id`,
+      [sessionId, userId]);
+    if (updated.rowCount === 0) return false;
+    const released = await client.query(
+      `UPDATE media.storage_ledger SET bytes_reserved = bytes_reserved - $1, bytes_rejected = bytes_rejected + $1, last_reconciled_at = now()
+        WHERE user_id = $2 AND bytes_reserved >= $1 RETURNING user_id`, [bytes, userId]);
+    if (released.rowCount !== 1) throw new Error('media_reservation_unavailable');
+    return true;
   });
 }
 
@@ -1841,22 +2057,8 @@ async function createComment(request: Request, env: Env, user: Principal, postId
   await transaction(env.DB_APP_FRESH, async (client) => {
     await visiblePostForInteraction(client, postId, user.userId);
     if (comment.isReply) {
-      const parent = await client.query<{ depth: number }>(
-        `SELECT parent.depth FROM content.comments parent
-          WHERE parent.id = $1 AND parent.post_id = $2
-            AND parent.deleted_at IS NULL AND parent.moderation_state = 'allowed'
-            AND NOT EXISTS (
-              SELECT 1 FROM social.blocks block
-               WHERE (block.blocker_id = $3 AND block.blocked_id = parent.author_id)
-                  OR (block.blocker_id = parent.author_id AND block.blocked_id = $3)
-            )
-            AND NOT EXISTS (
-              SELECT 1 FROM social.mutes mute
-               WHERE mute.muter_id = $3 AND mute.muted_id = parent.author_id
-            )`,
-        [comment.parentId, postId, user.userId],
-      );
-      depth = replyDepth(parent.rows[0]);
+      const parent = await client.query<{ depth: number }>(commentReplyTargetQuery, [comment.parentId, postId, user.userId]);
+      depth = nestedReplyDepth(parent.rows[0]);
     }
     await client.query(`INSERT INTO content.comments (id, post_id, author_id, parent_id, body, depth, declared_creation_mode, moderation_source_event_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, [commentId, postId, user.userId, comment.parentId, declaration.body, depth, declaration.declaredCreationMode, sourceEventId]);
     await client.query(`INSERT INTO system.outbox_events (id, event_type, aggregate_type, aggregate_id, actor_id, payload) VALUES ($1, 'content.comment.created', 'comment', $2, $3, $4::jsonb)`, [sourceEventId, commentId, user.userId, JSON.stringify({ postId, commentId, parentId: comment.parentId, sourceEventId, declaredCreationMode: declaration.declaredCreationMode, bodyHash })]);
@@ -2316,7 +2518,9 @@ async function createPrivacyRequest(request: Request, env: Env, user: Principal)
   const plan = privacyRequestPlan(input.requestType);
   const requestId = uuidv7();
   const acceptedAt = await transaction(env.DB_APP_FRESH, async (client) => {
-    await client.query(`SELECT id FROM identity.users WHERE id = $1 FOR UPDATE`, [user.userId]);
+    const account = await client.query<{ status: string }>(
+      `SELECT status FROM identity.users WHERE id = $1 FOR UPDATE`, [user.userId]);
+    if (account.rows[0]?.status !== 'active') throw new Error('authentication_required');
     const active = await client.query(
       `SELECT 1 FROM privacy.requests
         WHERE subject_id = $1
@@ -2544,18 +2748,25 @@ async function createCustomFeed(request: Request, env: Env, user: Principal): Pr
   const name = input.name?.trim() ?? '';
   if (!name || name.length > 120 || !Array.isArray(input.rules)) throw new Error('invalid_custom_feed');
   const rules = normalizeCustomFeedRules(input.rules);
-  const tier = await tierForUser(env, user.userId);
-  const existing = await query<{ count: string }>(env.DB_APP_FRESH,
-    `SELECT count(*)::text AS count FROM social.custom_feeds WHERE user_id = $1`, [user.userId]);
-  assertCustomFeedAvailable(tier, Number(existing.rows[0]?.count ?? 0));
+  const targetUserId = user.userId.toLowerCase();
   const feedId = uuidv7();
   const sourceEventId = uuidv7();
   await transaction(env.DB_APP_FRESH, async (client) => {
-    await client.query(`INSERT INTO social.custom_feeds (id, user_id, name) VALUES ($1, $2, $3)`, [feedId, user.userId, name]);
+    await client.query(
+      `SELECT pg_advisory_xact_lock(hashtextextended('user-entitlement:' || $1::uuid::text, 0))`,
+      [targetUserId],
+    );
+    const entitlement = await client.query<{ subscription_tier: string }>(
+      `SELECT subscription_tier FROM identity.user_entitlements WHERE user_id = $1`, [targetUserId]);
+    const tier = normalizeUserTier(entitlement.rows[0]?.subscription_tier);
+    const existing = await client.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM social.custom_feeds WHERE user_id = $1`, [targetUserId]);
+    assertCustomFeedAvailable(tier, Number(existing.rows[0]?.count ?? 0));
+    await client.query(`INSERT INTO social.custom_feeds (id, user_id, name) VALUES ($1, $2, $3)`, [feedId, targetUserId, name]);
     for (const rule of rules) {
       await client.query(`INSERT INTO social.custom_feed_rules (id, feed_id, rule) VALUES ($1, $2, $3::jsonb)`, [uuidv7(), feedId, JSON.stringify(rule)]);
     }
-    await writeActivity(client, request, user, sourceEventId, {
+    await writeActivity(client, request, { ...user, userId: targetUserId }, sourceEventId, {
       eventType: 'social.custom_feed_created', category: 'social', title: 'You created a custom feed',
       explanation: 'The custom feed and its selected rules were saved.', objectType: 'custom_feed', objectId: feedId,
       metadata: { relationshipType: 'custom_feed', targetType: 'feed' },
@@ -2821,6 +3032,10 @@ async function notifications(request: Request, env: Env, user: Principal): Promi
   const [result, unread] = await Promise.all([
     query<{ id: string; createdAt: string }>(env.DB_APP_FRESH,
       `SELECT id, notification_type AS "notificationType", entity_id AS "entityId",
+              CASE WHEN notification_type IN ('reply', 'content.reply_received', 'content.comment_received')
+                THEN (SELECT '/post/' || comment.post_id::text || '?commentId=' || comment.id::text
+                        FROM content.comments comment WHERE comment.id = feed.notifications.entity_id)
+              END AS deeplink,
               CASE notification_type
                 WHEN 'reply' THEN 'New reply'
                 WHEN 'content.reply_received' THEN 'New reply'
@@ -2845,13 +3060,13 @@ async function notifications(request: Request, env: Env, user: Principal): Promi
               END AS title,
               read_at AS "readAt", created_at AS "createdAt"
          FROM feed.notifications
-        WHERE recipient_id = $1 AND dismissed_at IS NULL
+        WHERE recipient_id = $1 AND dismissed_at IS NULL AND ${commentNotificationVisibilitySql}
           AND ($2::timestamptz IS NULL OR (created_at, id) < ($2::timestamptz, $3::uuid))
         ORDER BY created_at DESC, id DESC LIMIT $4`,
       [user.userId, page.cursor?.timestamp ?? null, page.cursor?.id ?? null, page.limit + 1]),
     query<{ count: string }>(env.DB_APP_FRESH,
       `SELECT count(*)::text AS count FROM feed.notifications
-        WHERE recipient_id = $1 AND read_at IS NULL AND dismissed_at IS NULL`, [user.userId]),
+        WHERE recipient_id = $1 AND read_at IS NULL AND dismissed_at IS NULL AND ${commentNotificationVisibilitySql}`, [user.userId]),
   ]);
   const hasMore = result.rows.length > page.limit;
   const items = result.rows.slice(0, page.limit);
@@ -3099,7 +3314,15 @@ async function rewardsSnapshot(request: Request, env: Env, user: Principal): Pro
     redemptionStatus: mature ? 'active' : 'restricted',
     fraudRiskStatus: 'normal',
     offers,
-    redemptionHistory: history.rows,
+    redemptionHistory: history.rows.map((item) => ({
+      id: item.id,
+      userId: user.userId,
+      rewardId: item.reward_id,
+      rewardLevel: item.reward_level,
+      rewardTitle: item.reward_title,
+      redeemedAt: item.redeemed_at,
+      status: item.status === 'confirmed' ? 'redeemed' : item.status,
+    })),
     affiliateDisclosure: 'Reward availability and partner relationships are disclosed before redemption.',
   });
 }
@@ -3116,8 +3339,8 @@ async function redeemReward(request: Request, env: Env, user: Principal, rewardI
   if (!mature || offer.rewardLevel > level || offer.rewardLevel > REWARD_ACCESS_POLICY.maximumReputationLevel) throw new Error('reward_locked');
   const redemptionId = uuidv7();
   const sourceEventId = uuidv7();
-  await transaction(env.DB_APP_FRESH, async (client) => {
-    const result = await client.query(
+  const redeemedAt = await transaction(env.DB_APP_FRESH, async (client) => {
+    const result = await client.query<{ redeemed_at: string }>(
       `INSERT INTO trust.reward_redemptions (id, user_id, reward_id, reward_level, reward_title)
        VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (user_id, reward_id) DO NOTHING RETURNING redeemed_at`,
@@ -3128,8 +3351,9 @@ async function redeemReward(request: Request, env: Env, user: Principal, rewardI
       explanation: 'The reward was redeemed based on your authoritative reputation eligibility.',
       objectType: 'reward_redemption', objectId: redemptionId, metadata: { rewardId: offer.id },
     });
+    return result.rows[0].redeemed_at;
   });
-  return privateResponse(request, env, { id: redemptionId, rewardId: offer.id, rewardLevel: offer.rewardLevel, rewardTitle: offer.title, status: 'redeemed' }, { status: 201 });
+  return privateResponse(request, env, { id: redemptionId, userId: user.userId, rewardId: offer.id, rewardLevel: offer.rewardLevel, rewardTitle: offer.title, redeemedAt, status: 'redeemed' }, { status: 201 });
 }
 
 async function getPersonalFeed(request: Request, env: Env, user: Principal): Promise<Response> {
@@ -3208,45 +3432,15 @@ async function getPost(request: Request, env: Env, postId: string, viewer?: Prin
 }
 
 async function getComments(request: Request, env: Env, postId: string, viewer?: Principal): Promise<Response> {
-  postId = requireFeedPostId(postId);
-  const page = pageRequest(new URL(request.url), 100);
-  const result = await query<Omit<CommentFeedResponseCandidate, 'publicLabel'> & { id: string; createdAt: string; declaredCreationMode: unknown }>(env.DB_APP_FRESH,
-    `SELECT comment.id, comment.author_id AS "authorId", ${FEED_AUTHOR_FIELDS}, comment.parent_id AS "parentId",
-            CASE WHEN comment.deleted_at IS NULL THEN comment.body ELSE NULL END AS body,
-            comment.depth, comment.declared_creation_mode AS "declaredCreationMode",
-            comment.moderation_state AS "moderationState",
-            (comment.deleted_at IS NOT NULL) AS deleted, comment.created_at AS "createdAt", comment.updated_at AS "updatedAt",
-            post.visibility AS "feedPostVisibility", post.moderation_state AS "feedPostModerationState", (post.deleted_at IS NOT NULL) AS "feedPostDeleted",
-            (post.author_id = $2) AS "feedViewerIsPostAuthor",
-            EXISTS (SELECT 1 FROM social.follows f WHERE f.follower_id = $2 AND f.followed_id = post.author_id) AS "feedFollowsPostAuthor",
-            EXISTS (SELECT 1 FROM social.blocks b WHERE (b.blocker_id = $2 AND b.blocked_id = comment.author_id) OR (b.blocker_id = comment.author_id AND b.blocked_id = $2)) AS "feedBlockedCommentAuthor",
-            EXISTS (SELECT 1 FROM social.mutes m WHERE m.muter_id = $2 AND m.muted_id = comment.author_id) AS "feedMutedCommentAuthor"
-       FROM content.comments comment
-       JOIN content.posts post ON post.id = comment.post_id
-       JOIN identity.users post_author ON post_author.id = post.author_id AND post_author.status = 'active'
-       JOIN content.content_declarations post_declaration ON post_declaration.post_id = post.id
-       JOIN identity.users author ON author.id = comment.author_id AND author.status = 'active'
-       ${FEED_AUTHOR_JOINS}
-      WHERE comment.post_id = $1 AND comment.moderation_state = 'allowed'
-        AND post.deleted_at IS NULL AND post.moderation_state = 'allowed'
-        AND post_declaration.public_label IN ('Human-authored', 'AI-assisted')
-        AND (post.visibility = 'public' OR post.author_id = $2 OR (post.visibility = 'followers' AND EXISTS (
-          SELECT 1 FROM social.follows f WHERE f.follower_id = $2 AND f.followed_id = post.author_id
-        )))
-        AND ($2::uuid IS NULL OR (
-          NOT EXISTS (SELECT 1 FROM social.blocks b WHERE (b.blocker_id = $2 AND b.blocked_id = post.author_id) OR (b.blocker_id = post.author_id AND b.blocked_id = $2))
-          AND NOT EXISTS (SELECT 1 FROM social.blocks b WHERE (b.blocker_id = $2 AND b.blocked_id = comment.author_id) OR (b.blocker_id = comment.author_id AND b.blocked_id = $2))
-          AND NOT EXISTS (SELECT 1 FROM social.mutes m WHERE m.muter_id = $2 AND m.muted_id = comment.author_id)
-        ))
-        AND ($3::timestamptz IS NULL OR (comment.created_at, comment.id) > ($3::timestamptz, $4::uuid))
-      ORDER BY comment.created_at ASC, comment.id ASC LIMIT $5`,
-    [postId, viewer?.userId ?? null, page.cursor?.timestamp ?? null, page.cursor?.id ?? null, page.limit + 1]);
-  const candidates = result.rows.map((item) => ({ ...item, publicLabel: commentPublicLabel(item.declaredCreationMode) }));
-  assertCommentFeedResponseCandidates(candidates, viewer);
-  const hasMore = candidates.length > page.limit;
-  const items = candidates.slice(0, page.limit);
-  const tail = items.at(-1);
-  return feedResponse(request, env, { items: presentCommentFeedItems(items), nextCursor: hasMore && tail ? encodeCursor({ timestamp: tail.createdAt, id: tail.id }) : null }, 'comments', Boolean(viewer));
+  try {
+    const body = await readCommentThread({ request, postId, viewerId: viewer?.userId ?? null,
+      query: (sql, values) => query(env.DB_APP_FRESH, sql, [...values]) });
+    return privateResponse(request, env, body);
+  } catch (error) {
+    const status = commentThreadErrorStatus(error);
+    if (status) return privateResponse(request, env, { error: (error as Error).message }, { status });
+    throw error;
+  }
 }
 
 async function dispatchBeta(request: Request, env: Env): Promise<Response> {
@@ -3561,7 +3755,7 @@ export default {
       if (request.method === 'GET' && url.pathname === '/api/notifications/unread-count') {
         const user = await principal(request, env);
         const result = await query<{ count: string }>(env.DB_APP_FRESH,
-          `SELECT count(*)::text AS count FROM feed.notifications WHERE recipient_id = $1 AND read_at IS NULL AND dismissed_at IS NULL`, [user.userId]);
+          `SELECT count(*)::text AS count FROM feed.notifications WHERE recipient_id = $1 AND read_at IS NULL AND dismissed_at IS NULL AND ${commentNotificationVisibilitySql}`, [user.userId]);
         const unreadCount = Number(result.rows[0]?.count ?? 0);
         return privateResponse(request, env, { count: unreadCount, unreadCount });
       }
@@ -3620,6 +3814,7 @@ export default {
       }
       if (request.method === 'POST' && url.pathname === '/api/auth/email') return await authIntake(request, env);
       if (request.method === 'POST' && url.pathname === '/internal/production-auth-acceptance/resend-fixture') return await createAcceptanceResendFixture(request, env);
+      if (request.method === 'POST' && url.pathname === '/internal/production-auth-acceptance/age-resend-fixture') return await ageAcceptanceResendFixture(request, env);
       if (request.method === 'POST' && url.pathname === '/internal/production-auth-acceptance/challenge-observation') return await observeAcceptanceChallenge(request, env);
       if (request.method === 'POST' && url.pathname === '/api/auth/email/verify') return await verifyEmail(request, env);
       if (request.method === 'POST' && url.pathname === '/api/auth/password/reset/request') return await authIntake(request, env, true);
@@ -3642,6 +3837,18 @@ export default {
       if (request.method === 'POST' && url.pathname === '/api/media/uploads') {
         const user = await principal(request, env);
         return await idempotentMutation(request, env, user.userId, 'media.upload.create', () => createUploadSession(request, env, user));
+      }
+      const uploadStatus = url.pathname.match(/^\/api\/media\/uploads\/([^/]+)$/);
+      if (request.method === 'GET' && uploadStatus && env.MEDIA_UPLOADS_ENABLED !== 'true') return response(request, env, { error: 'feature_disabled', feature: 'media_uploads', correlationId: id }, { status: 404 });
+      if (request.method === 'GET' && uploadStatus) {
+        const user = await principal(request, env);
+        return await uploadSessionStatus(request, env, user, uploadStatus[1]);
+      }
+      const uploadBytes = url.pathname.match(/^\/api\/media\/uploads\/([^/]+)\/bytes$/);
+      if (request.method === 'PUT' && uploadBytes && env.MEDIA_UPLOADS_ENABLED !== 'true') return response(request, env, { error: 'feature_disabled', feature: 'media_uploads', correlationId: id }, { status: 404 });
+      if (request.method === 'PUT' && uploadBytes) {
+        const user = await principal(request, env);
+        return await uploadSessionBytes(request, env, user, uploadBytes[1]);
       }
       const finalise = url.pathname.match(/^\/api\/media\/uploads\/([^/]+)\/finalise$/);
       if (request.method === 'POST' && finalise && env.MEDIA_UPLOADS_ENABLED !== 'true') return response(request, env, { error: 'feature_disabled', feature: 'media_uploads', correlationId: id }, { status: 404 });
