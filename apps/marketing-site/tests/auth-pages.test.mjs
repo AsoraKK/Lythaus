@@ -77,7 +77,8 @@ test('verification page never mutates on GET and consumes the token with deliber
 
 test('verification POST binds the one-time proof to the entered mailbox', () => {
   assert.ok(verifyEmailSource.includes('body: JSON.stringify({ token, password: password.value, email: email.value })'));
-  assert.match(verifyEmailSource, /Invited email address/);
+  assert.match(verifyEmailSource, /<label for="verification-email">Email address<\/label>/);
+  assert.match(verifyEmailSource, /Enter the address where you received this link\./);
 });
 
 test('check-email and token-bearing pages use neutral, non-indexed security copy', () => {

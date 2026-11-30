@@ -19,8 +19,9 @@ const publicApiBaseUrl = import.meta.env.PUBLIC_API_BASE_URL ?? 'https://api.lyt
 
       <form class="auth-form" data-email-verification-form data-api-base-url={publicApiBaseUrl} novalidate>
         <div class="auth-fields" data-email-verification-fields>
-          <label for="verification-email">Invited email address</label>
-          <input id="verification-email" name="email" type="email" autocomplete="email" maxlength="320" required />
+          <label for="verification-email">Email address</label>
+          <input id="verification-email" name="email" type="email" autocomplete="email" maxlength="320" aria-describedby="verification-email-note" required />
+          <p class="auth-field-note" id="verification-email-note">Enter the address where you received this link.</p>
           <label for="verification-password">Set your password</label>
           <input id="verification-password" name="password" type="password" autocomplete="new-password" maxlength="256" required aria-describedby="verification-password-note" />
           <p class="auth-field-note" id="verification-password-note">Choose 15–128 characters. This becomes your account password. Spaces, Unicode, paste, and password managers are supported.</p>

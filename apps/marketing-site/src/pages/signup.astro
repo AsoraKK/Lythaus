@@ -28,9 +28,9 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY ?? '';
         <label for="signup-email">Email address</label>
         <input id="signup-email" name="email" type="email" autocomplete="email" maxlength="320" required />
 
-        <label for="signup-invite-code">Invitation code</label>
+        <label for="signup-invite-code">Invitation code (if you have one)</label>
         <input id="signup-invite-code" name="inviteCode" type="text" autocomplete="one-time-code" inputmode="text" maxlength="128" aria-describedby="signup-invite-note" />
-        <p class="auth-field-note" id="signup-invite-note">Use the one-time code from your Lythaus invitation. It is bound to the invited email address; the email shows when it expires.</p>
+        <p class="auth-field-note" id="signup-invite-note">If you received an invitation, enter its one-time code and use the email address it was sent to. Your invitation shows when the code expires.</p>
 
         <label for="signup-password">Password</label>
         <input id="signup-password" name="password" type="password" autocomplete="new-password" maxlength="256" aria-describedby="signup-password-note" required />
