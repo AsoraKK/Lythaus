@@ -78,7 +78,7 @@ function cookiePathShape(app) {
   if (app.path_cookie_attribute === null) return 'null';
   return 'malformed';
 }
-function testAccessChecks(app, apps, context, id, resumeAccess) {
+export function testAccessChecks(app, apps, context, id, resumeAccess) {
   const exactHostname = !!app && equal(appDomains(app),[TARGET.hostname]);
   const publicDestinationsNoOverrides = !!app && (app.destinations ?? []).every(d=>d.type === 'public' && !Object.keys(d.overrides ?? {}).length);
   const omittedOnRecordedPathlessApp = resumeAccess && cookiePathShape(app) === 'omitted' && id === RESUME_ACCESS_ID && app?.id === id
@@ -206,7 +206,7 @@ function checkCa(ca) {
   check(digest(ca.pem) === ca.sha256 && (ca.id === null || ID.test(ca.id)), 'issuer_ca_mismatch');
   return digest;
 }
-async function readCa(api, ca, id) {
+export async function readCa(api, ca, id) {
   const digest = checkCa(ca);
   check(ID.test(id ?? ''),'issuer_ca_id_missing');
   const row = await api.request(`${ACCOUNT}/mtls_certificates/${id}`);
@@ -223,8 +223,8 @@ async function verifiedCa(api, ca) {
   const fresh = await api.request(`${ACCOUNT}/mtls_certificates`, {method:'POST',body:{name:'lythaus-new-core-origin-issuer',ca:true,certificates:ca.pem}});
   return readCa(api,ca,fresh?.id);
 }
-function checkOrigin(config, caId) {
-  const hd = hyperdriveEvidence(config);
+export function checkOrigin(config, caId, managedAdmin) {
+  const hd = hyperdriveEvidence(config, managedAdmin);
   check(hd.idMatches && hd.originMatches && hd.branchMatches && hd.logicalDatabaseMatches && hd.cacheDisabled
     && !config.origin.access_client_id && !config.origin.access_client_secret && !config.origin.vpc_service_id
     && !config.mtls?.mtls_certificate_id,'hyperdrive_identity');

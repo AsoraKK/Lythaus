@@ -254,9 +254,190 @@ Setup generates the subject key once in an unrouted parent version. Before routi
 
 Both the bootstrap handler and ordinary moderation reads use the signed Access `sub`. The isolated source rejects missing or blank subjects even when the assertion contains an email and requires RS256. Compared with schema-runner source `a3da5aa99054c6bd9e284ea716701ed7adaf1801`, only the verifier and its regression test changed. The Worker SHA-256 is `6a276e4b4ed3883b2c00c8b089149b7b14cfebf3ce3811f0a799ff686e9101b3`. The 30-file control-panel manifest retains SHA-256 `5c3969463149d5611e50b73fc030e1ae46e84aa08b27222c3122f9a17a9565c0`. The setup workflow runs the repository's dependency audit on the separately checked-out root and control-panel inputs before staging.
 
-In that fresh signed-in browser, the acceptance harness can call `verifyFlagsSession(page, {hostname, versionId, sourceSha})`. It reloads the ordinary page and observes the UI's own same-origin moderation request. The receipt contains only the serving identity and pass indicators. Bind those identifiers to Cloudflare's version-specific Hyperdrive readback and the immutable PlanetScale database and branch before accepting the result.
+### Privately issue the scoped connection
 
-The acceptance operator can start the headed browser with `node scripts/ci/verify-new-core-flags-session.mjs HOSTNAME VERSION_ID SOURCE_SHA ISSUER`. Supply the four nonsecret fields from the reviewed deployment and Access organization readback. The browser starts with a fresh cookie store, checks the challenge against that issuer and leaves sign-in to the owner.
+Use one owner workstation and its existing authenticated PlanetScale and GitHub
+CLIs throughout the handoff. The previous Admin connection check has its own
+unresolved custody decision. Begin with the new `isolated-admin-credential.yml`
+workflow on protected `main`. For `prepare-managed-connection`, supply the full
+current `control_sha` and the exact `baseline_restart` returned by the isolated
+Hyperdrive GET. Leave `prepare_run` and `managed_role_id` empty. The owner
+reviews the operation and both private destinations. The successful run ID,
+control SHA and timestamp identify this authorization.
+
+Use a new detached worktree at that exact control SHA. From the repository,
+run `git worktree add --detach <new-private-worktree> <control_sha>`, then
+enter that worktree. Run the following setup there:
+
+```sh
+git worktree add --detach worker-source 276b43265584ec0dc158e67cbdb13cb58ece75db
+npm ci --ignore-scripts --no-audit --no-fund
+```
+
+In a private interactive terminal on the same workstation, run
+`node scripts/ci/issue-isolated-managed-admin.mjs issue "<absolute-pscale-executable>" <prepare_run> <control_sha> <baseline_restart>`.
+Use the existing signed-in provider accounts and start a fresh local terminal
+with command tracing, terminal recording, Node options and preloads, debug
+output, diagnostic reports, coverage and TLS key logging disabled. Invoke Node
+directly without extra flags or redirected input/output. The
+issuer verifies the protected run, checked-out controls, operator permissions,
+complete managed-role inventory and unchanged GitHub secret metadata. It
+reserves the issuance locally, asks PlanetScale for one managed login with no
+inherited roles, and re-reads the generated identity. After a guarded
+password-free role grant it qualifies the candidate directly over verified TLS,
+then sends the branch-qualified URL to the existing protected environment
+secret through the GitHub CLI's standard input. Its receipt includes the
+nonsecret role ID and the saved metadata timestamp.
+
+Keep the issuer process open through qualification and delivery. Its
+`READ` option repeats only independent reads. An unacknowledged secret save
+can be retried with the in-memory candidate only when the destination metadata
+still matches the pre-issue baseline and the operator explicitly selects
+`SAME`. An explicit HTTP 403 ends write attempts. If a save acknowledgement is
+lost and the timestamp advances, confirm the protected binding independently
+before treating delivery as complete. Keep the per-workstation nonsecret journal under
+`~/.lythaus/isolated-admin-credentials` intact. After interruption,
+`node scripts/ci/issue-isolated-managed-admin.mjs reconcile "<absolute-pscale-executable>"`
+re-reads the role inventory and destination metadata. A process exit loses any
+undelivered password. An acknowledgement loss, changed metadata or missing
+candidate requires reconciliation of that same role. A later writer must not
+infer delivery from its timestamp, delete the reservation, reset the role, or
+create another credential.
+
+Use `switch-managed-connection` only after private delivery. Supply the same
+`control_sha`, `baseline_restart` and `prepare_run`, plus the new
+`managed_role_id`. Review that distinct protected operation. It qualifies the
+protected candidate directly before the isolated Hyperdrive switch and targeted
+restart. Compare the resulting restart with the API readback and run the signed
+nonmember GET described below before staging. Keep credential material out of
+workflow inputs, comments and receipts.
+
+### Isolated-only first administrator
+
+This alternative requires separate review on protected main. It changes the
+pre-enrollment staging requirement for the isolated panel only. Stage the
+exact full Admin module from `796be6129e0da2dbccd3f285aa7c34c2f201433a` at
+zero traffic with only isolated bindings. Its clean, lockfile-installed
+build is 648,761 bytes with SHA-256
+`d2b52cde8e65b21ee54ecd69f178dbfaeba23dd48588cecc10f0fe51d8baf044`.
+It inherits the subject key from
+serving version `260d15e3-dd61-47db-bbf4-5dd3839141a5` on the same Worker.
+Its missing release bindings and assets make this version ineligible for
+promotion. Production still requires its own fully configured candidate,
+connector evidence and review. The verified isolated build handles enrollment.
+
+1. For a replacement, prepare the private delivery paths to the existing GitHub
+   production environment secret `LYTHAUS_NEW_CORE_ADMIN_DATABASE_URL` and the
+   isolated Hyperdrive `7e39fc4a286147988ed12df7a6322616` before issuance.
+   Use the separately approved credential operation. Verify the newly issued
+   login directly over verified TLS, including its effective privileges and
+   function grants, before switching the isolated connector. Verify the pool
+   restart and retain its exact `restarted_on` UTC value. From an owner-signed
+   session, observe the isolated moderation GET returning `403 admin_role_required`
+   on the pinned serving build after that restart. Retain the response UTC and
+   correlation UUID. Check Workers plan headroom for
+   96 requests and 2,880,000 CPU milliseconds in the current billing period.
+   Keep the private issuance record and billing evidence with the operator.
+2. Once those prerequisites hold and the existing isolated workflow queue is
+   available, dispatch [Isolated first-admin enrollment](../../.github/workflows/isolated-first-admin-enrollment.yml)
+   on protected main with `operation=stage`, the exact current `control_sha`,
+   the successful `switch_run` and its provider-issued `managed_role_id`.
+   For `switch_receipt`, enter the exact provider restart UTC, signed read UTC,
+   and correlation UUID separated by single spaces. The workflow binds these
+   three nonsecret fields to the review and checks the restart against Hyperdrive.
+   Review the run-specific statement printed in the control job summary.
+   The receipt binds the verified new version to this run, the exact module
+   and the existing key. The predecessor must still serve 100%. If the upload
+   acknowledgement or readback is uncertain, reconcile before another write.
+
+   [Stage run 46249021062](https://github.com/AsoraKK/Lythaus/actions/runs/46249021062)
+   stopped in the control job with Node exit 13. GitHub skipped the protected
+   upload. Its signed post-restart membership read remains valid. For
+   [switch 46232057147](https://github.com/AsoraKK/Lythaus/actions/runs/46232057147),
+   the controller rechecks the original approved run, role, restart and artifact.
+   It verifies the repair is the immediate first-parent successor of the
+   original protected control, restricts the files it changed, and checks the
+   three controller files against the [reviewed Git blobs](receipts/isolated-switch-46232057147-control-blobs.txt)
+   recorded in that commit. Ordinary continuity checks apply from the repair
+   onward. Dispatch a fresh stage run with the original three-field switch
+   receipt. This recovery requires a new stage review and preserves the
+   existing connection and serving version.
+3. Dispatch a separate `authorize-enrollment` run with the current protected
+   `control_sha`, the identical `switch_run`, `managed_role_id` and
+   `switch_receipt`, and the successful numeric `stage_run`. If unrelated work
+   landed since staging, verify the prior protected commit and unchanged
+   enrollment controls before adopting its receipt. Give the owner that run's **Review
+   deployments** link. Obtain the distinct enrollment approval and wait for its
+   readbacks to pass. This job authorizes the human step. It authenticates the
+   scoped SQL login read-only. The serving handler checks Access and the database
+   latch independently of GitHub. The operator checks the completed approval
+   before sending the POST and keeps the signed browser session on the isolated host.
+4. In the owner's signed session on `https://admin-new-core-test.lythaus.co`,
+   verify the moderation API still returns `403 admin_role_required` on the
+   recorded build. After the successful approval, promptly submit the
+   same-origin `POST /api/admin/bootstrap/first-administrator` using the
+   [reviewed browser invocation](first-admin-bootstrap.md#browser-invocation)
+   on the verified **isolated origin** with the existing
+   confirmation `BOOTSTRAP FIRST ADMINISTRATOR`. The Worker derives membership
+   from the signed subject. Expect `201`. If the session or target changes,
+   or the result is uncertain, reconcile the aggregate state before continuing.
+5. End that session. In a fresh Access session verify the ordinary `/flags`
+   page and its own moderation GET with the existing browser verifier below.
+   Require 200 JSON from both the panel's protected health GET and moderation GET,
+   the exact Worker/source headers and the rendered cases
+   panel. Verify one active administrator and one total membership, one
+   consumed latch, one completion event, and one locked audit principal with
+   zero consumer credentials, provider links, handles or profiles on the new-core primary. After a
+   confirmed enrollment, the explicit closure check must return
+   `409 bootstrap_closed` with unchanged counts. Obtain a real signed non-admin
+   denial or a denied non-owner event for this Access application. The signed
+   outsider regression on disposable PostgreSQL 17 can supply the application-level
+   negative test. Identify the fixture and run in the receipt. Report the
+   anonymous Access challenge separately. Keep only aggregate results and
+   nonsecret deployment identifiers.
+
+Run `node scripts/ci/verify-new-core-flags-session.mjs HOSTNAME VERSION_ID SOURCE_SHA ISSUER --keep-open`
+with the isolated hostname, version, source and Access issuer from the verified gate.
+The headed browser starts with a fresh cookie store, checks the Access challenge
+and waits for the owner to sign in. It reloads the ordinary flags page and observes
+the panel’s own GETs to `/api/admin/health` and `/api/admin/moderation/cases`.
+It checks the database timestamp in the health JSON, the moderation response shape,
+and version/source headers on the page and both responses. After printing the
+acceptance receipt it leaves the signed-in flags page open for the owner. The receipt records
+only the serving identity, status codes and pass indicators. Match these to the
+verified version-specific Hyperdrive binding and immutable PlanetScale database
+and branch.
+
+For the signed read required after the connector restart and before staging,
+replace `--keep-open` with `--verify-nonmember`. In this mode the browser verifies the
+tagged flags page and its nonmember message, then navigates directly to the same-origin
+moderation endpoint. It records the server's UTC response date and correlation
+UUID only after verifying the tagged `403 admin_role_required` JSON and matching
+correlation header. A prior enrollment or Access login redirect fails this check.
+
+Read the following aggregate row on the verified new-core primary in a read-only
+transaction after enrollment and again after the single closure check. Use the
+scoped verifier with permission to execute the bootstrap-state function. The
+expected row in column order is `1, 1, 0, 1, true, 1, 1, 0`. Proceed with the closure
+check only after observing this exact row. In the already verified owner session,
+submit the same confirmation once to the same-origin bootstrap endpoint and
+require JSON `409 bootstrap_closed`. If either response is lost, read the
+aggregate row and reconcile before considering another request.
+
+```sql
+SELECT membership_count, active_admin_membership_count, active_non_admin_membership_count,
+       bootstrap_latch_count, bootstrap_consumed, completion_audit_count,
+       bootstrap_control_plane_count, bootstrap_consumer_material_count
+FROM system.read_first_admin_bootstrap_state();
+```
+
+After the new login is qualified through the serving Worker, reconcile consumers
+and sessions of the superseded SQL login on this branch. Seek separate owner
+authorization to disable its login and terminate only its residual sessions
+once the consumers are accounted for. The managed login depends on the existing
+`lythaus_admin` role for its grants. Preserve that role and its permissions.
+Record the cleanup authorization, resulting login state and remaining session
+count separately from the browser and bootstrap receipts.
 
 The isolated Access application has one exact hostname, a one-hour session, HttpOnly, SameSite=Lax and the provider's hostname cookie scope. Both UI and API use that hostname. The setup reads those attributes back before configuring Hyperdrive or staging a Worker. Verify host-scoped cookies and the approved owner-only routing on the dedicated final Admin hostname. Keep public requests on their existing hosts. A fresh session at the final URL remains mandatory.
 

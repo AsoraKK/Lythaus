@@ -508,7 +508,7 @@ export async function verifyRollbackPlane({ manifest, snapshot, token, restoreAd
         }
         if (checked.has(entry.hyperdriveId)) continue;
         const config = (await api.get(account + '/hyperdrive/configs/' + entry.hyperdriveId)).result;
-        const evidence = hyperdriveEvidence(config, {hyperdrive:entry.hyperdriveId,branch:destination.branchId,origin:destination.originSha256});
+        const evidence = hyperdriveEvidence(config, undefined, {hyperdrive:entry.hyperdriveId,branch:destination.branchId,origin:destination.originSha256});
         if (!evidence.idMatches || entry.hyperdriveId !== destination.connectors[entry.expectedRoleKey] || entry.hyperdriveId === destination.isolatedAdminConnector
           || !evidence.originMatches || !evidence.branchMatches || evidence.scopedRole !== entry.expectedRoleKey
           || !evidence.cacheDisabled || !evidence.verifyFullAndCaConfigured) throw new Error('rollback database identity unverified');

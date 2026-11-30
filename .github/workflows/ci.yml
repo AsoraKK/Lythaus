@@ -95,6 +95,11 @@ jobs:
         run: node --test scripts/tests/lythaus-new-core-isolation-review.test.mjs scripts/tests/control-host-routing.test.mjs
       - name: Validate the combined isolated setup without credentials
         run: node --experimental-test-module-mocks --test scripts/tests/lythaus-new-core-admin-inputs.test.mjs scripts/tests/lythaus-new-core-isolated-setup.test.mjs scripts/tests/new-core-setup-control.test.mjs scripts/tests/new-core-admin-read-diagnostic.test.mjs scripts/tests/new-core-isolated-repair.test.mjs scripts/tests/new-core-repair-control.test.mjs scripts/tests/new-core-repair-receipt.test.mjs
+      - name: Verify the isolated first-admin enrollment gates without credentials
+        run: >-
+          node --experimental-test-module-mocks --test scripts/tests/isolated-enrollment-*.test.mjs
+          scripts/tests/isolated-credential-*.test.mjs scripts/tests/isolated-managed-admin-role.test.mjs
+          scripts/tests/issue-isolated-managed-admin.test.mjs
 
   native_runtime:
     name: Native Workers and PlanetScale
@@ -113,6 +118,8 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '22'
@@ -130,6 +137,10 @@ jobs:
             await client.query('ALTER DATABASE lythaus_auth_test_post_control OWNER TO postgres');
           } finally { await client.end(); }
           JS
+      - name: Verify isolated managed login and bootstrap on disposable PG17
+        env:
+          ISOLATED_MANAGED_PG17_PORT: '5432'
+        run: node --test scripts/tests/isolated-managed-admin-role.postgres.mjs
       - run: npm run validate:cloudflare-hyperdrive-targets:manifest
       - run: node --test scripts/tests/production-database-cutover.test.mjs
       - name: Verify migration probe privilege oracle on disposable PG17
@@ -291,6 +302,32 @@ jobs:
         run: |
           npm run validate:planetscale-postgres17
           node --experimental-test-module-mocks --experimental-strip-types --test --test-concurrency=1 scripts/tests/admin-subject-rebind-capability.test.mjs scripts/tests/admin-subject-rebind-executor.test.mjs scripts/tests/admin-subject-rebind-connection.test.mjs scripts/tests/admin-subject-rebind-install-cli.test.mjs scripts/tests/admin-subject-rebind-install-packet.test.mjs scripts/tests/admin-subject-rebind-recovery.test.mjs scripts/tests/admin-subject-rebind-activation.test.mjs scripts/tests/admin-subject-rebind-activation.postgres.mjs apps/lythaus-admin-api/tests/admin-subject-rebind-protocol.test.mjs apps/lythaus-admin-api/tests/admin-subject-rebind-page.test.mjs apps/lythaus-admin-api/tests/admin-subject-rebind.pg17.mjs
+
+      - name: Check out the serving isolated Worker source for the signed-session rehearsal
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: fc1dce9683219edee3312cf339526b2850385aa2
+          path: isolated-worker-fixture
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22.23.4'
+      - name: Check out the reviewed full Admin candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 796be6129e0da2dbccd3f285aa7c34c2f201433a
+          path: candidate
+          persist-credentials: false
+      - name: Verify the exact full Admin module for isolated staging
+        run: bash scripts/ci/build-isolated-enrollment-module.sh
+      - name: Rehearse signed owner and outsider sessions through the sealed Worker and disposable PG17
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          npm --prefix isolated-worker-fixture ci --ignore-scripts --no-audit --no-fund
+          npm --prefix isolated-worker-fixture/apps/control-panel ci --ignore-scripts --no-audit --no-fund
+          node scripts/ci/new-core-isolated-repair-pins.mjs prepare isolated-worker-fixture "$RUNNER_TEMP/isolated-worker-fixture"
+          bash scripts/ci/new-core-isolated-pg-test.sh isolated-worker-fixture "$RUNNER_TEMP/isolated-worker-fixture" --binding-fix
 
   activity_pilot:
     name: Disabled activity pilot integration

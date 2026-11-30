@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { approvedReleaseExpectation, REQUIRED_RELEASE_SCHEMA_VERSION } from '../ci/product-integrity-schema-contract.mjs';
 
 const root = process.cwd();
@@ -165,7 +166,7 @@ function runProbe(t, scenario, worker = 'lythaus-admin-api-development', previou
           : scenario === 'unavailable-html' ? 'text/html' : 'application/json' } });
     };
   `);
-  const result = spawnSync(process.execPath, ['--import', fixture, 'scripts/ci/probe-production-workers.mjs'], {
+  const result = spawnSync(process.execPath, ['--import', pathToFileURL(fixture).href, 'scripts/ci/probe-production-workers.mjs'], {
     cwd: root,
     env: {
       ...process.env,

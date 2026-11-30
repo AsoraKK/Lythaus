@@ -78,7 +78,7 @@ export async function stageFullAdminVersion({config, secrets, token, expectedOwn
     policies.result_info?.total_count === policies.result.length &&
     app.result.id === destination.ownerAccess.applicationId, 'full_admin_owner_access_unverified');
   for (const [payload,role] of [[admin,'lythaus_admin'],[privacy,'lythaus_privacy']]) {
-    const evidence = hyperdriveEvidence(payload.result,{
+    const evidence = hyperdriveEvidence(payload.result, undefined, {
       branch:destination.branchId,origin:destination.originSha256,hyperdrive:destination.connectors[role],
     });
     requireStage(payload.result?.id === destination.connectors[role] && evidence.scopedRole === role &&
