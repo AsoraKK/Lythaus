@@ -6,7 +6,8 @@ import { assessPlanetScaleBackupEvidence, hash0021RestoreEvidenceRecord, REQUIRE
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const time = hm => '2026-12-01T' + hm + ':00.000Z';
 const now = Date.parse(time('10:00'));
-const repository = 'AsoraKK/Lythaus', owner = 211295889, environmentId = 18972418184;
+const repository = new URL('https://github.com/AsoraKK/Lythaus/').pathname.slice(1, -1);
+const owner = 211295889, environmentId = 18972418184;
 const context = { repository, workflowRef:repository + '/.github/workflows/production-release.yml@refs/heads/main',
   eventName:'workflow_dispatch', ref:'refs/heads/main', releaseSha:'a'.repeat(40), runId:'55123', runAttempt:'1',
   workflowId:'340239562', runNumber:'134', transitionSha256:hash('cutover contract fixture') };

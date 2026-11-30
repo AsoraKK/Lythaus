@@ -7,7 +7,7 @@ import { planetScaleServiceTokenAuthorizationHeader } from '../planetscale/servi
 import { assessOneCutoverRecovery, oneCutoverApprovalComments, oneCutoverEvidenceReviewComment,
   oneCutoverRehearsalBytes } from './one-cutover-recovery-policy.mjs';
 
-const repository = 'AsoraKK/Lythaus';
+import { REPOSITORY as repository } from './lythaus-new-core-schema-install-control.mjs';
 const repositoryId = 1010752912;
 const ownerId = 211295889;
 const environmentId = 18972418184;

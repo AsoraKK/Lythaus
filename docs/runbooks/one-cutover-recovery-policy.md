@@ -8,7 +8,7 @@
 | --- | --- |
 | Operation | Move `lythaus/lythaus-core/main` (`hzhe0cbn6rxi/vqa2g2xc9wsl`) to `lythaus/lythaus-new-core/main` (`87dbkhprjh30/xwkb9quljkzd`), logical database `postgres` |
 | Recovery destination | Existing account `e5b7ae46e04698f507b7e4b3d4ef1af0`, EU R2 Standard bucket `lythaus-cutover-recovery-eu`, private, with no public custom domains, public development URL or serving bindings |
-| Canonical invocation | Protected `AsoraKK/Lythaus/main`, `.github/workflows/production-release.yml`, workflow ID `340239562`, workflow run **number 134**, **attempt 1**. The unique Actions run ID is assigned at dispatch. |
+| Canonical invocation | [Protected main](https://github.com/AsoraKK/Lythaus/tree/main), `.github/workflows/production-release.yml`, workflow ID `340239562`, workflow run **number 134**, **attempt 1**. The unique Actions run ID is assigned at dispatch. |
 | Reviewed release | One exact protected-main release SHA, merged release PR, reviewed transition digest, receipt bytes and packet digest. A drifted head or transition requires a new decision. |
 | Expiry | One explicit UTC window of at most 24 hours. Require current evidence and approvals at each future mutation. The end is exclusive. |
 

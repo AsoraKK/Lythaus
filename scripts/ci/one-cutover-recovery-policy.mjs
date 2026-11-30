@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { MAX_NATIVE_RECOVERY_EVIDENCE_AGE_MS, REQUIRED_0021_RESTORE_SCOPE } from './planetscale-0021-only-contract.mjs';
 import { INDEPENDENT_RECOVERY_SCOPE } from './owner-recovery-exception.mjs';
 
-const repo = 'AsoraKK/Lythaus';
+import { REPOSITORY as repo } from './lythaus-new-core-schema-install-control.mjs';
 const workflowRef = repo + '/.github/workflows/production-release.yml@refs/heads/main';
 const owner = 211295889;
 const environment = 18972418184;
@@ -73,7 +73,7 @@ export function oneCutoverEvidenceReviewComment(packetSha256) {
 }
 
 export function oneCutoverApprovalComments({ releaseSha, runId, windowStart, windowEnd, packetSha256 }) {
-  const binding = `AsoraKK/Lythaus production-release run ${runId} attempt 1, release ${releaseSha}, UTC window ${windowStart} to ${windowEnd}, packet SHA256 ${packetSha256}.`;
+  const binding = `${repo} production-release run ${runId} attempt 1, release ${releaseSha}, UTC window ${windowStart} to ${windowEnd}, packet SHA256 ${packetSha256}.`;
   return {
     risk: 'I accept that a Cloudflare account lockout or outage can make same-account R2 recovery unavailable, even with the private keys. Independent recovery is unverified. This one-cutover risk acceptance applies only to ' + binding,
     cutover: 'I separately approve the production database traffic switch from lythaus-core/main hzhe0cbn6rxi/vqa2g2xc9wsl to lythaus-new-core/main 87dbkhprjh30/xwkb9quljkzd, postgres, only for ' + binding,
