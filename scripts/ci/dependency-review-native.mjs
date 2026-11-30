@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
 
@@ -54,12 +55,28 @@ export function missingCoverage(expected, changes) {
 }
 
 const git = args => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const dependencyFields = ['dependencies', 'devDependencies', 'optionalDependencies'];
+
+export function isLockedWorkspace(directory, manifest, rootManifest, lock) {
+  const packages = lock?.packages;
+  const workspaces = rootManifest?.workspaces;
+  if (lock?.lockfileVersion !== 3 || !Array.isArray(workspaces) || !workspaces.includes(directory)
+    || !isDeepStrictEqual(workspaces, packages?.['']?.workspaces) || !manifest.name) return false;
+  const entry = packages[directory];
+  const link = packages[`node_modules/${manifest.name}`];
+  return entry?.name === manifest.name && entry.version === manifest.version
+    && link?.link === true && link.resolved === directory
+    && dependencyFields.every(field => isDeepStrictEqual(entry[field], manifest[field]));
+}
+
 function expectedChanges(base, head) {
   const filesAt = sha => git(['ls-tree', '-r', '--name-only', sha]).split(/\r?\n/);
   const beforeFiles = new Set(filesAt(base));
   const headFiles = filesAt(head);
   const changed = git(['diff', '--name-only', base, head]).split(/\r?\n/);
   const files = headFiles.filter(file => changed.includes(file) && /(^|\/)(package-lock\.json|pubspec\.lock|requirements\.(txt|lock))$/.test(file));
+  const workspaceAt = (sha, directory, manifest) => isLockedWorkspace(directory, manifest,
+    JSON.parse(git(['show', `${sha}:package.json`])), JSON.parse(git(['show', `${sha}:package-lock.json`])));
   const changes = [];
   for (const file of files) {
     const before = beforeFiles.has(file) ? resolvedDependencies(file, git(['show', `${base}:${file}`])) : [];
@@ -72,8 +89,21 @@ function expectedChanges(base, head) {
     if (file.endsWith('package.json')) {
       const before = beforeFiles.has(file) ? JSON.parse(git(['show', `${base}:${file}`])) : {};
       const after = headFiles.includes(file) ? JSON.parse(git(['show', `${head}:${file}`])) : {};
-      for (const field of ['dependencies', 'devDependencies', 'optionalDependencies', 'overrides']) {
-        if (JSON.stringify(before[field]) !== JSON.stringify(after[field]) && !changed.includes(file.replace(/package\.json$/, 'package-lock.json'))) throw new Error(`CHANGED_MANIFEST_WITHOUT_LOCK:${file}`);
+      const siblingLock = file.replace(/package\.json$/, 'package-lock.json');
+      const overridesChanged = !isDeepStrictEqual(before.overrides, after.overrides);
+      if (changed.includes(siblingLock) || (!overridesChanged && dependencyFields.every(field => isDeepStrictEqual(before[field], after[field])))) continue;
+      // Existing root npm workspaces share its lock. A separately locked project still needs its own changed lock.
+      const directory = file.slice(0, -'/package.json'.length);
+      if (overridesChanged || beforeFiles.has(siblingLock) || headFiles.includes(siblingLock)
+        || !changed.includes('package-lock.json') || !beforeFiles.has('package-lock.json')
+        || !headFiles.includes('package-lock.json') || !beforeFiles.has(file) || !headFiles.includes(file)
+        || !workspaceAt(base, directory, before) || !workspaceAt(head, directory, after)) {
+        throw new Error(`CHANGED_MANIFEST_WITHOUT_LOCK:${file}`);
+      }
+      for (const field of dependencyFields) {
+        for (const [name, version] of Object.entries(after[field] ?? {})) {
+          if (version !== before[field]?.[name]) changes.push({ manifest: file, ecosystem: 'npm', name, version, relationship: 'direct' });
+        }
       }
     }
   }
