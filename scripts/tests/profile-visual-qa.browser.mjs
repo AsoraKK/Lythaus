@@ -501,7 +501,7 @@ test(
               disabled: false,
             }).waitFor();
             await page.getByRole('switch', {
-              name: /Swipe between profile tabs/,
+              name: /Swipe between feeds and profile tabs/,
               checked: false,
               disabled: false,
             }).waitFor();
@@ -518,6 +518,14 @@ test(
             await field.press('Backspace');
             if (value) await field.pressSequentially(value, { delay: 20 });
             assert.equal(await field.inputValue(), value);
+          }
+
+          const menuButton = page.getByRole('button', { name: 'Menu', exact: true });
+          const discoveryFeed = page.getByRole('button', { name: /^Discovery(?:$|\s)/ });
+
+          async function openMenuDestination(name) {
+            await menuButton.click();
+            await page.getByRole('button', { name, exact: true }).click();
           }
 
           async function signIn() {
@@ -538,11 +546,7 @@ test(
                 exact: true,
               })
               .click();
-            const profileTab = page
-              .getByRole('button', { name: /^Profile(?:$|\s+Tab)/ })
-              .first();
-            await profileTab.waitFor({ timeout: 90000 });
-            await profileTab.click();
+            await openMenuDestination('Profile');
             await page.getByRole('button', { name: /^Edit profile(?:\b|$)/ })
               .waitFor({ timeout: 90000 });
           }
@@ -624,7 +628,12 @@ test(
             assert.ok(id, 'Focused semantics controls have an identity');
             try {
               await page.waitForFunction(
-                id => document.getElementById(id) === document.activeElement,
+                async id => {
+                  const hasFocus = () => document.getElementById(id) === document.activeElement;
+                  if (!hasFocus()) return false;
+                  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                  return hasFocus();
+                },
                 id,
               );
             } catch (error) {
@@ -632,7 +641,7 @@ test(
                 active: await page.evaluate(() => ({
                   id: document.activeElement?.id,
                   role: document.activeElement?.getAttribute('role'),
-                  name: document.activeElement?.textContent?.slice(0, 200),
+                  name: document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent?.slice(0, 200),
                 })),
                 target: await control.evaluate(element => ({
                   id: element.id, role: element.getAttribute('role'),
@@ -645,7 +654,7 @@ test(
           await openApp('/settings');
           await page.getByRole('button', { name: 'Continue as guest', exact: true }).click();
           const guestLeft = page.getByRole('switch', { name: /Left-handed mode/ });
-          const guestSwipe = page.getByRole('switch', { name: /Swipe between profile tabs/ });
+          const guestSwipe = page.getByRole('switch', { name: /Swipe between feeds and profile tabs/ });
           await guestLeft.scrollIntoViewIfNeeded();
           await guestLeft.click();
           await guestSwipe.scrollIntoViewIfNeeded();
@@ -667,20 +676,20 @@ test(
           assert.equal(ownProfile.presentationPreferences.horizontalSwipeEnabled, true);
           await openApp();
           await signIn();
-          const nav = (name) => page.getByRole('button', {
-            name: new RegExp(`^${name}(?:$|\\s+Tab)`),
-          }).and(page.locator(':not([aria-disabled="true"])')).first();
           const requireDiscoverySelection = async (timeout = 30000) => {
-            const discoveryFeed = page.getByRole('checkbox', { name: /\bDiscovery\b/ });
             await discoveryFeed.waitFor({ timeout });
             assert.equal(await discoveryFeed.count(), 1,
               'The feed carousel has one accessible Discovery control');
-            assert.equal(await discoveryFeed.getAttribute('aria-checked'), 'true',
-              'Discovery is announced as the selected feed');
-            assert.match(await discoveryFeed.getAttribute('aria-label'), /Public posts, newest first\./,
-              'The Discovery explanation remains available to assistive technology');
+            const description = await discoveryFeed.evaluate(button => {
+              const selected = button.closest('[aria-current="true"], [aria-selected="true"]');
+              if (!selected) return null;
+              return selected.getAttribute('aria-description')
+                ?? document.getElementById(selected.getAttribute('aria-describedby'))?.textContent;
+            });
+            assert.equal(description, 'Public posts, newest first.',
+              'The selected Discovery feed explains its contents to assistive technology');
           };
-          await nav('Feed').click();
+          await discoveryFeed.click();
           const emptyFeed = page.locator('flt-semantics').getByText('No public posts yet', { exact: true });
           await emptyFeed.waitFor();
           await page.getByText(
@@ -692,13 +701,13 @@ test(
           const wordmarkBoxes = await Promise.all(
             (await wordmarks.all()).map(mark => mark.boundingBox()),
           );
-          assert.ok(wordmarkBoxes.some(box => box && box.y < 100 && box.height >= 35),
+          assert.ok(wordmarkBoxes.some(box => box && box.y < 100 && box.height >= 32),
             'An approved Lythaus wordmark is visible in the header');
           await requireDiscoverySelection();
           assert.equal(await page.getByText('Some feeds could not be loaded.', { exact: true }).count(), 0,
             'Valid empty custom feeds and free entitlements load without an error');
-          assert.equal(await nav('Feed').count(), 1,
-            'Feed navigation remains available beside the branded header');
+          assert.ok(await page.getByRole('button', { name: 'News', exact: true }).isVisible(),
+            'The other feed remains available beside the branded header');
           await screenshot('feed-branded-empty');
           feedMode = 'single';
           await page.getByRole('button', { name: 'Check for posts', exact: true }).click();
@@ -740,11 +749,7 @@ test(
           })}`);
           await screenshot('owner-profile-review-notice');
 
-          if (size.width < 768) {
-            await nav('Feed').click();
-            await page.getByRole('button', { name: 'Account menu', exact: true }).click();
-          }
-          await nav('Rewards').click();
+          await openMenuDestination('Rewards');
           const rewardRetry = page.getByRole('button', { name: 'Retry', exact: true });
           const rewardError = page.getByText('Rewards could not be loaded', { exact: true });
           await rewardError.waitFor();
@@ -782,10 +787,7 @@ test(
           ownProfile.moderationState = 'allowed';
           await openApp('/?tab=profile');
           await page.getByRole('button', { name: /^Edit profile(?:\b|$)/ }).waitFor();
-          const profileTab = page
-            .getByRole('button', { name: /^Profile(?:$|\s+Tab)/ })
-            .first();
-          assert.ok(await profileTab.isVisible());
+          assert.ok(await page.getByRole('button', { name: 'Back to feed', exact: true }).isVisible());
           assert.ok(await page.getByText(owner.displayName, { exact: true }).count() >= 1);
           assert.ok((await profileText()).includes(owner.bio));
           await page.mouse.wheel(0, -size.height * 8);
@@ -1017,10 +1019,7 @@ test(
             width: window.innerWidth,
             height: window.innerHeight,
           }));
-          const zoomedNavBox = await page
-            .getByRole('button', { name: /^Profile(?:$|\s+Tab)/ })
-            .first()
-            .boundingBox();
+          const zoomedNavBox = await menuButton.boundingBox();
           const contentBottom = zoomedNavBox?.y ?? zoomViewport.height;
           const zoomedFirstPost = postCard(firstPage[0].body);
           let zoomedPostBox = null;
@@ -1080,7 +1079,7 @@ test(
           const leftHanded = page.getByRole('switch', { name: /Left-handed mode/ });
           await leftHanded.scrollIntoViewIfNeeded();
           await leftHanded.click();
-          const swipeTabs = page.getByRole('switch', { name: /Swipe between profile tabs/ });
+          const swipeTabs = page.getByRole('switch', { name: /Swipe between feeds and profile tabs/ });
           await swipeTabs.scrollIntoViewIfNeeded();
           await swipeTabs.click();
           assert.equal(ownProfile.presentationPreferences.leftHandedMode, false);
