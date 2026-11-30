@@ -19,7 +19,8 @@ function signed(method) {
 }
 const probe = { operation: 'probe', getUrl: signed('GET'), putUrl: signed('PUT') };
 
-function fixture({ existing, loseAck = false, loseWrite = false, corrupt = false, anonymousStatus = 403 } = {}) {
+function fixture({ existing, loseAck = false, loseWrite = false, corrupt = false, anonymousStatus = 403,
+  anonymousBody = null, anonymousType = 'application/xml' } = {}) {
   const state = { data: existing, calls: [], prepared: [] };
   const request = async (url, options) => {
     assert.equal(options.credentials, 'omit');
@@ -38,7 +39,7 @@ function fixture({ existing, loseAck = false, loseWrite = false, corrupt = false
       return new Response(null, { status: 200 });
     }
     assert.equal(options.method, 'GET');
-    if (!url.search) return new Response(null, { status: anonymousStatus });
+    if (!url.search) return new Response(anonymousBody, { status: anonymousStatus, headers: { 'content-type': anonymousType } });
     assert.equal(url.href, probe.getUrl);
     if (!state.data) return new Response(null, { status: 404 });
     return new Response(corrupt ? Buffer.alloc(60) : state.data);
@@ -88,6 +89,17 @@ test('uncertain or denied outcomes never trigger a second write', async () => {
     await assert.rejects(runCanary(probe, options), reason);
     assert.deepEqual(state.calls, expected);
   }
+});
+
+test('only the exact observed R2 authorization error qualifies a 400 as anonymous denial', async () => {
+  const xml = '<?xml version="1.0" encoding="UTF-8"?><Error><Code>InvalidArgument</Code><Message>Authorization</Message></Error>';
+  const probeWithError = (body, type = 'application/xml') =>
+    runCanary(probe, fixture({ anonymousStatus: 400, anonymousBody: body, anonymousType: type }).options);
+  assert.equal((await probeWithError(xml)).anonymousGet, 400);
+  for (const body of ['', xml.replace('Authorization', 'BucketName'), xml.slice(0, -1), xml + 'unexpected']) {
+    await assert.rejects(probeWithError(body), /anonymous_denial_unconfirmed/);
+  }
+  await assert.rejects(probeWithError(xml, 'text/html'), /anonymous_denial_unconfirmed/);
 });
 
 test('rejects an unsafe URL or request pair before any network activity', async () => {

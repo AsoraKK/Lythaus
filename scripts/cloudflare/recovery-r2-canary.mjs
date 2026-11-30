@@ -70,6 +70,26 @@ async function readVerified(response, digest) {
   if (total !== size || hash.digest('hex') !== digest) throw new Error('ciphertext_integrity_mismatch');
 }
 
+async function verifyAnonymousDenial(response) {
+  if ([401, 403].includes(response.status)) {
+    await response.body?.cancel();
+    return;
+  }
+  const mediaType = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+  if (response.status !== 400 || mediaType !== 'application/xml' || !response.body) {
+    await response.body?.cancel();
+    throw new Error('anonymous_denial_unconfirmed');
+  }
+  // R2's EU S3 endpoint returns this exact error for a GET with no authorization.
+  const expected = Buffer.from('<?xml version="1.0" encoding="UTF-8"?><Error><Code>InvalidArgument</Code><Message>Authorization</Message></Error>');
+  let offset = 0;
+  for await (const chunk of response.body) {
+    if (!expected.subarray(offset, offset + chunk.length).equals(chunk)) throw new Error('anonymous_denial_unconfirmed');
+    offset += chunk.length;
+  }
+  if (offset !== expected.length) throw new Error('anonymous_denial_unconfirmed');
+}
+
 export async function runCanary(input, { request = fetch, now = Date.now(), emit = () => {} } = {}) {
   const reconcile = input.operation === 'reconcile';
   const fields = reconcile ? ['expectedSha256', 'getUrl', 'operation'] : ['getUrl', 'operation', 'putUrl'];
@@ -106,8 +126,7 @@ export async function runCanary(input, { request = fetch, now = Date.now(), emit
   }
   await readVerified(await send(get, { method: 'GET' }), digest);
   const anonymous = await send(new URL(get.pathname, origin), { method: 'GET' });
-  await anonymous.body?.cancel();
-  if (![401, 403].includes(anonymous.status)) throw new Error('anonymous_denial_unconfirmed');
+  await verifyAnonymousDenial(anonymous);
   return { ...safe, state: 'verified', operation: input.operation, sha256: digest, putStatus,
     verifiedAt: new Date().toISOString(), authenticatedGet: 200, anonymousGet: anonymous.status,
     lockEvidence: 'separate_provider_readback_required' };
