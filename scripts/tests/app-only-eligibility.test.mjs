@@ -42,12 +42,15 @@ test('reviewed input inventory accepts exact blob, tree, and mode identities', (
   assert.ok(Object.isFrozen(REVIEWED_APP_INPUTS.lib));
 });
 
-test('the full-stack recovery changes stay outside the reviewed app-only input trees', () => {
+test('full-stack recovery and focus changes stay outside the reviewed app-only input trees', () => {
   const directory = mkdtempSync(path.join(tmpdir(), 'lythaus-app-only-pins-'));
   const env = { ...process.env, GIT_INDEX_FILE: path.join(directory, 'index') };
   const git = (...args) => execFileSync('git', args, { env, encoding: 'utf8' }).trim();
   try {
-    const recoveryChanges = [
+    const fullStackChanges = [
+      ['lib/design_system/components/lyth_icon_button.dart', '56b7eebd7803088353ff15d97ac14a4b1a5aa060', '0c840fbc2f0105646f33daffc39ce2349b958aff'],
+      ['lib/design_system/theme/lyth_theme.dart', 'b6038404dd2aa3c22492b8aa940fbb65157a1a6f', '828d8e209fbdd2ace0920da1027e138b6b8cc05a'],
+      ['test/design_system/lyth_icon_slider_test.dart', 'a2ef3e66488dce3df6886d31bb9b55003255f4b2', 'e6f342bb9c44de7fe360df4c2890a02d0d046dfe'],
       ['lib/features/feed/application/post_creation_providers.dart', '42c91ee945f22eaacc9f6ac8b0811390633e0bd8', 'bc4ca4f07f315d199f6b725634f1fa00781b60ee'],
       ['test/browser/content_journey_entry.dart', 'ac4f400763ad776850cee2d1ef68c399faae00af', '223edde463effac69e168a44f1282e6465801f24'],
       ['test/features/feed/presentation/content_submission_gate_test.dart', 'fdfe32f9b0c1f55605802ca16e5cd8755fe8b2c9', '10fca5ea6660990544044c3a1d290b98bc3ccddc'],
@@ -55,16 +58,16 @@ test('the full-stack recovery changes stay outside the reviewed app-only input t
     git('read-tree', 'HEAD');
     git('add', '--', 'lib/core/config/web_release_reload_gate.dart',
       'test/core/config/web_release_reload_gate_test.dart', 'scripts/tests/flutter-auth.browser.mjs',
-      ...recoveryChanges.map(([file]) => file));
+      ...fullStackChanges.map(([file]) => file));
     const candidateTree = git('write-tree');
     for (const name of ['lib', 'test']) {
       const entries = structuredClone(REVIEWED_APP_INPUTS);
       entries[name][2] = git('rev-parse', `${candidateTree}:${name}`);
       assert.throws(() => assertReviewedEntries(entries), /reviewed app input/, name);
     }
-    // Restore only the three exact prior identities in the temporary index.
+    // Restore only the exact prior identities in the temporary index.
     // A fresh squash checkout may lack their contents, but a Git tree records hashes.
-    for (const [file, prior, current] of recoveryChanges) {
+    for (const [file, prior, current] of fullStackChanges) {
       assert.equal(git('ls-files', '--stage', '--', file), `100644 ${current} 0\t${file}`);
       git('update-index', '--cacheinfo', `100644,${prior},${file}`);
     }
@@ -104,16 +107,21 @@ test('reviewed root lock changes only follow-redirects to the approved 1.16.2 ar
   assert.equal(actualBlob, REVIEWED_APP_INPUTS['package-lock.json'][2]);
 });
 
-test('the pinned CI successor only adds the synthetic app-only browser regression', () => {
+test('the full-stack CI workflow preserves the browser regression and remains outside app-only qualification', () => {
   const predecessor = execFileSync('git', ['show', '68a1828881f32f98b3a11cefc327bdebfed66a4f:.github/workflows/ci.yml'], { encoding: 'utf8' });
   const current = readFileSync('.github/workflows/ci.yml', 'utf8');
   const addition = '      - name: Verify app-only browser acceptance against a synthetic API\n'
     + '        env:\n          APP_ONLY_AUTH_SYNTHETIC_ARTIFACT: ${{ github.workspace }}/build/web\n'
     + '        run: node --test --test-timeout=120000 scripts/tests/app-only-auth.browser.mjs\n';
-  assert.ok(current.includes(addition));
-  assert.equal(current.replace(addition, ''), predecessor);
-  const currentBlob = execFileSync('git', ['hash-object', '.github/workflows/ci.yml'], { encoding: 'utf8' }).trim();
-  assert.equal(currentBlob, REVIEWED_APP_INPUTS['.github/workflows/ci.yml'][2]);
+  const nextStep = '      - name: Build live reload gate Flutter fixture\n';
+  const blobHash = input => execFileSync('git', ['hash-object', '--stdin'], { input, encoding: 'utf8' }).trim();
+  assert.ok(current.includes(addition + nextStep));
+  // Removing only the browser regression yields the exact reviewed QA workflow.
+  assert.equal(blobHash(current.replace(addition, '')), '2b9440cc882d47c2e9fe14b8f549742c251840a7');
+  assert.equal(blobHash(predecessor.replace(nextStep, addition + nextStep)), REVIEWED_APP_INPUTS['.github/workflows/ci.yml'][2]);
+  const entries = structuredClone(REVIEWED_APP_INPUTS);
+  entries['.github/workflows/ci.yml'][2] = blobHash(current);
+  assert.throws(() => assertReviewedEntries(entries), /reviewed app input/);
   for (const file of ['scripts/ci/app-only-auth-browser.mjs', 'scripts/release/app-only-auth-network-policy.mjs', 'scripts/tests/app-only-auth.browser.mjs']) {
     const blob = execFileSync('git', ['hash-object', file], { encoding: 'utf8' }).trim();
     assert.equal(blob, REVIEWED_APP_INPUTS[file][2], file);
