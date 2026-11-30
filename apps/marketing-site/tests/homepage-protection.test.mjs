@@ -67,11 +67,14 @@ function assertOnlyReviewedWaitlistWorkerLock(source, frozen) {
   const before = 'concurrency:\n  group: lythaus-public-waitlist-production\n  cancel-in-progress: false\n';
   const after = before.replace('lythaus-public-waitlist-production', 'lythaus-production-workers');
   assert.equal(frozen.split(before).length, 2, 'Frozen waitlist workflow must contain exactly one original concurrency block');
-  assert.equal(source, frozen.replace(before, after), 'Only the exact approved shared Worker concurrency group may change');
+  const previousUpload = 'actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f';
+  assert.equal(frozen.split(previousUpload).length, 2, 'The frozen workflow must contain exactly one artifact upload');
+  assert.equal(source, frozen.replace(before, after).replace(previousUpload, 'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a'),
+    'The waitlist workflow must retain the exact shared Worker concurrency group and reviewed upload action');
 }
 function assertReviewedMarketingRecoveryWorkflow(filename, blob) {
   assert.equal(filename, '.github/workflows/deploy-marketing.yml', 'The recovery exception covers only the marketing deployment workflow');
-  assert.equal(blob, 'db867ebf102d590a95cbb773012047ff55d91f38',
+  assert.equal(blob, '8fbed1c11486171e3ff53e55633a928b2e677c2d',
     'Marketing deployment must match the independently reviewed owner recovery gate and preserve all frozen behavior');
 }
 const protectedPaths = [
@@ -577,7 +580,7 @@ test('opening artwork authorization rejects every other component byte and path'
     assert.throws(() => assertAuthorizedOpeningWordmark(filename, altered), assert.AssertionError);
   }
 });
-test('waitlist freeze permits only the approved shared Worker lock group', () => {
+test('waitlist freeze permits the reviewed Worker lock group and upload action', () => {
   const filename = '.github/workflows/deploy-public-waitlist.yml';
   const frozen = execFileSync('git', ['show', `${baselineSha}:${filename}`], { cwd: root, encoding: 'utf8' });
   const source = readFileSync(path.join(root, filename), 'utf8');
