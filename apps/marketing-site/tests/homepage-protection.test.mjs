@@ -335,13 +335,14 @@ function assertRootToolingLockOnlyHasSecurityPatches(current = JSON.parse(readFi
     if (!isDeepStrictEqual(baseline[key], packages[key])) delta[key] = packages[key] ?? null;
   }
   assert.equal(createHash('sha256').update(JSON.stringify(canonicalMetadata(delta))).digest('hex'),
-    '282576f9e30467f558145a23d3ab37d0b37835da5dc7a3127e141cbe2b34fb2c',
+    '43f290ae2271efb0579107d819b892bafde46728f02479d59e5ad540dbe0ee54',
     'Root tooling lock may change only for the reviewed security patches and test/toolchain packages');
 }
 function applyReviewedToolVersions(baseline, current) {
   const versions = {
     '@redocly/cli': '^2.84.0',
     '@stoplight/spectral-cli': '6.17.1',
+    'blake3-wasm': '2.1.5',
     'ts-jest': '^29.4.15',
     yaml: '^2.9.1',
   };
@@ -914,6 +915,9 @@ test('tool upgrades reject a changed direct version or transitive tarball', () =
   const direct = readLock();
   direct.packages[''].devDependencies['ts-jest'] = '*';
   assert.throws(() => assertRootToolingLockOnlyHasSecurityPatches(direct), /ts-jest must match/);
+  const missingAssetHasher = readLock();
+  delete missingAssetHasher.packages[''].devDependencies['blake3-wasm'];
+  assert.throws(() => assertRootToolingLockOnlyHasSecurityPatches(missingAssetHasher), /blake3-wasm must match/);
   const transitive = readLock();
   transitive.packages['node_modules/@scarf/scarf'].resolved = 'https://example.invalid/changed.tgz';
   assert.throws(() => assertRootToolingLockOnlyHasSecurityPatches(transitive), /exact reviewed registry metadata/);

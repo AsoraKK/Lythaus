@@ -133,6 +133,7 @@
     "@types/pg": "^8.23.1",
     "ajv": "^8.17.1",
     "ajv-formats": "^3.0.1",
+    "blake3-wasm": "2.1.5",
     "cross-fetch": "^4.1.0",
     "fast-glob": "file:tools/openapi/spectral-glob",
     "glob": "^13.0.6",
