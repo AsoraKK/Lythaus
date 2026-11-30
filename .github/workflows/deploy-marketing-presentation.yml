@@ -207,7 +207,7 @@ jobs:
         run: |
           set -euo pipefail
           jq -n --slurpfile before "$MARKETING_RELEASE_DIR/before.json" --slurpfile candidate "$MARKETING_RELEASE_DIR/candidate.json" --slurpfile artifact "$MARKETING_RELEASE_DIR/artifact.json" --slurpfile scope "$MARKETING_RELEASE_DIR/scope.json" \
-            '{schemaVersion:1,releaseType:"MARKETING_PRESENTATION_ONLY",ownerTest:true,sourceSha:$candidate[0].commitSha,previousDeployment:$before[0],deployment:$candidate[0],artifact:$artifact[0],scope:$scope[0],databaseRecovery:"NOT_APPLICABLE",recoveryCertified:false,workersDeployed:false,routes:"PASS",browser:"PASS",formFlow:"SYNTHETIC_INTERCEPTED",completedAt:now|todate}' > "$MARKETING_RELEASE_DIR/receipt.json"
+            '{schemaVersion:1,releaseType:("MARKETING_"+$scope[0].status),ownerTest:true,sourceSha:$candidate[0].commitSha,previousDeployment:$before[0],deployment:$candidate[0],artifact:$artifact[0],scope:$scope[0],databaseRecovery:"NOT_APPLICABLE",recoveryCertified:false,workersDeployed:false,routes:"PASS",browser:"PASS",formFlow:"SYNTHETIC_INTERCEPTED",completedAt:now|todate}' > "$MARKETING_RELEASE_DIR/receipt.json"
       - name: Upload marketing-only release receipt
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

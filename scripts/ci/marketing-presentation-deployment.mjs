@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { verifyPresentationScope } from './marketing-presentation-scope.mjs';
+import { verifyMarketingArtifact, verifyPresentationScope } from './marketing-presentation-scope.mjs';
 
 const ACCOUNT = 'e5b7ae46e04698f507b7e4b3d4ef1af0';
 const PROJECT = 'lythaus-marketing';
@@ -159,16 +159,20 @@ async function main() {
     assertCleanBuildInputs();
     const before = read('before'), scope = read('scope');
     if (scope.candidateSha !== releaseSha || scope.baseSha !== before.commitSha
-      || scope.baselineDeploymentId !== before.deploymentId || scope.status !== 'PRESENTATION_ONLY')
+      || scope.baselineDeploymentId !== before.deploymentId)
       throw new Error('marketing_scope_binding_invalid');
+    const inventory = artifactDigest(artifact);
+    verifyMarketingArtifact(scope, before, inventory);
     write('artifact', { releaseSha, baselineDeploymentId: before.deploymentId, scopeSha256: digest(encode(scope)),
-      ...artifactDigest(artifact), databaseRecovery: 'NOT_APPLICABLE' });
+      ...inventory, databaseRecovery: 'NOT_APPLICABLE' });
   } else if (operation === 'predeploy') {
     assertCleanBuildInputs();
     const before = read('before'), scope = read('scope'), expected = read('artifact');
+    const inventory = artifactDigest(artifact);
+    verifyMarketingArtifact(scope, before, inventory);
     if (scope.candidateSha !== releaseSha || expected.releaseSha !== releaseSha
       || expected.baselineDeploymentId !== before.deploymentId || expected.scopeSha256 !== digest(encode(scope))
-      || expected.sha256 !== artifactDigest(artifact).sha256) throw new Error('marketing_artifact_binding_invalid');
+      || expected.sha256 !== inventory.sha256) throw new Error('marketing_artifact_binding_invalid');
     assertSnapshotUnchanged(before, await readCanonical({ token, account }));
   } else if (operation === 'bind') {
     const before = read('before'), candidate = await readCanonical({ token, account });
