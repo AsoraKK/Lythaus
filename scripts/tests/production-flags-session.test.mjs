@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import transition from '../../infrastructure/cloudflare/production-database-transition.json' with {type:'json'};
 import { observedAccessChallenge, verifyPagesAsset, verifyProductionAdminReads, verifyProductionFlagsSession }
   from '../ci/verify-production-flags-session.mjs';
 
@@ -72,11 +73,12 @@ test('requires both ordinary main-frame API reads from the pinned Worker and act
 });
 
 test('requires a fresh top-level Access challenge at the exact production application', async () => {
-  const location = 'https://asorateam.cloudflareaccess.com/cdn-cgi/access/login/admin.lythaus.co?opaque=fixture';
+  const issuer = transition.destination.productionAdminDiagnostic.uiIssuer;
+  const location = issuer + '/cdn-cgi/access/login/admin.lythaus.co?opaque=fixture';
   const challenge = (destination, status = 302) => response(flags, null, { status: () => status,
     request: { resourceType: () => 'document', isNavigationRequest: () => true }, headers: { location: destination } });
   assert.equal(await observedAccessChallenge(challenge(location), page), true);
-  for (const destination of [null, location.replace('asorateam.', 'other.'), location.replace('admin.lythaus.co?', 'control.lythaus.co?')]) {
+  for (const destination of [null, location.replace(issuer, 'https://other.cloudflareaccess.com'), location.replace('admin.lythaus.co?', 'control.lythaus.co?')]) {
     assert.equal(await observedAccessChallenge(challenge(destination), page), false);
   }
   assert.equal(await observedAccessChallenge(challenge(location, 200), page), false);

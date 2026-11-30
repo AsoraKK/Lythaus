@@ -99,7 +99,7 @@ export async function buildSubjectDiagnosticPolicy({
     throw new Error('subject_diagnostic_ui_audience_invalid');
   }
   const domain = environment.PRODUCT_INTEGRITY_ACCESS_TEAM_DOMAIN ?? '';
-  if (!/^[a-z0-9-]+\.cloudflareaccess\.com$/.test(domain) || (inspectNewCore && domain !== 'asorateam.cloudflareaccess.com')) {
+  if (!/^[a-z0-9-]+\.cloudflareaccess\.com$/.test(domain) || (inspectNewCore && 'https://' + domain !== databaseTarget.uiIssuer)) {
     throw new Error('subject_diagnostic_access_issuer_invalid');
   }
   const response = await fetchImpl(`https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/access/organizations`, {

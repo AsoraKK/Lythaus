@@ -76,5 +76,8 @@ export async function inspectNewCoreDiagnosticTarget({environment, fetchImpl = f
     && app?.id === uiApp && app.name === 'Lythaus Admin UI' && app.type === 'self_hosted' && app.domain === 'admin.lythaus.co'
     && typeof app.aud === 'string' && createHash('sha256').update(app.aud).digest('hex') === destination.productionAdminDiagnostic.uiAudienceSha256,
   'new_core_route_or_access_mismatch');
-  return {branchId:TARGET.branch, role:expectedUser, originFingerprint:destination.originSha256, uiAudience:app.aud};
+  const uiIssuer = destination.productionAdminDiagnostic.uiIssuer;
+  requireTarget(typeof uiIssuer === 'string' && createHash('sha256').update(uiIssuer).digest('hex') === destination.ownerAccess.issuerSha256,
+    'new_core_issuer_mismatch');
+  return {branchId:TARGET.branch, role:expectedUser, originFingerprint:destination.originSha256, uiAudience:app.aud, uiIssuer};
 }

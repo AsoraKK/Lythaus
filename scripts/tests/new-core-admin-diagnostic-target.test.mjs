@@ -20,7 +20,7 @@ function fixture() {
   destination.connectors.lythaus_admin = driveId;
   const origin = {scheme:'postgres', host:'fixture.psdb.cloud', port:5432, database:'postgres'};
   destination.originSha256 = hash(JSON.stringify(origin));
-  destination.productionAdminDiagnostic = {managedRoleId:id, caCertificateId:ca, uiAudienceSha256:hash('synthetic-ui')};
+  Object.assign(destination.productionAdminDiagnostic, {managedRoleId:id, caCertificateId:ca, uiAudienceSha256:hash('synthetic-ui')});
   const db = {id:plan.destination.databaseId, name:plan.destination.database, kind:'postgresql'};
   const branch = {id:branchId, name:'main', ready:true, production:true};
   const role = {id, branch, name:'production-admin', base_username:username, username:username + '.' + branchId,
@@ -57,7 +57,7 @@ function fixture() {
 test('new-core production comparison checks both providers and pins a single generated login', async () => {
   const f = fixture();
   assert.deepEqual(await inspectNewCoreDiagnosticTarget(f.input), {branchId, role:username,
-    originFingerprint:f.input.destination.originSha256,uiAudience:'synthetic-ui'});
+    originFingerprint:f.input.destination.originSha256,uiAudience:'synthetic-ui',uiIssuer:plan.destination.productionAdminDiagnostic.uiIssuer});
   assert.equal(new Set(f.requests).size,9);
 });
 
@@ -84,7 +84,7 @@ test('provider drift rejects the target, generated role, TLS, parent, routes or 
     f => { f.service.name = 'another-worker'; }, f => { f.version.annotations['workers/tag'] = 'e'.repeat(40); },
     f => { f.bindings.shift(); }, f => { f.bindings[1].id = driveId; },
     f => { f.routes[0].script = 'another'; }, f => { f.routes.push({...f.routes[0],pattern:'admin.lythaus.co/api/admin/recovery/*'}); },
-    f => { f.app.aud = 'different'; },
+    f => { f.app.aud = 'different'; }, f => { f.input.destination.productionAdminDiagnostic.uiIssuer = 'https://wrong.cloudflareaccess.com'; },
   ]) {
     const f = fixture();
     change(f);

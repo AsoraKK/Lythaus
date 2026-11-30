@@ -6,7 +6,7 @@ const wranglerRequire = createRequire(require.resolve('wrangler/package.json'));
 const { hash } = wranglerRequire('blake3-wasm');
 const flags = 'https://admin.lythaus.co/flags';
 const origin = new URL(flags).origin;
-const issuer = 'https://asorateam.cloudflareaccess.com';
+const issuer = require('../../infrastructure/cloudflare/production-database-transition.json').destination.productionAdminDiagnostic.uiIssuer;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const commit = /^[a-f0-9]{40}$/;
 
