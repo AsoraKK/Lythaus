@@ -37,6 +37,11 @@ on:
         description: Link or short reference for the operator estimate
         required: false
         type: string
+      admin_subject_rebind_install_approval:
+        description: Optional separately approved exact-payload consent for the disabled admin identity-rebind capability
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -53,6 +58,10 @@ jobs:
     timeout-minutes: 30
     env:
       PLANETSCALE_VERIFIER_DATABASE_URL: ${{ secrets.PLANETSCALE_SCHEMA_READ_DATABASE_URL }}
+      RELEASE_SHA: ${{ inputs.release_sha }}
+      REF_PROTECTED: ${{ github.ref_protected }}
+      ADMIN_SUBJECT_REBIND_INSTALL_APPROVAL_JSON: ${{ inputs.admin_subject_rebind_install_approval }}
+      PREPROVISIONED_MIGRATION_CREDENTIAL_PRESENT: ${{ secrets.PLANETSCALE_ADMIN_DATABASE_URL != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -78,10 +87,19 @@ jobs:
           npm run validate:planetscale-migrations
           npm run test:planetscale-production-migrations
           node scripts/ci/verify-planetscale-production-schema.mjs --manifest-only
+      - name: Validate optional disabled admin identity-rebind installation consent
+        env:
+          PLANETSCALE_ADMIN_DATABASE_URL: ${{ secrets.PLANETSCALE_ADMIN_DATABASE_URL }}
+          PLANETSCALE_ADMIN_REBIND_DATABASE_URL: ${{ secrets.PLANETSCALE_ADMIN_REBIND_DATABASE_URL }}
+          PSCALE_ROLE_IDENTIFIERS: ${{ secrets.PSCALE_ROLE_IDENTIFIERS }}
+        run: node scripts/ci/verify-admin-subject-rebind-install-consent.mjs
       - name: Resolve protected migration database credential
         shell: bash
         env:
           STATIC_ADMIN_DATABASE_URL: ${{ secrets.PLANETSCALE_ADMIN_DATABASE_URL }}
+          PLANETSCALE_ADMIN_DATABASE_URL: ${{ secrets.PLANETSCALE_ADMIN_DATABASE_URL }}
+          PLANETSCALE_ADMIN_REBIND_DATABASE_URL: ${{ secrets.PLANETSCALE_ADMIN_REBIND_DATABASE_URL }}
+          PSCALE_ROLE_IDENTIFIERS: ${{ secrets.PSCALE_ROLE_IDENTIFIERS }}
           PLANETSCALE_SERVICE_TOKEN_ID: ${{ secrets.PLANETSCALE_SERVICE_TOKEN_ID }}
           PLANETSCALE_SERVICE_TOKEN: ${{ secrets.PLANETSCALE_SERVICE_TOKEN }}
         run: |
@@ -90,6 +108,11 @@ jobs:
             echo "PLANETSCALE_SCHEMA_READ_DATABASE_URL is required in the protected production environment." >&2
             exit 1
           }
+
+          if [[ -n "${ADMIN_SUBJECT_REBIND_INSTALL_APPROVAL_JSON:-}" ]]; then
+            node scripts/ci/resolve-admin-subject-rebind-connection.mjs
+            exit 0
+          fi
 
           if [[ -n "${STATIC_ADMIN_DATABASE_URL:-}" ]]; then
             echo "::add-mask::$STATIC_ADMIN_DATABASE_URL"
@@ -146,6 +169,16 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/planetscale-migration"
           node scripts/ci/reconcile-planetscale-migration-state.mjs > "$RUNNER_TEMP/planetscale-migration/reconciliation.json"
+      - name: Verify the complete existing schema before optional recovery installation
+        if: inputs.admin_subject_rebind_install_approval != ''
+        env:
+          PLANETSCALE_SCHEMA_READ_DATABASE_URL: ${{ secrets.PLANETSCALE_SCHEMA_READ_DATABASE_URL }}
+          PSCALE_BRANCH_NAME: main
+          REQUIRE_PRODUCT_INTEGRITY_MIGRATION: 'true'
+          PSCALE_ROLE_IDENTIFIERS: ${{ secrets.PSCALE_ROLE_IDENTIFIERS }}
+          EXPECTED_DATABASE_SCHEMA_FINGERPRINT: ${{ vars.PRODUCT_INTEGRITY_DATABASE_SCHEMA_FINGERPRINT }}
+          EXPECTED_DATABASE_RELATION_COUNT: ${{ vars.PRODUCT_INTEGRITY_DATABASE_RELATION_COUNT }}
+        run: node scripts/ci/verify-planetscale-production-schema.mjs
       - name: Require documented rollback anchor
         env:
           PLANETSCALE_PRODUCTION_BACKUP_ID: ${{ vars.PLANETSCALE_PRODUCTION_BACKUP_ID }}
@@ -155,6 +188,7 @@ jobs:
           test -n "$PLANETSCALE_PRODUCTION_BACKUP_CREATED_AT"
       - name: Apply canonical migrations atomically
         env:
+          PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
           PSCALE_BRANCH_NAME: main
           PSCALE_ROLE_IDENTIFIERS: ${{ secrets.PSCALE_ROLE_IDENTIFIERS }}
           PLANETSCALE_PRODUCTION_MIGRATIONS_APPROVED: approved
@@ -169,6 +203,7 @@ jobs:
           node scripts/ci/verify-first-admin-bootstrap-boundary.mjs \
             > "$RUNNER_TEMP/planetscale-migration/first-admin-bootstrap-boundary.json"
       - name: Reconcile dedicated schema verifier metadata grants
+        if: inputs.admin_subject_rebind_install_approval == ''
         env:
           PSCALE_BRANCH_NAME: main
           PSCALE_ROLE_IDENTIFIERS: ${{ secrets.PSCALE_ROLE_IDENTIFIERS }}
@@ -223,6 +258,10 @@ jobs:
     outputs:
       ready: ${{ steps.plan.outputs.ready }}
     steps:
+      - name: Refuse capability-install consent in the 0021-only lane
+        env:
+          ADMIN_SUBJECT_REBIND_INSTALL_APPROVAL_JSON: ${{ inputs.admin_subject_rebind_install_approval }}
+        run: test -z "$ADMIN_SUBJECT_REBIND_INSTALL_APPROVAL_JSON"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: main
