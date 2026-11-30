@@ -41,9 +41,11 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/ci/dependency-review-native.mjs
       - name: Test narrowly scoped license resolution
-        run: python3 scripts/ci/test_dart_license_review.py
-      - name: Verify exact public Dart archive licenses
+        run: python3 -m unittest discover -s scripts/ci -p 'test_*_license_review.py'
+      - name: Verify exact public package archives and canonical Jest alias advisories
         id: licenses
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/dart-license-review.py
       - uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48
         id: native
