@@ -16,8 +16,11 @@ FeedItem mapPostToFeedItem(
     sourceName: post.source?.name,
     sourceUrl: post.source?.url,
     contentType: hasMedia ? ContentType.image : ContentType.text,
-    title: post.metadata?.category ?? fallbackTitle,
+    title: post.title ?? '',
     body: post.text,
+    viewerReaction: post.viewerReaction,
+    isPublication: post.isPublication,
+    backingPostId: post.backingPostId,
     imageUrl: hasMedia ? post.mediaUrls!.first : null,
     publishedAt: post.createdAt,
     tags: post.metadata?.tags ?? const [],
@@ -38,5 +41,6 @@ FeedItem mapPostToFeedItem(
     ),
     authorshipLabel: post.authorship.label.label,
     classificationSource: post.authorship.classificationSource,
+    classificationState: post.authorship.classificationState,
   );
 }

@@ -6,7 +6,8 @@ import pg from 'pg';
 import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
 import { createHash } from 'node:crypto';
-import { exportJWK, exportPKCS8, generateKeyPair, SignJWT } from 'jose';
+import { exportJWK, exportPKCS8, generateKeyPair } from 'jose';
+import { createAccessIssuer } from '../../../scripts/tests/fixtures/cloudflare-access-assertions.mjs';
 import * as database from '@lythaus/db';
 import { hmacLookup, signAccessToken, uuidv7 } from '@lythaus/security';
 import { MONTHLY_REPUTATION_POLICY_VERSION, MONTHLY_REPUTATION_CATALOGUE_HASH } from '../../../packages/contracts/src/monthly-reputation-policy.ts';
@@ -68,9 +69,10 @@ const adminEnv = { EXPECTED_HOSTNAMES: 'admin-api.lythaus.test', CORS_ALLOWED_OR
   DB_ADMIN_FRESH: adminBinding, COMMUNITY_APPEAL_RULES_VERSION: rules, ACCESS_AUDIENCES: 'synthetic-community-admin',
   ACCESS_SUBJECT_HMAC_KEY: 'synthetic-community-access-subject-key', ACCESS_TEAM_DOMAIN: 'synthetic-access.lythaus.test',
   ACCESS_JWKS_URL: 'https://synthetic-access.lythaus.test/cdn-cgi/access/certs' };
+const access = await createAccessIssuer(`https://${adminEnv.ACCESS_TEAM_DOMAIN}`, adminEnv.ACCESS_AUDIENCES);
 mock.method(globalThis, 'fetch', async url => {
   assert.equal(String(url), adminEnv.ACCESS_JWKS_URL);
-  return Response.json({ keys: [{ ...await exportJWK(publicKey), kid: keyId, alg: 'ES256', use: 'sig' }] });
+  return Response.json(access.jwks);
 });
 const users = [], cases = [], posts = [], grantRestores = [], priorSelectGrants = [];
 let owner, decider, triager, voters, unverified;
@@ -172,6 +174,8 @@ after(async () => {
   await sql('DROP FUNCTION IF EXISTS moderation.reject_community_appeal_update()');
   await sql('DROP FUNCTION IF EXISTS moderation.freeze_community_appeal_packet()');
   await sql('DELETE FROM moderation.appeals WHERE appellant_id = $1', [owner?.id]);
+  await sql('DELETE FROM system.audit_events WHERE target_id = ANY($1::uuid[])', [cases]);
+  await sql('DELETE FROM moderation.enforcement_events WHERE case_id = ANY($1::uuid[])', [cases]);
   await sql('DELETE FROM moderation.decisions WHERE case_id = ANY($1::uuid[])', [cases]);
   await sql('DELETE FROM moderation.cases WHERE id = ANY($1::uuid[])', [cases]);
   await sql('DELETE FROM content.posts WHERE id = ANY($1::uuid[])', [posts]);
@@ -182,6 +186,7 @@ after(async () => {
   await sql('DELETE FROM system.idempotency_keys WHERE actor_id = ANY($1::uuid[])', [users]);
   await sql('DELETE FROM feed.notifications WHERE recipient_id = ANY($1::uuid[])', [users]);
   await sql('DELETE FROM identity.admin_memberships WHERE user_id = ANY($1::uuid[])', [users]);
+  await sql('DELETE FROM trust.user_activity_events WHERE user_id = ANY($1::uuid[]) OR actor_user_id = ANY($1::uuid[])', [users]);
   await sql('DELETE FROM identity.email_credentials WHERE user_id = ANY($1::uuid[])', [users]);
   await sql('DELETE FROM identity.users WHERE id = ANY($1::uuid[])', [users]);
   for (const statement of grantRestores) await sql(statement);
@@ -210,6 +215,68 @@ test('APP-01: pending defaults, missing approval and disabled flag cannot activa
   await assert.rejects(submit(fixture), /unavailable/);
   await sql('UPDATE system.feature_flags SET enabled = true WHERE flag_key = $1', [flag]);
   assert.deepEqual(await tx(client => communityReviewQueue(client, voters[0].id, rules)), { state: 'no_case_available', items: [] });
+});
+
+test('reopened review cycle blocks enabled community closure until a fresh eligible staff decision', async () => {
+  const fixture = await opened();
+  await majority(fixture.appealId);
+  await due(fixture.appealId);
+  await sql('UPDATE moderation.cases SET resolved_at = clock_timestamp() WHERE id = $1', [fixture.caseId]);
+  const token = await access.issue(triager.id);
+  const staff = (method, path, body) => adminWorker.fetch(new Request(`https://admin-api.lythaus.test/api/admin${path}`, {
+    method, headers: { 'CF-Access-Jwt-Assertion': token, Origin: 'https://admin-api.lythaus.test', 'Content-Type': 'application/json' },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  }), adminEnv);
+  const listed = await staff('GET', '/moderation/cases');
+  assert.equal(listed.status, 200);
+  const revision = (await listed.json()).items.find(item => item.id === fixture.caseId).revision;
+  const reopened = await staff('POST', `/moderation/cases/${fixture.caseId}/rereview`, {
+    expectedCaseState: 'resolved', expectedRevision: revision, reasonCode: 'MODERATION.REREVIEW_REQUESTED',
+  });
+  assert.equal(reopened.status, 200, await reopened.clone().text());
+  const cycle = (await reopened.json()).reviewCycleId;
+  const before = (await sql(`SELECT
+    (SELECT count(*) FROM moderation.community_appeal_outcomes WHERE appeal_id = $1) AS outcomes,
+    (SELECT count(*) FROM moderation.community_appeal_overrides WHERE appeal_id = $1) AS overrides,
+    (SELECT count(*) FROM system.outbox_events WHERE aggregate_id = $1 AND event_type = 'moderation.community_appeal.resolved') AS closures,
+    (SELECT count(*) FROM system.outbox_events WHERE aggregate_id = $2 AND event_type = 'content.post.published') AS publications`,
+  [fixture.appealId, fixture.id])).rows[0];
+  assert.deepEqual(await close(fixture.appealId), { state: 'open', created: false, reason: 'staff_review_required' });
+  const delayed = await staff('POST', `/moderation/cases/${fixture.caseId}/decision`, {
+    outcome: 'allow', reasonCode: 'MODERATION.REVIEW', expectedReviewCycleId: null,
+  });
+  assert.equal(delayed.status, 409);
+  await sql(`INSERT INTO moderation.decisions (id, case_id, outcome, policy_version)
+    VALUES ($1, $2, 'queue', 'synthetic-automated-prehold')`, [uuidv7(), fixture.caseId]);
+  assert.deepEqual(await close(fixture.appealId), { state: 'open', created: false, reason: 'staff_review_required' });
+  const after = (await sql(`SELECT
+    (SELECT count(*) FROM moderation.community_appeal_outcomes WHERE appeal_id = $1) AS outcomes,
+    (SELECT count(*) FROM moderation.community_appeal_overrides WHERE appeal_id = $1) AS overrides,
+    (SELECT count(*) FROM system.outbox_events WHERE aggregate_id = $1 AND event_type = 'moderation.community_appeal.resolved') AS closures,
+    (SELECT count(*) FROM system.outbox_events WHERE aggregate_id = $2 AND event_type = 'content.post.published') AS publications`,
+  [fixture.appealId, fixture.id])).rows[0];
+  assert.deepEqual(after, before);
+  assert.equal((await sql('SELECT moderation_state FROM content.posts WHERE id = $1', [fixture.id])).rows[0].moderation_state, 'under_review');
+  const fresh = await staff('POST', `/moderation/cases/${fixture.caseId}/decision`, {
+    outcome: 'block', reasonCode: 'MODERATION.REVIEW', expectedReviewCycleId: cycle,
+  });
+  assert.equal(fresh.status, 200, await fresh.clone().text());
+  await sql('UPDATE identity.admin_memberships SET active = false WHERE user_id = $1', [triager.id]);
+  try {
+    assert.deepEqual(await close(fixture.appealId), { state: 'open', created: false, reason: 'staff_review_required' });
+  } finally {
+    await sql('UPDATE identity.admin_memberships SET active = true WHERE user_id = $1', [triager.id]);
+  }
+  await sql("UPDATE identity.admin_memberships SET role = 'privacy_operator' WHERE user_id = $1", [triager.id]);
+  try {
+    assert.deepEqual(await close(fixture.appealId), { state: 'open', created: false, reason: 'staff_review_required' });
+  } finally {
+    await sql("UPDATE identity.admin_memberships SET role = 'moderator' WHERE user_id = $1", [triager.id]);
+  }
+  const closed = await close(fixture.appealId);
+  assert.equal(closed.created, true);
+  assert.equal(closed.restoration, 'independent_hold');
+  assert.equal((await sql('SELECT moderation_state FROM content.posts WHERE id = $1', [fixture.id])).rows[0].moderation_state, 'blocked');
 });
 
 test('APP-04/07/12: JWT ownership, frozen evidence, safe triage and private reads use real API routes', async () => {
@@ -450,6 +517,11 @@ const peerWeek = async userId => (await sql(`SELECT calculation FROM trust.month
 
 test('APP-13/REL-03: peer earning needs its own approved configuration; unavailable setup leaves monthly assembly inert', async () => {
   assert.equal(await processMonthlyPeerParticipation(peerEnv, uuidv7()), null, 'An absent flag must stay inert before installing the peer proposal');
+  statements.length = 0;
+  assert.equal(await tx(client => requireMonthlyPeerIngestionDrained(client, { subjectUserId: voters[0].id,
+    weeklyRulesVersion: PROPOSED_WEEKLY_EARNING_RULES.version, startsAt: '2026-07-27T00:00:00.000Z',
+    endsAt: '2026-08-31T00:00:00.000Z' }), 'lythaus_jobs'), null);
+  assert.equal(statements.some(text => text.includes('trust.monthly_peer_participation_')), false);
   for (const proposal of ['monthly_reputation_shadow', 'monthly_reputation_maintenance', 'monthly_reputation_peer_participation']) {
     await sql(readFileSync(new URL(`../../../database/planetscale/proposals/${proposal}.sql`, import.meta.url), 'utf8'));
   }
@@ -460,6 +532,8 @@ test('APP-13/REL-03: peer earning needs its own approved configuration; unavaila
   assert.equal(await processMonthlyPeerParticipation(jobsEnv, uuidv7()), null);
   assert.deepEqual(await reconcileMonthlyPeerParticipation(jobsEnv), { processed: 0 }); assert.equal(statements.length, 0);
   const untouched = await person();
+  // The October assembly needs an account created before its historical cutoff.
+  await sql("UPDATE identity.users SET created_at = '2026-09-01T00:00:00Z' WHERE id = $1", [untouched.id]);
   const assembly = () => tx(client => assembleMonthlyReputation(client, { subjectUserId: untouched.id, sourceMonth: '2026-10',
     weeklyRulesVersion: PROPOSED_WEEKLY_EARNING_RULES.version, maintenanceRulesVersion: PROPOSED_MONTHLY_MAINTENANCE_RULES.version,
     peerRulesVersion: peerVersion, evaluatedAt: '2026-11-04T00:00:00.000Z' }), 'lythaus_jobs');
@@ -665,10 +739,50 @@ test('CAL-05/06/APP-14: late closure earns only the final revision in its origin
   await assert.rejects(processMonthlyPeerParticipation(peerEnv, await peerEvent(appeal.appealId)), /previous_policy_requires_review/);
 });
 
+test('CAL-19/REL-03: first assembly cannot omit final peer evidence through missing, unavailable or later-start configuration', async () => {
+  const participants = [];
+  for (let n = 0; n < 5; n++) participants.push(await person());
+  await sql("UPDATE identity.users SET created_at = '2026-08-01T00:00:00Z' WHERE id = ANY($1::uuid[])", [participants.map(actor => actor.id)]);
+  const appeal = await opened();
+  await sql("UPDATE moderation.community_appeal_sessions SET opens_at = '2026-08-30T12:00:00Z', closes_at = '2026-09-01T12:00:00Z' WHERE appeal_id = $1", [appeal.appealId]);
+  for (const actor of participants) {
+    const ballot = uuidv7();
+    await sql('INSERT INTO moderation.community_appeal_ballots (id, appeal_id, voter_user_id) VALUES ($1, $2, $3)', [ballot, appeal.appealId, actor.id]);
+    await sql(`INSERT INTO moderation.community_appeal_ballot_revisions
+      (id, ballot_id, revision, weight, choice, reason_code, context_acknowledged, idempotency_key, cast_at)
+      VALUES ($1, $2, 1, 1, 'retain', 'rule_applies', true, $3, '2026-08-30T20:00:00Z')`, [uuidv7(), ballot, uuidv7()]);
+  }
+  assert.equal((await close(appeal.appealId)).result.status, 'resolved_retain');
+  const version = peerVersion + '-boundary', subject = participants[0].id;
+  const assemble = peerRulesVersion => tx(client => assembleMonthlyReputation(client, { subjectUserId: subject,
+    sourceMonth: '2026-08', weeklyRulesVersion: PROPOSED_WEEKLY_EARNING_RULES.version,
+    maintenanceRulesVersion: PROPOSED_MONTHLY_MAINTENANCE_RULES.version, peerRulesVersion,
+    evaluatedAt: new Date().toISOString() }), 'lythaus_jobs');
+  await assert.rejects(assemble(), /peer_policy_requires_review/);
+  await assert.rejects(assemble('synthetic-unavailable-peer'), /peer_policy_requires_review/);
+  await assert.rejects(assemble(peerVersion), /peer_policy_requires_review/);
+  await assert.rejects(assemble(version), /peer_ingestion_pending/);
+  await sql("UPDATE system.feature_flags SET enabled = false WHERE flag_key = 'trust.monthly_peer_participation'");
+  try {
+    await assert.rejects(assemble(), /peer_policy_requires_review/);
+    await assert.rejects(assemble(version), /participation_paused/);
+  } finally { await sql("UPDATE system.feature_flags SET enabled = true WHERE flag_key = 'trust.monthly_peer_participation'"); }
+  assert.equal((await sql('SELECT 1 FROM trust.monthly_reputation_sources WHERE subject_user_id = $1', [subject])).rowCount, 0);
+  const eventId = await peerEvent(appeal.appealId);
+  assert.equal((await processMonthlyPeerParticipation({ ...peerEnv, MONTHLY_REPUTATION_PEER_PARTICIPATION_RULES: version }, eventId)).participants, 5);
+  const source = await assemble(version);
+  assert.equal(source.created, true); assert.equal(source.report.peerRulesVersion, version);
+  assert.equal((await sql('SELECT input FROM trust.monthly_reputation_sources WHERE id = $1', [source.sourceId])).rows[0].input.weeks[0].points, 250);
+  await assert.rejects(assemble(), /peer_policy_requires_review/);
+  await assert.rejects(assemble(peerVersion), /peer_policy_requires_review/);
+  const retry = await assemble(version);
+  assert.equal(retry.created, false); assert.equal(retry.sourceId, source.sourceId);
+  assert.deepEqual((await sql('SELECT report FROM trust.monthly_reputation_assemblies WHERE source_id = $1', [source.sourceId])).rows[0].report, source.report);
+});
+
 test('APP-07/12: actual staff routes verify Access JWT, membership, Origin, private evidence and triage', async () => {
   const appeal = await submit(await blocked());
-  const token = await new SignJWT({}).setProtectedHeader({ alg: 'ES256', kid: keyId }).setSubject(triager.id)
-    .setAudience(adminEnv.ACCESS_AUDIENCES).setIssuer(`https://${adminEnv.ACCESS_TEAM_DOMAIN}`).setIssuedAt().setExpirationTime('10m').sign(privateKey);
+  const token = await access.issue(triager.id);
   const adminCall = (method, path, body, patch = {}) => adminWorker.fetch(new Request('https://admin-api.lythaus.test/api/admin/appeals' + path,
     { method, headers: { 'CF-Access-Jwt-Assertion': token, Origin: 'https://admin-api.lythaus.test', 'Content-Type': 'application/json', ...patch },
       ...(body ? { body: JSON.stringify(body) } : {}) }), adminEnv);
@@ -706,8 +820,7 @@ test('APP-11/PTS-03/RPT-04: actual equal-vote comment restoration retains contex
     collect_from,approved_by,approved_at,approval_reference,collection_privacy_version)
     VALUES ($1,$2,$3,$4,$5,'shadow','pending_owner_approval','2020-01-01',$6,now(),'Synthetic only','monthly-privacy-v1')`,
   [contextVersion,MONTHLY_REPUTATION_POLICY_VERSION,PROPOSED_WEEKLY_EARNING_RULES.version,MONTHLY_REPUTATION_CATALOGUE_HASH,rubric,triager.id]);
-  const accessToken=await new SignJWT({}).setProtectedHeader({alg:'ES256',kid:keyId}).setSubject(triager.id)
-    .setAudience(adminEnv.ACCESS_AUDIENCES).setIssuer(`https://${adminEnv.ACCESS_TEAM_DOMAIN}`).setIssuedAt().setExpirationTime('10m').sign(privateKey);
+  const accessToken = await access.issue(triager.id);
   for(const pending of [false,true]){
     const root=uuidv7(),threadSource=uuidv7(),commentId=uuidv7(),source=uuidv7(),caseId=uuidv7();posts.push(root);cases.push(caseId);
     await sql(`INSERT INTO content.posts (id,author_id,body,declared_creation_mode,visibility,moderation_state,moderation_source_event_id)

@@ -29,6 +29,8 @@ const runtimeRoutes: RuntimeRoute[] = [
   { path: '/flags', method: 'post', worker: 'public', dispatcherNeedle: "url.pathname === '/api/flags'" },
   { path: '/content/flags', method: 'post', worker: 'public', dispatcherNeedle: "url.pathname === '/api/content/flags'" },
   { path: '/media/uploads', method: 'post', worker: 'public', dispatcherNeedle: "url.pathname === '/api/media/uploads'" },
+  { path: '/media/uploads/{uploadSessionId}', method: 'get', worker: 'public', dispatcherNeedle: 'const uploadStatus =' },
+  { path: '/media/uploads/{uploadSessionId}/bytes', method: 'put', worker: 'public', dispatcherNeedle: 'const uploadBytes =' },
   { path: '/media/uploads/{uploadSessionId}/finalise', method: 'post', worker: 'public', dispatcherNeedle: 'const finalise =' },
   { path: '/feed', method: 'get', worker: 'public', dispatcherNeedle: "url.pathname === '/api/feed'" },
   { path: '/feed/discover', method: 'get', worker: 'public', dispatcherNeedle: "url.pathname === '/api/feed/discover'" },
@@ -123,6 +125,7 @@ const runtimeRoutes: RuntimeRoute[] = [
   { path: '/admin/privacy/legal-holds/{holdId}/clear', method: 'post', worker: 'admin', dispatcherNeedle: 'const legalHoldClear =' },
   { path: '/admin/editorial/publications', method: 'post', worker: 'admin', dispatcherNeedle: "url.pathname === '/api/admin/editorial/publications'" },
   { path: '/admin/moderation/cases/{caseId}/decision', method: 'post', worker: 'admin', dispatcherNeedle: 'const moderation =' },
+  { path: '/admin/moderation/cases/{caseId}/rereview', method: 'post', worker: 'admin', dispatcherNeedle: 'const moderationRereview =' },
   { path: '/admin/appeals/{appealId}/adjudications', method: 'post', worker: 'admin', dispatcherNeedle: 'const appealAdjudication =' },
   { path: '/admin/appeals/pending-adjudication', method: 'get', worker: 'admin', dispatcherNeedle: "url.pathname === '/api/admin/appeals/pending-adjudication'" },
   { path: '/admin/reviewers/{reviewerId}/qualification', method: 'post', worker: 'admin', dispatcherNeedle: 'const reviewerQualification =' },
@@ -153,7 +156,7 @@ describe('product-integrity OpenAPI parity', () => {
     const search = providers.split('class FeedSearchNotifier')[1].split('/// Notifier for trending feed')[0];
     expect(search).toContain('getDiscoverFeed(');
     expect(search).toContain('tag: arg.tag');
-    expect(search).not.toContain('AuthRequiredException');
+    expect(search).not.toMatch(/\bthrow\s+(?:const\s+)?AuthRequiredException\s*\(/);
     expect(search).not.toContain('SEARCH_UNAVAILABLE');
     expect(search).not.toContain('getFeed(');
     const discovery = workers.public.split('async function discoveryFeed(')[1].split('async function notifications(')[0];
@@ -278,7 +281,7 @@ describe('product-integrity OpenAPI parity', () => {
     const publicProfile = productIntegritySpec.components.schemas.ProductIntegrityPublicProfileUser;
     expect(publicProfile.additionalProperties).toBe(false);
     expect(Object.keys(publicProfile.properties.reputation.properties).sort()).toEqual(['label', 'level']);
-    expect(spec.info.version).toBe('v11');
+    expect(spec.info.version).toBe('v13');
   });
 
   test('private accountability and governance outbox contracts do not disclose sensitive fields', () => {
@@ -303,6 +306,21 @@ describe('product-integrity OpenAPI parity', () => {
     expect(emailVerifyPost.responses['200'].content['application/json'].schema.$ref).toContain('EmailVerificationResponse');
     expect(emailVerifyPost.responses['200'].headers['Cache-Control'].schema.example).toBe('private, no-store');
     expect(spec.components.schemas.EmailVerificationResponse.properties.state.enum).toEqual(['verified']);
+  });
+
+  test('private image status cannot certify safety, human authorship or publication', () => {
+    const operation = spec.paths['/media/uploads/{uploadSessionId}'].get;
+    const schema = spec.components.schemas.MediaUploadStatus;
+    expect(operation.security).toEqual([{ bearerAuth: [] }]);
+    expect(operation.responses['200'].headers['Cache-Control'].schema.example).toBe('private, no-store');
+    expect(schema.additionalProperties).toBe(false);
+    expect(schema.properties.status.enum).toEqual(['pending', 'queued', 'review', 'rejected', 'expired', 'cancelled']);
+    expect(schema.properties.private.enum).toEqual([true]);
+    expect(schema.properties.publication.properties.allowed.enum).toEqual([false]);
+    expect(schema.properties.safety.properties.status.enum).toEqual(['not_run']);
+    expect(schema.properties.authenticity.properties.status.enum).toEqual(['not_run']);
+    expect(schema.properties.objectKey).toBeUndefined();
+    expect(schema.properties.url).toBeUndefined();
   });
 
   test('neutral anti-abuse limits expose stable 429 contracts', () => {

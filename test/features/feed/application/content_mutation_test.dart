@@ -61,6 +61,48 @@ void main() {
   });
 
   test(
+    'reload readiness waits for recovery activation and pending attempts',
+    () async {
+      final storage = MemoryContentRecoveryStorage();
+      final registry = ContentMutationRegistry(storage: storage);
+      registry.activate('owner');
+      expect(registry.canSafelyReload, isFalse);
+      await registry.flushPendingJournalWrites();
+      expect(registry.canSafelyReload, isTrue);
+
+      registry.setReloadBlocked('comment-draft', true);
+      expect(registry.canSafelyReload, isFalse);
+      registry.setReloadBlocked('comment-draft', false);
+      expect(registry.canSafelyReload, isTrue);
+
+      final attempt = await registry.beginDurable('post:owner:p1', {
+        'method': 'PUT',
+        'body': {'body': 'saved edit'},
+      });
+      expect(registry.canSafelyReload, isFalse);
+      await registry.finishDurable(attempt, uncertain: true);
+      expect(registry.canSafelyReload, isTrue);
+      registry.dispose();
+    },
+  );
+
+  test('unavailable recovery storage blocks reload', () async {
+    final storage = MemoryContentRecoveryStorage();
+    final registry = ContentMutationRegistry(storage: storage);
+    registry.activate('owner');
+    await registry.ready;
+    storage.failWrites = true;
+
+    expect(
+      await registry.saveDraft('post-create:owner', {'body': 'draft'}),
+      isFalse,
+    );
+    expect(registry.storageUnavailable, isTrue);
+    expect(registry.canSafelyReload, isFalse);
+    registry.dispose();
+  });
+
+  test(
     'serialization preserves normalized disclosure and excludes replay keys',
     () {
       final create = const CreatePostRequest(
@@ -200,6 +242,7 @@ void main() {
         requests.add(invocation.namedArguments[#request] as CreatePostRequest);
         return const CreatePostError(
           message: 'Unknown outcome',
+          code: 'network_error',
           outcomeUncertain: true,
         );
       });
@@ -218,6 +261,18 @@ void main() {
       notifier.updateText('A preserved draft');
       notifier.setAiLabel('human');
       await notifier.submit();
+      expect(
+        container.read(postCreationProvider).errorResult?.code,
+        'network_error',
+      );
+      expect(
+        container.read(postCreationProvider).errorResult?.message,
+        contains('Check your connection'),
+      );
+      expect(
+        container.read(postCreationProvider).errorResult?.message,
+        isNot(contains('signing in')),
+      );
       notifier.reset();
       notifier.clearError();
       notifier.updateText('A different draft');

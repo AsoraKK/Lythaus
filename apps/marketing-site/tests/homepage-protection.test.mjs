@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -28,6 +29,51 @@ const upstreamProtectedPaths = [
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const nativeModerationWorkerdTest = 'packages/authenticity/tests/openai-moderation.workerd.mjs';
 const publicationPg17Script = 'node scripts/ci/run-publication-pg17.mjs';
+const textReviewScript = 'node scripts/ci/run-text-review-tests.mjs';
+const reputationPg17Script = 'node scripts/ci/run-reputation-managed-lock-cluster.mjs --synthetic-managed-cluster --execute-local-sql';
+const allocatedJobsDiagnosticTests = 'apps/lythaus-jobs/tests/reputation-session-diagnostic.test.mjs apps/lythaus-jobs/tests/reputation-session-diagnostic.workerd.mjs';
+const allocatedJobsDiagnosticFiles = new Map([
+  // PR #1044 head 75d22de8640ba0d1d687a873746820ee7c39ec10 passed 57/57 media CI checks and received independent review.
+  // Proposed PR1063 text allocation; subject-lock support remains separately gated.
+  // Exact comment hooks independently reviewed at 211f0e064b501ec6ed680c891ee36bd3e38d8a41.
+  ['apps/lythaus-jobs/src/index.ts', '9d192e7f489fd5d0f6db0e010bfcb1dd79c02a12'],
+  // Exact independently reviewed private image status and attachment gate; waitlist bytes remain frozen.
+  ['apps/lythaus-public-api/src/index.ts', 'aacfbb522f8387a72db133fa8c5384dcf9d4e2f2'],
+  ['apps/lythaus-jobs/src/reputation-session-diagnostic.ts', '058811914e95c404369a31d696c834b4d43d77f8'],
+  ['apps/lythaus-public-api/src/jobs-reputation-session-bridge.ts', 'be480beb3c083c9ce4c7edc9310781c42987db31'],
+  ['packages/contracts/src/jobs-reputation-session.ts', 'eb501f6cfa74188b6b3a280507b2f17575893e27'],
+  ['packages/db/src/autocommit.ts', 'b0027a8d204b3fe12f4896fc4175ccc82986828c'],
+  ['apps/lythaus-jobs/tests/reputation-session-diagnostic.test.mjs', '96232e28172a6da48e6d0d011d9eb22767dbe54e'],
+  ['apps/lythaus-jobs/tests/reputation-session-diagnostic.workerd.mjs', '3760dc0b580ced8d3691dbc14d431545c92e58d3'],
+  ['apps/lythaus-jobs/tests/reputation-session-fixture.mjs', '1b871695c5e9b9af9e1b55f8dc915f1e39556b4d'],
+  ['apps/lythaus-jobs/tests/reputation-session-driver-fixture.mjs', 'da16d235ee43c6b9401418def8124fcf864a95b1'],
+]);
+function assertAllocatedJobsDiagnosticFile(filename, blob) {
+  assert.ok(allocatedJobsDiagnosticFiles.has(filename), 'The Jobs exception covers only the allocated diagnostic source and tests');
+  assert.equal(blob, allocatedJobsDiagnosticFiles.get(filename), 'Jobs diagnostic bytes must match the exact allocated review revision');
+}
+function assertOnlyAllocatedJobsDiagnosticRegistration(before, after) {
+  const script = 'test:native-architecture';
+  const expected = `${before.scripts[script]} ${nativeModerationWorkerdTest} ${allocatedJobsDiagnosticTests}`;
+  assert.equal(after.scripts[script], expected, 'Only the exact two allocated Jobs diagnostic tests may follow native moderation');
+  for (const filename of allocatedJobsDiagnosticFiles.keys()) {
+    assertAllocatedJobsDiagnosticFile(filename, git('hash-object', `--path=${filename}`, filename));
+  }
+  const normalized = structuredClone(after);
+  normalized.scripts[script] = expected.slice(0, -(` ${allocatedJobsDiagnosticTests}`).length);
+  assertOnlyReviewedNativeModerationTestRegistration(before, normalized);
+}
+function assertOnlyReviewedWaitlistWorkerLock(source, frozen) {
+  const before = 'concurrency:\n  group: lythaus-public-waitlist-production\n  cancel-in-progress: false\n';
+  const after = before.replace('lythaus-public-waitlist-production', 'lythaus-production-workers');
+  assert.equal(frozen.split(before).length, 2, 'Frozen waitlist workflow must contain exactly one original concurrency block');
+  assert.equal(source, frozen.replace(before, after), 'Only the exact approved shared Worker concurrency group may change');
+}
+function assertReviewedMarketingRecoveryWorkflow(filename, blob) {
+  assert.equal(filename, '.github/workflows/deploy-marketing.yml', 'The recovery exception covers only the marketing deployment workflow');
+  assert.equal(blob, 'db867ebf102d590a95cbb773012047ff55d91f38',
+    'Marketing deployment must match the independently reviewed owner recovery gate and preserve all frozen behavior');
+}
 const protectedPaths = [
   'apps/marketing-site/src/components/OpeningWordmark.astro',
   'apps/marketing-site/src/scripts/home-opening.js',
@@ -73,9 +119,27 @@ function assertOnlyReviewedNativeModerationTestRegistration(before, after) {
     assert.equal(after.scripts['test:publication:pg17'], publicationPg17Script, 'Publication tests must retain the exact isolated PG17 runner');
     before.scripts['test:publication:pg17'] = publicationPg17Script;
   }
-  assert.deepEqual(after, before, 'Only the exact native moderation and isolated publication commands may be registered; unrelated scripts and dependencies stay frozen');
+  if (Object.hasOwn(after.scripts, 'test:reputation:pg17')) {
+    assert.equal(after.scripts['test:reputation:pg17'], reputationPg17Script, 'Reputation tests must retain the exact synthetic PG17 runner');
+    before.scripts['test:reputation:pg17'] = reputationPg17Script;
+  }
+  if (Object.hasOwn(after.scripts, 'test:text-review')) {
+    assert.equal(after.scripts['test:text-review'], textReviewScript, 'Text review tests must retain the exact unskippable runner');
+    before.scripts['test:text-review'] = textReviewScript;
+  }
+  assert.deepEqual(after, before, 'Only the exact native moderation, publication, and reputation commands may be registered; unrelated scripts and dependencies stay frozen');
 }
 const reviewedToolingSecurityPatches = {
+  'follow-redirects': {
+    version: '1.16.2',
+    resolved: 'https://registry.npmjs.org/follow-redirects/-/follow-redirects-1.16.2.tgz',
+    integrity: 'sha512-/kVP2U8z596Ia0gwFrwyIeo74ta5aVmSeU1FfAUMAmcEP5EP7zydmag3SLiN64NaRKef3lxsq7i/g7ltJQDGow==',
+    dev: true,
+    funding: [{ type: 'individual', url: 'https://github.com/sponsors/RubenVerborgh' }],
+    license: 'MIT',
+    engines: { node: '>=4.0' },
+    peerDependenciesMeta: { debug: { optional: true } },
+  },
   handlebars: {
     version: '4.7.10',
     resolved: 'https://registry.npmjs.org/handlebars/-/handlebars-4.7.10.tgz',
@@ -139,6 +203,7 @@ const reviewedOpenApiDartScripts = {
       'node scripts/fix-openapi-dart-nested-builder-assignment.mjs lib/generated/api_client',
       'node scripts/remove-openapi-oauth-support.mjs lib/generated/api_client',
       'node scripts/trim-trailing-whitespace.js lib/generated/api_client',
+      'node scripts/install-openapi-dart-membership-tests.mjs lib/generated/api_client',
     ].join(' && '),
   },
   'openapi:test:dart': {
@@ -194,10 +259,23 @@ function assertExactImageAndQuotingPatches(current, original, filename) {
   assert.equal(digest, reviewedImageAndQuotingPatchHashes[filename], 'Image and quoting packages must use exact reviewed security patch metadata');
   for (const packagePath of paths) current.packages[packagePath] = original.packages[packagePath];
 }
+function assertUndiciOverrides(manifest) {
+  assert.equal(manifest.overrides.undici, '7.30.1', 'Undici must retain the exact patched root override');
+  assert.equal(manifest.overrides.miniflare.undici, '7.30.1', 'Miniflare must retain the exact patched Undici override');
+}
 function assertRootToolingLockOnlyHasSecurityPatches(current = JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf8'))) {
   const original = JSON.parse(git('show', `${upstreamBaselineSha}:package-lock.json`));
   assertExactImageAndQuotingPatches(current, original, 'package-lock.json');
-  for (const [name, version] of [['brace-expansion', '5.0.12'], ['undici', '7.29.1'], ['basic-ftp', '6.2.1']]) {
+  assert.deepEqual(current.packages['node_modules/undici'], {
+    version: '7.30.1',
+    resolved: 'https://registry.npmjs.org/undici/-/undici-7.30.1.tgz',
+    integrity: 'sha512-03KrMbjIFDWQR5RNPrSw3bd1r12JpyFQl9/yxjUbJtqkjmllqC5lFjZh6ujeuJCKr8EOQvRW872Oy/az+nLYxg==',
+    dev: true,
+    license: 'MIT',
+    engines: { node: '>=20.18.1' },
+  }, 'Undici must use the exact reviewed security patch metadata');
+  current.packages['node_modules/undici'] = original.packages['node_modules/undici'];
+  for (const [name, version] of [['brace-expansion', '5.0.12'], ['basic-ftp', '6.2.1']]) {
     const packagePath = `node_modules/${name}`;
     const patched = current.packages[packagePath];
     assert.equal(patched?.version, version, `${name} must use the reviewed patched version`);
@@ -230,6 +308,28 @@ function assertMarketingLockOnlyHasSecurityPatch(current = JSON.parse(readFileSy
   const filename = 'apps/marketing-site/package-lock.json';
   const original = JSON.parse(git('show', `${baselineSha}:${filename}`));
   assertExactImageAndQuotingPatches(current, original, filename);
+  assert.deepEqual(current.packages['node_modules/zod'], {
+    ...original.packages['node_modules/zod'],
+    version: '4.6.6',
+    resolved: 'https://registry.npmjs.org/zod/-/zod-4.6.6.tgz',
+    integrity: 'sha512-4UmzQUF5fxvfcYHlbjBmejU+w+hbDnWFx4aS8kBx7nPBHcO2SqPbpAG8snbdg+Xse4pRefR98hgjFgIMCI/UhA==',
+  }, 'Zod must use the exact reviewed security patch metadata');
+  current.packages['node_modules/zod'] = original.packages['node_modules/zod'];
+  assert.deepEqual(current.packages['node_modules/undici'], {
+    version: '8.12.2',
+    resolved: 'https://registry.npmjs.org/undici/-/undici-8.12.2.tgz',
+    integrity: 'sha512-XtuDWVdqTLr3NAxm2ly9/hU6kUsJOgGh1RASzMBbsw6aWCOaQzHdW+QQDfdERjfJ2V5vL5pRPa4RetO9UfivDg==',
+    license: 'MIT',
+    engines: { node: '>=22.19.0' },
+  }, 'Marketing Undici must use the exact reviewed security patch metadata');
+  current.packages['node_modules/undici'] = original.packages['node_modules/undici'];
+  assert.deepEqual(current.packages['node_modules/vite'], {
+    ...original.packages['node_modules/vite'],
+    version: '8.1.6',
+    resolved: 'https://registry.npmjs.org/vite/-/vite-8.1.6.tgz',
+    integrity: 'sha512-aRAHIxx5SW5zc1sMqFwJU/t5qaFfXb5Hj0J7W0VXihu/X99+346tz6080tO1T1xVIJORX/b3zVTXGFqUXh35uw==',
+  }, 'Vite must use the exact reviewed security patch metadata');
+  current.packages['node_modules/vite'] = original.packages['node_modules/vite'];
   assert.deepEqual(current.packages['node_modules/source-map-js'], reviewedSourceMapPatch,
     'source-map-js must use the exact reviewed security patch');
   current.packages['node_modules/source-map-js'] = original.packages['node_modules/source-map-js'];
@@ -272,9 +372,17 @@ const authRepairPaths = new Set([
   'packages/security/tests/critical-security-policy.test.mjs',
 ]);
 const reviewedPrivacyStatusFiles = new Map([
-  ['apps/lythaus-public-api/src/privacy-runtime-policy.ts', '8c674c929d35c748b28579b2fdeed3ff4daac2bc'],
-  ['apps/lythaus-public-api/tests/privacy-runtime-policy.test.mjs', '5609e2acf2bcb0fc32a36cee8b0d7f5c102d497e'],
+  ['apps/lythaus-public-api/src/privacy-runtime-policy.ts', '1fdc39ff1492963d54a70b09b9ee52b7f81f53aa'],
+  ['apps/lythaus-public-api/tests/privacy-runtime-policy.test.mjs', 'd6aee9457b2449c21231d45462a7a677b1de852c'],
 ]);
+const reviewedFeedReadFiles = new Map([
+  ['apps/lythaus-public-api/src/feed-runtime-policy.ts', 'c868e3a32ee289263765309f71b37dbf22253d7f'],
+  ['apps/lythaus-public-api/tests/feed-runtime-policy.test.mjs', '627a791e1b3f8a07d2cfb3843abfe88059fc9245'],
+]);
+function assertReviewedFeedReadFile(filename, blob) {
+  assert.ok(reviewedFeedReadFiles.has(filename), 'The feed read exception covers only the two reviewed policy and test files');
+  assert.equal(blob, reviewedFeedReadFiles.get(filename), 'Feed reads must match the exact independently reviewed source and test bytes');
+}
 const allocatedDeclarationRepairFiles = new Map([
   ['packages/contracts/src/content-policy.ts', '644bebca65503fa96bed03d9ba490b467c8defdd'],
   ['packages/contracts/tests/critical-content-policy.test.mjs', 'a63ccaa4e21b8f16f61a2cde419f0221501ce7fe'],
@@ -283,19 +391,67 @@ function assertAllocatedDeclarationRepair(filename, blob) {
   assert.ok(allocatedDeclarationRepairFiles.has(filename), 'The publication exception covers only the two allocated declaration files');
   assert.equal(blob, allocatedDeclarationRepairFiles.get(filename), 'Declaration portability must match the exact allocated source/test bytes');
 }
+const reviewedReputationRepairFiles = new Map([
+  ['packages/db/src/reputation.ts', '1e58faf3a4d8859de4d659615984025d3d24d2bd'],
+  ['packages/db/tests/reputation-persistence.test.mjs', '09168383904d4a62319aae6345b820ed29946f13'],
+]);
+const reviewedImageRecoveryFiles = new Map([
+  ['apps/lythaus-public-api/src/product-policy.ts', '19a483dde1862c72685cd95b846f0e0517c20879'],
+  ['apps/lythaus-public-api/tests/critical-product-policy.test.mjs', 'e4b8d86ef63b476243e186188619b64fa7269c95'],
+  ['apps/lythaus-public-api/src/authenticity-beta.ts', '4e0eeb56bff042ff80e22bc9cfd9a8ea71cee9b0'],
+]);
+function assertReviewedImageRecoveryFile(filename, blob) {
+  assert.ok(reviewedImageRecoveryFiles.has(filename), 'Image recovery covers only its three independently reviewed dependencies');
+  assert.equal(blob, reviewedImageRecoveryFiles.get(filename), 'Image recovery must match exact independently reviewed source and test bytes');
+}
+function assertReviewedReputationRepair(filename, blob) {
+  assert.ok(reviewedReputationRepairFiles.has(filename), 'The reputation exception covers only the independently reviewed implementation and regression test');
+  assert.equal(blob, reviewedReputationRepairFiles.get(filename), 'Reputation changes must match the exact reviewed source and test bytes');
+}
+// The approved four-colour revision changes only the listed presentation sources.
+// Pin those bytes and retain every nonvisual, dependency and release protection.
+function assertAuthorizedOpeningWordmark(filename, blob) {
+  assert.equal(filename, 'apps/marketing-site/src/components/OpeningWordmark.astro',
+    'The wordmark authorization covers only the existing opening component');
+  assert.equal(blob, '6fe80d9563a688631dcf725816916a8e981f96ae',
+    'Opening artwork, palette and visible-content motion must match the approved design contract');
+}
 const approvedHomepageVisualEdits = new Map([
-  ['apps/marketing-site/src/components/OpeningWordmark.astro', (source) => `${replaceExactText(
-    source,
-    '<rect x="-110" y="-140" width="1220" height="450" />',
-    '<rect x="-600" y="-500" width="2300" height="1150" />',
-    'wordmark beam clip',
-  )}\n`],
-  ['apps/marketing-site/src/styles/home-opening.css', (source) => `${replaceExactText(
-    source,
-    'width: min(100%, 980px);',
-    'width: min(50%, 490px);',
-    'hero wordmark width',
-  )}\n`],
+  ['apps/marketing-site/public/_headers', 'eea917a1de454e11b1f91fd438b8a06b77dbbbbd'],
+  ['apps/marketing-site/public/_redirects', '4e149be2b99fa2c650fd5c619d27b3152bb4db6f'],
+  ['apps/marketing-site/src/styles/global.css', '4b7d4a19e57394162c6787eeb1d2340ad71f227e'],
+  ['apps/marketing-site/src/styles/home-opening.css', '7762cb5702441b8adfff6b2887526d817b7de3e6'],
+  ['apps/marketing-site/src/styles/home-pitch.css', 'fb6558c20c73daee20e1bf0d250031a5662bc2a1'],
+  ['apps/marketing-site/src/styles/home-pitch-compact.css', 'bad9f0e9aa17860340f2bccb0fe169c68ee41da6'],
+  ['apps/marketing-site/src/styles/home-polish.css', '6eed994b62420faa2a9087afcfd740177b955152'],
+  ['apps/marketing-site/src/scripts/home-opening.js', '5c123d46810c46a0f9b4fd09c9eb6ef8e3fcb91a'],
+]);
+const approvedMarketingBrandAssets = new Map([
+  ['apps/marketing-site/public/brand/lythaus-v1/lythaus-symbol-white.8e20f9650ccb.svg', '8e20f9650ccb88053ff757e2b18cbd2b618e5a0e922bc61288c27e09ab3c6436'],
+  ['apps/marketing-site/public/brand/lythaus-v1/lythaus-wordmark-black.e450176663e0.svg', 'e450176663e057e99bf66b822425eb0e1cf1ef90928f4b10b123e521bab63750'],
+  ['apps/marketing-site/public/brand/lythaus-v1/lythaus-wordmark-white.5ba0451347e2.svg', '5ba0451347e24615f10bfc362b84285767f51eea3621cc702f64e93ff0047ff7'],
+  ['apps/marketing-site/public/brand/lythaus-v1/lythaus-social-card-1200x630.78f698ef4283.png', '78f698ef4283dcc19de07672fe95bbfd6655da04bc45f93fdc7ceff181402eab'],
+  ['apps/marketing-site/public/icons/lythaus-v1/favicon.e3dfdd675a74.ico', 'e3dfdd675a7450c028317d74caeedaf03f613b73a34f50a3950ba4972bbdb67c'],
+  ['apps/marketing-site/public/icons/lythaus-v1/favicon.116ff3e020c6.svg', '116ff3e020c6b7f8539644880c8bc810d1a6278709b5f273c2a8d354d5f33cb7'],
+  ['apps/marketing-site/public/icons/lythaus-v1/favicon-96x96.572a7b9a0d35.png', '572a7b9a0d35f57d71c9f5a7d5f6d5b11a58b67a8bfd55d36416d447476c85ef'],
+  ['apps/marketing-site/public/icons/lythaus-v1/apple-touch-icon.19122fd8c91b.png', '19122fd8c91b3ce51b5a6a00d5840b3fa0f8a02416c0b997c283f9aba42a83bd'],
+  ['apps/marketing-site/public/icons/lythaus-v1/pwa-icon-192x192.5c5c7622a5f7.png', '5c5c7622a5f762e0f0251fc7e806cd51a9f9b95c779f5fda9cc38cb6c658d7b8'],
+  ['apps/marketing-site/public/icons/lythaus-v1/pwa-icon-512x512.27a8dadec032.png', '27a8dadec032e03ffca0953feaac6e800d7b737da5e5e3ec15b822841d2fe04d'],
+  ['apps/marketing-site/public/icons/lythaus-v1/pwa-maskable-192x192.36698aff23fb.png', '36698aff23fb111d8e81ac90c4f6fe1ed34c22aece93ed0833573b81caa6879f'],
+  ['apps/marketing-site/public/icons/lythaus-v1/pwa-maskable-512x512.10ec5b6e6764.png', '10ec5b6e6764cc1935d8909f6f54fe107efb370edf056d33c94718536aaee54d'],
+  ['apps/marketing-site/public/favicon.ico', 'e3dfdd675a7450c028317d74caeedaf03f613b73a34f50a3950ba4972bbdb67c'],
+  ['apps/marketing-site/public/favicon.png', '572a7b9a0d35f57d71c9f5a7d5f6d5b11a58b67a8bfd55d36416d447476c85ef'],
+  ['apps/marketing-site/public/apple-touch-icon.png', '19122fd8c91b3ce51b5a6a00d5840b3fa0f8a02416c0b997c283f9aba42a83bd'],
+  ['apps/marketing-site/public/icons/lythaus-192.png', '5c5c7622a5f762e0f0251fc7e806cd51a9f9b95c779f5fda9cc38cb6c658d7b8'],
+  ['apps/marketing-site/public/icons/lythaus-512.png', '27a8dadec032e03ffca0953feaac6e800d7b737da5e5e3ec15b822841d2fe04d'],
+  ['apps/marketing-site/public/icons/lythaus-512-maskable.png', '10ec5b6e6764cc1935d8909f6f54fe107efb370edf056d33c94718536aaee54d'],
+  ['apps/marketing-site/public/site.webmanifest', '98c12f8a34f655527f47bf26743436cd10f0fda55504bbc4bacce60bdbea6578'],
+]);
+const approvedMarketingBrandRemovals = new Set([
+  'apps/marketing-site/public/brand/lythaus-mark.svg',
+  'apps/marketing-site/public/brand/lythaus-v1/lythaus-lockup-black.9518c6eeb03b.svg',
+  'apps/marketing-site/public/brand/lythaus-v1/lythaus-lockup-white.57df30b168bc.svg',
+  'apps/marketing-site/public/brand/lythaus-v1/lythaus-social-card-1200x630.c20d3b1b40a8.png',
 ]);
 function replaceExactText(source, before, after, label) {
   assert.equal(source.split(before).length - 1, 1, `The ${label} baseline must remain exact`);
@@ -321,8 +477,20 @@ export function assertHomepageFrozen() {
   const changed = [];
   for (const entry of entries) {
     const [metadata, filename] = entry.split('\t');
+    if (filename === 'apps/marketing-site/src/components/OpeningWordmark.astro') {
+      assertAuthorizedOpeningWordmark(filename, git('hash-object', `--path=${filename}`, filename));
+      continue;
+    }
     if (allocatedDeclarationRepairFiles.has(filename)) {
       assertAllocatedDeclarationRepair(filename, git('hash-object', `--path=${filename}`, filename));
+      continue;
+    }
+    if (reviewedReputationRepairFiles.has(filename)) {
+      assertReviewedReputationRepair(filename, git('hash-object', `--path=${filename}`, filename));
+      continue;
+    }
+    if (reviewedImageRecoveryFiles.has(filename)) {
+      assertReviewedImageRecoveryFile(filename, git('hash-object', `--path=${filename}`, filename));
       continue;
     }
     if (reviewedPrivacyStatusFiles.has(filename)) {
@@ -330,16 +498,36 @@ export function assertHomepageFrozen() {
         'Privacy status may change only to the exact reviewed cooldown policy and tests');
       continue;
     }
+    if (reviewedFeedReadFiles.has(filename)) {
+      assertReviewedFeedReadFile(filename, git('hash-object', `--path=${filename}`, filename));
+      continue;
+    }
     if (authRepairPaths.has(filename)) continue;
+    if (approvedMarketingBrandRemovals.has(filename)) {
+      assert.equal(existsSync(path.join(root, filename)), false, `${filename} must not retain the retired mark`);
+      continue;
+    }
+    if (approvedMarketingBrandAssets.has(filename)) {
+      const current = createHash('sha256').update(readFileSync(path.join(root, filename))).digest('hex');
+      assert.equal(current, approvedMarketingBrandAssets.get(filename), `${filename} must match the approved brand asset bytes`);
+      continue;
+    }
     if (approvedHomepageVisualEdits.has(filename)) {
-      const original = git('show', `${baselineSha}:${filename}`);
-      const expected = approvedHomepageVisualEdits.get(filename)(original);
-      const current = readFileSync(path.join(root, filename), 'utf8').replaceAll('\r\n', '\n');
-      assert.equal(current, expected, `${filename} may contain only the requested wordmark and beam visual fix`);
+      assert.equal(git('hash-object', `--path=${filename}`, filename), approvedHomepageVisualEdits.get(filename),
+        `${filename} must match the approved four-colour presentation contract`);
       continue;
     }
     if (filename === 'package-lock.json') continue;
     if (filename === 'apps/marketing-site/package-lock.json') continue;
+    if (filename === '.github/workflows/deploy-marketing.yml') {
+      assertReviewedMarketingRecoveryWorkflow(filename, git('hash-object', `--path=${filename}`, filename));
+      continue;
+    }
+    if (filename === '.github/workflows/deploy-public-waitlist.yml') {
+      const frozen = execFileSync('git', ['show', `${baselineSha}:${filename}`], { cwd: root, encoding: 'utf8' });
+      assertOnlyReviewedWaitlistWorkerLock(readFileSync(path.join(root, filename), 'utf8'), frozen);
+      continue;
+    }
     const expected = metadata.split(' ')[2];
     if (filename === 'apps/marketing-site/public/sitemap.xml') {
       const original = git('show', `${baselineSha}:${filename}`);
@@ -350,6 +538,11 @@ export function assertHomepageFrozen() {
     }
     if (!existsSync(path.join(root, filename)) || git('hash-object', `--path=${filename}`, filename) !== expected) changed.push(filename);
   }
+  for (const [filename, expected] of approvedMarketingBrandAssets) {
+    assert.ok(existsSync(path.join(root, filename)), `${filename} must be present for the approved brand integration`);
+    const current = createHash('sha256').update(readFileSync(path.join(root, filename))).digest('hex');
+    assert.equal(current, expected, `${filename} must match the approved brand asset bytes`);
+  }
   assert.deepEqual(changed, [], 'Homepage dependencies changed from the explicit frozen revision');
   assertRootToolingLockOnlyHasSecurityPatches();
   assertMarketingLockOnlyHasSecurityPatch();
@@ -359,6 +552,81 @@ export function assertHomepageFrozen() {
 test('homepage visual assets, build and waitlist dependencies remain frozen', () => {
   assertHomepageFrozen();
 });
+test('opening artwork authorization rejects every other component byte and path', () => {
+  const filename = 'apps/marketing-site/src/components/OpeningWordmark.astro';
+  const blob = git('hash-object', `--path=${filename}`, filename);
+  assertAuthorizedOpeningWordmark(filename, blob);
+  assert.throws(() => assertAuthorizedOpeningWordmark(filename, git('rev-parse', `${baselineSha}:${filename}`)), assert.AssertionError);
+  for (const other of ['apps/marketing-site/src/pages/index.astro', 'apps/marketing-site/src/scripts/home-opening.js',
+    'apps/marketing-site/src/styles/home-opening.css', '.github/workflows/deploy-marketing.yml']) {
+    assert.throws(() => assertAuthorizedOpeningWordmark(other, blob), assert.AssertionError);
+  }
+  const source = readFileSync(path.join(root, filename), 'utf8');
+  for (const [before, after] of [
+    ['lythaus-wordmark-white.5ba0451347e2.svg', 'unapproved.svg'],
+    ['xMidYMid meet', 'none'],
+    ['viewBox="0 0 1000 166"', 'viewBox="0 0 1000 200"'],
+    ['mask-type: alpha', 'mask-type: luminance'],
+    ['rx="88" ry="164"', 'rx="89" ry="164"'],
+    ['stop-opacity=".96"', 'stop-opacity=".95"'],
+    ['aria-label="Lythaus"', 'aria-label="Other"'],
+  ]) {
+    const changed = source.replace(before, after);
+    assert.notEqual(changed, source, 'The mutation must alter the authorized component');
+    const altered = execFileSync('git', ['hash-object', '--stdin'], { cwd: root, encoding: 'utf8', input: changed }).trim();
+    assert.throws(() => assertAuthorizedOpeningWordmark(filename, altered), assert.AssertionError);
+  }
+});
+test('waitlist freeze permits only the approved shared Worker lock group', () => {
+  const filename = '.github/workflows/deploy-public-waitlist.yml';
+  const frozen = execFileSync('git', ['show', `${baselineSha}:${filename}`], { cwd: root, encoding: 'utf8' });
+  const source = readFileSync(path.join(root, filename), 'utf8');
+  assertOnlyReviewedWaitlistWorkerLock(source, frozen);
+  assert.throws(() => assertOnlyReviewedWaitlistWorkerLock(frozen, frozen));
+});
+test('marketing recovery gate permits only the independently reviewed workflow bytes', () => {
+  const filename = '.github/workflows/deploy-marketing.yml';
+  const blob = git('hash-object', `--path=${filename}`, filename);
+  assertReviewedMarketingRecoveryWorkflow(filename, blob);
+  assert.throws(() => assertReviewedMarketingRecoveryWorkflow(filename, git('rev-parse', `${baselineSha}:${filename}`)));
+  assert.throws(() => assertReviewedMarketingRecoveryWorkflow('apps/marketing-site/src/pages/index.astro', blob));
+  assert.throws(() => assertReviewedMarketingRecoveryWorkflow('.github/workflows/deploy-public-waitlist.yml', blob));
+});
+for (const [label, mutate] of [
+  ['changed build', source => source.replace('npm run build', 'npm run build -- --unreviewed')],
+  ['changed target', source => source.replace('--project-name "$PAGES_PROJECT"', '--project-name "unreviewed"')],
+  ['changed provider secret', source => source.replace('secrets.PLANETSCALE_API_TOKEN', 'secrets.UNREVIEWED_TOKEN')],
+  ['disabled recovery', source => source.replace("if: inputs.deployment_class == 'production'\n        env:\n          RELEASE_SHA:", "if: false\n        env:\n          RELEASE_SHA:")],
+  ['removed recovery', source => source.replace(/      - name: Require fresh recovery before production Pages activation\n[\s\S]*?(?=      - name: Deploy exact marketing artifact\n)/, '')],
+  ['exception enabled by default', source => source.replace('      owner_testing_recovery_exception:\n        required: false\n        default: false', '      owner_testing_recovery_exception:\n        required: false\n        default: true')],
+  ['exception exposed to direct dispatch', source => source.replace('  workflow_dispatch:\n    inputs:\n', '  workflow_dispatch:\n    inputs:\n      owner_testing_recovery_exception:\n        type: boolean\n')],
+  ['extra bytes', source => source + '\n'],
+]) {
+  test(`marketing recovery workflow pin rejects ${label}`, () => {
+    const filename = '.github/workflows/deploy-marketing.yml';
+    const source = readFileSync(path.join(root, filename), 'utf8');
+    const changed = mutate(source);
+    assert.notEqual(changed, source);
+    const blob = execFileSync('git', ['hash-object', '--stdin'], { cwd: root, encoding: 'utf8', input: changed }).trim();
+    assert.throws(() => assertReviewedMarketingRecoveryWorkflow(filename, blob));
+  });
+}
+for (const [label, mutate] of [
+  ['different group', source => source.replace('lythaus-production-workers', 'unreviewed-group')],
+  ['cancellation', source => source.replace('cancel-in-progress: false', 'cancel-in-progress: true')],
+  ['deployment steps', source => source.replace('timeout-minutes: 30', 'timeout-minutes: 31')],
+  ['extra bytes', source => source + '\n'],
+  ['duplicate lock', source => source + '\nconcurrency:\n  group: lythaus-production-workers\n'],
+]) {
+  test(`waitlist lock exception rejects ${label}`, () => {
+    const filename = '.github/workflows/deploy-public-waitlist.yml';
+    const frozen = execFileSync('git', ['show', `${baselineSha}:${filename}`], { cwd: root, encoding: 'utf8' });
+    const source = readFileSync(path.join(root, filename), 'utf8');
+    const changed = mutate(source);
+    assert.notEqual(changed, source);
+    assert.throws(() => assertOnlyReviewedWaitlistWorkerLock(changed, frozen));
+  });
+}
 
 test('Astro security replacement rejects changed target, identity, license and unrelated dependencies', () => {
   const readLock = () => JSON.parse(readFileSync(path.join(root, 'apps/marketing-site/package-lock.json'), 'utf8'));
@@ -409,6 +677,15 @@ test('source-map security patch rejects changed metadata and unrelated dependenc
   const changed = readLock();
   changed.packages['node_modules/astro'].version = '7.3.5';
   assert.throws(() => assertMarketingLockOnlyHasSecurityPatch(changed), /Marketing lock may change only for the exact reviewed security repairs/);
+});
+
+test('reviewed Vite patch rejects different version, registry, integrity and dependency metadata', () => {
+  for (const [field, value] of [['version', '8.1.5'], ['resolved', 'https://example.invalid/vite.tgz'],
+    ['integrity', 'sha512-invalid'], ['dependencies', {}], ['engines', { node: '>=1' }]]) {
+    const changed = JSON.parse(readFileSync(path.join(root, 'apps/marketing-site/package-lock.json'), 'utf8'));
+    changed.packages['node_modules/vite'][field] = value;
+    assert.throws(() => assertMarketingLockOnlyHasSecurityPatch(changed), /Vite must use the exact reviewed security patch metadata/);
+  }
 });
 
 test('reviewed tooling patches keep every other dependency frozen', () => {
@@ -468,6 +745,110 @@ test('image and quoting security exceptions reject vulnerable versions, altered 
   assert.throws(() => assertRootToolingLockOnlyHasSecurityPatches(changed), /exact reviewed security patch metadata/);
 });
 
+test('Undici security pins reject altered metadata, stale overrides and unrelated dependencies', () => {
+  const readLock = () => JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
+  for (const [field, value] of [
+    ['version', '7.29.1'], ['version', '7.30.0'], ['version', '7.30.2'],
+    ['resolved', 'https://example.invalid/undici-7.30.1.tgz'],
+    ['integrity', 'sha512-invalid'], ['dev', false],
+    ['engines', { node: '>=24' }], ['dependencies', { unreviewed: '1.0.0' }],
+  ]) {
+    const changed = readLock(); changed.packages['node_modules/undici'][field] = value;
+    assert.throws(() => assertRootToolingLockOnlyHasSecurityPatches(changed), /Undici must use the exact reviewed security patch metadata/);
+  }
+  const missing = readLock(); delete missing.packages['node_modules/undici'];
+  assert.throws(() => assertRootToolingLockOnlyHasSecurityPatches(missing), /Undici must use the exact reviewed security patch metadata/);
+  const unrelated = readLock(); unrelated.packages['node_modules/miniflare'].version = '0.0.0';
+  assert.throws(() => assertRootToolingLockOnlyHasSecurityPatches(unrelated), /Root tooling lock may change only for the reviewed security patches/);
+  for (const target of ['root', 'miniflare']) {
+    const manifest = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
+    const overrides = target === 'root' ? manifest.overrides : manifest.overrides.miniflare;
+    overrides.undici = '7.29.1';
+    assert.throws(() => assertUndiciOverrides(manifest), /exact patched/);
+    delete overrides.undici;
+    assert.throws(() => assertUndiciOverrides(manifest), /exact patched/);
+  }
+});
+
+test('Marketing Undici security pin rejects altered metadata and unrelated dependencies', () => {
+  const readLock = () => JSON.parse(readFileSync(path.join(root, 'apps/marketing-site/package-lock.json'), 'utf8'));
+  for (const [field, value] of [
+    ['version', '8.10.2'], ['version', '8.12.1'], ['version', '8.12.3'],
+    ['resolved', 'https://example.invalid/undici-8.12.2.tgz'],
+    ['integrity', 'sha512-invalid'], ['dev', true],
+    ['engines', { node: '>=24' }], ['dependencies', { unreviewed: '1.0.0' }],
+  ]) {
+    const changed = readLock(); changed.packages['node_modules/undici'][field] = value;
+    assert.throws(() => assertMarketingLockOnlyHasSecurityPatch(changed), /Marketing Undici must use the exact reviewed security patch metadata/);
+  }
+  const missing = readLock(); delete missing.packages['node_modules/undici'];
+  assert.throws(() => assertMarketingLockOnlyHasSecurityPatch(missing), /Marketing Undici must use the exact reviewed security patch metadata/);
+  const unrelated = readLock(); unrelated.packages['node_modules/unifont'].version = '0.0.0';
+  assert.throws(() => assertMarketingLockOnlyHasSecurityPatch(unrelated), /Marketing lock may change only for the exact reviewed security repairs/);
+});
+
+function assertUndiciMalformedResponseRecovery(cwd) {
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import assert from 'node:assert/strict';
+    import { createServer } from 'node:net';
+    import { once } from 'node:events';
+    import { Agent, fetch } from 'undici';
+    const server = createServer(socket => socket.once('data', request => {
+      if (request.toString().includes('/healthy')) {
+        socket.end('HTTP/1.1 200 OK\\r\\nContent-Length: 2\\r\\nConnection: close\\r\\n\\r\\nok');
+      } else {
+        socket.end('HTTP/1.1 200 OK\\r\\nContent-Encoding: gzip, gzip, gzip, gzip, gzip, gzip\\r\\nContent-Length: 1\\r\\nConnection: close\\r\\n\\r\\n');
+      }
+    }));
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const dispatcher = new Agent();
+    const origin = 'http://127.0.0.1:' + server.address().port;
+    try {
+      await assert.rejects(fetch(origin, { dispatcher }), error => /content-encoding/.test(error.cause?.message));
+      await new Promise(resolve => setTimeout(resolve, 100));
+      const response = await fetch(origin + '/healthy', { dispatcher });
+      assert.equal(await response.text(), 'ok');
+    } finally {
+      await dispatcher.destroy();
+      await new Promise(resolve => server.close(resolve));
+    }
+  `], { cwd, encoding: 'utf8', timeout: 10000 });
+  assert.equal(child.error, undefined);
+  assert.equal(child.signal, null);
+  assert.equal(child.status, 0, child.stderr);
+}
+for (const cwd of [root, path.join(root, 'apps/marketing-site')]) {
+  test(`Undici rejects excessive encodings and early close without terminating its caller (${path.relative(root, cwd) || 'root'})`, () => {
+    assertUndiciMalformedResponseRecovery(cwd);
+  });
+}
+
+test('Zod security patch rejects vulnerable or unreviewed metadata and unrelated dependency changes', () => {
+  const readLock = () => JSON.parse(readFileSync(path.join(root, 'apps/marketing-site/package-lock.json'), 'utf8'));
+  for (const [field, value] of [
+    ['version', '4.5.4'],
+    ['version', '4.6.5'],
+    ['version', '4.6.7'],
+    ['resolved', 'https://example.invalid/zod.tgz'],
+    ['integrity', 'sha512-invalid'],
+    ['dependencies', { unexpected: '1.0.0' }],
+  ]) {
+    const changed = readLock(); changed.packages['node_modules/zod'][field] = value;
+    assert.throws(() => assertMarketingLockOnlyHasSecurityPatch(changed), /Zod must use the exact reviewed security patch metadata/);
+  }
+  const missing = readLock(); delete missing.packages['node_modules/zod'];
+  assert.throws(() => assertMarketingLockOnlyHasSecurityPatch(missing), /Zod must use the exact reviewed security patch metadata/);
+  for (const change of [
+    lock => { lock.packages['node_modules/astro'].version = '7.3.2'; },
+    lock => { lock.packages[''].dependencies.zod = '4.6.6'; },
+    lock => { lock.packages['node_modules/unreviewed'] = { version: '1.0.0' }; },
+  ]) {
+    const changed = readLock(); change(changed);
+    assert.throws(() => assertMarketingLockOnlyHasSecurityPatch(changed), /Marketing lock may change only for the exact reviewed security repairs/);
+  }
+});
+
 test('Spectral security replacement rejects changed targets, metadata or resurrected vulnerable dependencies', () => {
   const readLock = () => JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
   for (const [packagePath, field, value] of [
@@ -491,14 +872,35 @@ test('Spectral security replacement rejects changed targets, metadata or resurre
 test('approved copy refresh preserves homepage scripts, waitlist controls and metadata wiring', () => {
   const read = filename => readFileSync(path.join(root, filename), 'utf8').replaceAll('\r\n', '\n');
   const scripts = source => [...source.replace(/<script\b[^>]*\/>/g, '').matchAll(/<script\b[^>]*>[\s\S]*?<\/script>/g)].map(match => match[0]).join('\n');
+  const frontmatter = source => source.split('---')[1].trim();
+  const normalizeBrandFrontmatter = source => frontmatter(source)
+    .replace("const socialImageUrl = `${siteUrl}/brand/lythaus-four-colour/lythaus-social-card-1200x630.871084ba8f81.png`;\n", '')
+    .replace("import '../styles/brand.css';", '')
+    .replace("import tokens from '../../../../design/tokens.json';\n", '')
+    .replace("import ApprovedBrand from '../components/ApprovedBrand.astro';\n", '')
+    .replace("import '../styles/palette.css';\n", '')
+    .trim();
+  const normalizeBrandHead = source => source
+    .replace(/^[ \t]*<meta name="theme-color"[^>]*\/>[ \t]*\n/gmu, '')
+    .replace(/^[ \t]*<link rel="icon"[^>]*\/>[ \t]*\n/gmu, '')
+    .replace(/^[ \t]*<link rel="apple-touch-icon"[^>]*\/>[ \t]*\n/gmu, '')
+    .replace(/^[ \t]*<meta property="og:image(?::[^"]+)?"[^>]*\/>[ \t]*\n/gmu, '')
+    .replace(/^[ \t]*<meta name="twitter:image(?::alt)?"[^>]*\/>[ \t]*\n/gmu, '')
+    .replace('content="summary_large_image"', 'content="summary"')
+    .replace(/\n{2,}/gu, '\n')
+    .trim();
   for (const filename of ['apps/marketing-site/src/pages/index.astro', 'apps/marketing-site/src/layouts/BaseLayout.astro']) {
     const original = git('show', `${baselineSha}:${filename}`);
     const current = read(filename);
     assert.equal(scripts(current), scripts(original).replaceAll('Join the private beta', 'Join the waitlist'));
-    const frontmatter = source => source.split('---')[1].trim();
-    assert.equal(frontmatter(current), frontmatter(original));
     if (filename.endsWith('BaseLayout.astro')) {
-      assert.equal(current.match(/<head>[\s\S]*?<\/head>/)[0], original.match(/<head>[\s\S]*?<\/head>/)[0]);
+      assert.equal(normalizeBrandFrontmatter(current), frontmatter(original), 'Only the approved wordmark stylesheet and social image URL may be added to layout frontmatter');
+    } else {
+      assert.equal(frontmatter(current), frontmatter(original));
+    }
+    if (filename.endsWith('BaseLayout.astro')) {
+      assert.equal(normalizeBrandHead(current.match(/<head>[\s\S]*?<\/head>/)[0]), normalizeBrandHead(original.match(/<head>[\s\S]*?<\/head>/)[0]),
+        'Only the approved favicon and social image tags may change in the shared head');
     }
   }
   const filename = 'apps/marketing-site/src/pages/index.astro';
@@ -526,12 +928,27 @@ test('auth repair exceptions cannot alter homepage assets or waitlist routing', 
         source = source.replace(approved, '');
       }
     }
-    const updated = source
-      .replaceAll('0020_auth_recovery_delivery', '0017_authenticity_beta')
-      .replaceAll('POST_0020', 'POST_0017').replaceAll('post-0020', 'post-0017')
-      .replaceAll('migration 0020', 'migration 0017')
+    let updated = source
+      .replaceAll('0021_media_quarantine_cleanup', '0017_authenticity_beta')
+      .replaceAll('POST_0021', 'POST_0017').replaceAll('post-0021', 'post-0017')
+      .replaceAll('migration 0021', 'migration 0017')
       .replace('"main": "src/worker.ts"', '"main": "src/index.ts"')
       .replaceAll('approvedReleaseExpectation', 'approvedPost0017Expectation');
+    if (file === 'scripts/ci/materialize-public-waitlist-deploy.mjs') {
+      updated = updated
+        .replace("import { approvedPost0017Expectation, REQUIRED_RELEASE_SCHEMA_VERSION } from './product-integrity-schema-contract.mjs';",
+          "import { approvedPost0017Expectation } from './product-integrity-schema-contract.mjs';")
+        .replace('const releaseVersionNumber = REQUIRED_RELEASE_SCHEMA_VERSION.slice(0, 4);\n', '')
+        .replace("const fingerprintPlaceholder = `REPLACE_WITH_POST_${releaseVersionNumber}_SCHEMA_FINGERPRINT`;",
+          "const fingerprintPlaceholder = 'REPLACE_WITH_POST_0017_SCHEMA_FINGERPRINT';")
+        .replace("const relationCountPlaceholder = `REPLACE_WITH_POST_${releaseVersionNumber}_RELATION_COUNT`;",
+          "const relationCountPlaceholder = 'REPLACE_WITH_POST_0017_RELATION_COUNT';")
+        .replace("!== REQUIRED_RELEASE_SCHEMA_VERSION)", "!== '0017_authenticity_beta.sql')")
+        .replace('throw new Error(`public waitlist deployment requires ${REQUIRED_RELEASE_SCHEMA_VERSION}`);',
+          "throw new Error('public waitlist deployment requires migration 0017');")
+        .replace('new RegExp(`REPLACE_WITH_POST_${releaseVersionNumber}_`)', '/REPLACE_WITH_POST_0017_/')
+        .replace('schemaVersion: REQUIRED_RELEASE_SCHEMA_VERSION,', "schemaVersion: '0017_authenticity_beta.sql',");
+    }
     const frozen = git('show', `${upstreamBaselineSha}:${file}`);
     if (file === 'apps/lythaus-public-api/wrangler.jsonc') assertOnlyHostedDevelopmentRemoval(updated, frozen);
     else assert.equal(updated.trim(), frozen);
@@ -571,14 +988,13 @@ export class AuthEmailEnvelope extends WorkerEntrypoint<EnvBindings> {
         before.scripts[name] = scripts.reviewed;
       }
       assert.equal(after.overrides['brace-expansion'], '5.0.12');
-      assert.equal(after.overrides.undici, '7.29.1');
-      assert.equal(after.overrides.miniflare.undici, '7.29.1');
+      assertUndiciOverrides(after);
       assert.deepEqual(after.overrides['get-uri@8.0.1'], { 'basic-ftp': '6.2.1' });
       assert.equal(after.overrides['fast-uri'], '3.1.8');
       assert.equal(after.overrides['ip-address'], '10.7.1');
       before.overrides['brace-expansion'] = '5.0.12';
-      before.overrides.undici = '7.29.1';
-      before.overrides.miniflare.undici = '7.29.1';
+      before.overrides.undici = '7.30.1';
+      before.overrides.miniflare.undici = '7.30.1';
       before.overrides['get-uri@8.0.1'] = { 'basic-ftp': '6.2.1' };
       before.overrides['fast-uri'] = '3.1.8';
       before.overrides['ip-address'] = '10.7.1';
@@ -595,7 +1011,7 @@ export class AuthEmailEnvelope extends WorkerEntrypoint<EnvBindings> {
       before.overrides['source-map-js'] = '1.2.2';
     }
     if (file === 'package.json') {
-      assertOnlyReviewedNativeModerationTestRegistration(before, after);
+      assertOnlyAllocatedJobsDiagnosticRegistration(before, after);
     } else {
       assert.deepEqual(after, before, 'Only the TypeScript test runtime flag and exact reviewed security changes may change; homepage dependencies remain frozen');
     }
@@ -611,7 +1027,9 @@ for (const [label, mutate] of [
   test(`deployment isolation freeze rejects ${label}`, () => {
     const file = 'apps/lythaus-public-api/wrangler.jsonc';
     const source = readFileSync(path.join(root, file), 'utf8').replace(/\r\n/g, '\n');
-    const frozen = git('show', `49cca9caa34b34c7ded7f4842792f698be9bd41f:${file}`);
+    const frozen = git('show', `49cca9caa34b34c7ded7f4842792f698be9bd41f:${file}`)
+      .replaceAll('POST_0020', 'POST_0021')
+      .replace('0020_auth_recovery_delivery.sql', '0021_media_quarantine_cleanup.sql');
     assertOnlyHostedDevelopmentRemoval(source, frozen);
     const changed = mutate(source);
     assert.notEqual(changed, source, 'Mutation must alter the actual configuration');
@@ -619,7 +1037,7 @@ for (const [label, mutate] of [
   });
 }
 
-test('homepage protection permits only the exact native moderation and isolated publication registrations', () => {
+test('homepage protection permits only exact native moderation, publication, and reputation registrations', () => {
   const before = {
     scripts: {
       'test:native-architecture': 'node --test scripts/tests/native-architecture.test.mjs',
@@ -633,10 +1051,22 @@ test('homepage protection permits only the exact native moderation and isolated 
   assert.doesNotThrow(() => assertOnlyReviewedNativeModerationTestRegistration(structuredClone(before), reviewed));
   reviewed.scripts['test:publication:pg17'] = publicationPg17Script;
   assert.doesNotThrow(() => assertOnlyReviewedNativeModerationTestRegistration(structuredClone(before), reviewed));
+  reviewed.scripts['test:reputation:pg17'] = reputationPg17Script;
+  assert.doesNotThrow(() => assertOnlyReviewedNativeModerationTestRegistration(structuredClone(before), reviewed));
+  reviewed.scripts['test:text-review'] = textReviewScript;
+  assert.doesNotThrow(() => assertOnlyReviewedNativeModerationTestRegistration(structuredClone(before), reviewed));
 
-  for (const command of [publicationPg17Script + ' --skip-admission', 'node scripts/unreviewed.mjs']) {
+  for (const [name, command] of [
+    ['publication', publicationPg17Script + ' --skip-admission'],
+    ['reputation', reputationPg17Script + ' --execute-production-sql'],
+    ['text-review', textReviewScript + ' --skip-authorship'],
+    ['text-review', textReviewScript + ' scripts/tests/unreviewed.test.mjs'],
+    ['unreviewed', 'node scripts/unreviewed.mjs'],
+  ]) {
     const changedRunner = structuredClone(reviewed);
-    changedRunner.scripts['test:publication:pg17'] = command;
+    const script = name === 'reputation' ? 'test:reputation:pg17'
+      : name === 'text-review' ? 'test:text-review' : 'test:publication:pg17';
+    changedRunner.scripts[script] = command;
     assert.throws(() => assertOnlyReviewedNativeModerationTestRegistration(structuredClone(before), changedRunner), assert.AssertionError);
   }
 
@@ -661,6 +1091,183 @@ test('declaration repair exceptions reject changed bytes and every other homepag
     assert.throws(() => assertAllocatedDeclarationRepair(filename, altered), assert.AssertionError);
   }
   assert.throws(() => assertAllocatedDeclarationRepair('apps/marketing-site/src/pages/index.astro', allocatedDeclarationRepairFiles.values().next().value), assert.AssertionError);
+});
+
+test('allocated Jobs registration rejects missing reordered duplicate extra commands and dependency changes', () => {
+  const before = { scripts: { 'test:native-architecture': 'node --test scripts/tests/native-architecture.test.mjs',
+    'marketing:test': 'node --test apps/marketing-site/tests/*.test.mjs' }, dependencies: { astro: '5.0.0' } };
+  const after = structuredClone(before);
+  after.scripts['test:native-architecture'] += ` ${nativeModerationWorkerdTest} ${allocatedJobsDiagnosticTests}`;
+  assert.doesNotThrow(() => assertOnlyAllocatedJobsDiagnosticRegistration(structuredClone(before), after));
+  const paths = allocatedJobsDiagnosticTests.split(' ');
+  for (const suffix of ['', paths[0], paths.toReversed().join(' '),
+    allocatedJobsDiagnosticTests + ' ' + paths[0], allocatedJobsDiagnosticTests + ' --skip-cleanup',
+    allocatedJobsDiagnosticTests + ' scripts/tests/unreviewed.test.mjs']) {
+    const changed = structuredClone(after);
+    changed.scripts['test:native-architecture'] = `${before.scripts['test:native-architecture']} ${nativeModerationWorkerdTest}${suffix ? ' ' + suffix : ''}`;
+    assert.throws(() => assertOnlyAllocatedJobsDiagnosticRegistration(structuredClone(before), changed), assert.AssertionError);
+  }
+  for (const change of [value => { value.scripts['marketing:test'] += ' --update-snapshots'; },
+    value => { value.dependencies.astro = '6.0.0'; }]) {
+    const changed = structuredClone(after); change(changed);
+    assert.throws(() => assertOnlyAllocatedJobsDiagnosticRegistration(structuredClone(before), changed), assert.AssertionError);
+  }
+});
+
+test('allocated Jobs pins reject altered historical and unrelated source paths', () => {
+  for (const [filename, expected] of allocatedJobsDiagnosticFiles) {
+    assert.doesNotThrow(() => assertAllocatedJobsDiagnosticFile(filename, git('hash-object', `--path=${filename}`, filename)));
+    const source = readFileSync(path.join(root, filename), 'utf8') + '\n// synthetic unrelated mutation\n';
+    const changed = execFileSync('git', ['hash-object', '--stdin'], { cwd: root, encoding: 'utf8', input: source }).trim();
+    assert.notEqual(changed, expected);
+    assert.throws(() => assertAllocatedJobsDiagnosticFile(filename, changed), assert.AssertionError);
+    if (filename === 'apps/lythaus-public-api/src/index.ts') {
+      const previousPublicApiBlob = '5ca637b72d241d89df5178bec6f0f730aafe41cd';
+      assert.notEqual(previousPublicApiBlob, expected, 'The reviewed membership and private media retry bytes replace the previous exact allocation');
+      assert.throws(() => assertAllocatedJobsDiagnosticFile(filename, previousPublicApiBlob), assert.AssertionError);
+    }
+    if (filename.endsWith('/index.ts')) {
+      assert.throws(() => assertAllocatedJobsDiagnosticFile(filename, git('rev-parse', `4b32a00cde7a940ec7fcc4134368bda80d78f699:${filename}`)), assert.AssertionError);
+    }
+  }
+  assert.throws(() => assertAllocatedJobsDiagnosticFile('apps/marketing-site/src/pages/index.astro',
+    allocatedJobsDiagnosticFiles.values().next().value), assert.AssertionError);
+  assert.throws(() => assertAllocatedJobsDiagnosticFile('apps/lythaus-public-api/src/auth-runtime-policy.ts',
+    allocatedJobsDiagnosticFiles.values().next().value), assert.AssertionError);
+});
+
+test('comment entrypoint allocations reject predecessor blobs and unauthorized visibility or revision mutations', () => {
+  const cases = [
+    ['apps/lythaus-public-api/src/index.ts', 'dbdbd18ee726e3e399e04fbd01c649534729bb4b', [
+      ['return privateResponse(request, env, body);', 'return response(request, env, body);', 'getComments'],
+      ['AND ${commentNotificationVisibilitySql}', ''],
+      ['depth = nestedReplyDepth(parent.rows[0]);', 'depth = 1;'],
+    ]],
+    ['apps/lythaus-jobs/src/index.ts', '50a6d8c3f4dd73f49db3c68b463a19b8c172ebb9', [
+      ['await client.query(commentNotificationRevisionLockQuery, [eventId]);', ''],
+      ['notificationType: recipient.rows[0].notification_type,', "notificationType: 'content.comment_received',"],
+    ]],
+  ];
+  for (const [filename, previous, mutations] of cases) {
+    const source = readFileSync(path.join(root, filename), 'utf8');
+    const current = git('hash-object', `--path=${filename}`, filename);
+    assert.doesNotThrow(() => assertAllocatedJobsDiagnosticFile(filename, current));
+    assert.notEqual(previous, current);
+    assert.throws(() => assertAllocatedJobsDiagnosticFile(filename, previous), assert.AssertionError);
+    for (const [before, after, scope] of mutations) {
+      const start = scope ? source.indexOf(`async function ${scope}(`) : 0;
+      const end = scope ? source.indexOf('\nasync function ', start + 1) : source.length;
+      assert.ok(start >= 0 && end > start, 'The mutation scope must identify an existing complete function');
+      const target = source.slice(start, end);
+      assert.ok(target.includes(before), 'The synthetic mutation must alter an actual reviewed comment hook');
+      const changedTarget = target.replace(before, after);
+      const changedSource = source.slice(0, start) + changedTarget + source.slice(end);
+      if (scope) {
+        assert.equal(target.split(before).length, 2, 'The intended function must contain exactly one mutation target');
+        assert.ok(changedTarget.includes(after) && !changedTarget.includes(before));
+        assert.equal(changedSource.slice(0, start), source.slice(0, start));
+        assert.equal(changedSource.slice(start + changedTarget.length), source.slice(end));
+      }
+      const altered = execFileSync('git', ['hash-object', '--stdin'], {
+        cwd: root, encoding: 'utf8', input: changedSource,
+      }).trim();
+      assert.notEqual(altered, current);
+      assert.throws(() => assertAllocatedJobsDiagnosticFile(filename, altered), assert.AssertionError);
+    }
+  }
+});
+
+test('image recovery allocation rejects previous and unrelated dependency bytes', () => {
+  for (const [filename, expected] of reviewedImageRecoveryFiles) {
+    assert.doesNotThrow(() => assertReviewedImageRecoveryFile(filename, git('hash-object', `--path=${filename}`, filename)));
+    const previous = git('rev-parse', `d9d50807dd36664cda61b137a25aba8f31017b6f:${filename}`);
+    assert.notEqual(previous, expected);
+    assert.throws(() => assertReviewedImageRecoveryFile(filename, previous), assert.AssertionError);
+    assert.throws(() => assertReviewedImageRecoveryFile(filename, '0'.repeat(40)), assert.AssertionError);
+  }
+  assert.throws(() => assertReviewedImageRecoveryFile('apps/marketing-site/src/pages/index.astro',
+    reviewedImageRecoveryFiles.values().next().value), assert.AssertionError);
+  assert.throws(() => assertReviewedImageRecoveryFile('apps/lythaus-public-api/src/auth-runtime-policy.ts',
+    reviewedImageRecoveryFiles.values().next().value), assert.AssertionError);
+});
+
+test('image-integrity allocation rejects superseded Worker bytes without broadening the diagnostic scope', () => {
+  // Exact blob IDs from 489aef297ff0b1a40744504594122c9ebc43930d (both Workers)
+  // and fecdd6f6b19ad5ea9dd17afa70e420e6deb147b8 (Jobs); the guard compares IDs,
+  // so these superseded PR commits need not survive squash.
+  const supersededWorkerBlobs = new Map([
+    ['apps/lythaus-jobs/src/index.ts', ['da112b2d2c869251ed48941d31d4ac854bb93fa1', '8a6487ab099287f151fc8594b3b9ff846a9226b7', 'a842e8c3654a26adcaae7c8e72efae3d20102cbb', '7b25af78fc1e227b85d1758b0cb31fd0aec09d24']],
+    ['apps/lythaus-public-api/src/index.ts', ['1a231c953f23159e922346760510c8eaee96873a', '7a941be1765e82b5cbf00294b114952ab6ea27a1', '4640957fba06cbecbf8c87640f3d1a52052d1fe4', '6d89caa73ab83ea682a2a9796388d8f2f2ed4833', '811a317d8117a87b98ca3e041e19cd348e75bcd5']],
+  ]);
+  for (const [filename, superseded] of supersededWorkerBlobs) {
+    const current = git('hash-object', `--path=${filename}`, filename);
+    assert.doesNotThrow(() => assertAllocatedJobsDiagnosticFile(filename, current));
+    for (const blob of superseded) {
+      assert.notEqual(blob, current, 'The superseded Worker bytes must differ from the exact allocated review revision');
+      assert.throws(() => assertAllocatedJobsDiagnosticFile(filename, blob), assert.AssertionError);
+    }
+  }
+  for (const filename of ['packages/media/src/standard-upload.ts', 'apps/marketing-site/src/pages/index.astro']) {
+    assert.throws(() => assertAllocatedJobsDiagnosticFile(filename,
+      allocatedJobsDiagnosticFiles.get('apps/lythaus-jobs/src/index.ts')), assert.AssertionError);
+  }
+});
+
+test('image-integrity rejection survives a fresh squashed checkout', () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'lythaus-image-integrity-squash-'));
+  const environment = { ...process.env };
+  for (const name of ['NODE_TEST_CONTEXT', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE',
+    'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES']) delete environment[name];
+  const fixtureGit = (...args) => execFileSync('git', args, { cwd: directory, env: environment, encoding: 'utf8' }).trim();
+  try {
+    fixtureGit('init', '--quiet');
+    const testPath = 'apps/marketing-site/tests/homepage-protection.test.mjs';
+    for (const filename of ['.gitattributes', testPath, 'apps/lythaus-jobs/src/index.ts', 'apps/lythaus-public-api/src/index.ts']) {
+      mkdirSync(path.dirname(path.join(directory, filename)), { recursive: true });
+      copyFileSync(path.join(root, filename), path.join(directory, filename));
+    }
+    fixtureGit('add', '.');
+    fixtureGit('-c', 'user.name=Lythaus synthetic fixture', '-c', 'user.email=fixture@example.invalid',
+      '-c', 'core.hooksPath=/dev/null', 'commit', '--quiet', '--no-gpg-sign', '-m', 'Synthetic squash');
+    assert.equal(fixtureGit('rev-list', '--all', '--count'), '1');
+    for (const revision of ['489aef297ff0b1a40744504594122c9ebc43930d', 'fecdd6f6b19ad5ea9dd17afa70e420e6deb147b8']) {
+      const historical = spawnSync('git', ['cat-file', '-e', `${revision}^{commit}`], { cwd: directory, env: environment });
+      assert.equal(historical.error, undefined);
+      assert.notEqual(historical.status, 0, 'The squash fixture must contain no superseded PR commits');
+    }
+    const name = 'image-integrity allocation rejects superseded Worker bytes without broadening the diagnostic scope';
+    const result = spawnSync(process.execPath, ['--test', '--test-reporter=tap', `--test-name-pattern=^${name}$`, testPath],
+      { cwd: directory, env: environment, encoding: 'utf8', timeout: 10_000 });
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 0, `${result.stdout ?? ''}${result.stderr ?? ''}`);
+    assert.match(result.stdout, new RegExp(`ok \\d+ - ${name}\\r?\\n`));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('reviewed reputation exception rejects changed bytes, historical bytes and every other dependency path', () => {
+  for (const filename of reviewedReputationRepairFiles.keys()) {
+    assert.doesNotThrow(() => assertReviewedReputationRepair(filename, git('hash-object', `--path=${filename}`, filename)));
+    const source = readFileSync(path.join(root, filename), 'utf8') + '\n// synthetic unrelated mutation\n';
+    const altered = execFileSync('git', ['hash-object', '--stdin'], { cwd: root, encoding: 'utf8', input: source }).trim();
+    assert.throws(() => assertReviewedReputationRepair(filename, altered), assert.AssertionError);
+    assert.throws(() => assertReviewedReputationRepair(filename, git('rev-parse', `${baselineSha}:${filename}`)), assert.AssertionError);
+  }
+  assert.throws(() => assertReviewedReputationRepair('apps/marketing-site/src/pages/index.astro', reviewedReputationRepairFiles.values().next().value), assert.AssertionError);
+});
+
+test('feed read exceptions reject changed bytes, old blobs, and every other homepage dependency path', () => {
+  for (const filename of reviewedFeedReadFiles.keys()) {
+    assert.doesNotThrow(() => assertReviewedFeedReadFile(filename, git('hash-object', `--path=${filename}`, filename)));
+    const source = readFileSync(path.join(root, filename), 'utf8') + '\n// synthetic unrelated mutation\n';
+    const altered = execFileSync('git', ['hash-object', '--stdin'], { cwd: root, encoding: 'utf8', input: source }).trim();
+    assert.throws(() => assertReviewedFeedReadFile(filename, altered), assert.AssertionError);
+    assert.throws(() => assertReviewedFeedReadFile(filename, git('rev-parse', `${baselineSha}:${filename}`)), assert.AssertionError);
+  }
+  for (const filename of ['apps/marketing-site/src/pages/index.astro', 'apps/lythaus-public-api/src/index.ts']) {
+    assert.throws(() => assertReviewedFeedReadFile(filename, reviewedFeedReadFiles.values().next().value), assert.AssertionError);
+  }
 });
 
 test('upstream integration preserves homepage rendering inputs and waitlist route dispatch', () => {

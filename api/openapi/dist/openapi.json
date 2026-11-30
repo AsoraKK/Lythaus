@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Lythaus API",
-    "version": "v11",
+    "version": "v13",
     "description": "HTTP contract for the Lythaus API. The active runtime is Cloudflare Workers backed by PlanetScale PostgreSQL through Hyperdrive. Initial authentication is Guest plus Email only. Production releases are coordinated from one reviewed main SHA; the release manifest and provider evidence remain outside this HTTP contract.\n",
     "license": {
       "name": "MIT",
@@ -2942,7 +2942,7 @@
       "post": {
         "operationId": "mediaUploadsCreate",
         "summary": "Create a quarantined media upload session",
-        "description": "Creates a signed private upload session; the uploaded object remains quarantined until finalisation and review.",
+        "description": "Creates a private upload session and returns an authenticated Worker route. The response includes no object key or reusable R2 signature.",
         "tags": [
           "Media"
         ],
@@ -3009,11 +3009,183 @@
         }
       }
     },
+    "/media/uploads/{uploadSessionId}": {
+      "get": {
+        "operationId": "mediaUploadsGetStatus",
+        "summary": "Read private upload processing status",
+        "description": "Owner-only, no-store status. Completed integrity processing remains private review; safety and authenticity have not run and publication is not allowed.",
+        "tags": [
+          "Media"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "uploadSessionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Private processing status; never a publication grant.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "example": "private, no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaUploadStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Uploads disabled, session absent or session unavailable to this owner.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/media/uploads/{uploadSessionId}/bytes": {
+      "put": {
+        "operationId": "mediaUploadsPutBytes",
+        "summary": "Upload bytes to a private session",
+        "description": "Rechecks the active owner and pending session, bounds the body before R2, and verifies exact size, SHA-256 and MIME before storing bytes in quarantine.",
+        "tags": [
+          "Media"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "uploadSessionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "image/jpeg": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "image/png": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "image/webp": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "image/avif": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Verified bytes were stored in private quarantine.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaUploadBytesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Media uploads are disabled for this deployment.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The upload session is missing, terminal, expired or no longer active for this account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body exceeds the reserved size or 10 MiB engineering cap.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Request MIME does not match the session MIME.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/media/uploads/{uploadSessionId}/finalise": {
       "post": {
         "operationId": "mediaUploadsFinalise",
         "summary": "Finalise a quarantined media upload",
-        "description": "Verifies the uploaded object size and SHA-256 checksum, then queues private media review.",
+        "description": "Verifies the uploaded object size and SHA-256 checksum, then queues private media review. A repeated finalisation of an already queued or processed session returns its original private queued receipt when the canonical event remains available. This receipt does not certify safety, authenticity or publication eligibility.",
         "tags": [
           "Media"
         ],
@@ -6511,7 +6683,7 @@
       "get": {
         "operationId": "postsCommentsList",
         "summary": "List publicly visible comments",
-        "description": "Only allowed comments are returned. Anonymous callers may read public posts; authenticated callers additionally receive relationship filtering.",
+        "description": "Only allowed comments with currently eligible posts and ancestors are returned.\nAnonymous callers may read public posts; members receive relationship filtering.\nThe conversations view pages top-level comments, newest by default. A conversationId\npages its replies chronologically, preserving immediate parentId links at every level\nwhile visual depth stays capped at one. Deleted allowed ancestors remain tombstones;\nhidden or blocked ancestors withhold their descendants. Cursors bind the post, sort,\nview, conversation and microsecond snapshot. Refresh starts a new root snapshot;\nrefresh=true with a reply tail cursor explicitly checks for newer replies.\nMost relevant is unavailable until trusted comment usefulness signals are validated.\n",
         "tags": [
           "Posts"
         ],
@@ -6536,6 +6708,72 @@
           },
           {
             "$ref": "#/components/parameters/limit100"
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "conversations"
+              ]
+            },
+            "description": "Omit for the legacy flat chronological list."
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "newest",
+                "oldest",
+                "most_relevant"
+              ]
+            },
+            "description": "Sort top-level conversations. Replies remain chronological. Most relevant returns 503."
+          },
+          {
+            "name": "conversationId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "targetId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Resolve one exact visible comment and its canonical conversation; cannot be combined with a cursor."
+          },
+          {
+            "name": "refresh",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Start a fresh reply snapshot after the supplied tail cursor. Requires conversationId."
+          },
+          {
+            "name": "revalidateIds",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 3699
+            },
+            "description": "Comma-separated cached root/reply UUIDs, at most 100 per request. Requires conversationId. Include the canonical root ID to revalidate its current body/tombstone and visible reply count independently of the tail cursor."
+          },
+          {
+            "name": "revalidationOnly",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Return only revalidation data without fetching a new reply page. Requires conversationId and revalidateIds; cannot be combined with a cursor or targetId."
           }
         ],
         "responses": {
@@ -6551,12 +6789,36 @@
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "description": "The parent post or requested conversation is unavailable. Missing and inaccessible parents share this response."
+          },
+          "503": {
+            "description": "The requested relevance sort is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "comment_sort_unavailable"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       },
       "post": {
         "operationId": "postsCommentsCreate",
-        "summary": "Submit a comment or one-level reply",
+        "summary": "Submit a comment or linked reply",
         "description": "A submission is recorded as under review; it is not immediately published to public comment listings.",
         "tags": [
           "Posts"
@@ -6832,8 +7094,8 @@
     "/subscription/status": {
       "get": {
         "operationId": "subscriptionStatus",
-        "summary": "Get current user subscription status",
-        "description": "Return the authenticated user's subscription tier and alpha entitlements, including custom feed count, News Board access, posting restriction, and reputation reward limits.\n",
+        "summary": "Get current account access tier",
+        "description": "Return the authenticated account's server-recorded access tier and its custom-feed and News Board entitlements. The Worker derives this response from identity.user_entitlements.subscription_tier; missing or unknown stored values resolve to Free. The current contract has no provider, pending-purchase, payment-confirmation, cancellation, or expiry state. Manual tier changes are supported, but this response does not identify how a tier was granted. Unknown extra response fields must not be interpreted as payment lifecycle state.\n",
         "tags": [
           "Subscription"
         ],
@@ -6844,21 +7106,43 @@
         ],
         "responses": {
           "200": {
-            "description": "Current subscription details.",
+            "description": "Current server-issued tier and feed entitlements.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SubscriptionStatus"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad request",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "free": {
+                    "summary": "Free tier access",
+                    "value": {
+                      "tier": "free",
+                      "entitlements": {
+                        "maxCustomFeeds": 1,
+                        "newsBoardAccess": "none"
+                      }
+                    }
+                  },
+                  "premium": {
+                    "summary": "Premium tier access",
+                    "value": {
+                      "tier": "premium",
+                      "entitlements": {
+                        "maxCustomFeeds": 2,
+                        "newsBoardAccess": "none"
+                      }
+                    }
+                  },
+                  "black": {
+                    "summary": "Black tier access",
+                    "value": {
+                      "tier": "black",
+                      "entitlements": {
+                        "maxCustomFeeds": 3,
+                        "newsBoardAccess": "full"
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -6868,17 +7152,62 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error",
+                    "correlationId"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "correlationId": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "examples": {
+                  "unauthenticated": {
+                    "value": {
+                      "error": "authentication_required",
+                      "correlationId": "synthetic-membership-unauthorized"
+                    }
+                  }
                 }
               }
             }
           },
-          "403": {
-            "description": "Forbidden",
+          "500": {
+            "description": "The authoritative entitlement read failed; no tier is returned.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error",
+                    "correlationId"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "request_failed"
+                      ]
+                    },
+                    "correlationId": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "examples": {
+                  "unavailable": {
+                    "value": {
+                      "error": "request_failed",
+                      "correlationId": "synthetic-membership-unavailable"
+                    }
+                  }
                 }
               }
             }
@@ -8673,6 +9002,7 @@
             "cloudflareAccess": []
           }
         ],
+        "description": "Each resolved item includes a `revision` token containing its exact `resolvedAt` timestamp, `sourceEventId`, and latest `decisionId`. Use that token with the re-review operation to compare-and-set the case back into review. Each item also includes reviewCycleId, null until the first re-review; copy its current value to expectedReviewCycleId on decisions.\n",
         "responses": {
           "200": {
             "description": "Recent moderation cases.",
@@ -12167,6 +12497,93 @@
         }
       }
     },
+    "/admin/moderation/cases/{caseId}/rereview": {
+      "servers": [
+        {
+          "url": "https://admin.lythaus.co/api"
+        }
+      ],
+      "post": {
+        "operationId": "adminModerationCaseRereview",
+        "summary": "Reopen a resolved moderation case for review",
+        "description": "Reopens only a currently resolved case when both the expected state and its exact composite revision match. The transition appends an audit event and puts current content under review; posts are excluded from public feeds until a subsequent moderation decision restores eligibility. Profile re-review remains unavailable under the canonical admin grants.\n",
+        "tags": [
+          "Admin"
+        ],
+        "security": [
+          {
+            "cloudflareAccess": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/adminMutationOrigin"
+          },
+          {
+            "name": "caseId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModerationRereviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The case is open and its current content is under review.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "private, no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModerationRereviewResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/AdminMutationForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "415": {
+            "$ref": "#/components/responses/AdminMutationUnsupportedMediaType"
+          },
+          "429": {
+            "$ref": "#/components/responses/SafetyLimited"
+          }
+        }
+      }
+    },
     "/admin/appeals/{appealId}/adjudications": {
       "servers": [
         {
@@ -13227,151 +13644,42 @@
       },
       "SubscriptionStatus": {
         "type": "object",
+        "description": "The exact entitlement-only response emitted by GET /api/subscription/status. Legacy or unknown extra keys are not modeled and must be ignored; they do not establish provider, pending, payment-confirmed, cancellation, or expiry state. A future provider lifecycle requires a separately approved contract.\n",
         "required": [
-          "userId",
           "tier",
-          "status",
-          "provider",
-          "currentPeriodEnd",
-          "cancelAtPeriodEnd",
-          "accessLabel",
-          "manualGrantExpiresAt",
-          "manualGrantReviewAt",
           "entitlements"
         ],
         "properties": {
-          "userId": {
-            "type": "string"
-          },
           "tier": {
             "type": "string",
             "enum": [
               "free",
               "premium",
               "black"
-            ]
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "active",
-              "cancelled",
-              "past_due",
-              "expired",
-              "trialing"
-            ]
-          },
-          "provider": {
-            "type": "string",
-            "nullable": true,
-            "enum": [
-              "apple",
-              "google",
-              "stripe",
-              "manual"
-            ]
-          },
-          "currentPeriodEnd": {
-            "type": "string",
-            "nullable": true,
-            "format": "date-time"
-          },
-          "cancelAtPeriodEnd": {
-            "type": "boolean"
-          },
-          "accessLabel": {
-            "type": "string",
-            "enum": [
-              "Alpha access"
             ],
-            "description": "Manual Alpha entitlement label; no active payment system is implied."
-          },
-          "manualGrantExpiresAt": {
-            "type": "string",
-            "nullable": true,
-            "format": "date-time"
-          },
-          "manualGrantReviewAt": {
-            "type": "string",
-            "nullable": true,
-            "format": "date-time"
+            "description": "Current server-recorded tier. Unknown stored values resolve to free."
           },
           "entitlements": {
             "type": "object",
+            "description": "Feed entitlements derived from the current tier.",
             "required": [
-              "dailyPosts",
-              "dailyComments",
-              "dailyReactions",
-              "dailyAppeals",
-              "exportCooldownDays",
-              "maxMediaSizeMB",
-              "maxMediaPerPost",
               "maxCustomFeeds",
-              "newsBoardAccessLevel",
-              "newsBoardPreview",
-              "postingRestricted",
-              "rewardLevelCap",
-              "rewardOptionsPerLevel",
-              "rewardChoiceBreadth"
+              "newsBoardAccess"
             ],
             "properties": {
-              "dailyPosts": {
-                "type": "integer"
-              },
-              "dailyComments": {
-                "type": "integer"
-              },
-              "dailyReactions": {
-                "type": "integer"
-              },
-              "dailyAppeals": {
-                "type": "integer"
-              },
-              "exportCooldownDays": {
-                "type": "integer"
-              },
-              "maxMediaSizeMB": {
-                "type": "integer"
-              },
-              "maxMediaPerPost": {
-                "type": "integer"
-              },
               "maxCustomFeeds": {
                 "type": "integer",
+                "minimum": 1,
+                "maximum": 3,
                 "description": "Maximum custom feeds available to this tier."
               },
-              "newsBoardAccessLevel": {
+              "newsBoardAccess": {
                 "type": "string",
                 "enum": [
-                  "preview",
+                  "none",
                   "full"
                 ],
-                "description": "Free receives preview; Premium and Black receive full access."
-              },
-              "newsBoardPreview": {
-                "type": "boolean",
-                "description": "Whether the tier can read the safe News Board preview."
-              },
-              "postingRestricted": {
-                "type": "boolean",
-                "description": "Whether normal posting is product-limited beyond abuse controls."
-              },
-              "rewardLevelCap": {
-                "type": "integer",
-                "description": "Highest reputation reward level available to this tier."
-              },
-              "rewardOptionsPerLevel": {
-                "type": "integer",
-                "nullable": true,
-                "description": "Reward options per reputation level; null means all eligible rewards."
-              },
-              "rewardChoiceBreadth": {
-                "type": "string",
-                "enum": [
-                  "limited",
-                  "increased",
-                  "full"
-                ]
+                "description": "Full News Board access is available to Black accounts only; Free and Premium have none."
               }
             }
           }
@@ -13890,7 +14198,8 @@
           "status": {
             "type": "string",
             "enum": [
-              "redeemed"
+              "redeemed",
+              "revoked"
             ]
           }
         }
@@ -15502,8 +15811,7 @@
         "type": "object",
         "required": [
           "uploadSessionId",
-          "objectKey",
-          "putUrl",
+          "uploadUrl",
           "expiresAt",
           "contentType",
           "maxBytes",
@@ -15514,12 +15822,10 @@
             "type": "string",
             "format": "uuid"
           },
-          "objectKey": {
-            "type": "string"
-          },
-          "putUrl": {
+          "uploadUrl": {
             "type": "string",
-            "format": "uri"
+            "format": "uri",
+            "description": "Authenticated Worker route bound to this upload session."
           },
           "expiresAt": {
             "type": "string",
@@ -15541,6 +15847,115 @@
           "checksumSha256": {
             "type": "string",
             "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      },
+      "MediaUploadStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "uploadSessionId",
+          "status",
+          "expiresAt",
+          "processingComplete",
+          "safety",
+          "authenticity",
+          "publication",
+          "private"
+        ],
+        "properties": {
+          "uploadSessionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "queued",
+              "review",
+              "rejected",
+              "expired",
+              "cancelled"
+            ]
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "processingComplete": {
+            "type": "boolean",
+            "description": "Integrity processing only; never a safety or authenticity decision."
+          },
+          "safety": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "not_run"
+                ]
+              }
+            }
+          },
+          "authenticity": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "not_run"
+                ]
+              }
+            }
+          },
+          "publication": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "allowed"
+            ],
+            "properties": {
+              "allowed": {
+                "type": "boolean",
+                "enum": [
+                  false
+                ]
+              }
+            }
+          },
+          "private": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          }
+        }
+      },
+      "MediaUploadBytesResponse": {
+        "type": "object",
+        "required": [
+          "uploadSessionId",
+          "status"
+        ],
+        "properties": {
+          "uploadSessionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "stored"
+            ]
           }
         }
       },
@@ -16641,6 +17056,11 @@
             "format": "uuid",
             "nullable": true
           },
+          "deeplink": {
+            "type": "string",
+            "nullable": true,
+            "description": "Current first-party post/comment destination for a visible comment notification."
+          },
           "title": {
             "type": "string"
           },
@@ -17032,6 +17452,10 @@
             "format": "uuid",
             "nullable": true
           },
+          "conversationId": {
+            "type": "string",
+            "format": "uuid"
+          },
           "depth": {
             "type": "integer",
             "enum": [
@@ -17121,6 +17545,24 @@
             "format": "uuid",
             "nullable": true
           },
+          "conversationId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Canonical top-level comment for this conversation."
+          },
+          "replyCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Visible non-deleted descendant replies for a root conversation at the page snapshot. Includes nested replies; excludes hidden and pending contributions. Reply rows report zero."
+          },
+          "replyToAuthorId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "replyToDeleted": {
+            "type": "boolean"
+          },
           "body": {
             "type": "string",
             "nullable": true
@@ -17162,6 +17604,48 @@
               "items"
             ],
             "properties": {
+              "refreshCursor": {
+                "type": "string",
+                "nullable": true,
+                "description": "Reply tail cursor for an explicit check for new replies."
+              },
+              "revalidatedItems": {
+                "type": "array",
+                "description": "Authoritative current rows for the requested cached root/reply IDs. Missing IDs are unavailable; tombstones have no body. Canonical roots include their current visible reply count. Only the signed-in author's eligible pending body may be returned privately.",
+                "items": {
+                  "$ref": "#/components/schemas/Comment"
+                }
+              },
+              "capabilities": {
+                "type": "object",
+                "properties": {
+                  "conversations": {
+                    "type": "boolean"
+                  },
+                  "nestedReplies": {
+                    "type": "boolean"
+                  },
+                  "sorts": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "newest",
+                        "oldest"
+                      ]
+                    }
+                  },
+                  "mostRelevantAvailable": {
+                    "type": "boolean",
+                    "enum": [
+                      false
+                    ]
+                  },
+                  "mostRelevantUnavailableReason": {
+                    "type": "string"
+                  }
+                }
+              },
               "items": {
                 "type": "array",
                 "items": {
@@ -20893,6 +21377,12 @@
             "type": "string",
             "pattern": "^[A-Z0-9_.:-]{2,80}$"
           },
+          "expectedReviewCycleId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true,
+            "description": "Required after re-review; copy reviewCycleId from the current case list or re-review response. An earlier cycle cannot issue a decision."
+          },
           "publicLabel": {
             "type": "string",
             "description": "Public categorical label. AI-generated content cannot be allowed for publication.",
@@ -20926,6 +21416,91 @@
           "publicLabel": {
             "type": "string",
             "nullable": true
+          }
+        }
+      },
+      "ModerationCaseRevision": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "resolvedAt",
+          "sourceEventId",
+          "decisionId"
+        ],
+        "properties": {
+          "resolvedAt": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{6}Z$",
+            "description": "Opaque exact UTC revision component. Preserve all six fractional digits, including trailing zeroes."
+          },
+          "sourceEventId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "decisionId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "ModerationRereviewRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expectedCaseState",
+          "expectedRevision",
+          "reasonCode"
+        ],
+        "properties": {
+          "expectedCaseState": {
+            "type": "string",
+            "enum": [
+              "resolved"
+            ]
+          },
+          "expectedRevision": {
+            "$ref": "#/components/schemas/ModerationCaseRevision"
+          },
+          "reasonCode": {
+            "type": "string",
+            "pattern": "^[A-Z0-9_.:-]{2,80}$"
+          }
+        }
+      },
+      "ModerationRereviewResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "caseId",
+          "state",
+          "moderationState",
+          "revision",
+          "reviewCycleId"
+        ],
+        "properties": {
+          "caseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "open"
+            ]
+          },
+          "moderationState": {
+            "type": "string",
+            "enum": [
+              "under_review"
+            ]
+          },
+          "revision": {
+            "type": "object",
+            "nullable": true
+          },
+          "reviewCycleId": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },

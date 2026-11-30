@@ -5,6 +5,8 @@ import test from 'node:test';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const publicApi = fs.readFileSync(path.join(root, 'apps/lythaus-public-api/src/index.ts'), 'utf8');
+const commentReader = fs.readFileSync(path.join(root, 'apps/lythaus-public-api/src/comment-thread-reader.ts'), 'utf8');
+const commentVisibility = fs.readFileSync(path.join(root, 'packages/db/src/comment-visibility.ts'), 'utf8');
 const authRuntimePolicy = fs.readFileSync(path.join(root, 'apps/lythaus-public-api/src/auth-runtime-policy.ts'), 'utf8');
 const contentRuntimePolicy = fs.readFileSync(path.join(root, 'apps/lythaus-public-api/src/content-runtime-policy.ts'), 'utf8');
 const privacyRuntimePolicy = fs.readFileSync(path.join(root, 'apps/lythaus-public-api/src/privacy-runtime-policy.ts'), 'utf8');
@@ -38,8 +40,12 @@ test('authenticated and personalized API responses are private while cacheable v
   const post = between(publicApi, 'async function getPost', 'async function getComments');
   assert.match(post, /feedResponse\(request, env, \{ post: presentFeedItems\(result\.rows\)\[0\] \}, 'post', Boolean\(viewer\)\)/);
 
-  const comments = between(publicApi, 'async function getComments', 'export default');
-  assert.match(comments, /feedResponse\(request, env,[\s\S]*'comments', Boolean\(viewer\)\)/);
+  const comments = between(publicApi, 'async function getComments', 'async function dispatchBeta');
+  assert.match(comments, /const body = await readCommentThread\(\{ request, postId, viewerId: viewer\?\.userId \?\? null/);
+  assert.match(comments, /query: \(sql, values\) => query\(env\.DB_APP_FRESH, sql, \[\.\.\.values\]\)/);
+  assert.match(comments, /return privateResponse\(request, env, body\)/);
+  assert.match(comments, /return privateResponse\(request, env, \{ error: \(error as Error\)\.message \}, \{ status \}\)/);
+  assert.doesNotMatch(comments, /return (?:feedResponse|response)\(/);
 
   for (const [start, end] of [
     ['async function notifications', 'async function notificationAction'],
@@ -57,7 +63,6 @@ test('all feed projections enforce publication state, relationship privacy, and 
   const custom = between(publicApi, 'async function customFeedItems', 'async function getEntitlements');
   const personal = between(publicApi, 'async function getPersonalFeed', 'async function getPost');
   const post = between(publicApi, 'async function getPost', 'async function getComments');
-  const comments = between(publicApi, 'async function getComments', 'export default');
 
   for (const feed of [discovery, custom]) {
     assert.match(feed, /p\.visibility = 'public'/);
@@ -84,11 +89,18 @@ test('all feed projections enforce publication state, relationship privacy, and 
   assert.match(post, /"reactionCounts"/);
   assert.match(post, /"viewerReaction"/);
 
-  assert.match(comments, /comment\.moderation_state = 'allowed'/);
-  assert.match(comments, /post\.deleted_at IS NULL AND post\.moderation_state = 'allowed'/);
-  assert.match(comments, /post\.visibility = 'public' OR post\.author_id = \$2 OR \(post\.visibility = 'followers'/);
-  assert.match(comments, /social\.blocks/);
-  assert.match(comments, /social\.mutes/);
+  assert.match(commentReader, /root\.moderation_state = 'allowed' AND root\.declared_creation_mode IN \('human', 'ai_assisted'\)/);
+  assert.match(commentReader, /child\.moderation_state = 'allowed' AND child\.declared_creation_mode IN \('human', 'ai_assisted'\)/);
+  assert.match(commentReader, /WHERE \$\{commentPostVisibilitySql\('\$2'\)\}/);
+  assert.match(commentReader, /if \(!postAccess\.rows\[0\]\) throw new Error\('post_not_found'\)/);
+  assert.match(commentVisibility, /post\.deleted_at IS NULL AND post\.moderation_state = 'allowed'/);
+  assert.match(commentVisibility, /post\.visibility = 'public' OR post\.author_id = \$\{viewer\}/);
+  assert.match(commentVisibility, /post\.visibility = 'followers' AND EXISTS \(SELECT 1 FROM social\.follows/);
+  assert.match(commentVisibility, /post_declaration\.public_label IN \('Human-authored', 'AI-assisted'\)/);
+  for (const source of [commentReader, commentVisibility]) {
+    assert.match(source, /social\.blocks/);
+    assert.match(source, /social\.mutes/);
+  }
 });
 
 test('public profiles require a saved profile row and expose only visible, allowed revisions', () => {
@@ -183,9 +195,16 @@ test('daily, relationship, and export throttles are enforced at their mutation b
   assert.match(upload, /await enforceDailyAction\(env, user\.userId, 'media'\)/);
   assert.match(flag, /await enforceDailyAction\(env, user\.userId, 'flag'\)/);
   const createComment = between(publicApi, 'async function createComment', 'async function updatePost');
-  assert.match(createComment, /parent\.moderation_state = 'allowed'/);
-  assert.match(createComment, /social\.blocks/);
-  assert.match(createComment, /social\.mutes/);
+  assert.match(createComment, /await enforceDailyAction\(env, user\.userId, 'comment'\)/);
+  assert.match(createComment, /commentReplyTargetQuery, \[comment\.parentId, postId, user\.userId\]/);
+  assert.match(createComment, /depth = nestedReplyDepth\(parent\.rows\[0\]\)/);
+  const replyTarget = between(commentVisibility, 'export const commentReplyTargetQuery', 'export function nestedReplyDepth');
+  assert.match(replyTarget, /comment\.deleted_at IS NULL/);
+  assert.match(replyTarget, /comment\.moderation_state = 'allowed'/);
+  assert.match(replyTarget, /commentParentVisibilitySql\('\$3', 63\)/);
+  assert.match(replyTarget, /social\.blocks/);
+  assert.match(replyTarget, /social\.mutes/);
+  assert.match(replyTarget, /FOR SHARE OF comment/);
 
   assert.match(relationship, /maxFollowStateChangesPerRelationshipPerDay/);
   assert.match(relationship, /throw new Error\('relationship_change_limit_reached'\)/);
@@ -391,7 +410,7 @@ test('catalogue-keyed authoritative mutations write user activity in the same tr
     { operation: 'createPrivacyRequest', next: 'async function getPrivacyRequestStatus', mutations: [/INSERT INTO privacy\.requests/], eventIds: ['sourceEventId'], eventPatterns: [/eventType: plan\.activityEvent/], catalogueEvents: ['privacy.export_requested', 'privacy.deletion_requested', 'privacy.rectification_requested'] },
     { operation: 'updateRegionPreferences', next: 'async function updateRetentionRule', mutations: [/INSERT INTO identity\.user_region_preferences/], eventIds: ['sourceEventId'], eventPatterns: [/eventType: 'profile\.region_changed'/], catalogueEvents: ['profile.region_changed'] },
     { operation: 'updateRetentionRule', next: 'async function listCustomFeeds', mutations: [/privacy\.set_retention_rule/], eventIds: ['sourceEventId'], eventPatterns: [/eventType: 'profile\.retention_preference_changed'/], catalogueEvents: ['profile.retention_preference_changed'] },
-    { operation: 'createCustomFeed', next: 'async function customFeed', mutations: [/INSERT INTO social\.custom_feeds/, /INSERT INTO social\.custom_feed_rules/], eventIds: ['sourceEventId'], eventPatterns: [/eventType: 'social\.custom_feed_created'/], catalogueEvents: ['social.custom_feed_created'] },
+    { operation: 'createCustomFeed', next: 'async function customFeed', mutations: [/INSERT INTO social\.custom_feeds/, /INSERT INTO social\.custom_feed_rules/], eventIds: ['sourceEventId'], activityUserPattern: /\{\s*\.\.\.user,\s*userId:\s*targetUserId\s*\}/, eventPatterns: [/eventType: 'social\.custom_feed_created'/], catalogueEvents: ['social.custom_feed_created'] },
     { operation: 'customFeed', next: 'async function customFeedItems', mutations: [/DELETE FROM social\.custom_feeds/, /UPDATE social\.custom_feeds/], eventIds: ['sourceEventId'], eventPatterns: [/eventType: 'social\.custom_feed_deleted'/, /eventType: 'social\.custom_feed_updated'/], catalogueEvents: ['social.custom_feed_deleted', 'social.custom_feed_updated'] },
     { operation: 'notificationPreferences', next: 'async function notificationDevices', mutations: [/INSERT INTO feed\.notification_preferences/], eventIds: ['sourceEventId'], eventPatterns: [/eventType: 'profile\.notification_preference_changed'/], catalogueEvents: ['profile.notification_preference_changed'] },
     { operation: 'notificationDevices', next: 'async function reputationSummary', mutations: [/INSERT INTO feed\.notification_devices/], eventIds: ['sourceEventId'], eventPatterns: [/eventType: 'profile\.notification_device_registered'/], catalogueEvents: ['profile.notification_device_registered'] },
@@ -406,14 +425,37 @@ test('catalogue-keyed authoritative mutations write user activity in the same tr
   assert.match(commentMutation, /declaration\.body === current\.rows\[0\]\.body/);
 
   const catalogueKeys = new Set(activityCatalogue.events.map((entry) => entry.key));
-  for (const { operation, next, mutations, eventIds, eventPatterns, catalogueEvents } of inventory) {
+  for (const { operation, next, mutations, eventIds, activityUserPattern, eventPatterns, catalogueEvents } of inventory) {
     const source = between(publicApi, `async function ${operation}`, next);
     assert.match(source, /transaction\(env\.DB_APP_FRESH, async \(client\) => \{/, `${operation} must mutate and write activity in one transaction`);
     for (const mutation of mutations) assert.match(source, mutation, `${operation} must mutate every authoritative relation`);
-    for (const eventId of eventIds) assert.match(source, new RegExp(`await writeActivity\\(client, request, user, ${eventId.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')},`), `${operation} must write activity with its mutation event identity`);
+    const activityUserArgument = activityUserPattern?.source ?? 'user';
+    for (const eventId of eventIds) assert.match(source, new RegExp(`await writeActivity\\(client, request, ${activityUserArgument}, ${eventId.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')},`), `${operation} must write activity with its mutation event identity`);
     for (const eventPattern of eventPatterns) assert.match(source, eventPattern, `${operation} must emit its catalogue event`);
     for (const eventType of catalogueEvents) assert.equal(catalogueKeys.has(eventType), true, `${operation} emits undocumented activity event ${eventType}`);
   }
+
+  const customFeedMutation = between(publicApi, 'async function createCustomFeed', 'async function customFeed');
+  const customFeedTransactionStart = customFeedMutation.indexOf('await transaction(env.DB_APP_FRESH, async (client) => {');
+  const customFeedTransactionEnd = customFeedMutation.indexOf('\n  });', customFeedTransactionStart);
+  assert.ok(customFeedTransactionStart >= 0 && customFeedTransactionEnd > customFeedTransactionStart,
+    'custom-feed entitlement checks and writes must be bounded by their transaction');
+  const customFeedTransaction = customFeedMutation.slice(customFeedTransactionStart, customFeedTransactionEnd);
+  const customFeedTransactionSteps = [
+    /pg_advisory_xact_lock\(hashtextextended\('user-entitlement:' \|\| \$1::uuid::text, 0\)\)/,
+    /SELECT subscription_tier FROM identity\.user_entitlements WHERE user_id = \$1/,
+    /SELECT count\(\*\)::text AS count FROM social\.custom_feeds WHERE user_id = \$1/,
+    /assertCustomFeedAvailable\(tier, Number\(existing\.rows\[0\]\?\.count \?\? 0\)\)/,
+    /INSERT INTO social\.custom_feeds/,
+    /INSERT INTO social\.custom_feed_rules/,
+    /await writeActivity\(client, request, \{\s*\.\.\.user, userId: targetUserId\s*\}, sourceEventId,/,
+  ];
+  const customFeedTransactionPositions = customFeedTransactionSteps.map((pattern) => {
+    assert.match(customFeedTransaction, pattern, 'custom-feed entitlement enforcement and writes must share the account transaction');
+    return customFeedTransaction.search(pattern);
+  });
+  assert.ok(customFeedTransactionPositions.every((position, index) => index === 0 || position > customFeedTransactionPositions[index - 1]),
+    'custom-feed lock, entitlement read, capacity check, inserts and activity must remain ordered in one transaction');
 
   const dynamicEventPolicies = `${contentRuntimePolicy}\n${privacyRuntimePolicy}`;
   for (const eventType of ['social.block_created', 'social.block_removed', 'social.mute_created', 'social.mute_removed', 'content.comment_created', 'content.reply_created', 'content.post_deleted', 'content.comment_deleted', 'privacy.export_requested', 'privacy.deletion_requested', 'privacy.rectification_requested']) {
@@ -457,6 +499,18 @@ test('DSR recursive event cleanup matches only exact subject UUID values and pre
   assert.match(deletion, /UPDATE system\.outbox_events[\s\S]*actor_id = NULL[\s\S]*payload = '\{\}'::jsonb[\s\S]*jsonb_path_exists/);
 });
 
+test('account deletion fences standard upload sessions before private-media purge', () => {
+  const deletion = between(jobs, 'export class AccountDeleteWorkflow', 'export class AccountExportWorkflow');
+  const fence = deletion.indexOf("step.do('fence-standard-media-sessions-for-deletion'");
+  const purge = deletion.indexOf("step.do('purge-media-and-mark-locator'");
+  assert.ok(fence >= 0 && purge > fence, 'session fence must complete before storage purge');
+  const fenceStep = deletion.slice(fence, purge);
+  assert.match(fenceStep, /UPDATE media\.upload_sessions SET status = 'expired'[\s\S]*WHERE user_id = \$1 AND purpose = 'standard' AND status IN \('pending', 'queued'\)/);
+  const purgeStep = deletion.slice(purge);
+  assert.match(purgeStep, /SELECT id, object_key FROM media\.upload_sessions WHERE user_id = \$1 AND purpose = 'standard'/);
+  assert.match(purgeStep, /MEDIA_QUARANTINE\.delete\(upload\.object_key\)[\s\S]*MEDIA_APPROVED\.delete\(`approved\/\$\{subjectId\}\/\$\{upload\.id\}\.webp`\)/);
+});
+
 test('Workers bound request and R2 bytes before materializing untrusted payloads', () => {
   assert.match(publicApi, /import \{ readBoundedJson \} from '\.\/request-body-runtime\.ts'/);
   const readJson = between(publicApi, 'async function readJson', 'function feedResponse');
@@ -464,9 +518,15 @@ test('Workers bound request and R2 bytes before materializing untrusted payloads
   assert.doesNotMatch(readJson, /request\.arrayBuffer\(\)/);
 
   const media = between(jobs, 'async function processMediaUpload', 'async function processProfileModeration');
-  const sizeGuard = media.indexOf('source.size !== Number(row.expected_bytes) || source.size > MAX_IMAGE_BYTES');
-  const bufferedRead = media.indexOf('new Response(source.body).arrayBuffer()');
-  assert.ok(sizeGuard >= 0 && bufferedRead > sizeGuard, 'R2 object metadata must reject oversized or mismatched objects before buffering');
+  const verifier = fs.readFileSync(path.join(root, 'packages/media/src/standard-upload.ts'), 'utf8');
+  assert.match(media, /await verifyStandardUploadBytes\(source, row\)/);
+  const finalise = between(publicApi, 'async function finaliseUpload', 'async function rejectUploadReservation');
+  assert.match(finalise, /await verifyStandardUploadBytes\(source, session\)/);
+  const sizeGuard = verifier.indexOf('expected > MAX_IMAGE_BYTES || source.size !== expected');
+  const boundedRead = verifier.indexOf('await readBoundedRequestBody');
+  assert.ok(sizeGuard >= 0 && boundedRead > sizeGuard, 'R2 metadata must be checked before the bounded read');
+  assert.match(verifier, /readBoundedRequestBody\([\s\S]*body: source\.body \}, expected\)/);
+  assert.doesNotMatch(media + finalise, /new Response\(source\.body\)\.arrayBuffer\(\)/);
 });
 
 test('retention database mutations and their audit/ledger effects commit together after idempotent R2 deletion', () => {

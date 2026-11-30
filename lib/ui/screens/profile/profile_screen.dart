@@ -3,9 +3,11 @@
 // ignore_for_file: use_build_context_synchronously
 
 import 'package:flutter/material.dart';
+import 'package:lythaus/design_system/tokens/semantic_colors.dart';
 import 'package:dio/dio.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lythaus/design_system/components/lyth_avatar.dart';
+import 'package:lythaus/design_system/tokens/radius.dart';
 import 'package:lythaus/ui/components/reading_pane.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -25,7 +27,9 @@ import 'package:lythaus/features/profile/application/follow_service.dart';
 import 'package:lythaus/features/profile/domain/public_user.dart';
 import 'package:lythaus/features/profile/domain/owner_profile.dart';
 import 'package:lythaus/features/profile/domain/owner_post.dart';
+import 'package:lythaus/features/feed/presentation/post_detail_screen.dart';
 import 'package:lythaus/features/profile/presentation/profile_tab_view.dart';
+import 'package:lythaus/features/profile/presentation/profile_content_status.dart';
 import 'package:lythaus/features/auth/application/auth_session_revision.dart';
 import 'package:lythaus/features/moderation/presentation/moderation_console/moderation_console_screen.dart';
 import 'package:lythaus/design_system/components/lyth_button.dart';
@@ -95,17 +99,22 @@ class ProfileScreen extends ConsumerWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const LythEmptyState(
+                LythEmptyState(
                   icon: Icons.person_off_outlined,
-                  title: 'Unable to load profile',
-                  subtitle: 'Please try again.',
+                  title: _isUnavailableProfileError(error)
+                      ? 'Profile unavailable'
+                      : 'Unable to load profile',
+                  subtitle: _isUnavailableProfileError(error)
+                      ? 'This profile is unavailable to view.'
+                      : 'Please try again.',
                 ),
-                TextButton(
-                  onPressed: () => isOwner
-                      ? ref.invalidate(ownerProfileProvider)
-                      : ref.invalidate(publicUserProvider(targetUserId)),
-                  child: const Text('Retry'),
-                ),
+                if (!_isUnavailableProfileError(error))
+                  TextButton(
+                    onPressed: () => isOwner
+                        ? ref.invalidate(ownerProfileProvider)
+                        : ref.invalidate(publicUserProvider(targetUserId)),
+                    child: const Text('Retry'),
+                  ),
               ],
             ),
           ),
@@ -276,6 +285,25 @@ class ProfileScreen extends ConsumerWidget {
                   style: Theme.of(context).textTheme.bodyLarge,
                 ),
               ],
+              if (isOwner && owner != null && owner.hasDetails) ...[
+                const SizedBox(height: Spacing.lg),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(Spacing.md),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Profile visibility & review',
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                        const SizedBox(height: Spacing.xs),
+                        Text(owner.statusMessage),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
               if (isOwner) ...[
                 if (profile.bio?.trim().isNotEmpty != true) ...[
                   const SizedBox(height: Spacing.lg),
@@ -298,8 +326,6 @@ class ProfileScreen extends ConsumerWidget {
                   subtitle: const Text('Security, privacy and notifications'),
                   onTap: () => _openSettings(context),
                 ),
-                if (owner != null && owner.hasDetails)
-                  Text(owner.statusMessage),
                 const Divider(),
                 ListTile(
                   leading: const Icon(Icons.edit_outlined),
@@ -416,6 +442,10 @@ class ProfileScreen extends ConsumerWidget {
   }
 }
 
+bool _isUnavailableProfileError(Object error) =>
+    error is DioException &&
+    const {403, 404}.contains(error.response?.statusCode);
+
 class _ProfileCompletionGuide extends StatelessWidget {
   const _ProfileCompletionGuide();
 
@@ -458,32 +488,30 @@ class _OwnerPostsSection extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Your posts', style: Theme.of(context).textTheme.titleLarge),
+        Semantics(
+          container: true,
+          header: true,
+          child: Text(
+            'Your posts',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+        ),
         const SizedBox(height: Spacing.sm),
         postsState.when(
-          loading: () => Padding(
-            padding: const EdgeInsets.symmetric(vertical: Spacing.md),
-            child: Semantics(
-              label: 'Loading your posts',
-              child: const LinearProgressIndicator(minHeight: 2),
-            ),
+          loading: () => const ProfileContentStatus(
+            title: 'Loading your posts',
+            icon: Icons.article_outlined,
+            loading: true,
           ),
-          error: (error, stackTrace) => Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                ownerContentIsOffline(error)
-                    ? 'You appear to be offline. Connect to load your posts.'
-                    : 'Unable to load your posts. Your profile is still available.',
-              ),
-              TextButton.icon(
-                onPressed: () => ref
-                    .read(ownerPostsTimelineProvider(key).notifier)
-                    .refresh(),
-                icon: const Icon(Icons.refresh),
-                label: const Text('Retry posts'),
-              ),
-            ],
+          error: (error, stackTrace) => ProfileContentStatus(
+            title: 'Posts could not be loaded',
+            icon: Icons.article_outlined,
+            message: ownerContentIsOffline(error)
+                ? 'You appear to be offline. Connect to load your posts.'
+                : 'Unable to load your posts. Your profile is still available.',
+            onRetry: () =>
+                ref.read(ownerPostsTimelineProvider(key).notifier).refresh(),
+            retryLabel: 'Retry posts',
           ),
           data: (timeline) => _buildTimeline(context, ref, key, timeline),
         ),
@@ -498,20 +526,27 @@ class _OwnerPostsSection extends ConsumerWidget {
     OwnerPostsTimeline timeline,
   ) {
     if (timeline.items.isEmpty && !timeline.hasMore) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: Spacing.sm),
-        child: Text(
-          'No posts are available in this list.',
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
-        ),
+      return const ProfileContentStatus(
+        title: 'No posts to show',
+        icon: Icons.article_outlined,
+        message: 'No posts are available in this list.',
       );
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final post in timeline.items) _OwnerPostCard(post: post),
+        for (final post in timeline.items)
+          _OwnerPostCard(
+            key: ValueKey('owner-post-${post.id}'),
+            post: post,
+            onTap: () async {
+              final route = MaterialPageRoute<void>(
+                builder: (_) => PostDetailScreen(postId: post.id),
+              );
+              await Navigator.of(context).push(route);
+              await route.completed;
+            },
+          ),
         if (timeline.loadMoreError != null)
           Padding(
             padding: const EdgeInsets.only(bottom: Spacing.xs),
@@ -553,10 +588,64 @@ class _OwnerPostsSection extends ConsumerWidget {
   }
 }
 
-class _OwnerPostCard extends StatelessWidget {
-  const _OwnerPostCard({required this.post});
+class _OwnerPostCard extends StatefulWidget {
+  const _OwnerPostCard({required this.post, required this.onTap, super.key});
 
   final OwnerPost post;
+  final Future<void> Function() onTap;
+
+  @override
+  State<_OwnerPostCard> createState() => _OwnerPostCardState();
+}
+
+class _OwnerPostCardState extends State<_OwnerPostCard> {
+  final _focusNode = FocusNode();
+  bool _opening = false;
+
+  OwnerPost get post => widget.post;
+
+  Future<void> _openPost() async {
+    if (_opening) return;
+    _opening = true;
+    final callerRoute = ModalRoute.of(context);
+    final router = GoRouter.maybeOf(context);
+    final callerUri = router?.routeInformationProvider.value.uri;
+    bool callerIsActive() =>
+        mounted &&
+        callerRoute?.isCurrent == true &&
+        router?.routeInformationProvider.value.uri == callerUri &&
+        TickerMode.getValuesNotifier(context).value.enabled;
+    try {
+      await widget.onTap();
+    } finally {
+      if (callerIsActive()) {
+        _focusNode.unfocus();
+        FocusManager.instance.applyFocusChangesIfNeeded();
+        // Commit the unfocused semantics before refocusing the restored card.
+        // Web semantics otherwise treats its cached focus request as unchanged.
+        await WidgetsBinding.instance.endOfFrame;
+        if (callerIsActive()) {
+          _focusNode.requestFocus();
+        }
+      }
+      _opening = false;
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _focusNode.addListener(_focusChanged);
+  }
+
+  void _focusChanged() => setState(() {});
+
+  @override
+  void dispose() {
+    _focusNode.removeListener(_focusChanged);
+    _focusNode.dispose();
+    super.dispose();
+  }
 
   String get _visibilityDescription {
     if (post.isPending) {
@@ -571,42 +660,90 @@ class _OwnerPostCard extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => Card(
-    margin: const EdgeInsets.only(bottom: Spacing.sm),
-    child: Padding(
-      padding: const EdgeInsets.all(Spacing.md),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(post.body, style: Theme.of(context).textTheme.bodyLarge),
-          const SizedBox(height: Spacing.sm),
-          Wrap(
-            spacing: Spacing.xs,
-            runSpacing: Spacing.xs,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Chip(label: Text(post.statusLabel)),
-              Text(
-                MaterialLocalizations.of(
-                  context,
-                ).formatShortDate(post.createdAt.toLocal()),
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final date = MaterialLocalizations.of(
+      context,
+    ).formatShortDate(post.createdAt.toLocal());
+    final cardShape = theme.cardTheme.shape;
+    final shape = cardShape is OutlinedBorder
+        ? cardShape
+        : RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(LythRadius.card),
+          );
+    return Semantics(
+      container: true,
+      button: true,
+      enabled: true,
+      focusable: true,
+      focused: _focusNode.hasFocus,
+      onFocus: _focusNode.requestFocus,
+      onTap: _openPost,
+      excludeSemantics: true,
+      label:
+          'Open post. ${post.body}. ${post.statusLabel}. $date. $_visibilityDescription',
+      child: Card(
+        margin: const EdgeInsets.only(bottom: Spacing.sm),
+        clipBehavior: Clip.antiAlias,
+        semanticContainer: false,
+        child: TextButton(
+          focusNode: _focusNode,
+          onPressed: _openPost,
+          style:
+              TextButton.styleFrom(
+                padding: EdgeInsets.zero,
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                alignment: Alignment.centerLeft,
+                foregroundColor: theme.colorScheme.onSurface,
+                shape: shape,
+              ).copyWith(
+                side: WidgetStateProperty.resolveWith(
+                  (states) => BorderSide(
+                    color: states.contains(WidgetState.focused)
+                        ? theme.colorScheme.primary
+                        : LythSemanticColors.clear,
+                    width: 2,
+                  ),
                 ),
               ),
-            ],
-          ),
-          const SizedBox(height: Spacing.xs),
-          Text(
-            _visibilityDescription,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
+          child: ExcludeFocus(
+            child: Padding(
+              padding: const EdgeInsets.all(Spacing.md),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(post.body, style: Theme.of(context).textTheme.bodyLarge),
+                  const SizedBox(height: Spacing.sm),
+                  Wrap(
+                    spacing: Spacing.xs,
+                    runSpacing: Spacing.xs,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Chip(label: Text(post.statusLabel)),
+                      Text(
+                        date,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: Spacing.xs),
+                  Text(
+                    _visibilityDescription,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-        ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _ReputationStateBadge extends ConsumerWidget {

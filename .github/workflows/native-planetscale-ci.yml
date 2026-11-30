@@ -2,6 +2,11 @@ name: Native PlanetScale PostgreSQL 17 validation
 
 on:
   workflow_dispatch:
+    inputs:
+      monthly_cancellation_control:
+        description: 'Hold the synthetic helper for a bounded cancellation test; cannot pass positive validation'
+        type: boolean
+        default: false
   pull_request:
     paths:
       - 'database/planetscale/**'
@@ -14,7 +19,12 @@ on:
       - 'apps/lythaus-admin-api/src/account-support-runtime.ts'
       - 'apps/lythaus-admin-api/src/overview-*.ts'
       - 'apps/lythaus-public-api/tests/*.postgres.mjs'
+      - 'apps/lythaus-public-api/tests/native-postgres-workflow-fixture.mjs'
+      - 'apps/lythaus-public-api/tests/native-postgres-worker-fixture.mjs'
+      - 'apps/lythaus-public-api/tests/privacy-postgres-target*.mjs'
       - 'apps/lythaus-public-api/tests/auth-failure-paths.workerd.mjs'
+      - 'apps/lythaus-public-api/tests/account-role-isolation.workerd.mjs'
+      - 'apps/lythaus-public-api/tests/account-role-isolation-pg17-fixture.mjs'
       - 'apps/lythaus-auth-acceptance-coordinator/src/**'
       - 'apps/lythaus-auth-acceptance-coordinator/tests/**'
       - 'apps/lythaus-admin-api/src/auth-email-dispatch-adapter.ts'
@@ -22,6 +32,8 @@ on:
       - 'apps/lythaus-admin-api/tests/*.postgres.mjs'
       - 'apps/lythaus-jobs/src/transactional-email-runtime.ts'
       - 'scripts/ci/validate-planetscale-postgres17.mjs'
+      - 'scripts/ci/validate-monthly-snapshot-clock.mjs'
+      - 'scripts/tests/monthly-snapshot-clock.test.mjs'
       - 'scripts/ci/validate-first-admin-bootstrap-postgres17.mjs'
       - 'scripts/ci/validate-authenticity-beta-postgres17.mjs'
       - 'scripts/ci/validate-authenticity-alpha-postgres17.mjs'
@@ -35,7 +47,19 @@ on:
       - 'packages/contracts/policies/Lythaus_Monthly_Rewards_Action_Catalogue_v2.json'
       - 'packages/db/src/monthly-reputation.ts'
       - 'packages/db/src/monthly-reputation-report.ts'
+      - 'packages/db/tests/monthly-reputation-report-config.test.mjs'
+      - 'packages/db/src/monthly-rewards-response-preparation.ts'
+      - 'packages/db/tests/monthly-rewards-response-preparation.test.mjs'
+      - 'packages/contracts/tests/monthly-rewards-response-preparation.test.mjs'
+      - 'packages/contracts/fixtures/monthly-rewards-response-preparation.mjs'
+      - 'apps/lythaus-public-api/src/monthly-reputation-routes.ts'
+      - 'apps/lythaus-public-api/tests/monthly-reputation-routes.test.mjs'
+      - 'apps/lythaus-public-api/src/monthly-reputation-projection.ts'
+      - 'apps/lythaus-public-api/tests/monthly-reputation-projection.test.mjs'
+      - 'apps/lythaus-jobs/tests/monthly-reputation-dsr.test.mjs'
       - 'packages/db/src/monthly-earning.ts'
+      - 'packages/db/src/monthly-assembly.ts'
+      - 'packages/db/src/monthly-peer-participation.ts'
       - 'packages/db/src/monthly-context*.ts'
       - 'packages/db/src/monthly-publication.ts'
       - 'packages/db/src/monthly-reward-*.ts'
@@ -47,12 +71,16 @@ on:
       - 'apps/lythaus-jobs/src/index.ts'
       - 'apps/lythaus-jobs/tests/monthly-reputation.postgres.mjs'
       - 'apps/lythaus-jobs/tests/monthly-earning.postgres.mjs'
+      - 'apps/lythaus-public-api/tests/community-appeals.postgres.mjs'
       - 'apps/lythaus-jobs/tests/monthly-context.postgres.mjs'
       - 'apps/lythaus-jobs/tests/monthly-reward-*.postgres.mjs'
       - 'apps/lythaus-jobs/tests/monthly-reward-*.cases.mjs'
       - 'apps/lythaus-jobs/tests/monthly-reputation-report.cases.mjs'
       - 'apps/lythaus-public-api/src/monthly-reputation-report-export.ts'
       - 'scripts/ci/planetscale-migration-*.mjs'
+      - 'scripts/ci/planetscale-media-quarantine-*.mjs'
+      - 'scripts/ci/apply-planetscale-production-migrations.mjs'
+      - 'scripts/tests/planetscale-media-quarantine.postgres.mjs'
       - 'scripts/ci/auth-incident-database-contract.mjs'
       - 'scripts/ci/audit-production-auth-incident.mjs'
       - 'scripts/ci/reconcile-planetscale-schema-verifier.mjs'
@@ -96,6 +124,26 @@ jobs:
         env:
           PLANETSCALE_PG17_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
         run: npm run validate:planetscale-postgres17
+      - name: Verify membership entitlement boundaries on disposable PostgreSQL 17
+        env:
+          PLANETSCALE_PG17_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+        run: >-
+          node --experimental-strip-types --experimental-test-module-mocks
+          --test --test-concurrency=1
+          apps/lythaus-admin-api/tests/membership-entitlements.postgres.mjs
+          apps/lythaus-public-api/tests/membership-entitlements.postgres.mjs
+      - name: Prove staged 0021 effective progress visibility and marker drift refusal
+        env:
+          PLANETSCALE_PG17_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+        run: node --test scripts/tests/planetscale-media-quarantine.postgres.mjs
+      - name: Validate disabled monthly rewards response contracts and adapters
+        run: >-
+          node --experimental-strip-types --experimental-test-coverage
+          '--test-coverage-include=packages/contracts/src/monthly-rewards-response-preparation*.ts'
+          '--test-coverage-include=packages/db/src/monthly-rewards-response-preparation.ts'
+          --test-coverage-lines=80 --test-coverage-branches=80 --test
+          packages/contracts/tests/monthly-rewards-response-preparation.test.mjs
+          packages/db/tests/monthly-rewards-response-preparation.test.mjs
       - name: Prove first-admin bootstrap rollback, concurrency and closure
         env:
           PLANETSCALE_PG17_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
@@ -176,8 +224,13 @@ jobs:
           '--test-coverage-include=packages/db/src/monthly-reward-claims.ts'
           '--test-coverage-include=packages/db/src/monthly-reputation-report.ts'
           '--test-coverage-include=apps/lythaus-public-api/src/monthly-reputation-report-export.ts'
+          '--test-coverage-include=apps/lythaus-public-api/src/monthly-reputation-projection.ts'
           --test-coverage-lines=80 --test-coverage-branches=80
           --test apps/lythaus-jobs/tests/monthly-reward-selections.postgres.mjs
+          packages/db/tests/monthly-reputation-report-config.test.mjs
+          apps/lythaus-public-api/tests/monthly-reputation-routes.test.mjs
+          apps/lythaus-public-api/tests/monthly-reputation-projection.test.mjs
+          apps/lythaus-jobs/tests/monthly-reputation-dsr.test.mjs
       - name: Prove column-only incident audit grants on real PostgreSQL
         env:
           PLANETSCALE_PG17_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
@@ -188,6 +241,10 @@ jobs:
         run: |
           node --experimental-strip-types --experimental-test-module-mocks --test --test-concurrency=1 apps/lythaus-public-api/tests/*.postgres.mjs apps/lythaus-admin-api/tests/*.postgres.mjs
           node --test --test-timeout=180000 apps/lythaus-public-api/tests/auth-failure-paths.workerd.mjs
+      - name: Verify account and role isolation in native Workers
+        run: |
+          node --test apps/lythaus-public-api/tests/privacy-postgres-target.test.mjs
+          node --experimental-strip-types --test apps/lythaus-public-api/tests/account-role-isolation.workerd.mjs
       - name: Enforce executable coordinator coverage on real PostgreSQL
         env:
           PLANETSCALE_PG17_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
@@ -206,3 +263,77 @@ jobs:
         env:
           PLANETSCALE_PG17_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
         run: node --experimental-strip-types --experimental-test-module-mocks scripts/ci/validate-authenticity-alpha-postgres17.mjs
+      - name: Verify administrator rebind refuses a different PostgreSQL primary
+        env:
+          PLANETSCALE_PG17_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+          LYTHAUS_LOCAL_REBIND_PROPOSAL_TEST: synthetic-other-primary
+        run: >-
+          node --experimental-strip-types --experimental-test-module-mocks --test
+          apps/lythaus-admin-api/tests/admin-subject-rebind.pg17.mjs
+
+  settled-clock:
+    name: Monthly snapshots isolated settled clock
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      LYTHAUS_EXPECTED_CHECKOUT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: ${{ !cancelled() }}
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        if: ${{ !cancelled() }}
+        with:
+          node-version: 22.23.3
+          cache: npm
+      - name: Verify exact checkout before test preparation
+        if: ${{ !cancelled() }}
+        run: test "$(git rev-parse HEAD)" = "$LYTHAUS_EXPECTED_CHECKOUT_SHA"
+      - run: npm ci --ignore-scripts --no-audit
+        if: ${{ !cancelled() }}
+      - name: Validate SHA, target, TAP and cleanup controls
+        id: clock-controls
+        if: ${{ !cancelled() }}
+        run: >-
+          exec node scripts/ci/validate-monthly-snapshot-clock.mjs
+          --expected-sha "$LYTHAUS_EXPECTED_CHECKOUT_SHA" --interruption-controls
+      - name: Prove premature refusal and settled positive snapshots
+        id: clock-profile
+        if: ${{ !cancelled() }}
+        env:
+          MONTHLY_CANCELLATION_CONTROL: ${{ github.event_name == 'workflow_dispatch' && inputs.monthly_cancellation_control && 'true' || 'false' }}
+        run: |
+          if [ "$MONTHLY_CANCELLATION_CONTROL" = 'true' ]; then
+            exec node scripts/ci/validate-monthly-snapshot-clock.mjs --expected-sha "$LYTHAUS_EXPECTED_CHECKOUT_SHA" --cancellation-checkpoint
+          fi
+          exec node scripts/ci/validate-monthly-snapshot-clock.mjs --expected-sha "$LYTHAUS_EXPECTED_CHECKOUT_SHA"
+      - name: Clean only recorded interruption-test resources
+        if: always() && steps.clock-controls.outputs.evidence_directory != ''
+        env:
+          CLOCK_EVIDENCE_DIRECTORY: ${{ steps.clock-controls.outputs.evidence_directory }}
+        run: >-
+          node scripts/ci/validate-monthly-snapshot-clock.mjs
+          --expected-sha "$LYTHAUS_EXPECTED_CHECKOUT_SHA"
+          --cleanup-run "$CLOCK_EVIDENCE_DIRECTORY"
+      - name: Clean only recorded positive-profile resources
+        if: always() && steps.clock-profile.outputs.evidence_directory != ''
+        env:
+          CLOCK_EVIDENCE_DIRECTORY: ${{ steps.clock-profile.outputs.evidence_directory }}
+        run: >-
+          node scripts/ci/validate-monthly-snapshot-clock.mjs
+          --expected-sha "$LYTHAUS_EXPECTED_CHECKOUT_SHA"
+          --cleanup-run "$CLOCK_EVIDENCE_DIRECTORY"
+      - name: Upload SHA-bound synthetic clock evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: monthly-snapshot-clock-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          path: |
+            .artifacts/monthly-snapshot-clock/**/manifest.json
+            .artifacts/monthly-snapshot-clock/**/resources-*.json
+            .artifacts/monthly-snapshot-clock/**/*.tap
+            .artifacts/monthly-snapshot-clock/**/*.log
+            .artifacts/monthly-snapshot-clock/**/test-helper.mjs
+            .artifacts/monthly-snapshot-clock/**/SHA256SUMS

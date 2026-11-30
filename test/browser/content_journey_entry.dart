@@ -12,16 +12,23 @@ import 'package:lythaus/design_system/theme/lyth_theme.dart';
 import 'package:lythaus/features/auth/application/auth_providers.dart';
 import 'package:lythaus/features/auth/domain/user.dart';
 import 'package:lythaus/features/feed/application/content_mutation.dart';
+import 'package:lythaus/features/feed/application/feed_read_session.dart';
 import 'package:lythaus/features/feed/application/post_creation_providers.dart';
 import 'package:lythaus/features/feed/application/post_repository_impl.dart';
 import 'package:lythaus/features/feed/application/social_feed_providers.dart';
 import 'package:lythaus/features/feed/application/social_feed_service.dart';
+import 'package:lythaus/features/feed/application/feed_actions_service.dart';
 import 'package:lythaus/features/feed/presentation/create_post_screen.dart';
 import 'package:lythaus/features/feed/presentation/comment_thread_screen.dart';
 import 'package:lythaus/features/feed/presentation/post_detail_screen.dart';
+import 'package:lythaus/features/profile/presentation/profile_tab_view.dart';
 import 'package:lythaus/state/models/feed_models.dart';
+import 'package:lythaus/state/models/post_feed_item_mapper.dart';
+import 'package:lythaus/features/feed/domain/models.dart' as domain;
 import 'package:lythaus/state/providers/feed_providers.dart';
+import 'package:lythaus/state/providers/settings_providers.dart';
 import 'package:lythaus/ui/screens/home/home_feed_navigator.dart';
+import '../helpers/feed_session.dart';
 
 const discover = FeedModel(
   id: 'discover',
@@ -38,6 +45,8 @@ final fixtureActorProvider = StateProvider<String>(
 );
 @JS('lythausSyntheticActor')
 external set fixtureSession(JSFunction value);
+@JS('lythausSyntheticBack')
+external set fixtureBack(JSFunction value);
 
 class FixtureFeed extends LiveFeedController {
   FixtureFeed(this.dio) : super(const LiveFeedState(isInitialLoading: true)) {
@@ -53,16 +62,10 @@ class FixtureFeed extends LiveFeedController {
         for (final item
             in (response.data?['items'] as List? ?? [])
                 .cast<Map<String, dynamic>>())
-          FeedItem(
-            id: item['id'] as String,
+          mapPostToFeedItem(
+            domain.Post.fromJson(item),
             feedId: 'discover',
-            author: 'Synthetic owner',
-            authorId: item['authorId'] as String,
-            contentType: ContentType.text,
-            title: item['body'] as String,
-            body: item['body'] as String,
-            authorshipLabel: 'Human-authored',
-            publishedAt: DateTime.utc(2026, 10, 1),
+            fallbackTitle: 'A member update',
           ),
       ],
     );
@@ -102,19 +105,21 @@ void main() {
   runApp(
     ProviderScope(
       overrides: [
-        currentUserProvider.overrideWith((ref) {
+        authStateProvider.overrideWith((ref) {
           final actor = ref.watch(fixtureActorProvider);
-          return actor == 'guest'
-              ? null
-              : User(
-                  id: actor,
-                  email: '$actor@example.invalid',
-                  role: UserRole.user,
-                  tier: UserTier.bronze,
-                  reputationScore: 0,
-                  createdAt: DateTime.utc(2026),
-                  lastLoginAt: DateTime.utc(2026),
-                );
+          return FeedTestAuth(
+            actor == 'guest'
+                ? null
+                : User(
+                    id: actor,
+                    email: '$actor@example.invalid',
+                    role: UserRole.user,
+                    tier: UserTier.bronze,
+                    reputationScore: 0,
+                    createdAt: DateTime.utc(2026),
+                    lastLoginAt: DateTime.utc(2026),
+                  ),
+          );
         }),
         canCreatePostProvider.overrideWith(
           (ref) => ref.watch(currentUserProvider) != null,
@@ -124,8 +129,12 @@ void main() {
           return actor == 'guest' ? null : 'synthetic-$actor';
         }),
         secureDioProvider.overrideWithValue(dio),
+        // This content/history fixture does not exercise private saved-post reads.
+        // The feed redesign fixture covers the canonical bookmark API separately.
+        feedBookmarksProvider.overrideWith((ref) async => <String>{}),
         postRepositoryProvider.overrideWithValue(PostRepositoryImpl(dio)),
         analyticsClientProvider.overrideWithValue(const NullAnalyticsClient()),
+        settingsProvider.overrideWith((ref) => SettingsController()),
         feedListProvider.overrideWithValue(const [discover]),
         if (Uri.base.queryParameters['scenario'] == 'appeal')
           socialFeedServiceProvider.overrideWithValue(
@@ -140,7 +149,7 @@ void main() {
           ),
         liveFeedStateProvider.overrideWith(
           (ref, feed) => Uri.base.queryParameters['scenario'] == 'appeal'
-              ? LiveFeedNotifier(ref, feed)
+              ? LiveFeedNotifier(ref, feed, ref.watch(feedReadSessionProvider))
               : FixtureFeed(dio),
         ),
       ],
@@ -157,22 +166,42 @@ class FixtureApp extends ConsumerWidget {
     fixtureSession = ((JSString actor) {
       ref.read(fixtureActorProvider.notifier).state = actor.toDart;
     }).toJS;
+    fixtureBack = (() {
+      unawaited(WidgetsBinding.instance.handlePopRoute());
+    }).toJS;
     return MaterialApp(
       title: 'Lythaus content journey synthetic QA',
       debugShowCheckedModeBanner: false,
       theme: Uri.base.queryParameters['theme'] == 'dark'
           ? LythausTheme.dark()
           : LythausTheme.light(),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(
+          textScaler: TextScaler.linear(
+            double.tryParse(Uri.base.queryParameters['textScale'] ?? '') ?? 1,
+          ),
+          viewInsets: EdgeInsets.only(
+            bottom:
+                double.tryParse(
+                  Uri.base.queryParameters['keyboardInset'] ?? '',
+                ) ??
+                0,
+          ),
+          disableAnimations: true,
+        ),
+        child: child!,
+      ),
       home: Builder(
         builder: (context) => Scaffold(
           appBar: AppBar(title: const Text('Synthetic journey QA')),
-          body: Column(
+          body: ListView(
             children: [
               for (final entry in <String, Widget>{
                 'Open composer': const CreatePostScreen(),
                 'Open comments': const CommentThreadScreen(postId: 'p1'),
                 'Open post': const PostDetailScreen(postId: 'p1'),
                 'Open Discover': const HomeFeedNavigator(),
+                'Open profile tabs': const FixtureProfileTabs(),
               }.entries)
                 TextButton(
                   onPressed: () => Navigator.push(
@@ -202,4 +231,37 @@ class FixtureApp extends ConsumerWidget {
       ),
     );
   }
+}
+
+class FixtureProfileTabs extends StatelessWidget {
+  const FixtureProfileTabs({super.key});
+
+  Widget _page(BuildContext context, String name) => ListView(
+    key: PageStorageKey('synthetic-profile-$name'),
+    padding: const EdgeInsets.all(16),
+    children: [
+      Text('Synthetic member $name'),
+      TextButton(
+        onPressed: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const CreatePostScreen()),
+        ),
+        child: const Text('Open composer'),
+      ),
+      for (var i = 0; i < 20; i++)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          child: Text('$name update $i'),
+        ),
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Member profile')),
+    body: ProfileTabView(
+      overview: _page(context, 'overview'),
+      posts: _page(context, 'posts'),
+      comments: _page(context, 'comments'),
+    ),
+  );
 }

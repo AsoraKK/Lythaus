@@ -9,7 +9,7 @@
 library;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:lythaus/design_system/tokens/semantic_colors.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lythaus/design_system/theme/theme_build_context_x.dart';
@@ -24,6 +24,8 @@ import 'package:lythaus/core/analytics/analytics_events.dart';
 import 'package:lythaus/core/analytics/analytics_providers.dart';
 import 'package:lythaus/features/auth/application/auth_providers.dart';
 import 'package:lythaus/services/appeal_provider.dart';
+import 'package:lythaus/features/media/application/private_image_upload.dart';
+import 'package:lythaus/features/media/presentation/private_image_upload_card.dart';
 
 /// Screen for creating a new post
 class CreatePostScreen extends ConsumerStatefulWidget {
@@ -44,8 +46,24 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
 
   final _textController = TextEditingController();
   final _focusNode = FocusNode();
-  bool _policyReminderShown = false;
-  GlobalKey<TooltipState> _policyTooltipKey = GlobalKey<TooltipState>();
+  Object? _memberDialogOwner;
+  Object? _appealDialogOwner;
+  Object? _appealDialogRouteOwner;
+  NavigatorState? _appealDialogNavigator;
+  Route<dynamic>? _appealDialogRoute;
+
+  bool get _memberDialogOpen => _memberDialogOwner != null;
+
+  Object? _claimMemberDialog() {
+    if (_memberDialogOpen) return null;
+    final owner = Object();
+    _memberDialogOwner = owner;
+    return owner;
+  }
+
+  void _releaseMemberDialog(Object owner) {
+    if (identical(_memberDialogOwner, owner)) _memberDialogOwner = null;
+  }
 
   @override
   void initState() {
@@ -61,6 +79,7 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
 
   @override
   void dispose() {
+    _dismissAppealDialog();
     _textController.dispose();
     _focusNode.dispose();
     super.dispose();
@@ -74,7 +93,22 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
         (registry) => registry.sessionEpoch,
       ),
     );
+    ref.listen<int>(
+      contentMutationRegistryProvider.select(
+        (registry) => registry.sessionEpoch,
+      ),
+      (previous, next) {
+        if (previous != null && previous != next) {
+          _dismissAppealDialog();
+        }
+      },
+    );
     final canCreate = ref.watch(canCreatePostProvider);
+    final privateImagesEnabled = ref.watch(privateImageUploadsEnabledProvider);
+    final imageBlocksPost =
+        privateImagesEnabled &&
+        canCreate &&
+        ref.watch(privateImageUploadProvider).blocksPost;
     final theme = Theme.of(context);
     final isAssisted = state.aiLabel == 'assisted';
     final canEdit =
@@ -95,9 +129,6 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
 
     // Listen for successful post creation
     ref.listen<PostCreationState>(postCreationProvider, (previous, next) {
-      if (next.result != null && next.result != previous?.result) {
-        _dismissPolicyReminder();
-      }
       if (_textController.text != next.text) {
         _textController.value = TextEditingValue(
           text: next.text,
@@ -118,7 +149,10 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
     });
 
     return PopScope(
-      canPop: !state.isSubmitting && (state.text.isEmpty || state.isSuccess),
+      canPop:
+          !imageBlocksPost &&
+          !state.isSubmitting &&
+          (state.text.isEmpty || state.isSuccess),
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _handleClose(context);
       },
@@ -134,45 +168,44 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
             actions: [
               Padding(
                 padding: const EdgeInsets.only(right: 8),
-                child: Tooltip(
-                  key: _policyTooltipKey,
-                  message: _policyReminderMessage,
-                  triggerMode: TooltipTriggerMode.manual,
-                  showDuration: const Duration(seconds: 6),
-                  child: FilledButton(
-                    onPressed:
-                        state.isSubmitting ||
-                            state.isRestoring ||
-                            !state.isValid ||
-                            !canCreate
-                        ? null
-                        : _handleSubmit,
-                    child: Semantics(
-                      label: state.isSubmitting ? 'Post' : null,
-                      value: state.isSubmitting ? 'In progress' : null,
-                      liveRegion: state.isSubmitting,
-                      child: Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          Visibility(
-                            visible: !state.isSubmitting,
-                            maintainSize: true,
-                            maintainAnimation: true,
-                            maintainState: true,
-                            child: const Text('Post'),
+                child: FilledButton(
+                  onPressed:
+                      state.isSubmitting ||
+                          state.isRestoring ||
+                          imageBlocksPost ||
+                          !state.isValid ||
+                          !canCreate
+                      ? null
+                      : _handleSubmit,
+                  child: Semantics(
+                    label: state.isSubmitting ? 'Submitting post' : null,
+                    value: state.isSubmitting ? 'In progress' : null,
+                    liveRegion: state.isSubmitting,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Visibility(
+                          visible: !state.isSubmitting,
+                          maintainSize: true,
+                          maintainAnimation: true,
+                          maintainState: true,
+                          child: Text(
+                            state.errorResult?.outcomeUncertain == true
+                                ? 'Retry submission'
+                                : 'Post',
                           ),
-                          if (state.isSubmitting)
-                            SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                value: context.disableAnimations ? 0.75 : null,
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
+                        ),
+                        if (state.isSubmitting)
+                          SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              value: context.disableAnimations ? 0.75 : null,
+                              color: theme.colorScheme.onSurfaceVariant,
                             ),
-                        ],
-                      ),
+                          ),
+                      ],
                     ),
                   ),
                 ),
@@ -225,8 +258,8 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
                             ),
                             controller: _textController,
                             focusNode: _focusNode,
-                            minLines: 8,
-                            maxLines: 12,
+                            minLines: 5,
+                            maxLines: 10,
                             textAlignVertical: TextAlignVertical.top,
                             enabled: canEdit,
                             style: context.textTheme.bodyLarge,
@@ -258,19 +291,21 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
                           ),
                           const SizedBox(height: 12),
                           Text(
-                            'AI disclosure',
+                            'How did you write this?',
                             style: context.textTheme.bodyMedium?.copyWith(
                               fontWeight: FontWeight.w600,
                             ),
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'Required. AI-generated public content is not allowed. '
-                            'AI-assisted public text is limited to '
-                            '$aiAssistedPublicTextMaxGraphemes user-perceived characters.',
+                            'Choose one. AI-assisted text is limited to 249 characters.',
                             style: context.textTheme.bodySmall?.copyWith(
                               color: theme.colorScheme.onSurfaceVariant,
                             ),
+                          ),
+                          TextButton(
+                            onPressed: _showPostingPolicy,
+                            child: const Text('Posting policy'),
                           ),
                           const SizedBox(height: 8),
                           Wrap(
@@ -320,104 +355,26 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
                               ),
                             ),
                           const SizedBox(height: 12),
-                          Text(
-                            'Challenge Mode: Proof of origin (optional)',
-                            style: context.textTheme.bodyMedium?.copyWith(
-                              fontWeight: FontWeight.w600,
+                          if (privateImagesEnabled && canCreate)
+                            PrivateImageUploadCard(canEdit: canEdit)
+                          else ...[
+                            Text(
+                              'Photos are not available yet',
+                              style: context.textTheme.titleSmall,
                             ),
-                          ),
-                          const SizedBox(height: 4),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Image sharing will open after the required safety '
+                              'and authenticity checks are ready. You can submit text for review.',
+                              style: context.textTheme.bodySmall,
+                            ),
+                          ],
+                          const SizedBox(height: 12),
                           Text(
-                            'Optional. No penalty if not provided.',
+                            'Submissions stay private while publication checks are pending. '
+                            'Being under review does not mean AI assessment has completed.',
                             style: context.textTheme.bodySmall?.copyWith(
                               color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          _ProofTile(
-                            title: 'Capture metadata hash',
-                            subtitle: 'Device-captured media fingerprint',
-                            value: state.proofSignals.captureMetadataHash,
-                            onAdd: () => _editProofValue(
-                              title: 'Capture metadata hash',
-                              helper:
-                                  'Paste a hash generated from device capture metadata.',
-                              currentValue:
-                                  state.proofSignals.captureMetadataHash,
-                              onSave: ref
-                                  .read(postCreationProvider.notifier)
-                                  .updateCaptureMetadataHash,
-                            ),
-                            onViewDetails: () => _showProofDetails(
-                              kind: _ProofTileKind.captureHash,
-                              value: state.proofSignals.captureMetadataHash!,
-                              onEdit: () => _editProofValue(
-                                title: 'Capture metadata hash',
-                                helper:
-                                    'Paste a hash generated from device capture metadata.',
-                                currentValue:
-                                    state.proofSignals.captureMetadataHash,
-                                onSave: ref
-                                    .read(postCreationProvider.notifier)
-                                    .updateCaptureMetadataHash,
-                              ),
-                            ),
-                          ),
-                          _ProofTile(
-                            title: 'Edit history hash',
-                            subtitle: 'Edit sequence fingerprint',
-                            value: state.proofSignals.editHistoryHash,
-                            onAdd: () => _editProofValue(
-                              title: 'Edit history hash',
-                              helper:
-                                  'Paste a hash generated from edit history.',
-                              currentValue: state.proofSignals.editHistoryHash,
-                              onSave: ref
-                                  .read(postCreationProvider.notifier)
-                                  .updateEditHistoryHash,
-                            ),
-                            onViewDetails: () => _showProofDetails(
-                              kind: _ProofTileKind.editHash,
-                              value: state.proofSignals.editHistoryHash!,
-                              onEdit: () => _editProofValue(
-                                title: 'Edit history hash',
-                                helper:
-                                    'Paste a hash generated from edit history.',
-                                currentValue:
-                                    state.proofSignals.editHistoryHash,
-                                onSave: ref
-                                    .read(postCreationProvider.notifier)
-                                    .updateEditHistoryHash,
-                              ),
-                            ),
-                          ),
-                          _ProofTile(
-                            title: 'Source attestation',
-                            subtitle: 'Source link or signed statement URL',
-                            value: state.proofSignals.sourceAttestationUrl,
-                            onAdd: () => _editProofValue(
-                              title: 'Source attestation URL',
-                              helper:
-                                  'Provide a source URL that supports this post.',
-                              currentValue:
-                                  state.proofSignals.sourceAttestationUrl,
-                              onSave: ref
-                                  .read(postCreationProvider.notifier)
-                                  .updateSourceAttestationUrl,
-                            ),
-                            onViewDetails: () => _showProofDetails(
-                              kind: _ProofTileKind.sourceAttestation,
-                              value: state.proofSignals.sourceAttestationUrl!,
-                              onEdit: () => _editProofValue(
-                                title: 'Source attestation URL',
-                                helper:
-                                    'Provide a source URL that supports this post.',
-                                currentValue:
-                                    state.proofSignals.sourceAttestationUrl,
-                                onSave: ref
-                                    .read(postCreationProvider.notifier)
-                                    .updateSourceAttestationUrl,
-                              ),
                             ),
                           ),
                         ],
@@ -461,12 +418,26 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
     );
   }
 
-  void _handleSubmit() async {
-    if (!_policyReminderShown) {
-      _policyReminderShown = true;
-      _policyTooltipKey.currentState?.ensureTooltipVisible();
-    }
+  void _showPostingPolicy() {
+    final owner = _claimMemberDialog();
+    if (owner == null) return;
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        scrollable: true,
+        title: const Text('Posting policy'),
+        content: const Text(_policyReminderMessage),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Done'),
+          ),
+        ],
+      ),
+    ).whenComplete(() => _releaseMemberDialog(owner));
+  }
 
+  void _handleSubmit() async {
     final user = ref.read(currentUserProvider);
     ref
         .read(analyticsEventTrackerProvider)
@@ -490,13 +461,42 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
   }
 
   void _handleClose(BuildContext context) {
+    if (ref.read(privateImageUploadsEnabledProvider) &&
+        ref.read(privateImageUploadProvider).blocksPost) {
+      LythSnackbar.info(
+        context: context,
+        message:
+            'Finish or clear the private image selection before closing. Uploaded images remain private.',
+      );
+      return;
+    }
+    if (_memberDialogOpen) return;
     final state = ref.read(postCreationProvider);
-    if (state.isSubmitting) return;
+    if (state.isSubmitting) {
+      LythSnackbar.info(
+        context: context,
+        message: 'Sending your post. Please wait for confirmation.',
+      );
+      return;
+    }
     if (state.errorResult?.outcomeUncertain == true) {
       _leaveComposer();
       return;
     }
     if (state.text.isNotEmpty && !state.isSuccess) {
+      if (state.draftStatus == 'Draft saved on this device.' ||
+          state.draftStatus == 'Draft restored on this device.') {
+        _leaveComposer();
+        return;
+      }
+      if (state.draftStatus == 'Saving draft…') {
+        LythSnackbar.info(
+          context: context,
+          message:
+              'Your draft is still saving. Wait for confirmation before closing.',
+        );
+        return;
+      }
       _showDiscardDialog(context);
     } else {
       ref.read(postCreationProvider.notifier).reset();
@@ -505,12 +505,17 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
   }
 
   void _showDiscardDialog(BuildContext context) {
+    final owner = _claimMemberDialog();
+    if (owner == null) return;
     final registry = ref.read(contentMutationRegistryProvider);
+    final reloadBlockKey = 'post-discard:${identityHashCode(owner)}';
+    registry.setReloadBlocked(reloadBlockKey, true);
     final epoch = registry.sessionEpoch;
     final actor = ref.read(currentUserProvider)?.id ?? 'session';
     var saving = false;
     String? error;
-    showDialog<void>(
+    late final Future<void> dialogFuture;
+    dialogFuture = showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) => StatefulBuilder(
@@ -578,6 +583,9 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
                         }
                         ref.read(postCreationProvider.notifier).reset();
                         Navigator.of(dialogContext).pop();
+                        await dialogFuture;
+                        await WidgetsBinding.instance.endOfFrame;
+                        if (!mounted) return;
                         _leaveComposer();
                       },
                 child: Text(saving ? 'Discarding…' : 'Discard'),
@@ -587,6 +595,10 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
         ),
       ),
     );
+    dialogFuture.whenComplete(() {
+      registry.setReloadBlocked(reloadBlockKey, false);
+      _releaseMemberDialog(owner);
+    });
   }
 
   void _onPostCreated(BuildContext context, CreatePostSuccess result) {
@@ -600,12 +612,17 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
             userId: user.id,
           );
     }
-    LythSnackbar.success(
-      context: context,
-      message: result.post.moderationState == 'allowed'
-          ? 'Post created successfully!'
-          : 'Post submitted. Publication checks are pending.',
-    );
+    if (result.post.moderationState == 'allowed') {
+      LythSnackbar.success(
+        context: context,
+        message: 'Post created successfully!',
+      );
+    } else {
+      LythSnackbar.info(
+        context: context,
+        message: 'Post submitted. Publication checks are pending.',
+      );
+    }
 
     // Reset and close
     ref.read(postCreationProvider.notifier).reset();
@@ -617,7 +634,6 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
         !TickerMode.valuesOf(context).enabled) {
       return;
     }
-    _dismissPolicyReminder();
     final navigator = Navigator.of(context);
     if (navigator.canPop()) {
       navigator.pop(result);
@@ -635,310 +651,164 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
     }
   }
 
-  void _dismissPolicyReminder() {
-    // Recreate the tooltip to remove its overlay even when the retained
-    // composer becomes inactive and its dismissal animation cannot tick.
-    setState(() => _policyTooltipKey = GlobalKey<TooltipState>());
-  }
-
-  Future<void> _editProofValue({
-    required String title,
-    required String helper,
-    required String? currentValue,
-    required void Function(String?) onSave,
-  }) async {
-    final controller = TextEditingController(text: currentValue ?? '');
-    final next = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
-        title: Text(title, style: context.textTheme.headlineSmall),
-        content: TextField(
-          controller: controller,
-          minLines: 1,
-          maxLines: 3,
-          decoration: InputDecoration(hintText: helper, helperText: 'Optional'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(controller.text.trim()),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
-    controller.dispose();
-    if (!mounted) {
+  Future<void> _submitBlockedAppeal(String caseId) async {
+    if (!mounted || _memberDialogOpen) return;
+    final blocked = ref.read(postCreationProvider).blockedResult;
+    if (blocked?.appealEligible != true || blocked?.appealCaseId != caseId) {
       return;
     }
-    onSave(next == null || next.isEmpty ? null : next);
-  }
 
-  Future<void> _showProofDetails({
-    required _ProofTileKind kind,
-    required String value,
-    required VoidCallback onEdit,
-  }) async {
-    final trimmed = value.trim();
-    final hashPreview = _truncateProofValue(trimmed);
-    final domain = _extractDomain(trimmed);
-    final isHash =
-        kind == _ProofTileKind.captureHash || kind == _ProofTileKind.editHash;
-
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                kind.title,
-                style: context.textTheme.bodyLarge?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
+    final owner = _claimMemberDialog();
+    if (owner == null) return;
+    _appealDialogOwner = owner;
+    final registry = ref.read(contentMutationRegistryProvider);
+    final reloadBlockKey = 'post-appeal:${identityHashCode(owner)}';
+    registry.setReloadBlocked(reloadBlockKey, true);
+    final sessionEpoch = registry.sessionEpoch;
+    var statementValue = '';
+    try {
+      final navigator = Navigator.of(context, rootNavigator: true);
+      final route = DialogRoute<String>(
+        context: context,
+        builder: (dialogContext) {
+          if (!identical(_appealDialogOwner, owner) ||
+              sessionEpoch != registry.sessionEpoch) {
+            return const SizedBox.shrink();
+          }
+          return AlertDialog(
+            scrollable: true,
+            title: Text(
+              'Request an appeal review',
+              style: dialogContext.textTheme.headlineSmall,
+            ),
+            content: TextField(
+              onChanged: (value) => statementValue = value,
+              minLines: 3,
+              maxLines: 6,
+              decoration: const InputDecoration(
+                border: OutlineInputBorder(),
+                hintText:
+                    'Briefly explain why this moderation case should be reviewed.',
               ),
-              const SizedBox(height: 8),
-              Text(
-                'Status: Provided',
-                style: context.textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.tertiary,
-                  fontWeight: FontWeight.w600,
-                ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('Cancel'),
               ),
-              const SizedBox(height: 8),
-              if (isHash) ...[
-                Text(
-                  'Hash preview',
-                  style: context.textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                SelectableText(
-                  hashPreview,
-                  style: context.textTheme.bodySmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ] else ...[
-                Text(
-                  'Domain: $domain',
-                  style: context.textTheme.bodySmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                SelectableText(
-                  trimmed,
-                  style: context.textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      await Clipboard.setData(ClipboardData(text: trimmed));
-                      if (!sheetContext.mounted) {
-                        return;
-                      }
-                      ScaffoldMessenger.of(sheetContext).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            isHash ? 'Hash copied' : 'Link copied',
-                            style: sheetContext.textTheme.bodyMedium,
-                          ),
-                        ),
-                      );
-                    },
-                    icon: const Icon(Icons.copy_outlined, size: 16),
-                    label: Text(isHash ? 'Copy hash' : 'Copy link'),
-                  ),
-                  FilledButton.tonalIcon(
-                    onPressed: () {
-                      Navigator.of(sheetContext).pop();
-                      onEdit();
-                    },
-                    icon: const Icon(Icons.edit_outlined, size: 16),
-                    label: const Text('Edit'),
-                  ),
-                ],
+              FilledButton(
+                onPressed: () =>
+                    Navigator.of(dialogContext).pop(statementValue.trim()),
+                child: const Text('Submit'),
               ),
             ],
-          ),
-        ),
-      ),
-    );
-  }
+          );
+        },
+        barrierColor:
+            DialogTheme.of(context).barrierColor ??
+            Theme.of(context).dialogTheme.barrierColor ??
+            LythSemanticColors.canvas.withValues(alpha: 0.54),
+        barrierDismissible: true,
+        barrierLabel: MaterialLocalizations.of(
+          context,
+        ).modalBarrierDismissLabel,
+        useSafeArea: true,
+        themes: InheritedTheme.capture(from: context, to: navigator.context),
+        traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
+      );
+      _appealDialogRouteOwner = owner;
+      _appealDialogNavigator = navigator;
+      _appealDialogRoute = route;
+      final statement = await navigator.push<String>(route);
+      if (identical(_appealDialogRouteOwner, owner)) {
+        _appealDialogRouteOwner = null;
+        _appealDialogNavigator = null;
+        _appealDialogRoute = null;
+      }
 
-  String _truncateProofValue(String value) {
-    if (value.length <= 16) {
-      return value;
-    }
-    return '${value.substring(0, 8)}...${value.substring(value.length - 8)}';
-  }
-
-  String _extractDomain(String value) {
-    final uri = Uri.tryParse(value);
-    final host = uri?.host.trim();
-    if (host == null || host.isEmpty) {
-      return 'Unknown domain';
-    }
-    return host;
-  }
-
-  Future<void> _submitBlockedAppeal(String caseId) async {
-    final controller = TextEditingController();
-    final statement = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
-        title: Text(
-          'Request an appeal review',
-          style: context.textTheme.headlineSmall,
-        ),
-        content: TextField(
-          controller: controller,
-          minLines: 3,
-          maxLines: 6,
-          decoration: const InputDecoration(
-            border: OutlineInputBorder(),
-            hintText:
-                'Briefly explain why this moderation case should be reviewed.',
+      if (!mounted ||
+          sessionEpoch != registry.sessionEpoch ||
+          statement == null) {
+        return;
+      }
+      final currentBlocked = ref.read(postCreationProvider).blockedResult;
+      if (currentBlocked?.appealEligible != true ||
+          currentBlocked?.appealCaseId != caseId) {
+        return;
+      }
+      if (statement.trim().length < 10) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Please provide at least 10 characters for your appeal.',
+              style: context.textTheme.bodyMedium,
+            ),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(controller.text.trim()),
-            child: const Text('Submit'),
-          ),
-        ],
-      ),
-    );
-    controller.dispose();
+        );
+        return;
+      }
 
-    if (!mounted) return;
-    if (statement == null || statement.trim().length < 10) {
+      bool success;
+      try {
+        success = await ref.read(appealProvider).submit(caseId, statement);
+      } catch (_) {
+        if (!mounted || sessionEpoch != registry.sessionEpoch) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Failed to submit appeal. Please try again.',
+              style: context.textTheme.bodyMedium,
+            ),
+          ),
+        );
+        return;
+      }
+      if (!mounted || sessionEpoch != registry.sessionEpoch) return;
+
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Please provide at least 10 characters for your appeal.',
+            success
+                ? 'Appeal submitted for independent trained-reviewer and '
+                      'adjudicator review. We will notify you when there is an update.'
+                : 'Failed to submit appeal. Please try again.',
             style: context.textTheme.bodyMedium,
           ),
         ),
       );
-      return;
-    }
-
-    final success = await ref.read(appealProvider).submit(caseId, statement);
-    if (!mounted) return;
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          success
-              ? 'Appeal submitted for independent trained-reviewer and '
-                    'adjudicator review. We will notify you when there is an update.'
-              : 'Failed to submit appeal. Please try again.',
-          style: context.textTheme.bodyMedium,
-        ),
-      ),
-    );
-  }
-}
-
-enum _ProofTileKind { captureHash, editHash, sourceAttestation }
-
-extension on _ProofTileKind {
-  String get title {
-    switch (this) {
-      case _ProofTileKind.captureHash:
-        return 'Capture metadata hash';
-      case _ProofTileKind.editHash:
-        return 'Edit history hash';
-      case _ProofTileKind.sourceAttestation:
-        return 'Source attestation';
+    } finally {
+      registry.setReloadBlocked(reloadBlockKey, false);
+      if (identical(_appealDialogOwner, owner)) {
+        _appealDialogOwner = null;
+      }
+      if (identical(_appealDialogRouteOwner, owner)) {
+        _appealDialogRouteOwner = null;
+        _appealDialogNavigator = null;
+        _appealDialogRoute = null;
+      }
+      _releaseMemberDialog(owner);
     }
   }
-}
 
-class _ProofTile extends StatelessWidget {
-  const _ProofTile({
-    required this.title,
-    required this.subtitle,
-    required this.value,
-    required this.onAdd,
-    required this.onViewDetails,
-  });
-
-  final String title;
-  final String subtitle;
-  final String? value;
-  final VoidCallback onAdd;
-  final VoidCallback onViewDetails;
-
-  @override
-  Widget build(BuildContext context) {
-    final provided = value != null && value!.trim().isNotEmpty;
-    final safePreview = provided ? _preview(value!) : null;
-    return Card(
-      margin: const EdgeInsets.only(bottom: 8),
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        title: Text(title, style: context.textTheme.titleSmall),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(subtitle, style: context.textTheme.bodySmall),
-            const SizedBox(height: 4),
-            Text(
-              provided ? 'Provided' : 'Not provided',
-              style: context.textTheme.bodySmall?.copyWith(
-                color: provided
-                    ? Theme.of(context).colorScheme.tertiary
-                    : Theme.of(context).colorScheme.onSurfaceVariant,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            if (safePreview != null)
-              Text(
-                safePreview,
-                style: context.textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
-          ],
-        ),
-        trailing: TextButton(
-          onPressed: provided ? onViewDetails : onAdd,
-          child: Text(provided ? 'View details' : 'Add'),
-        ),
-      ),
-    );
-  }
-
-  String _preview(String raw) {
-    final trimmed = raw.trim();
-    if (trimmed.length <= 16) {
-      return trimmed;
+  void _dismissAppealDialog() {
+    final owner = _appealDialogOwner;
+    if (owner != null) {
+      _appealDialogOwner = null;
+      _releaseMemberDialog(owner);
     }
-    return '${trimmed.substring(0, 8)}...${trimmed.substring(trimmed.length - 8)}';
+
+    if (_appealDialogRouteOwner == null) return;
+    final navigator = _appealDialogNavigator;
+    final route = _appealDialogRoute;
+    _appealDialogRouteOwner = null;
+    _appealDialogNavigator = null;
+    _appealDialogRoute = null;
+    if (navigator == null || route == null) return;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!navigator.mounted || !route.isActive) return;
+      navigator.removeRoute(route);
+    });
   }
 }
 

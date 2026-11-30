@@ -2,6 +2,8 @@
 
 library feed_models;
 
+import 'package:lythaus/features/profile/domain/public_author_label.dart';
+
 /// LYTHAUS FEED DOMAIN MODELS
 ///
 /// 🎯 Purpose: Core domain models for social media feed features
@@ -14,6 +16,10 @@ class Post {
   final String authorId;
   final String authorUsername;
   final String text;
+  final String? title;
+  final String? viewerReaction;
+  final bool isPublication;
+  final String? backingPostId;
   final DateTime createdAt;
   final DateTime? updatedAt;
   final int likeCount;
@@ -41,6 +47,10 @@ class Post {
     required this.authorId,
     required this.authorUsername,
     required this.text,
+    this.title,
+    this.viewerReaction,
+    this.isPublication = false,
+    this.backingPostId,
     required this.createdAt,
     this.updatedAt,
     this.likeCount = 0,
@@ -73,11 +83,14 @@ class Post {
     final sourceJson = json['source'];
     final authorId =
         json['authorId']?.toString() ?? author?['id']?.toString() ?? '';
-    final username =
-        json['authorUsername'] as String? ??
-        author?['username'] as String? ??
-        author?['displayName'] as String? ??
-        authorId;
+    final username = publicAuthorLabel(
+      json['authorDisplayName'] as String? ??
+          author?['displayName'] as String? ??
+          json['authorUsername'] as String? ??
+          author?['username'] as String?,
+      handle: json['authorHandle'] as String? ?? author?['handle'] as String?,
+      authorId: authorId,
+    );
     final createdAtValue = json['createdAt'] ?? json['publishedAt'];
 
     String normalizeTrustStatus(Object? value) {
@@ -98,6 +111,17 @@ class Post {
       authorId: authorId,
       authorUsername: username,
       text: textValue,
+      title: json['title'] is String ? (json['title'] as String).trim() : null,
+      viewerReaction:
+          const [
+            'like',
+            'insightful',
+            'support',
+          ].contains(json['viewerReaction'])
+          ? json['viewerReaction'] as String
+          : null,
+      isPublication: json.containsKey('post_id'),
+      backingPostId: json['post_id'] as String?,
       createdAt:
           DateTime.tryParse(createdAtValue?.toString() ?? '') ??
           DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
@@ -173,6 +197,9 @@ class Post {
       'id': id,
       'authorId': authorId,
       'authorUsername': authorUsername,
+      if (title != null) 'title': title,
+      if (viewerReaction != null) 'viewerReaction': viewerReaction,
+      if (isPublication) 'post_id': backingPostId,
       'text': text,
       'createdAt': createdAt.toIso8601String(),
       if (updatedAt != null) 'updatedAt': updatedAt!.toIso8601String(),
@@ -456,10 +483,12 @@ class Comment {
       id: (json['id'] ?? json['commentId']) as String,
       postId: json['postId'] as String? ?? '',
       authorId: json['authorId'] as String? ?? '',
-      authorUsername:
-          json['authorUsername'] as String? ??
-          json['authorId'] as String? ??
-          'user',
+      authorUsername: publicAuthorLabel(
+        json['authorDisplayName'] as String? ??
+            json['authorUsername'] as String?,
+        handle: json['authorHandle'] as String?,
+        authorId: json['authorId'] as String?,
+      ),
       text: json['deleted'] == true
           ? '[deleted]'
           : (json['body'] ?? json['text']) as String? ?? '',

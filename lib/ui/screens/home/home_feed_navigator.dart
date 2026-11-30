@@ -1,24 +1,25 @@
 // ignore_for_file: public_member_api_docs
-
 // ignore_for_file: use_build_context_synchronously
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-
 import 'package:lythaus/features/auth/application/auth_providers.dart';
 import 'package:lythaus/features/feed/presentation/content_editor_screen.dart';
 import 'package:lythaus/features/feed/application/content_mutation.dart';
+import 'package:lythaus/features/feed/application/feed_read_session.dart';
 import 'package:lythaus/features/feed/presentation/create_post_screen.dart';
 import 'package:lythaus/core/analytics/analytics_events.dart';
 import 'package:lythaus/core/analytics/analytics_providers.dart';
 import 'package:lythaus/state/models/feed_models.dart';
 import 'package:lythaus/state/providers/feed_providers.dart';
 import 'package:lythaus/ui/components/lythaus_top_bar.dart';
+import 'package:lythaus/ui/components/feed_navigation_rail.dart';
 import 'package:lythaus/ui/components/feed_control_panel.dart';
-import 'package:lythaus/design_system/theme/theme_build_context_x.dart';
-import 'package:lythaus/design_system/tokens/motion.dart';
+import 'package:lythaus/ui/components/sign_in_required.dart';
 import 'package:lythaus/features/feed/presentation/post_detail_screen.dart';
+import 'package:lythaus/features/moderation/presentation/screens/appeal_history_screen.dart';
 import 'package:lythaus/ui/screens/home/custom_feed.dart';
 import 'package:lythaus/ui/screens/home/custom_feed_creation_flow.dart';
 import 'package:lythaus/ui/screens/home/discover_feed.dart';
@@ -32,74 +33,228 @@ class HomeFeedNavigator extends ConsumerStatefulWidget {
   const HomeFeedNavigator({
     super.key,
     this.section = AlphaFeedSection.discover,
+    this.initialFeedId,
   });
 
   final AlphaFeedSection section;
+  final String? initialFeedId;
 
   @override
   ConsumerState<HomeFeedNavigator> createState() => _HomeFeedNavigatorState();
 }
 
 class _HomeFeedNavigatorState extends ConsumerState<HomeFeedNavigator> {
-  late final PageController _pageController;
-  int _activeIndex = 0;
+  PageController? _pageController;
+  String _selectedId = 'discover';
+  String? _pagesIdentity;
+  FeedReadSession? _lastSession;
+  bool _feedControlsOpen = false;
+  final _feedControlsFocus = FocusNode(debugLabel: 'Feed controls');
+
+  String get _requestedId =>
+      widget.initialFeedId ??
+      switch (widget.section) {
+        AlphaFeedSection.discover => 'discover',
+        AlphaFeedSection.newsBoard => 'news',
+        AlphaFeedSection.myFeeds => '_custom',
+      };
 
   @override
   void initState() {
     super.initState();
-    _pageController = PageController();
+    _selectedId = _requestedId;
+  }
+
+  @override
+  void didUpdateWidget(HomeFeedNavigator oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialFeedId != widget.initialFeedId ||
+        oldWidget.section != widget.section) {
+      _selectedId = _requestedId;
+      _jumpToSelection();
+    }
   }
 
   @override
   void dispose() {
-    _pageController.dispose();
+    _pageController?.dispose();
+    _feedControlsFocus.dispose();
     super.dispose();
+  }
+
+  List<FeedModel> get _feeds => ref.read(feedListProvider);
+
+  List<String> _ids(List<FeedModel> feeds) => [
+    'discover',
+    'news',
+    ...feeds
+        .where((feed) => feed.type == FeedType.custom)
+        .map((feed) => feed.id),
+    'appeals',
+  ];
+
+  void _jumpToSelection() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _pageController?.hasClients != true) return;
+      final index = _ids(_feeds).indexOf(_selectedId);
+      if (index >= 0) _pageController!.jumpToPage(index);
+    });
+  }
+
+  void _selectId(String id, {bool fromSwipe = false}) {
+    if (_selectedId == id) return;
+    setState(() => _selectedId = id);
+    final index = _feeds.indexWhere((feed) => feed.id == id);
+    if (index >= 0) ref.read(currentFeedIndexProvider.notifier).state = index;
+    if (!fromSwipe) _jumpToSelection();
+    final router = GoRouter.maybeOf(context);
+    if (router != null) {
+      final uri = GoRouterState.of(context).uri;
+      router.go(
+        uri
+            .replace(queryParameters: {...uri.queryParameters, 'feed': id})
+            .toString(),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final feeds = _feedsForSection(ref.watch(feedListProvider));
-    final spacing = context.spacing;
-
-    if (feeds.isEmpty) {
-      return _buildEmptySection(context);
+    final session = ref.watch(feedReadSessionProvider);
+    if (_lastSession != null && !identical(_lastSession, session)) {
+      _selectedId = _requestedId;
+      _pagesIdentity = null;
     }
-
-    final activeIndex = _activeIndex.clamp(0, feeds.length - 1);
-    final activeFeed = feeds[activeIndex];
-
+    _lastSession = session;
+    final feeds = ref.watch(feedListProvider);
+    final custom = feeds.where((feed) => feed.type == FeedType.custom).toList();
+    final ids = _ids(feeds);
+    if (_selectedId == '_custom' && custom.isNotEmpty) {
+      _selectedId = custom.first.id;
+    }
+    final identity = ids.join('|');
+    if (identity != _pagesIdentity) {
+      final old = _pageController;
+      _pageController = PageController(
+        initialPage: ids.indexOf(_selectedId).clamp(0, ids.length - 1),
+      );
+      _pagesIdentity = identity;
+      WidgetsBinding.instance.addPostFrameCallback((_) => old?.dispose());
+    }
+    final labels = [
+      'Discovery',
+      'News',
+      ...custom.map((feed) => feed.name),
+      'Appeals',
+    ];
+    final customState = ref.watch(customFeedsProvider);
+    final entitlements = ref.watch(feedEntitlementsProvider);
     return Scaffold(
       body: SafeArea(
         child: Column(
           children: [
             LythausTopBar(
-              title: activeFeed.name,
-              onLogoTap: _openFeedControl,
-              onTitleTap: _openFeedControl,
+              title: 'Discovery',
+              logoFocusNode: _feedControlsFocus,
+              onLogoTap:
+                  feeds
+                          .where((feed) => feed.type != FeedType.moderation)
+                          .length >
+                      1
+                  ? _openFeedControl
+                  : null,
+              onTitleTap:
+                  feeds
+                          .where((feed) => feed.type != FeedType.moderation)
+                          .length >
+                      1
+                  ? _openFeedControl
+                  : null,
               onSearchTap: _openSearch,
               onTrendingTap: _openTrending,
               useWordmark: true,
             ),
-            SizedBox(height: spacing.xs),
+            FeedNavigationRail(
+              ids: ids,
+              labels: labels,
+              selectedId: _selectedId,
+              onSelect: _selectId,
+              onCreate: _createFeed,
+            ),
             const _OwnSubmissions(),
-            if (feeds.length > 1) ...[
-              _FeedSwitchRail(
-                feeds: feeds,
-                activeIndex: activeIndex,
-                onSelect: _onFeedSelected,
+            if (session.isAuthenticated &&
+                (customState.hasError || entitlements.hasError))
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    const Text('Some feeds could not be loaded.'),
+                    TextButton(
+                      onPressed: () {
+                        ref.invalidate(customFeedsProvider);
+                        ref.invalidate(feedEntitlementsProvider);
+                      },
+                      child: const Text('Retry feeds'),
+                    ),
+                  ],
+                ),
               ),
-              SizedBox(height: spacing.xs),
-            ],
             Expanded(
-              child: PageView.builder(
-                controller: _pageController,
-                physics: const NeverScrollableScrollPhysics(),
-                onPageChanged: (index) {
-                  setState(() => _activeIndex = index);
-                },
-                itemCount: feeds.length,
-                itemBuilder: (context, index) => _FeedPage(feed: feeds[index]),
-              ),
+              child: _selectedId == '_custom'
+                  ? _emptyCustomFeeds(
+                      customState.isLoading || entitlements.isLoading,
+                      customState.hasError || entitlements.hasError,
+                    )
+                  : !ids.contains(_selectedId)
+                  ? Center(
+                      child: Text(
+                        customState.isLoading || entitlements.isLoading
+                            ? 'Loading your feed'
+                            : 'This feed is unavailable. Choose another feed.',
+                      ),
+                    )
+                  : PageView.builder(
+                      key: ValueKey((identity, session)),
+                      controller: _pageController,
+                      onPageChanged: (index) =>
+                          _selectId(ids[index], fromSwipe: true),
+                      itemCount: ids.length,
+                      itemBuilder: (context, index) {
+                        final id = ids[index];
+                        if (id == 'appeals') {
+                          return session.isAuthenticated
+                              ? const AppealHistoryScreen(embedded: true)
+                              : const SignInRequired(
+                                  message: 'Sign in to view your appeals.',
+                                  returnTo: '/?feed=appeals',
+                                );
+                        }
+                        if (id == 'news' &&
+                            !feeds.any((feed) => feed.type == FeedType.news)) {
+                          return session.isGuest
+                              ? const SignInRequired(
+                                  message: 'Sign in to check your News access.',
+                                  returnTo: '/?feed=news',
+                                )
+                              : const NewsFeed(
+                                  feed: newsBoardFeedModel,
+                                  items: [],
+                                );
+                        }
+                        final matching = feeds.where((feed) => feed.id == id);
+                        if (matching.isEmpty) {
+                          return const Center(
+                            child: Text('Discover unavailable'),
+                          );
+                        }
+                        return _FeedPage(
+                          key: ValueKey((id, session)),
+                          feed: matching.first,
+                          session: session,
+                        );
+                      },
+                    ),
             ),
           ],
         ),
@@ -107,113 +262,113 @@ class _HomeFeedNavigatorState extends ConsumerState<HomeFeedNavigator> {
     );
   }
 
-  void _onFeedSelected(int index) {
-    setState(() => _activeIndex = index);
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _pageController.jumpToPage(index);
-      return;
-    }
-    _pageController.animateToPage(
-      index,
-      duration: LythMotion.standard,
-      curve: LythMotion.emphasisCurve,
-    );
-  }
-
-  List<FeedModel> _feedsForSection(List<FeedModel> feeds) {
-    return switch (widget.section) {
-      AlphaFeedSection.discover =>
-        feeds.where((feed) => feed.type == FeedType.discover).toList(),
-      AlphaFeedSection.myFeeds =>
-        feeds.where((feed) => feed.type == FeedType.custom).toList(),
-      AlphaFeedSection.newsBoard =>
-        feeds.where((feed) => feed.type == FeedType.news).toList(),
-    };
-  }
-
-  Widget _buildEmptySection(BuildContext context) {
-    final isMyFeeds = widget.section == AlphaFeedSection.myFeeds;
-    final title = switch (widget.section) {
-      AlphaFeedSection.discover => 'Discover',
-      AlphaFeedSection.myFeeds => 'My Feeds',
-      AlphaFeedSection.newsBoard => 'News Board',
-    };
-    final heading = switch (widget.section) {
-      AlphaFeedSection.discover => 'Discover unavailable',
-      AlphaFeedSection.myFeeds => 'No custom feeds yet',
-      AlphaFeedSection.newsBoard => 'News Board is Black-only',
-    };
-    final description = switch (widget.section) {
-      AlphaFeedSection.discover =>
-        'Try again when the Discover service is available.',
-      AlphaFeedSection.myFeeds =>
-        'Create a feed to follow the topics and accounts you choose.',
-      AlphaFeedSection.newsBoard =>
-        'News Board is available only to Black accounts. Lythaus confirms access before content loads.',
-    };
-    final icon = switch (widget.section) {
-      AlphaFeedSection.discover => Icons.explore_outlined,
-      AlphaFeedSection.myFeeds => Icons.dynamic_feed_outlined,
-      AlphaFeedSection.newsBoard => Icons.newspaper_outlined,
-    };
-    return Scaffold(
-      body: SafeArea(
-        child: Column(
-          children: [
-            LythausTopBar(
-              title: title,
-              onLogoTap: _openFeedControl,
-              onTitleTap: _openFeedControl,
-              onSearchTap: _openSearch,
-              onTrendingTap: _openTrending,
-              useWordmark: true,
+  Widget _emptyCustomFeeds(bool loading, bool failed) => Center(
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (loading) const CircularProgressIndicator(),
+          Text(
+            loading
+                ? 'Loading your feeds'
+                : failed
+                ? 'Couldn’t load your feeds'
+                : 'No custom feeds yet',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          const SizedBox(height: 12),
+          if (!failed)
+            const Text(
+              'Create a feed to follow the topics and accounts you choose.',
+              textAlign: TextAlign.center,
             ),
-            const _OwnSubmissions(),
-            Expanded(
-              child: Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(icon, size: 48),
-                      const SizedBox(height: 12),
-                      Text(
-                        heading,
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 8),
-                      Text(description, textAlign: TextAlign.center),
-                      if (isMyFeeds) ...[
-                        const SizedBox(height: 16),
-                        FilledButton.icon(
-                          onPressed: () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => const CustomFeedCreationFlow(),
-                            ),
-                          ),
-                          icon: const Icon(Icons.add),
-                          label: const Text('Create custom feed'),
-                        ),
-                      ],
-                    ],
-                  ),
+          if (!loading && !failed)
+            FilledButton.icon(
+              onPressed: _createFeed,
+              icon: const Icon(Icons.add),
+              label: const Text('Create custom feed'),
+            ),
+        ],
+      ),
+    ),
+  );
+
+  void _createFeed() {
+    final session = ref.read(feedReadSessionProvider);
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => session.isAuthenticated
+            ? const CustomFeedCreationFlow()
+            : const Scaffold(
+                body: SignInRequired(
+                  message: 'Sign in to create a custom feed.',
+                  returnTo: '/?feed=_custom',
                 ),
               ),
-            ),
-          ],
-        ),
       ),
     );
   }
 
   void _openFeedControl() {
+    if (_feedControlsOpen) return;
+    final session = ref.read(feedReadSessionProvider);
+    _feedControlsOpen = true;
     showModalBottomSheet<void>(
       context: context,
       useSafeArea: true,
       isScrollControlled: true,
-      builder: (_) => const SingleChildScrollView(child: FeedControlPanel()),
-    );
+      showDragHandle: true,
+      builder: (sheetContext) => Consumer(
+        builder: (context, sheetRef, _) {
+          if (!identical(sheetRef.watch(feedReadSessionProvider), session)) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (sheetContext.mounted &&
+                  ModalRoute.of(sheetContext)?.isCurrent == true) {
+                Navigator.of(sheetContext).pop();
+              }
+            });
+            return const SizedBox.shrink();
+          }
+          final available = sheetRef.watch(feedListProvider);
+          return CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.escape): () =>
+                  Navigator.of(sheetContext).pop(),
+            },
+            child: Focus(
+              autofocus: true,
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                heightFactor: 1,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: 640,
+                    maxHeight: MediaQuery.sizeOf(sheetContext).height * .72,
+                  ),
+                  child: SingleChildScrollView(
+                    child: FeedControlPanel(
+                      availableFeeds: available,
+                      selectedFeedId: _selectedId,
+                      onSelect: (feed) {
+                        Navigator.of(sheetContext).pop();
+                        if (session.isCurrent) _selectId(feed.id);
+                      },
+                      onClose: () => Navigator.of(sheetContext).pop(),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    ).whenComplete(() {
+      _feedControlsOpen = false;
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        _feedControlsFocus.requestFocus();
+      }
+    });
   }
 
   void _openTrending() {
@@ -293,44 +448,11 @@ class _OwnSubmissions extends ConsumerWidget {
   }
 }
 
-class _FeedSwitchRail extends StatelessWidget {
-  const _FeedSwitchRail({
-    required this.feeds,
-    required this.activeIndex,
-    required this.onSelect,
-  });
-
-  final List<FeedModel> feeds;
-  final int activeIndex;
-  final ValueChanged<int> onSelect;
-
-  @override
-  Widget build(BuildContext context) {
-    final spacing = context.spacing;
-    return SingleChildScrollView(
-      padding: EdgeInsets.symmetric(horizontal: spacing.md),
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: List.generate(feeds.length, (index) {
-          final feed = feeds[index];
-          return Padding(
-            padding: EdgeInsets.only(right: spacing.xs),
-            child: ChoiceChip(
-              label: Text(feed.name),
-              selected: index == activeIndex,
-              onSelected: (_) => onSelect(index),
-            ),
-          );
-        }),
-      ),
-    );
-  }
-}
-
 class _FeedPage extends ConsumerStatefulWidget {
-  const _FeedPage({required this.feed});
+  const _FeedPage({super.key, required this.feed, required this.session});
 
   final FeedModel feed;
+  final FeedReadSession session;
 
   @override
   ConsumerState<_FeedPage> createState() => _FeedPageState();
@@ -340,12 +462,16 @@ class _FeedPageState extends ConsumerState<_FeedPage> {
   static const double _estimatedCardExtent = 340;
   late final ScrollController _scrollController;
   bool _restoreApplied = false;
+  bool _restoreCallbackScheduled = false;
   bool _firstFeedLoadLogged = false;
+  FeedRestoreResult? _pendingRestoreResult;
 
   @override
   void initState() {
     super.initState();
-    _scrollController = ScrollController();
+    _scrollController = ScrollController(
+      onAttach: (_) => _scheduleRestoreIfPossible(),
+    );
     _scrollController.addListener(_persistRestoreSnapshot);
   }
 
@@ -370,10 +496,20 @@ class _FeedPageState extends ConsumerState<_FeedPage> {
     _logFirstFeedLoad(liveState);
     _applyRestoreIfReady(liveState: liveState, restoreResult: restoreResult);
 
-    if (liveState.isInitialLoading) {
+    if (liveState.requiresSignIn) {
+      return const SignInRequired(
+        message:
+            'Your session could not be verified. Sign in again or continue as a guest.',
+        returnTo: '/',
+      );
+    }
+
+    if (feed.type != FeedType.discover && liveState.isInitialLoading) {
       return const Center(child: CircularProgressIndicator());
     }
-    if (liveState.errorMessage != null && liveState.items.isEmpty) {
+    if (feed.type != FeedType.discover &&
+        liveState.errorMessage != null &&
+        liveState.items.isEmpty) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -395,9 +531,11 @@ class _FeedPageState extends ConsumerState<_FeedPage> {
     return _buildLiveFeed(
       context,
       ref,
-      items: liveState.items,
+      items: liveState.isInitialLoading ? const [] : liveState.items,
       hasMore: liveState.hasMore,
       isLoadingMore: liveState.isLoadingMore,
+      isRefreshing: liveState.isInitialLoading,
+      hasError: liveState.errorMessage != null,
       showNewPostsPill: restoreResult.showNewPostsPill,
       onNewPostsPillTap: _onNewPostsPillTap,
       controller: _scrollController,
@@ -410,6 +548,8 @@ class _FeedPageState extends ConsumerState<_FeedPage> {
     required List<FeedItem> items,
     required bool hasMore,
     required bool isLoadingMore,
+    required bool isRefreshing,
+    required bool hasError,
     required bool showNewPostsPill,
     required VoidCallback onNewPostsPillTap,
     required ScrollController controller,
@@ -423,11 +563,14 @@ class _FeedPageState extends ConsumerState<_FeedPage> {
           controller: controller,
           feed: feed,
           items: items,
-          onOpenItem: (item) => _openPostDetail(context, item.id),
+          onOpenItem: (item) =>
+              _openPostDetail(context, item.interactionPostId ?? item.id),
           currentUserId: currentUserId,
           onEditItem: (item) => _showEditPostDialog(context, ref, item),
           hasMore: hasMore,
           isLoadingMore: isLoadingMore,
+          isRefreshing: isRefreshing,
+          hasError: hasError,
           showNewPostsPill: showNewPostsPill,
           onNewPostsPillTap: onNewPostsPillTap,
           onLoadMore: () =>
@@ -440,7 +583,8 @@ class _FeedPageState extends ConsumerState<_FeedPage> {
           controller: controller,
           feed: feed,
           items: items,
-          onOpenItem: (item) => _openPostDetail(context, item.id),
+          onOpenItem: (item) =>
+              _openPostDetail(context, item.interactionPostId ?? item.id),
           currentUserId: currentUserId,
           onEditItem: (item) => _showEditPostDialog(context, ref, item),
           hasMore: hasMore,
@@ -457,7 +601,8 @@ class _FeedPageState extends ConsumerState<_FeedPage> {
           controller: controller,
           feed: feed,
           items: items,
-          onOpenItem: (item) => _openPostDetail(context, item.id),
+          onOpenItem: (item) =>
+              _openPostDetail(context, item.interactionPostId ?? item.id),
           currentUserId: currentUserId,
           onEditItem: (item) => _showEditPostDialog(context, ref, item),
           hasMore: hasMore,
@@ -482,13 +627,36 @@ class _FeedPageState extends ConsumerState<_FeedPage> {
       return;
     }
 
-    _restoreApplied = true;
+    _pendingRestoreResult = restoreResult;
+    _scheduleRestoreIfPossible();
+  }
+
+  void _scheduleRestoreIfPossible() {
+    if (_restoreApplied ||
+        _restoreCallbackScheduled ||
+        _pendingRestoreResult == null) {
+      return;
+    }
+    _restoreCallbackScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scrollController.hasClients) {
+      _restoreCallbackScheduled = false;
+      if (!mounted ||
+          !widget.session.isCurrent ||
+          _restoreApplied ||
+          !_scrollController.hasClients) {
         return;
       }
 
-      final maxExtent = _scrollController.position.maxScrollExtent;
+      final position = _scrollController.position;
+      if (!position.hasContentDimensions) {
+        _scheduleRestoreIfPossible();
+        WidgetsBinding.instance.scheduleFrame();
+        return;
+      }
+
+      _restoreApplied = true;
+      final restoreResult = _pendingRestoreResult!;
+      final maxExtent = position.maxScrollExtent;
       final targetOffset = restoreResult.offset.clamp(0, maxExtent).toDouble();
       if (targetOffset > 0) {
         _scrollController.jumpTo(targetOffset);
@@ -521,7 +689,7 @@ class _FeedPageState extends ConsumerState<_FeedPage> {
   }
 
   void _persistRestoreSnapshot() {
-    if (!_scrollController.hasClients) {
+    if (!widget.session.isCurrent || !_scrollController.hasClients) {
       return;
     }
 
@@ -548,6 +716,7 @@ class _FeedPageState extends ConsumerState<_FeedPage> {
     required double offset,
     required bool showNewPostsPill,
   }) {
+    if (!widget.session.isCurrent) return;
     final snapshots = ref.read(feedRestoreSnapshotsProvider);
     ref.read(feedRestoreSnapshotsProvider.notifier).state = {
       ...snapshots,
@@ -576,6 +745,7 @@ class _FeedPageState extends ConsumerState<_FeedPage> {
   }
 
   Future<void> _openPostDetail(BuildContext context, String postId) async {
+    if (!widget.session.isCurrent) return;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => PostDetailScreen(postId: postId)),
     );
@@ -586,15 +756,20 @@ class _FeedPageState extends ConsumerState<_FeedPage> {
     WidgetRef ref,
     FeedItem item,
   ) async {
+    if (!widget.session.isCurrent) return;
     final actor = ref.read(currentUserProvider)?.id;
     if (actor == null || actor.isEmpty || actor != item.authorId) return;
     final revised = await Navigator.of(context).push<Map<String, dynamic>>(
       MaterialPageRoute(
-        builder: (_) =>
-            ContentEditorScreen(contentId: item.id, text: item.body),
+        builder: (_) => ContentEditorScreen(
+          contentId: item.interactionPostId ?? item.id,
+          text: item.body,
+        ),
       ),
     );
-    if (!context.mounted || revised == null) return;
+    if (!context.mounted || !widget.session.isCurrent || revised == null) {
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(

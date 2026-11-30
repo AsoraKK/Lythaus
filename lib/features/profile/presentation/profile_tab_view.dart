@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lythaus/state/providers/settings_providers.dart';
 
@@ -24,10 +25,21 @@ class ProfileTabView extends ConsumerStatefulWidget {
 class _ProfileTabViewState extends ConsumerState<ProfileTabView>
     with TickerProviderStateMixin {
   static const _tabs = ['overview', 'posts', 'comments'];
+  static const _tabLabels = ['Overview', 'Posts', 'Comments'];
+  static const _panelIdentifiers = [
+    'profile-overview-panel',
+    'profile-posts-panel',
+    'profile-comments-panel',
+  ];
+  late final List<GlobalKey> _tabKeys = List.generate(
+    _tabs.length,
+    (index) => GlobalKey(debugLabel: 'profile-tab-$index'),
+  );
   late TabController _controller;
   bool _controllerInitialized = false;
   bool _reducedMotion = false;
   bool _syncingRoute = false;
+  int _focusedTabIndex = 0;
 
   @override
   void didChangeDependencies() {
@@ -61,6 +73,43 @@ class _ProfileTabViewState extends ConsumerState<ProfileTabView>
     _syncingRoute = false;
   }
 
+  KeyEventResult _handleTabKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isAltPressed ||
+        keyboard.isControlPressed ||
+        keyboard.isMetaPressed ||
+        keyboard.isShiftPressed) {
+      return KeyEventResult.ignored;
+    }
+    final direction = Directionality.of(context);
+    final previous = direction == TextDirection.ltr ? -1 : 1;
+    final next = -previous;
+    final targetIndex = switch (event.logicalKey) {
+      LogicalKeyboardKey.arrowLeft =>
+        (_focusedTabIndex + previous + _tabs.length) % _tabs.length,
+      LogicalKeyboardKey.arrowRight => (_focusedTabIndex + next) % _tabs.length,
+      LogicalKeyboardKey.home => 0,
+      LogicalKeyboardKey.end => _tabs.length - 1,
+      _ => null,
+    };
+    if (targetIndex == null) return KeyEventResult.ignored;
+
+    final tabContext = _tabKeys[targetIndex].currentContext;
+    if (tabContext != null) {
+      Focus.maybeOf(tabContext, createDependency: false)?.requestFocus();
+    }
+    _focusedTabIndex = targetIndex;
+    if (_controller.index != targetIndex) _controller.animateTo(targetIndex);
+    return KeyEventResult.handled;
+  }
+
+  void _onTabFocusChange(bool focused, int index) {
+    if (focused) _focusedTabIndex = index;
+  }
+
   void _onTabChanged() {
     if (_syncingRoute || _controller.indexIsChanging) return;
     final router = GoRouter.maybeOf(context);
@@ -68,13 +117,18 @@ class _ProfileTabViewState extends ConsumerState<ProfileTabView>
     final uri = GoRouterState.of(context).uri;
     final selected = _tabs[_controller.index];
     if ((uri.queryParameters['profileTab'] ?? 'overview') == selected) return;
-    router.go(
-      uri
-          .replace(
-            queryParameters: {...uri.queryParameters, 'profileTab': selected},
-          )
-          .toString(),
-    );
+    final location = uri
+        .replace(
+          queryParameters: {...uri.queryParameters, 'profileTab': selected},
+        )
+        .toString();
+    if (router.routerDelegate.currentConfiguration.last
+        is ImperativeRouteMatch) {
+      router.replace<void>(location);
+    } else {
+      // Keep direct routes declarative so their path remains in the URL.
+      router.go(location);
+    }
   }
 
   @override
@@ -86,32 +140,66 @@ class _ProfileTabViewState extends ConsumerState<ProfileTabView>
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        TabBar(
-          controller: _controller,
-          isScrollable: true,
-          tabAlignment: TabAlignment.start,
-          tabs: const [
-            Tab(text: 'Overview'),
-            Tab(text: 'Posts'),
-            Tab(text: 'Comments'),
-          ],
-        ),
-        Expanded(
-          child: TabBarView(
-            controller: _controller,
-            physics: ref.watch(horizontalSwipeEnabledProvider)
-                ? null
-                : const NeverScrollableScrollPhysics(),
-            children: [
-              _PersistentProfileTab(child: widget.overview),
-              _PersistentProfileTab(child: widget.posts),
-              _PersistentProfileTab(child: widget.comments),
-            ],
+    return FocusTraversalGroup(
+      child: Column(
+        children: [
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final scrollable =
+                  constraints.maxWidth <
+                  360 * MediaQuery.textScalerOf(context).scale(1);
+              return Semantics(
+                label: 'Profile sections',
+                child: Focus(
+                  canRequestFocus: false,
+                  onKeyEvent: _handleTabKeyEvent,
+                  child: TabBar(
+                    controller: _controller,
+                    onFocusChange: _onTabFocusChange,
+                    isScrollable: scrollable,
+                    tabAlignment: scrollable
+                        ? TabAlignment.start
+                        : TabAlignment.fill,
+                    indicatorSize: TabBarIndicatorSize.tab,
+                    tabs: [
+                      for (var index = 0; index < _tabs.length; index++)
+                        Semantics(
+                          identifier: 'profile-${_tabs[index]}-tab',
+                          child: Tab(
+                            key: _tabKeys[index],
+                            text: _tabLabels[index],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
-        ),
-      ],
+          Expanded(
+            child: TabBarView(
+              controller: _controller,
+              physics: ref.watch(horizontalSwipeEnabledProvider)
+                  ? null
+                  : const NeverScrollableScrollPhysics(),
+              children: [
+                for (var index = 0; index < _tabs.length; index++)
+                  Semantics(
+                    identifier: _panelIdentifiers[index],
+                    label: _tabLabels[index],
+                    child: _PersistentProfileTab(
+                      child: [
+                        widget.overview,
+                        widget.posts,
+                        widget.comments,
+                      ][index],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

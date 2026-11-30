@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:lythaus/features/auth/domain/auth_required_exception.dart';
 import 'package:lythaus/features/feed/application/social_feed_providers.dart';
 import 'package:lythaus/features/feed/domain/models.dart' as domain;
 import 'package:lythaus/features/feed/domain/social_feed_repository.dart';
@@ -146,7 +147,7 @@ void main() {
           ['public-author', trustStatus],
         );
         expect(item.feedId, surface);
-        expect(item.title, surface == 'search' ? 'Result' : 'Update');
+        expect(item.title, '');
         expect(item.authorshipLabel, 'Human-authored');
         expect(item.trustSummary.timeline.moderation, 'complete');
         expect(item.trustSummary.timeline.appeal, hasAppeal ? 'open' : null);
@@ -155,21 +156,18 @@ void main() {
         expect(item.trustSummary.verifiedContextBadgeEligible, !hasAppeal);
         expect(item.trustSummary.featuredEligible, !hasAppeal);
         expect(card.canEdit, isFalse);
-        expect(find.byTooltip('Post actions'), findsNothing);
+        expect(find.byTooltip('Post actions'), findsOneWidget);
         expect(
-          find.text(hasAppeal ? 'Under appeal' : 'Verified signals attached'),
-          findsOneWidget,
+          find.text('Appeal in progress'),
+          hasAppeal ? findsOneWidget : findsNothing,
         );
-        expect(find.text('Authorship: Human-authored'), findsOneWidget);
-        await tester.ensureVisible(find.text('Trust details'));
+        expect(find.text('Verified signals attached'), findsNothing);
+        expect(find.text('Author declaration: Human-authored'), findsOneWidget);
+        await tester.ensureVisible(find.byTooltip('Post actions'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Trust details'));
+        await tester.tap(find.byTooltip('Post actions'));
         await tester.pumpAndSettle();
-        expect(tester.takeException(), isNull, reason: 'after expanding trust');
-        expect(
-          find.bySemanticsLabel(RegExp('^View content history')),
-          findsOneWidget,
-        );
+        expect(find.text('Post details'), findsOneWidget);
         semantics.dispose();
         expect(tester.takeException(), isNull);
       });
@@ -374,6 +372,33 @@ void main() {
       find.text('Could not load search. Please try again.'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('feed search offers account recovery for an invalid session', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          feedSearchProvider.overrideWith(
+            () => _SearchNotifier(
+              (_) => Future.error(const AuthRequiredException()),
+            ),
+          ),
+        ],
+        child: const MaterialApp(home: FeedSearchScreen(initialQuery: 'civic')),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+        'Your session could not be verified. Sign in again or continue as a guest.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Sign in'), findsOneWidget);
+    expect(find.text('Could not load search. Please try again.'), findsNothing);
   });
 
   testWidgets('feed search clear button resets query', (tester) async {

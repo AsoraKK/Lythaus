@@ -5,6 +5,7 @@ import { assertExpectedHostname, correlationId, json, logEvent } from '@lythaus/
 import { constantTimeEqual, decryptField, hmacLookup, uuidv7 } from '@lythaus/security';
 import { adminCorsPreflight, assertAdminMutationRequest, withAdminCors } from './admin-cors-policy.ts';
 import { requireActiveAdminMembership, verifiedAccessSubject, type AdminActor } from './admin-access-runtime-policy.ts';
+import type { IsolatedAdminReadFailure } from './isolated-admin-read-failure.ts';
 import { readBoundedJson } from './request-body-policy.ts';
 import { handleAdminBeta } from './authenticity-beta.ts';
 import { handleAdminAlpha } from './authenticity-alpha.ts';
@@ -16,6 +17,8 @@ import { triageCommunityAppeal } from '../../../packages/db/src/community-appeal
 import { communityTriageQueue, readCommunityTriageEvidence } from '../../../packages/db/src/community-appeal-access.ts';
 import { handleMonthlyContextReview } from './monthly-context-review.ts';
 import { appealOutcomeAuditPlan, assertActionableModerationCase, evaluateAppealFromRecords, parseAppealAdjudicationRequest, type AppealAdjudicationRecord, type AppealVoteRecord } from './runtime-policy.ts';
+import { reopenModerationCase } from './moderation-rereview-runtime.ts';
+import { assertExpectedModerationReviewCycle } from '../../../packages/db/src/moderation-review-cycle.ts';
 import { assertWaitlistAdminRole, assertWaitlistStatusTransition, parseWaitlistId, parseWaitlistRetentionHoldUpdate, parseWaitlistStatusUpdate, requireWaitlistEncryptionKey, waitlistAuditMetadata, waitlistPageRequest, WAITLIST_SEARCH_MAX_CANDIDATES } from './waitlist-runtime-policy.ts';
 import {
   createWaitlistEntry,
@@ -53,6 +56,7 @@ const ADMIN_ERROR_CODES = new Set([
   'monthly_context_request_invalid', 'monthly_context_rubric_mismatch', 'monthly_context_idempotency_reused',
   'monthly_context_revision_conflict', 'monthly_context_rules_locked', 'monthly_context_scope_changed',
   'monthly_context_publication_ineligible',
+  'moderation_case_revision_conflict', 'moderation_case_state_conflict',
   'account_support_owner_required', 'account_support_unavailable', 'account_support_invalid_filter',
   'overview_owner_required', 'overview_unavailable', 'overview_invalid_period',
   'admin_mutation_content_type_invalid', 'admin_mutation_origin_invalid', 'admin_role_required', 'admin_subject_key_not_configured',
@@ -63,7 +67,7 @@ const ADMIN_ERROR_CODES = new Set([
   'appeal_adjudication_list_forbidden', 'appeal_adjudication_not_recorded', 'appeal_adjudicator_conflict',
   'appeal_adjudicator_required', 'appeal_adjudicator_role_invalid',
   'appeal_adjudicator_training_required', 'appeal_already_resolved', 'appeal_not_found',
-  'appeal_policy_version_unsupported', 'appeal_risk_class_invalid',
+  'appeal_policy_version_unsupported', 'appeal_profile_access_unavailable', 'appeal_resolution_unavailable', 'appeal_risk_class_invalid',
   'appeal_subject_not_found', 'appeal_vote_decision_invalid', 'appeal_vote_level_invalid',
   'appeal_vote_qualification_invalid', 'appeal_vote_weight_invalid',
   'invalid_account_status', 'invalid_date_filter', 'invalid_display_name', 'invalid_editorial_publication', 'invalid_handle', 'invalid_json',
@@ -84,8 +88,8 @@ function adminError(error: unknown): { exposedCode: string; internalCode: string
     : ['access_required', 'access_assertion_invalid', 'access_subject_missing'].includes(exposedCode) ? 401
       : ['auth_data_unavailable', 'auth_email_dispatch_unavailable'].includes(exposedCode) ? 503
         : ['admin_role_required', 'admin_mutation_origin_invalid', 'account_support_owner_required', 'overview_owner_required', 'community_appeal_triage_not_allowed', 'monthly_context_actor_not_allowed', 'appeal_adjudication_list_forbidden', 'profile_editing_unavailable'].includes(exposedCode) ? 403
-          : ['community_appeals_unavailable', 'monthly_context_unavailable'].includes(exposedCode) ? 503
-            : ['community_appeal_state_conflict', 'monthly_context_idempotency_reused', 'monthly_context_revision_conflict', 'monthly_context_rules_locked', 'monthly_context_scope_changed'].includes(exposedCode) ? 409
+          : ['appeal_profile_access_unavailable', 'appeal_resolution_unavailable', 'community_appeals_unavailable', 'monthly_context_unavailable'].includes(exposedCode) ? 503
+            : ['community_appeal_state_conflict', 'monthly_context_idempotency_reused', 'monthly_context_revision_conflict', 'monthly_context_rules_locked', 'monthly_context_scope_changed', 'moderation_case_revision_conflict', 'moderation_case_state_conflict'].includes(exposedCode) ? 409
           : exposedCode === 'not_found' || exposedCode.endsWith('_not_found') ? 404
               : ['appeal_adjudication_locked', 'appeal_already_resolved', 'email_already_verified', 'idempotency_in_progress', 'idempotency_key_reused', 'moderation_case_already_resolved', 'moderation_case_superseded', 'moderation_declaration_missing', 'user_email_exists', 'waitlist_duplicate', 'waitlist_status_transition_invalid'].includes(exposedCode) ? 409
               : exposedCode === 'waitlist_search_limit_exceeded' ? 422
@@ -102,12 +106,22 @@ function hasReadinessAuthorization(request: Request, env: Env): boolean {
   return constantTimeEqual(new TextEncoder().encode(configured), new TextEncoder().encode(supplied));
 }
 
-async function requireAdmin(request: Request, env: Env): Promise<AdminActor> {
+async function lookupAdmin(request: Request, env: Env, ReadFailure?: typeof IsolatedAdminReadFailure): Promise<AdminActor> {
   if (!env.ACCESS_SUBJECT_HMAC_KEY) throw new Error('admin_subject_key_not_configured');
-  const subjectHmac = hmacLookup(await verifiedAccessSubject(request, env), env.ACCESS_SUBJECT_HMAC_KEY);
-  const result = await query<{ user_id: string; role: string }>(env.DB_ADMIN_FRESH,
+  const subject = await verifiedAccessSubject(request, env);
+  let stage: 'subject_hmac' | 'binding_access' = 'subject_hmac';
+  let subjectHmac: string;
+  let binding: HyperdriveBinding;
+  try {
+    subjectHmac = hmacLookup(subject, env.ACCESS_SUBJECT_HMAC_KEY);
+    stage = 'binding_access';
+    binding = env.DB_ADMIN_FRESH;
+  } catch (error) {
+    throw ReadFailure ? new ReadFailure(stage, error) : error;
+  }
+  const result = await query<{ user_id: string; role: string }>(binding,
     `SELECT user_id, role FROM identity.admin_memberships WHERE access_subject_hmac = decode($1, 'base64') AND active = true`,
-    [subjectHmac]
+    [subjectHmac], ReadFailure ? (stage, error) => new ReadFailure(stage, error) : undefined,
   );
   if (result.rowCount !== 1) throw new Error('admin_role_required');
   return requireActiveAdminMembership(result.rows[0]);
@@ -134,10 +148,32 @@ async function enforceAdminRateLimit(request: Request, env: Env, actorId: string
 async function listModerationCases(env: Env): Promise<unknown[]> {
   const result = await query(env.DB_ADMIN_FRESH,
     `SELECT c.id, c.content_type, c.content_id, c.state, c.policy_version, c.created_at,
+            CASE WHEN c.state = 'resolved' AND c.resolved_at IS NOT NULL
+                       AND c.source_event_id IS NOT NULL AND latest_decision.id IS NOT NULL
+              THEN jsonb_build_object(
+                'resolvedAt', to_char(c.resolved_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+                'sourceEventId', c.source_event_id::text,
+                'decisionId', latest_decision.id::text
+              )
+              ELSE NULL
+            END AS revision, review_cycle.id::text AS "reviewCycleId",
             count(f.id)::integer AS flag_count
      FROM moderation.cases c
      LEFT JOIN moderation.content_flags f ON f.content_type = c.content_type AND f.content_id = c.content_id
-     GROUP BY c.id, c.content_type, c.content_id, c.state, c.policy_version, c.created_at
+     LEFT JOIN LATERAL (
+       SELECT decision.id FROM moderation.decisions decision
+        WHERE decision.case_id = c.id
+        ORDER BY decision.created_at DESC, decision.id DESC
+        LIMIT 1
+     ) latest_decision ON true
+     LEFT JOIN LATERAL (
+       SELECT audit.id FROM system.audit_events audit
+        WHERE audit.target_type = 'moderation_case' AND audit.target_id = c.id
+          AND audit.action = 'moderation.case.reopened'
+        ORDER BY audit.created_at DESC, audit.id DESC LIMIT 1
+     ) review_cycle ON true
+     GROUP BY c.id, c.content_type, c.content_id, c.state, c.policy_version, c.created_at,
+              c.resolved_at, c.source_event_id, latest_decision.id, review_cycle.id
      ORDER BY (c.state = 'open') DESC, c.created_at ASC LIMIT 200`);
   return result.rows;
 }
@@ -305,14 +341,20 @@ async function searchUsers(request: Request, env: Env): Promise<Response> {
 
 async function setUserTier(request: Request, env: Env, actor: { userId: string; role: string }, userId: string, correlation: string): Promise<Response> {
   if (actor.role !== 'administrator') throw new Error('admin_role_required');
+  const targetUserId = parseAdminUserId(userId).toLowerCase();
   const input = await readBoundedJson<{ tier?: 'free' | 'premium' | 'black'; reasonCode?: string }>(request);
+  rejectUnknownFields(input, ['tier', 'reasonCode']);
   if (!input.tier || !['free', 'premium', 'black'].includes(input.tier)) throw new Error('invalid_subscription_tier');
   if (!input.reasonCode || !/^[A-Z0-9_.:-]{2,80}$/.test(input.reasonCode)) throw new Error('reason_code_required');
   const sourceEventId = uuidv7();
   const changed = await transaction(env.DB_ADMIN_FRESH, async (client) => {
+    await client.query(
+      `SELECT pg_advisory_xact_lock(hashtextextended('user-entitlement:' || $1::uuid::text, 0))`,
+      [targetUserId],
+    );
     const current = await client.query<{ subscription_tier: string }>(
       `SELECT subscription_tier FROM identity.user_entitlements WHERE user_id = $1 FOR UPDATE`,
-      [userId],
+      [targetUserId],
     );
     const tierBefore = current.rows[0]?.subscription_tier ?? 'free';
     if (tierBefore === input.tier) return false;
@@ -320,31 +362,31 @@ async function setUserTier(request: Request, env: Env, actor: { userId: string; 
       `INSERT INTO identity.user_entitlements (user_id, subscription_tier, updated_by)
        VALUES ($1, $2, $3)
        ON CONFLICT (user_id) DO UPDATE SET subscription_tier = EXCLUDED.subscription_tier,
-         updated_by = EXCLUDED.updated_by, updated_at = now()`, [userId, input.tier, actor.userId]);
+         updated_by = EXCLUDED.updated_by, updated_at = now()`, [targetUserId, input.tier, actor.userId]);
     await client.query(
       `INSERT INTO system.audit_events (id, actor_id, action, target_type, target_id, reason_code, correlation_id, metadata)
        VALUES ($1, $2, 'user.tier_changed', 'user', $3, $4, $5, $6::jsonb)`,
-      [sourceEventId, actor.userId, userId, input.reasonCode, correlation, JSON.stringify({ tier: input.tier })]);
+      [sourceEventId, actor.userId, targetUserId, input.reasonCode, correlation, JSON.stringify({ tier: input.tier })]);
     await client.query(
       `INSERT INTO system.outbox_events (id, event_type, aggregate_type, aggregate_id, actor_id, payload, correlation_id)
        VALUES ($1, 'identity.user.tier_changed', 'user', $2, $3, $4::jsonb, $5)`,
-      [sourceEventId, userId, actor.userId, JSON.stringify({ userId, tier: input.tier }), correlation],
+      [sourceEventId, targetUserId, actor.userId, JSON.stringify({ userId: targetUserId, tier: input.tier }), correlation],
     );
     await recordUserActivity(client, {
-      id: uuidv7(), userId, actorUserId: actor.userId,
+      id: uuidv7(), userId: targetUserId, actorUserId: actor.userId,
       eventType: 'rewards.subscription_tier_changed', category: 'rewards', source: 'admin_api',
       sourceEventId, correlationId: correlation,
       title: 'Subscription tier changed',
       explanation: 'An authorised administrator changed your subscription entitlement. This does not change reputation.',
       result: 'succeeded', reasonCode: input.reasonCode, policyVersion: ACTIVITY_POLICY_VERSION,
-      objectType: 'subscription_tier', objectId: userId, reputationEffect: 'none', appealable: false,
+      objectType: 'subscription_tier', objectId: targetUserId, reputationEffect: 'none', appealable: false,
       retentionClass: 'security',
       metadata: { tierBefore, tierAfter: input.tier, entitlementType: 'subscription_tier' },
       createdAt: new Date().toISOString(),
     });
     return true;
   });
-  return json({ userId, tier: input.tier, changed }, { headers: { 'x-correlation-id': correlation, 'cache-control': 'private, no-store' } });
+  return json({ userId: targetUserId, tier: input.tier, changed }, { headers: { 'x-correlation-id': correlation, 'cache-control': 'private, no-store' } });
 }
 
 async function legalHolds(request: Request, env: Env, actor: { userId: string; role: string }, correlation: string): Promise<Response> {
@@ -457,7 +499,7 @@ function moderationState(outcome: 'allow' | 'block' | 'queue'): 'allowed' | 'blo
 }
 
 async function decideModeration(request: Request, env: Env, actor: { userId: string; role: string }, caseId: string, correlation: string): Promise<Response> {
-  const input = await readBoundedJson<{ outcome?: 'allow' | 'block' | 'queue'; reasonCode?: string; publicLabel?: string }>(request);
+  const input = await readBoundedJson<{ outcome?: 'allow' | 'block' | 'queue'; reasonCode?: string; publicLabel?: string; expectedReviewCycleId?: unknown }>(request);
   if (!input.outcome || !['allow', 'block', 'queue'].includes(input.outcome)) throw new Error('invalid_moderation_outcome');
   if (!input.reasonCode || !/^[A-Z0-9_.:-]{2,80}$/.test(input.reasonCode)) throw new Error('reason_code_required');
   const outcome = input.outcome;
@@ -520,6 +562,7 @@ async function decideModeration(request: Request, env: Env, actor: { userId: str
       currentSourceEventId: contentRecord?.current_source_event_id,
       contentActive: contentRecord?.content_active === true,
     });
+    const reviewCycleId = await assertExpectedModerationReviewCycle(client, caseId, input.expectedReviewCycleId);
     const moderationCase = { ...caseRecord, ...contentRecord } as ModerationCaseRecord & ModerationContentRecord;
     if (input.publicLabel !== undefined
       && (outcome !== 'allow' || !['post', 'comment'].includes(moderationCase.content_type))
@@ -541,8 +584,14 @@ async function decideModeration(request: Request, env: Env, actor: { userId: str
     const caseUpdate = await client.query(
       `UPDATE moderation.cases
           SET state = $1, resolved_at = CASE WHEN $1 = 'open' THEN NULL ELSE now() END
-        WHERE id = $2 AND state = 'open' AND source_event_id = $3`,
-      [outcome === 'queue' ? 'open' : 'resolved', caseId, moderationCase.source_event_id],
+        WHERE id = $2 AND state = 'open' AND source_event_id = $3
+          AND $4::uuid IS NOT DISTINCT FROM (
+            SELECT audit.id FROM system.audit_events audit
+             WHERE audit.target_type = 'moderation_case' AND audit.target_id = moderation.cases.id
+               AND audit.action = 'moderation.case.reopened'
+             ORDER BY audit.created_at DESC, audit.id DESC LIMIT 1
+          )`,
+      [outcome === 'queue' ? 'open' : 'resolved', caseId, moderationCase.source_event_id, reviewCycleId],
     );
     if (caseUpdate.rowCount !== 1) throw new Error('moderation_case_superseded');
     // Appeals remain open until the independently recorded review and adjudication policy resolves them.
@@ -628,6 +677,7 @@ async function decideModeration(request: Request, env: Env, actor: { userId: str
             authorId: moderationCase.subject_user_id,
             postId: moderationCase.post_id,
             parentId: moderationCase.parent_id,
+            ...(moderationCase.content_type === 'comment' ? { sourceEventId: moderationCase.source_event_id, decisionId } : {}),
             declaredCreationMode: moderationCase.declared_creation_mode,
             reasonCode: input.reasonCode,
           })],
@@ -656,7 +706,7 @@ async function decideModeration(request: Request, env: Env, actor: { userId: str
     await client.query(
       `INSERT INTO system.audit_events (id, actor_id, action, target_type, target_id, reason_code, correlation_id, metadata)
        VALUES ($1, $2, 'moderation.decision', 'moderation_case', $3, $4, $5, $6::jsonb)`,
-      [uuidv7(), actor.userId, caseId, input.reasonCode, correlation, JSON.stringify({ outcome, role: actor.role, decisionId })],
+      [uuidv7(), actor.userId, caseId, input.reasonCode, correlation, JSON.stringify({ outcome, role: actor.role, decisionId, reviewCycleId })],
     );
     return { publicLabel };
   });
@@ -692,29 +742,42 @@ async function adjudicateAppeal(request: Request, env: Env, actor: { userId: str
               CASE c.content_type
                 WHEN 'post' THEN p.moderation_source_event_id
                 WHEN 'comment' THEN cm.moderation_source_event_id
-                WHEN 'profile' THEN profile.moderation_source_event_id
                 ELSE NULL
               END AS current_source_event_id,
               CASE c.content_type
                 WHEN 'post' THEN p.id IS NOT NULL AND p.deleted_at IS NULL
                 WHEN 'comment' THEN cm.id IS NOT NULL AND cm.deleted_at IS NULL
-                WHEN 'profile' THEN profile.user_id IS NOT NULL AND profile_user.status = 'active'
                 ELSE false
               END AS content_active
          FROM moderation.appeals a
          JOIN moderation.cases c ON c.id = a.case_id
          LEFT JOIN content.posts p ON c.content_type = 'post' AND p.id = c.content_id
          LEFT JOIN content.comments cm ON c.content_type = 'comment' AND cm.id = c.content_id
-         LEFT JOIN social.profiles profile ON c.content_type = 'profile' AND profile.user_id = c.content_id
-         LEFT JOIN identity.users profile_user ON profile_user.id = profile.user_id
         WHERE a.id = $1
         FOR UPDATE OF a`,
       [appealId],
     );
-    const appeal = appealResult.rows[0];
+    let appeal = appealResult.rows[0];
     if (!appeal) throw new Error('appeal_not_found');
     if (appeal.appeal_state !== 'open') throw new Error('appeal_already_resolved');
     if (appeal.appeal_policy_version !== APPEAL_POLICY.version) throw new Error('appeal_policy_version_unsupported');
+    if (appeal.content_type === 'profile') {
+      const profileAccess = await client.query<{ allowed: boolean }>(
+        `SELECT has_schema_privilege(current_user, 'social', 'USAGE')
+                AND has_table_privilege(current_user, 'social.profiles', 'SELECT') AS allowed`,
+      );
+      if (profileAccess.rows[0]?.allowed !== true) throw new Error('appeal_profile_access_unavailable');
+      const profileResult = await client.query<{ current_source_event_id: string | null; content_active: boolean }>(
+        `SELECT profile.moderation_source_event_id AS current_source_event_id,
+                profile.user_id IS NOT NULL AND profile_user.status = 'active' AS content_active
+           FROM social.profiles profile
+           JOIN identity.users profile_user ON profile_user.id = profile.user_id
+          WHERE profile.user_id = $1
+          FOR UPDATE OF profile, profile_user`,
+        [appeal.content_id],
+      );
+      appeal = { ...appeal, ...profileResult.rows[0] };
+    }
     if (!appeal.subject_user_id) throw new Error('appeal_subject_not_found');
     if (appeal.appellant_id === actor.userId || appeal.subject_user_id === actor.userId) throw new Error('appeal_adjudicator_conflict');
     const qualification = await client.query<{ user_id: string }>(
@@ -770,6 +833,7 @@ async function adjudicateAppeal(request: Request, env: Env, actor: { userId: str
       adjudications: adjudicationResult.rows,
     });
     const outcomePlan = appealOutcomeAuditPlan(evaluation);
+    if (evaluation.status === 'resolved' && evaluation.finalDecision === 'overturn') throw new Error('appeal_resolution_unavailable');
     await client.query(
       `INSERT INTO moderation.appeal_outcomes
          (appeal_id, risk_class, reviewer_panel_decision, final_decision, completed_reviewers, total_weight,
@@ -854,44 +918,8 @@ async function adjudicateAppeal(request: Request, env: Env, actor: { userId: str
         [appealId],
       );
       if (resolved.rowCount !== 1) throw new Error('appeal_already_resolved');
-      let contentReversed = false;
-      if (resolution.reverseContent
-        && appeal.content_active
-        && appeal.source_event_id === appeal.current_source_event_id) {
-        let contentUpdate;
-        if (appeal.content_type === 'post') {
-          contentUpdate = await client.query(
-            `UPDATE content.posts
-                SET moderation_state = 'allowed', published_at = COALESCE(published_at, now()), updated_at = now()
-              WHERE id = $1 AND moderation_source_event_id = $2 AND deleted_at IS NULL`,
-            [appeal.content_id, appeal.source_event_id],
-          );
-        } else if (appeal.content_type === 'comment') {
-          contentUpdate = await client.query(
-            `UPDATE content.comments
-                SET moderation_state = 'allowed', updated_at = now()
-              WHERE id = $1 AND moderation_source_event_id = $2 AND deleted_at IS NULL`,
-            [appeal.content_id, appeal.source_event_id],
-          );
-        } else if (appeal.content_type === 'profile') {
-          contentUpdate = await client.query(
-            `UPDATE social.profiles
-                SET moderation_state = 'allowed', updated_at = now()
-              WHERE user_id = $1 AND moderation_source_event_id = $2`,
-            [appeal.content_id, appeal.source_event_id],
-          );
-        }
-        contentReversed = contentUpdate?.rowCount === 1;
-      }
-      if (contentReversed) {
-        await client.query(
-          `INSERT INTO moderation.appeal_outcome_effects
-             (id, appeal_id, effect_type, target_type, target_id, source_event_id)
-           VALUES ($1, $2, 'content_reversal', $3, $4, $2)
-           ON CONFLICT (appeal_id, effect_type, target_type, target_id) DO NOTHING`,
-          [uuidv7(), appealId, appeal.content_type, appeal.content_id],
-        );
-      }
+      const contentReversed = false;
+      const contentReversalHold = resolution.reverseContent ? 'challenged_decision_unavailable' : null;
       await client.query(
         `UPDATE trust.provenance_events
             SET appeal_state = 'resolved', final_decision = $1
@@ -942,7 +970,16 @@ async function adjudicateAppeal(request: Request, env: Env, actor: { userId: str
       await client.query(
         `INSERT INTO system.audit_events (id, actor_id, action, target_type, target_id, reason_code, correlation_id, metadata)
          VALUES ($1, $2, $3, 'appeal', $4, $5, $6, $7::jsonb)`,
-        [uuidv7(), actor.userId, resolution.auditAction, appealId, input.reasonCode, correlation, JSON.stringify({ outcome: resolution.finalDecision, riskClass, policyVersion: evaluation.policyVersion, contentReversed })],
+        [uuidv7(), actor.userId, resolution.auditAction, appealId, input.reasonCode, correlation, JSON.stringify({
+          outcome: resolution.finalDecision,
+          riskClass,
+          policyVersion: evaluation.policyVersion,
+          contentReversed,
+          contentReversalHold,
+          challengeBinding: resolution.reverseContent ? 'unavailable' : null,
+          sourceEventId: appeal.source_event_id,
+          challengedDecisionId: null,
+        })],
       );
       await client.query(
         `INSERT INTO system.outbox_events (id, event_type, aggregate_type, aggregate_id, actor_id, payload)
@@ -1124,8 +1161,25 @@ async function updateAccountStatus(request: Request, env: Env, actor: { userId: 
 
 import { dispatchKeeperEmail } from './auth-email-dispatch-adapter.ts';
 
+class IsolatedAdminReadContext {
+  readonly ReadFailure: typeof IsolatedAdminReadFailure;
+  readonly identifyResponse: (response: Response, env: Env) => Response;
+
+  constructor(ReadFailure: typeof IsolatedAdminReadFailure, identifyResponse: IsolatedAdminReadContext['identifyResponse']) {
+    this.ReadFailure = ReadFailure;
+    this.identifyResponse = identifyResponse;
+  }
+}
+
+export function createIsolatedAdminReadContext(ReadFailure: typeof IsolatedAdminReadFailure, identifyResponse: IsolatedAdminReadContext['identifyResponse']) {
+  return Object.freeze(new IsolatedAdminReadContext(ReadFailure, identifyResponse));
+}
+
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, context?: unknown): Promise<Response> {
+    const isolated = context instanceof IsolatedAdminReadContext ? context : undefined;
+    const ReadFailure = isolated?.ReadFailure;
+    const requireAdmin = (request: Request, env: Env) => lookupAdmin(request, env, ReadFailure);
     const id = correlationId(request);
     const cors = (response: Response) => withAdminCors(request, env.CORS_ALLOWED_ORIGINS, response);
     try {
@@ -1244,6 +1298,15 @@ export default {
       if (request.method === 'GET' && url.pathname === '/api/admin/moderation/cases') {
         return cors(json({ items: await listModerationCases(env) }, { headers: { 'x-correlation-id': id, 'cache-control': 'private, no-store' } }));
       }
+      const moderationRereview = url.pathname.match(/^\/api\/admin\/moderation\/cases\/([^/]+)\/rereview$/);
+      if (request.method === 'POST' && moderationRereview) {
+        assertAdminMutationRequest(request, env.CORS_ALLOWED_ORIGINS);
+        const input = await readBoundedJson<unknown>(request);
+        const reopened = await transaction(env.DB_ADMIN_FRESH, client => reopenModerationCase(
+          client, moderationRereview[1], actor, id, input,
+        ));
+        return cors(json(reopened, { headers: { 'x-correlation-id': id, 'cache-control': 'private, no-store' } }));
+      }
       if (request.method === 'GET' && url.pathname === '/api/admin/audit') {
         const result = await query(env.DB_ADMIN_FRESH,
           `SELECT id, actor_id, action, target_type, target_id, reason_code, correlation_id, metadata, created_at
@@ -1345,6 +1408,8 @@ export default {
       return cors(json({ error: 'not_found', correlationId: id }, { status: 404 }));
     } catch (error) {
       const classified = adminError(error);
+      const diagnostic = ReadFailure && error instanceof ReadFailure ? error.diagnostic : undefined;
+      if (ReadFailure && classified.exposedCode === 'admin_request_failed') classified.internalCode = classified.exposedCode;
       logEvent({
         service: 'lythaus-admin-api',
         correlationId: id,
@@ -1352,10 +1417,12 @@ export default {
         internalErrorCode: classified.internalCode,
         route: new URL(request.url).pathname,
       });
-      return cors(json(
-        { error: classified.exposedCode, correlationId: id },
+      const response = cors(json(
+        { error: classified.exposedCode, correlationId: id, ...(diagnostic ? {diagnostic} : {}) },
         { status: classified.status, headers: { 'cache-control': 'private, no-store', 'x-correlation-id': id } },
       ));
+      return isolated && (diagnostic || classified.exposedCode === 'admin_role_required')
+        ? isolated.identifyResponse(response, env) : response;
     }
   },
 };
