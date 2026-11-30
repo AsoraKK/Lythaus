@@ -159,6 +159,33 @@ test('fallback adapter never invents acceptance after a timeout or malformed res
   assert.equal((await sendTransactionalEmail(env,message)).provider,'fallback-email');
 });
 
+test('fallback redirects terminate delivery while rate limits and outages still queue a retry', async t => {
+  const env = { ...base, EMAIL_PROVIDER_MODE: 'fallback', EMAIL_PROVIDER_URL: 'https://fixture.invalid/send',
+    EMAIL_PROVIDER_TOKEN: 'local-fixture' };
+  const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected provider request'));
+  for (const status of [301, 302, 303, 307, 308, 429, 503]) {
+    const providerCode = status === 503 ? 'E_INTERNAL_SERVER_ERROR' : 'E_RATE_LIMIT_EXCEEDED';
+    const response = Response.json({ code: providerCode }, { status });
+    fetch.mock.mockImplementationOnce(async () => response);
+    const db = database([await row()]);
+    await relayTransactionalEmailOutbox(env, db);
+
+    const request = fetch.mock.calls.at(-1).arguments;
+    assert.equal(request[0], env.EMAIL_PROVIDER_URL);
+    assert.equal(request[1].redirect, 'manual');
+    const result = db.calls.find(({ sql }) => sql.includes('SET state = $2')).values;
+    if (status < 400) {
+      assert.equal(response.bodyUsed, false);
+      assert.deepEqual(result.slice(1), ['failed', null, 'E_DELIVERY_ACCEPTANCE_UNKNOWN', 'unknown', true]);
+    } else {
+      assert.equal(result[1], 'queued');
+      assert.ok(Number.isFinite(result[2]));
+      assert.deepEqual(result.slice(3), [providerCode, 'transient', false]);
+    }
+  }
+  assert.equal(fetch.mock.callCount(), 7);
+});
+
 test('read-only delivery evidence validates its bounds and selects aggregates only',async()=>{
   const calls=[];const db={query:async(_binding,sql,values)=>{calls.push({sql,values});return reply();}};
   const filter={correlationId:'synthetic-correlation',windowStart:'2026-09-01T00:00:00Z',windowEnd:'2026-09-01T01:00:00Z',challengeIds:[uuidv7()]};
