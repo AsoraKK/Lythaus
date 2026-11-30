@@ -157,12 +157,19 @@ class LythausTheme {
         ),
       ),
       iconButtonTheme: IconButtonThemeData(
-        style: IconButton.styleFrom(
-          minimumSize: const Size(48, 48),
-          foregroundColor: colors.onSurfaceVariant,
-          disabledForegroundColor: colors.onSurface,
-          shape: shape,
-        ),
+        style:
+            IconButton.styleFrom(
+              minimumSize: const Size(48, 48),
+              foregroundColor: colors.onSurfaceVariant,
+              disabledForegroundColor: colors.onSurface,
+              shape: shape,
+            ).copyWith(
+              side: WidgetStateProperty.resolveWith(
+                (states) => states.contains(WidgetState.focused)
+                    ? BorderSide(color: colors.primary, width: 2)
+                    : null,
+              ),
+            ),
       ),
       cardTheme: CardThemeData(
         color: colors.surfaceContainer,

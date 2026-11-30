@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { installPublicReadOnlyBoundary, publicReadOnlyResource } from './public-read-only-browser-policy.mjs';
+import { installPublicReadOnlyBoundary, marketingIconPaths, publicReadOnlyResource } from './public-read-only-browser-policy.mjs';
 
 assert.equal(process.env.LYTHAUS_PUBLIC_BROWSER_ACCEPTANCE, 'read_only', 'Explicit read_only opt-in required');
 const output = path.resolve(process.env.PUBLIC_BROWSER_EVIDENCE_DIR ?? '/tmp/lythaus-public-read-only-acceptance');
@@ -10,9 +10,12 @@ const repository = path.resolve(import.meta.dirname, '../..');
 assert.ok(!output.startsWith(repository + path.sep) && output !== repository, 'Evidence must remain outside the public repository');
 const harnessHeadSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repository, encoding: 'utf8' }).trim();
 const harnessSourceDirty = execFileSync('git', ['status', '--porcelain', '--untracked-files=no', '--',
-  'scripts/ci/public-read-only-browser-acceptance.mjs', 'scripts/ci/public-read-only-browser-policy.mjs'],
+  'scripts/ci/public-read-only-browser-acceptance.mjs', 'scripts/ci/public-read-only-browser-policy.mjs',
+  'scripts/ci/public-read-only-browser-brand.mjs', 'scripts/tests/brand-artwork-pixels.mjs',
+  'apps/marketing-site/tests/static-brand-reference.mjs', 'assets/brand/lythaus-v1/lythaus-symbol-white.8e20f9650ccb.svg'],
 { cwd: repository, encoding: 'utf8' }).trim().length > 0;
 const { chromium } = await import('playwright');
+const { observePublicHeaderSymbol } = await import('./public-read-only-browser-brand.mjs');
 await mkdir(output, { recursive: true });
 let proxy;
 if (process.env.HTTPS_PROXY || process.env.HTTP_PROXY) {
@@ -39,7 +42,7 @@ try {
     page.on('pageerror', () => pageErrors.push('uncaught_page_error'));
     page.on('response', response => {
       const url = new URL(response.url());
-      if (url.hostname === 'lythaus.co' && ['/brand/lythaus-v1/', '/icons/lythaus-v1/'].some(prefix => url.pathname.startsWith(prefix))) {
+      if (url.hostname === 'lythaus.co' && marketingIconPaths.includes(url.pathname)) {
         brandResponses.push({ resource: publicReadOnlyResource(response.url()), status: response.status() });
       }
     });
@@ -62,19 +65,11 @@ try {
           result.checks.meaningfulContent = (await page.locator('main').innerText()).trim().length > 20;
           result.checks.noFrameworkOverlay = await page.locator('astro-error-overlay,vite-error-overlay').count() === 0;
           result.checks.noHorizontalOverflow = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
-          result.wordmark = await page.locator('header .secondary-brand-wordmark').evaluate(async node => {
-            const source = getComputedStyle(node).backgroundImage.match(/^url\(["']?(.*?)["']?\)$/u)?.[1];
-            const rect = node.getBoundingClientRect();
-            if (!source) return { decoded: false, visible: false };
-            const image = new Image(); image.src = source;
-            let decoded = false;
-            try { await image.decode(); decoded = image.naturalWidth > 0 && image.naturalHeight > 0; } catch {}
-            return { assetPath: new URL(source, location.href).pathname, decoded,
-              visible: rect.width > 0 && rect.height > 0 && rect.left >= 0 && rect.top >= 0
-                && rect.right <= innerWidth && rect.bottom <= innerHeight };
-          });
-          result.checks.brandWordmarkLoaded = result.wordmark.assetPath === '/brand/lythaus-v1/lythaus-wordmark-black.e450176663e0.svg'
-            && result.wordmark.decoded && result.wordmark.visible;
+          result.headerSymbol = await observePublicHeaderSymbol(page);
+          result.checks.approvedHeaderSymbol = true;
+          const icons = await page.locator('link[rel="icon"], link[rel="apple-touch-icon"]').evaluateAll(links => links.map(link => link.href));
+          result.checks.approvedIcons = icons.length === marketingIconPaths.length
+            && marketingIconPaths.every(path => icons.includes('https://lythaus.co' + path));
           if (['signup', 'sign-in'].includes(route)) {
             await page.getByRole('button', { name: /show password/iu }).click();
             assert.equal(await page.locator('input[name=password]').getAttribute('type'), 'text');
@@ -119,7 +114,7 @@ try {
         app.guestFeed.loadingVisible = await loading.isVisible();
         app.guestFeed.emptyVisible = await page.getByText(/^No (?:public )?posts yet$/u).first().isVisible();
         app.guestFeed.errorVisible = await page.getByText('Couldn’t load posts', { exact: true }).first().isVisible();
-        const cards = page.getByRole('button', { name: 'Trust details', exact: true });
+        const cards = page.getByRole('button', { name: 'Post actions', exact: true });
         app.guestFeed.visiblePostCardCount = (await Promise.all(Array.from({ length: await cards.count() },
           (_, index) => cards.nth(index).isVisible()))).filter(Boolean).length;
         app.guestFeed.status = app.guestFeed.loadingVisible ? 'FEED_STILL_LOADING'
@@ -128,6 +123,7 @@ try {
           : app.guestFeed.httpStatus === 200 && app.guestFeed.responseCompleted && app.guestFeed.visiblePostCardCount > 0 ? 'POPULATED_FEED_OBSERVED'
           : app.guestFeed.responseCompleted ? 'FEED_RESPONSE_COMPLETE_UNCLASSIFIED' : 'FEED_RESPONSE_NOT_OBSERVED';
         app.guestScreenshot = path.join(output, `${width}-app-guest.png`);
+        if (!['EMPTY_FEED_OBSERVED', 'POPULATED_FEED_OBSERVED'].includes(app.guestFeed.status)) app.status = 'ATTENTION_REQUIRED';
         await page.screenshot({ path: app.guestScreenshot });
       } catch { app.failure = 'app_observation_incomplete'; app.status = 'FAILED'; }
       app.blocked = blocked.filter(item => item.resource?.startsWith('https://api.lythaus.co/'));
