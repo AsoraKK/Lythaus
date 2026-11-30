@@ -437,7 +437,7 @@ class _PostDetailScreenState extends ConsumerState<PostDetailScreen> {
                               Icons.chat_bubble_outline,
                               size: 18,
                             ),
-                            label: Text('Comments (${post.commentCount})'),
+                            label: const Text('Comments'),
                           ),
                           if (post.hasAppeal)
                             const Chip(
@@ -572,10 +572,7 @@ class _MediaFallback extends StatelessWidget {
     return Container(
       color: scheme.surfaceContainerHighest,
       alignment: Alignment.center,
-      child: Icon(
-        Icons.broken_image_outlined,
-        color: scheme.onSurface.withValues(alpha: 0.6),
-      ),
+      child: Icon(Icons.broken_image_outlined, color: scheme.onSurface),
     );
   }
 }

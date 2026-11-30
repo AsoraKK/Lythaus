@@ -236,7 +236,7 @@ test('connection, probe, and rollback failures stay sanitized and close both cli
 });
 
 test('manual workflow is protected, exact-SHA gated, read-only, and has no bypass input', () => {
-  const identityWorkflow = workflow.split('\n  restore_inventory:')[0];
+  const identityWorkflow = workflow.split('\n  inspect:')[1].split('\n  restore_inventory:')[0];
   assert.match(workflow, /workflow_dispatch:/);
   assert.match(workflow, /environment: production/);
   assert.match(workflow, /test "\$GITHUB_REF" = refs\/heads\/main/);
@@ -244,7 +244,7 @@ test('manual workflow is protected, exact-SHA gated, read-only, and has no bypas
   assert.match(workflow, /test "\$GITHUB_SHA" = "\$RELEASE_SHA"/);
   assert.match(workflow, /ref: \$\{\{ github.sha \}\}/);
   assert.match(workflow, /test "\$\(git rev-parse FETCH_HEAD\)" = "\$RELEASE_SHA"/);
-  assert.ok(workflow.indexOf('Recheck current main before protected reads') < workflow.indexOf('PLANETSCALE_ADMIN_DATABASE_URL:'));
+  assert.ok(identityWorkflow.indexOf('Recheck current main before protected reads') < identityWorkflow.indexOf('PLANETSCALE_ADMIN_DATABASE_URL:'));
   assert.match(workflow, /PLANETSCALE_ADMIN_DATABASE_URL: \$\{\{ secrets\.PLANETSCALE_ADMIN_DATABASE_URL \}\}/);
   assert.match(workflow, /PLANETSCALE_SCHEMA_READ_DATABASE_URL: \$\{\{ secrets\.PLANETSCALE_SCHEMA_READ_DATABASE_URL \}\}/);
   assert.match(workflow, /PLANETSCALE_API_TOKEN: \$\{\{ secrets\.PLANETSCALE_API_TOKEN \}\}/);
@@ -253,7 +253,9 @@ test('manual workflow is protected, exact-SHA gated, read-only, and has no bypas
   assert.match(workflow, /\[\[ "\$RELEASE_SHA" =~ \^\[0-9a-f\]\{40\}\$ \]\]/);
   assert.doesNotMatch(identityWorkflow, /PLANETSCALE_SERVICE_TOKEN|PSCALE_ROLE_IDENTIFIERS|execute_0021|reconcile-planetscale|apply-planetscale/);
   assert.doesNotMatch(workflow, /\b(GRANT|REVOKE|INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|TRUNCATE)\b/i);
-  assert.equal((workflow.match(/^      [a-zA-Z0-9_]+:\s*$/gm) ?? []).length, 2);
+  assert.equal((workflow.match(/^      [a-zA-Z0-9_]+:\s*$/gm) ?? []).length, 4);
+  assert.match(workflow, /rebind_connection:[\s\S]*?default: existing[\s\S]*?options: \[existing, separate\]/);
+  assert.match(identityWorkflow, /test "\$\{ADMIN_REBIND_CONNECTION:-existing\}" = existing/);
   assert.match(workflow, /if: inputs.inspection == 'identity'/);
   const source = fs.readFileSync('scripts/ci/planetscale-cutover-identity-preflight.mjs', 'utf8');
   assert.match(source, /method: 'GET'/);

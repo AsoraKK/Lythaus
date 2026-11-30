@@ -38,15 +38,18 @@ on:
         default: ''
         type: string
       release_mode:
-        description: Select the canonical release mode; owner testing remains uncertified
+        description: Select release mode; diagnostic variants explicitly enable the read-only identity diagnostic
         required: true
         default: automatic
         type: choice
         options:
           - automatic
+          - automatic_subject_diagnostic
           - force_auth_critical
+          - force_auth_critical_subject_diagnostic
           - owner_testing
           - owner_testing_native_recovery_exception
+          - owner_testing_subject_diagnostic_exception
       confirm_production:
         description: Confirm the four-surface production deployment
         required: true
@@ -102,7 +105,7 @@ jobs:
       DEPENDENCY_REVIEW_RUN_ID: ${{ inputs.dependency_review_run_id }}
       SECRET_SCAN_RUN_ID: ${{ inputs.secret_scan_run_id }}
       HISTORICAL_RECONCILIATION_RUN_ID: ${{ inputs.historical_reconciliation_run_id }}
-      FORCE_AUTH_CRITICAL: ${{ inputs.release_mode != 'automatic' }}
+      FORCE_AUTH_CRITICAL: ${{ inputs.release_mode == 'force_auth_critical' || inputs.release_mode == 'force_auth_critical_subject_diagnostic' || inputs.release_mode == 'owner_testing' || inputs.release_mode == 'owner_testing_native_recovery_exception' || inputs.release_mode == 'owner_testing_subject_diagnostic_exception' }}
       GH_TOKEN: ${{ github.token }}
       REF_PROTECTED: ${{ github.ref_protected }}
     steps:
@@ -112,9 +115,15 @@ jobs:
           fetch-depth: 0
       - name: Require explicit production confirmation
         run: test "${{ inputs.confirm_production }}" = true
+      - name: Keep identity-binding activation separate from owner-testing and diagnostic exceptions
+        if: vars.ADMIN_SUBJECT_REBIND_RELEASE_SHA != '' && vars.ADMIN_SUBJECT_REBIND_RELEASE_SHA == inputs.release_sha
+        env:
+          RELEASE_MODE: ${{ inputs.release_mode }}
+        run: test "$RELEASE_MODE" = force_auth_critical
       - name: Restrict owner testing to authentication deployment
         env:
-          OWNER_TESTING_DEPLOYMENT: ${{ (inputs.release_mode == 'owner_testing' || inputs.release_mode == 'owner_testing_native_recovery_exception') }}
+          OWNER_TESTING_DEPLOYMENT: ${{ (inputs.release_mode == 'owner_testing' || inputs.release_mode == 'owner_testing_native_recovery_exception' || inputs.release_mode == 'owner_testing_subject_diagnostic_exception') }}
+          OWNER_TESTING_SUBJECT_DIAGNOSTIC: ${{ inputs.release_mode == 'owner_testing_subject_diagnostic_exception' }}
           AUTHENTICITY_BETA_RELEASE_RECEIPT_PRESENT: ${{ vars.AUTHENTICITY_BETA_RELEASE_RECEIPT_SHA256 != '' }}
         run: node scripts/ci/verify-owner-testing-auth-scope.mjs
       - name: Resolve canonical Pages configuration from protected production variables
@@ -325,12 +334,13 @@ jobs:
       - name: Require fresh protected native recovery and public independent recovery readiness
         id: recovery
         env:
-          OWNER_TESTING_DEPLOYMENT: ${{ (inputs.release_mode == 'owner_testing' || inputs.release_mode == 'owner_testing_native_recovery_exception') }}
-          OWNER_TESTING_RECOVERY_EXCEPTION: ${{ inputs.release_mode == 'owner_testing_native_recovery_exception' }}
+          OWNER_TESTING_DEPLOYMENT: ${{ (inputs.release_mode == 'owner_testing' || inputs.release_mode == 'owner_testing_native_recovery_exception' || inputs.release_mode == 'owner_testing_subject_diagnostic_exception') }}
+          OWNER_TESTING_RECOVERY_EXCEPTION: ${{ inputs.release_mode == 'owner_testing_native_recovery_exception' || inputs.release_mode == 'owner_testing_subject_diagnostic_exception' }}
           PLANETSCALE_OWNER_RECOVERY_EXCEPTION_JSON: ${{ vars.PLANETSCALE_OWNER_RECOVERY_EXCEPTION_JSON }}
           PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
           PLANETSCALE_PRODUCTION_BACKUP_ID: ${{ vars.PLANETSCALE_PRODUCTION_BACKUP_ID }}
           RECOVERY_READINESS_REPORT_FILE: ${{ runner.temp }}/recovery-readiness.json
+          REQUIRE_ADMIN_REBIND_BACKUP_CAPABILITY: ${{ vars.ADMIN_SUBJECT_REBIND_RELEASE_SHA != '' && vars.ADMIN_SUBJECT_REBIND_RELEASE_SHA == inputs.release_sha && inputs.release_mode == 'force_auth_critical' }}
         run: node scripts/ci/verify-production-recovery-readiness.mjs
       - name: Upload sanitized persistent recovery readiness
         if: always()
@@ -344,7 +354,7 @@ jobs:
         env:
           RELEASE_SHA: ${{ inputs.release_sha }}
           PREVIOUS_PRODUCTION_SHA: ${{ inputs.previous_production_sha }}
-          FORCE_AUTH_CRITICAL: ${{ inputs.release_mode != 'automatic' }}
+          FORCE_AUTH_CRITICAL: ${{ inputs.release_mode == 'force_auth_critical' || inputs.release_mode == 'force_auth_critical_subject_diagnostic' || inputs.release_mode == 'owner_testing' || inputs.release_mode == 'owner_testing_native_recovery_exception' || inputs.release_mode == 'owner_testing_subject_diagnostic_exception' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -353,13 +363,34 @@ jobs:
             --base-sha "$PREVIOUS_PRODUCTION_SHA" \
             --output "$RUNNER_TEMP/release-plan.json"
           jq -e --arg sha "$RELEASE_SHA" '.releaseSha == $sha and (.releaseClass == "STANDARD_RELEASE" or .releaseClass == "AUTH_CRITICAL_RELEASE")' "$RUNNER_TEMP/release-plan.json" >/dev/null
+      - name: Require an Admin auth-critical candidate for the subject diagnostic
+        if: inputs.release_mode == 'automatic_subject_diagnostic' || inputs.release_mode == 'force_auth_critical_subject_diagnostic' || inputs.release_mode == 'owner_testing_subject_diagnostic_exception'
+        env:
+          RELEASE_CLASS: ${{ steps.release_plan.outputs.release_class }}
+          CHANGED_COMPONENTS_JSON: ${{ steps.release_plan.outputs.changed_components_json }}
+          RELEASE_MODE: ${{ inputs.release_mode }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RELEASE_CLASS" = AUTH_CRITICAL_RELEASE
+          test "$RELEASE_MODE" != owner_testing
+          test "$RELEASE_MODE" != owner_testing_native_recovery_exception
+          if [[ "$RELEASE_MODE" == owner_testing_subject_diagnostic_exception ]]; then
+            jq -e 'type == "array" and (sort == ["admin", "coordinator"])' <<< "$CHANGED_COMPONENTS_JSON" >/dev/null || {
+              echo 'Owner-testing subject diagnostic requires exactly the Admin and acceptance-coordinator candidates.' >&2
+              exit 1
+            }
+          else
+            jq -e 'type == "array" and index("admin") != null' <<< "$CHANGED_COMPONENTS_JSON" >/dev/null
+          fi
       - name: Validate owner-testing deployment scope
-        if: (inputs.release_mode == 'owner_testing' || inputs.release_mode == 'owner_testing_native_recovery_exception')
+        if: (inputs.release_mode == 'owner_testing' || inputs.release_mode == 'owner_testing_native_recovery_exception' || inputs.release_mode == 'owner_testing_subject_diagnostic_exception')
         env:
           RELEASE_CLASS: ${{ steps.release_plan.outputs.release_class }}
           ACCEPTANCE_RUN_ID: ${{ inputs.acceptance_run_id }}
           CONFIRM_PRODUCTION: ${{ inputs.confirm_production }}
-          OWNER_TESTING_DEPLOYMENT: ${{ (inputs.release_mode == 'owner_testing' || inputs.release_mode == 'owner_testing_native_recovery_exception') }}
+          OWNER_TESTING_DEPLOYMENT: ${{ (inputs.release_mode == 'owner_testing' || inputs.release_mode == 'owner_testing_native_recovery_exception' || inputs.release_mode == 'owner_testing_subject_diagnostic_exception') }}
+          OWNER_TESTING_SUBJECT_DIAGNOSTIC: ${{ inputs.release_mode == 'owner_testing_subject_diagnostic_exception' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -375,11 +406,15 @@ jobs:
             echo 'Owner testing requires explicit confirm_production=true.' >&2
             exit 1
           }
+          if [[ "$OWNER_TESTING_SUBJECT_DIAGNOSTIC" == true ]]; then
+            echo 'This remains AUTH_CRITICAL_RELEASE with exactly the Admin and acceptance-coordinator candidates. It requires normal exact-candidate authenticated acceptance in this same first-attempt run, enables only the temporary read-only Admin subject diagnostic, defers only independent recovery, and must publish NO-GO.' >> "$GITHUB_STEP_SUMMARY"
+          else
           {
             echo '## Owner authentication testing deployment'
             echo
             echo "This remains AUTH_CRITICAL_RELEASE. It deploys the reviewed app for the owner's ordinary signup test only; no Keeper evidence is created, authenticated acceptance remains PENDING, and the canonical manifest must remain NO-GO."
           } >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Require authorized independent acceptance mailboxes for critical releases
         if: steps.release_plan.outputs.release_class == 'AUTH_CRITICAL_RELEASE' && (inputs.release_mode != 'owner_testing' && inputs.release_mode != 'owner_testing_native_recovery_exception')
         env:
@@ -403,7 +438,7 @@ jobs:
           CHANGED_FILES_JSON: ${{ steps.release_plan.outputs.changed_files_json }}
           RELEASE_CLASSIFICATION_RULES_VERSION: ${{ steps.release_plan.outputs.classification_rules_version }}
           FORCE_AUTH_CRITICAL: ${{ steps.release_plan.outputs.force_auth_critical }}
-          OWNER_TESTING_DEPLOYMENT: ${{ (inputs.release_mode == 'owner_testing' || inputs.release_mode == 'owner_testing_native_recovery_exception') }}
+          OWNER_TESTING_DEPLOYMENT: ${{ (inputs.release_mode == 'owner_testing' || inputs.release_mode == 'owner_testing_native_recovery_exception' || inputs.release_mode == 'owner_testing_subject_diagnostic_exception') }}
           INDEPENDENT_RECOVERY_STATUS: ${{ steps.recovery.outputs.independent_recovery_status }}
           RECOVERY_READINESS_STATUS: ${{ steps.recovery.outputs.recovery_readiness_status }}
       - name: Create sanitized manifest integrity digest
@@ -417,6 +452,164 @@ jobs:
             .artifacts/release/release-manifest.json
             .artifacts/release/release-manifest.sha256
             ${{ runner.temp }}/release-plan.json
+
+  admin_rebind_preview:
+    name: Approve exact administrator binding preview
+    needs: [preflight, workers, production_smoke, manifest]
+    if: vars.ADMIN_SUBJECT_REBIND_RELEASE_SHA != '' && vars.ADMIN_SUBJECT_REBIND_RELEASE_SHA == inputs.release_sha && inputs.release_mode == 'force_auth_critical'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 10
+    outputs:
+      policy_sha256: ${{ steps.activate.outputs.policy_sha256 }}
+      expires_at: ${{ steps.activate.outputs.expires_at }}
+      control_revision: ${{ steps.activate.outputs.control_revision }}
+      previous_disabled_revision: ${{ steps.activate.outputs.previous_disabled_revision }}
+      executor_binding: ${{ steps.activate.outputs.executor_binding }}
+    env:
+      ENABLE_ADMIN_SUBJECT_REBIND: ${{ vars.ADMIN_SUBJECT_REBIND_RELEASE_SHA != '' && vars.ADMIN_SUBJECT_REBIND_RELEASE_SHA == inputs.release_sha }}
+      RELEASE_MODE: ${{ inputs.release_mode }}
+      RELEASE_SHA: ${{ inputs.release_sha }}
+      REF_PROTECTED: ${{ github.ref_protected }}
+      ADMIN_WORKER_VERSION_ID: ${{ needs.workers.outputs.admin_worker_version }}
+      PREPROVISIONED_MIGRATION_CREDENTIAL_PRESENT: ${{ secrets.PLANETSCALE_ADMIN_DATABASE_URL != '' }}
+      PLANETSCALE_ADMIN_DATABASE_URL: ${{ secrets.PLANETSCALE_ADMIN_DATABASE_URL }}
+      PLANETSCALE_SCHEMA_READ_DATABASE_URL: ${{ secrets.PLANETSCALE_SCHEMA_READ_DATABASE_URL }}
+      PSCALE_ROLE_IDENTIFIERS: ${{ secrets.PSCALE_ROLE_IDENTIFIERS }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
+      PLANETSCALE_PRODUCTION_BACKUP_ID: ${{ vars.PLANETSCALE_PRODUCTION_BACKUP_ID }}
+      ADMIN_SUBJECT_REBIND_ACTIVATION_APPROVAL_JSON: ${{ vars.ADMIN_SUBJECT_REBIND_PREVIEW_APPROVAL_JSON }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Require the accepted exact Admin deployment and rollback evidence
+        env:
+          AUTHENTICATED_ACCEPTANCE_PROVEN: ${{ needs.workers.outputs.authenticated_acceptance_proven }}
+          ADMIN_WORKER_STATUS: ${{ needs.workers.outputs.admin_worker_status }}
+          ADMIN_WORKER_SOURCE_SHA: ${{ needs.workers.outputs.admin_worker_source_sha }}
+          HYPERDRIVE_VERIFIED_MAIN: ${{ needs.workers.outputs.hyperdrive_verified_main }}
+          DATABASE_IDENTITY_VERIFIED: ${{ needs.workers.outputs.database_identity_verified }}
+          ROLLBACK_ARTIFACTS_PROVEN: ${{ needs.workers.outputs.rollback_artifacts_proven }}
+        run: |
+          test "$AUTHENTICATED_ACCEPTANCE_PROVEN" = true
+          test "$ADMIN_WORKER_STATUS" = ACTIVATED
+          test "$ADMIN_WORKER_SOURCE_SHA" = "$RELEASE_SHA"
+          test "$HYPERDRIVE_VERIFIED_MAIN" = true
+          test "$DATABASE_IDENTITY_VERIFIED" = true
+          test "$ROLLBACK_ARTIFACTS_PROVEN" = true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.release_sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Reverify fresh native and independent recovery without exceptions
+        env:
+          RECOVERY_READINESS_REPORT_FILE: ${{ runner.temp }}/admin-rebind-recovery.json
+        run: node scripts/ci/verify-production-recovery-readiness.mjs
+      - name: Install only the specifically approved preview policy
+        id: activate
+        env:
+          RECOVERY_READINESS_REPORT_FILE: ${{ runner.temp }}/admin-rebind-recovery.json
+          PLANETSCALE_ADMIN_REBIND_DATABASE_URL: ${{ secrets.PLANETSCALE_ADMIN_REBIND_DATABASE_URL }}
+        run: node --experimental-strip-types scripts/ci/run-admin-subject-rebind-activation.mjs preview
+      - name: Describe the owner preview handoff
+        run: |
+          echo 'Preview is read-only and expires within 15 minutes. Open https://admin.lythaus.co/api/admin/recovery/subject-rebind in a fresh current-email Access session. Give only the opaque review packet to the operator. The execute job needs a separate exact-commitment approval; neither this release nor preview approval authorizes a membership update.' >> "$GITHUB_STEP_SUMMARY"
+
+  admin_rebind_execute:
+    name: Approve exact administrator binding commitment
+    needs: [admin_rebind_preview, workers]
+    if: vars.ADMIN_SUBJECT_REBIND_RELEASE_SHA != '' && vars.ADMIN_SUBJECT_REBIND_RELEASE_SHA == inputs.release_sha && inputs.release_mode == 'force_auth_critical'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 10
+    outputs:
+      policy_sha256: ${{ steps.activate.outputs.policy_sha256 }}
+      control_revision: ${{ steps.activate.outputs.control_revision }}
+    env:
+      ENABLE_ADMIN_SUBJECT_REBIND: ${{ vars.ADMIN_SUBJECT_REBIND_RELEASE_SHA != '' && vars.ADMIN_SUBJECT_REBIND_RELEASE_SHA == inputs.release_sha }}
+      RELEASE_MODE: ${{ inputs.release_mode }}
+      RELEASE_SHA: ${{ inputs.release_sha }}
+      REF_PROTECTED: ${{ github.ref_protected }}
+      ADMIN_WORKER_VERSION_ID: ${{ needs.workers.outputs.admin_worker_version }}
+      ADMIN_REBIND_PREVIEW_POLICY_SHA256: ${{ needs.admin_rebind_preview.outputs.policy_sha256 }}
+      ADMIN_REBIND_PREVIEW_CONTROL_REVISION: ${{ needs.admin_rebind_preview.outputs.control_revision }}
+      ADMIN_REBIND_EXECUTOR_BINDING_JSON: ${{ needs.admin_rebind_preview.outputs.executor_binding }}
+      PREPROVISIONED_MIGRATION_CREDENTIAL_PRESENT: ${{ secrets.PLANETSCALE_ADMIN_DATABASE_URL != '' }}
+      PLANETSCALE_ADMIN_DATABASE_URL: ${{ secrets.PLANETSCALE_ADMIN_DATABASE_URL }}
+      PLANETSCALE_SCHEMA_READ_DATABASE_URL: ${{ secrets.PLANETSCALE_SCHEMA_READ_DATABASE_URL }}
+      PSCALE_ROLE_IDENTIFIERS: ${{ secrets.PSCALE_ROLE_IDENTIFIERS }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
+      PLANETSCALE_PRODUCTION_BACKUP_ID: ${{ vars.PLANETSCALE_PRODUCTION_BACKUP_ID }}
+      ADMIN_SUBJECT_REBIND_ACTIVATION_APPROVAL_JSON: ${{ vars.ADMIN_SUBJECT_REBIND_EXECUTE_APPROVAL_JSON }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.release_sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Reverify fresh native and independent recovery without exceptions
+        env:
+          RECOVERY_READINESS_REPORT_FILE: ${{ runner.temp }}/admin-rebind-recovery.json
+        run: node scripts/ci/verify-production-recovery-readiness.mjs
+      - name: Install only the specifically approved execution commitment
+        id: activate
+        env:
+          RECOVERY_READINESS_REPORT_FILE: ${{ runner.temp }}/admin-rebind-recovery.json
+          PLANETSCALE_ADMIN_REBIND_DATABASE_URL: ${{ secrets.PLANETSCALE_ADMIN_REBIND_DATABASE_URL }}
+        run: node --experimental-strip-types scripts/ci/run-admin-subject-rebind-activation.mjs execute
+      - name: Describe the owner confirmation and acceptance
+        run: |
+          echo 'The approved commitment is ready until the original deadline. In the same verified recovery session select Check approval, then Update sign-in once. Afterward sign out, open a fresh browser session with the current Lythaus address, open the panel and complete the reviewed authorized read. This workflow performs no membership write and does not certify owner sign-in. An uncertain result requires read-only reconciliation, never a repeated POST.' >> "$GITHUB_STEP_SUMMARY"
+
+  admin_rebind_cleanup:
+    name: Disable the exact temporary administrator binding policy
+    needs: [admin_rebind_preview, admin_rebind_execute]
+    if: ${{ always() && needs.admin_rebind_preview.outputs.policy_sha256 != '' }}
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 20
+    env:
+      ENABLE_ADMIN_SUBJECT_REBIND: ${{ needs.admin_rebind_preview.outputs.policy_sha256 != '' }}
+      RELEASE_MODE: ${{ inputs.release_mode }}
+      RELEASE_SHA: ${{ inputs.release_sha }}
+      REF_PROTECTED: ${{ github.ref_protected }}
+      PREPROVISIONED_MIGRATION_CREDENTIAL_PRESENT: ${{ secrets.PLANETSCALE_ADMIN_DATABASE_URL != '' }}
+      PLANETSCALE_ADMIN_DATABASE_URL: ${{ secrets.PLANETSCALE_ADMIN_DATABASE_URL }}
+      PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
+      PSCALE_ROLE_IDENTIFIERS: ${{ secrets.PSCALE_ROLE_IDENTIFIERS }}
+      ADMIN_REBIND_PREVIEW_POLICY_SHA256: ${{ needs.admin_rebind_preview.outputs.policy_sha256 }}
+      ADMIN_REBIND_EXECUTE_POLICY_SHA256: ${{ needs.admin_rebind_execute.outputs.policy_sha256 }}
+      ADMIN_REBIND_PREVIEW_EXPIRES_AT: ${{ needs.admin_rebind_preview.outputs.expires_at }}
+      ADMIN_REBIND_PREVIEW_CONTROL_REVISION: ${{ needs.admin_rebind_preview.outputs.control_revision }}
+      ADMIN_REBIND_EXECUTE_CONTROL_REVISION: ${{ needs.admin_rebind_execute.outputs.control_revision }}
+      ADMIN_REBIND_PREVIOUS_DISABLED_REVISION: ${{ needs.admin_rebind_preview.outputs.previous_disabled_revision }}
+      ADMIN_REBIND_EXECUTOR_BINDING_JSON: ${{ needs.admin_rebind_preview.outputs.executor_binding }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.release_sha }}
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Wait for the finite deadline and verify disablement without changing the membership
+        env:
+          PLANETSCALE_ADMIN_REBIND_DATABASE_URL: ${{ secrets.PLANETSCALE_ADMIN_REBIND_DATABASE_URL }}
+        run: node --experimental-strip-types scripts/ci/run-admin-subject-rebind-activation.mjs disable
 
   provider_evidence:
     name: Capture exact-SHA provider evidence
@@ -573,8 +766,8 @@ jobs:
       release_sha: ${{ inputs.release_sha }}
       deployment_class: production
       source_evidence_verified: true
-      owner_testing_deployment: ${{ (inputs.release_mode == 'owner_testing' || inputs.release_mode == 'owner_testing_native_recovery_exception') }}
-      owner_testing_recovery_exception: ${{ inputs.release_mode == 'owner_testing_native_recovery_exception' }}
+      owner_testing_deployment: ${{ (inputs.release_mode == 'owner_testing' || inputs.release_mode == 'owner_testing_native_recovery_exception' || inputs.release_mode == 'owner_testing_subject_diagnostic_exception') }}
+      owner_testing_recovery_exception: ${{ inputs.release_mode == 'owner_testing_native_recovery_exception' || inputs.release_mode == 'owner_testing_subject_diagnostic_exception' }}
       ci_run_id: ${{ inputs.ci_run_id }}
       codeql_run_id: ${{ inputs.codeql_run_id }}
       dependency_review_run_id: ${{ inputs.dependency_review_run_id }}
@@ -591,8 +784,8 @@ jobs:
       release_sha: ${{ inputs.release_sha }}
       target_environment: production
       source_evidence_verified: true
-      owner_testing_deployment: ${{ (inputs.release_mode == 'owner_testing' || inputs.release_mode == 'owner_testing_native_recovery_exception') }}
-      owner_testing_recovery_exception: ${{ inputs.release_mode == 'owner_testing_native_recovery_exception' }}
+      owner_testing_deployment: ${{ (inputs.release_mode == 'owner_testing' || inputs.release_mode == 'owner_testing_native_recovery_exception' || inputs.release_mode == 'owner_testing_subject_diagnostic_exception') }}
+      owner_testing_recovery_exception: ${{ inputs.release_mode == 'owner_testing_native_recovery_exception' || inputs.release_mode == 'owner_testing_subject_diagnostic_exception' }}
       pages_project: lythaus-web
       pages_branch: ${{ needs.preflight.outputs.web_pages_branch }}
       web_base_url: https://app.lythaus.co
@@ -612,8 +805,8 @@ jobs:
       release_sha: ${{ inputs.release_sha }}
       pages_project: ${{ needs.preflight.outputs.admin_pages_project }}
       source_evidence_verified: true
-      owner_testing_deployment: ${{ (inputs.release_mode == 'owner_testing' || inputs.release_mode == 'owner_testing_native_recovery_exception') }}
-      owner_testing_recovery_exception: ${{ inputs.release_mode == 'owner_testing_native_recovery_exception' }}
+      owner_testing_deployment: ${{ (inputs.release_mode == 'owner_testing' || inputs.release_mode == 'owner_testing_native_recovery_exception' || inputs.release_mode == 'owner_testing_subject_diagnostic_exception') }}
+      owner_testing_recovery_exception: ${{ inputs.release_mode == 'owner_testing_native_recovery_exception' || inputs.release_mode == 'owner_testing_subject_diagnostic_exception' }}
       ci_run_id: ${{ inputs.ci_run_id }}
       codeql_run_id: ${{ inputs.codeql_run_id }}
       dependency_review_run_id: ${{ inputs.dependency_review_run_id }}
@@ -629,11 +822,13 @@ jobs:
     with:
       release_sha: ${{ inputs.release_sha }}
       acceptance_run_id: ${{ inputs.acceptance_run_id }}
+      enable_subject_diagnostic: ${{ inputs.release_mode == 'automatic_subject_diagnostic' || inputs.release_mode == 'force_auth_critical_subject_diagnostic' || inputs.release_mode == 'owner_testing_subject_diagnostic_exception' }}
       previous_production_sha: ${{ inputs.previous_production_sha }}
       source_evidence_verified: true
-      force_auth_critical: ${{ inputs.release_mode != 'automatic' }}
-      owner_testing_deployment: ${{ (inputs.release_mode == 'owner_testing' || inputs.release_mode == 'owner_testing_native_recovery_exception') }}
-      owner_testing_recovery_exception: ${{ inputs.release_mode == 'owner_testing_native_recovery_exception' }}
+      force_auth_critical: ${{ inputs.release_mode == 'force_auth_critical' || inputs.release_mode == 'force_auth_critical_subject_diagnostic' || inputs.release_mode == 'owner_testing' || inputs.release_mode == 'owner_testing_native_recovery_exception' || inputs.release_mode == 'owner_testing_subject_diagnostic_exception' }}
+      owner_testing_deployment: ${{ (inputs.release_mode == 'owner_testing' || inputs.release_mode == 'owner_testing_native_recovery_exception' || inputs.release_mode == 'owner_testing_subject_diagnostic_exception') }}
+      owner_testing_recovery_exception: ${{ inputs.release_mode == 'owner_testing_native_recovery_exception' || inputs.release_mode == 'owner_testing_subject_diagnostic_exception' }}
+      owner_testing_subject_diagnostic: ${{ inputs.release_mode == 'owner_testing_subject_diagnostic_exception' }}
       ci_run_id: ${{ inputs.ci_run_id }}
       codeql_run_id: ${{ inputs.codeql_run_id }}
       dependency_review_run_id: ${{ inputs.dependency_review_run_id }}
@@ -660,7 +855,7 @@ jobs:
       contents: read
     env:
       RELEASE_SHA: ${{ inputs.release_sha }}
-      OWNER_TESTING_DEPLOYMENT: ${{ (inputs.release_mode == 'owner_testing' || inputs.release_mode == 'owner_testing_native_recovery_exception') }}
+      OWNER_TESTING_DEPLOYMENT: ${{ (inputs.release_mode == 'owner_testing' || inputs.release_mode == 'owner_testing_native_recovery_exception' || inputs.release_mode == 'owner_testing_subject_diagnostic_exception') }}
       WEB_BASE_URL: https://app.lythaus.co
       API_BASE_URL: https://api.lythaus.co
       ADMIN_API_URL: https://admin-api.lythaus.co
@@ -1063,7 +1258,7 @@ jobs:
           ROLLBACK_RESULT: ${{ needs.rollback.result }}
           ROLLBACK_STATE: ${{ needs.rollback.outputs.rollback_state || needs.workers.outputs.rollback_state || 'READY' }}
           ROLLBACK_HISTORY_JSON: ${{ needs.rollback.outputs.release_state_history_json || '' }}
-          OWNER_TESTING_DEPLOYMENT: ${{ (inputs.release_mode == 'owner_testing' || inputs.release_mode == 'owner_testing_native_recovery_exception') }}
+          OWNER_TESTING_DEPLOYMENT: ${{ (inputs.release_mode == 'owner_testing' || inputs.release_mode == 'owner_testing_native_recovery_exception' || inputs.release_mode == 'owner_testing_subject_diagnostic_exception') }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1094,34 +1289,73 @@ jobs:
           RELEASE_STATE: ${{ steps.verified_state.outputs.state || 'BLOCKED' }}
           RELEASE_STATE_HISTORY_JSON: ${{ steps.verified_state.outputs.history_json || '[]' }}
           FAILURE_DOMAIN_EVIDENCE_JSON: ${{ steps.upstream_failure_domain.outputs.failure_domain_evidence_json || needs.workers.outputs.failure_domain_evidence_json || '[]' }}
-          OWNER_TESTING_DEPLOYMENT: ${{ (inputs.release_mode == 'owner_testing' || inputs.release_mode == 'owner_testing_native_recovery_exception') }}
+          OWNER_TESTING_DEPLOYMENT: ${{ (inputs.release_mode == 'owner_testing' || inputs.release_mode == 'owner_testing_native_recovery_exception' || inputs.release_mode == 'owner_testing_subject_diagnostic_exception') }}
+          OWNER_TESTING_SUBJECT_DIAGNOSTIC: ${{ inputs.release_mode == 'owner_testing_subject_diagnostic_exception' }}
           INDEPENDENT_RECOVERY_STATUS: ${{ needs.preflight.outputs.independent_recovery_status || 'BLOCKED' }}
           RECOVERY_READINESS_STATUS: ${{ needs.preflight.outputs.recovery_readiness_status || 'BLOCKED' }}
         run: node scripts/ci/build-release-manifest.mjs
       - name: Assert owner testing remains uncertified
-        if: always() && (inputs.release_mode == 'owner_testing' || inputs.release_mode == 'owner_testing_native_recovery_exception')
+        if: always() && (inputs.release_mode == 'owner_testing' || inputs.release_mode == 'owner_testing_native_recovery_exception' || inputs.release_mode == 'owner_testing_subject_diagnostic_exception')
+        env:
+          RELEASE_MODE: ${{ inputs.release_mode }}
         run: |
           set -euo pipefail
-          jq -e '
-            .status == "NO-GO" and .productionStatus == "NO-GO" and
-            .releaseClass == "AUTH_CRITICAL_RELEASE" and
-            .authAcceptance.required == true and
-            .authAcceptance.status == "OWNER_TEST_PENDING" and
-            .authAcceptance.acceptanceRunId == null and
-            .authAcceptance.ownerTesting.enabled == true and
-            .authAcceptance.ownerTesting.status ==
-              (if .state == "OWNER_TEST_DEPLOYED_UNCERTIFIED" then "DEPLOYED_UNCERTIFIED" else "PENDING" end)
-          ' .artifacts/release/release-manifest.json >/dev/null
-          {
-            echo '## Authentication certification status'
-            echo
-            if jq -e '.state == "OWNER_TEST_DEPLOYED_UNCERTIFIED"' .artifacts/release/release-manifest.json >/dev/null; then
-              echo 'Owner-test deployment and smoke checks completed. Authentication certification remains PENDING; this release is explicitly NO-GO until real owner journey evidence is collected and independently verified.'
-            else
-              state="$(jq -r '.state' .artifacts/release/release-manifest.json)"
-              echo "Owner-test release did not complete deployment and smoke checks (state: ${state}). Authentication certification remains PENDING and this release remains NO-GO. Original failure evidence is preserved in the manifest."
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$RELEASE_MODE" == owner_testing_subject_diagnostic_exception ]]; then
+            jq -e '
+              .status == "NO-GO" and .productionStatus == "NO-GO" and
+              .releaseClass == "AUTH_CRITICAL_RELEASE" and
+              .authAcceptance.required == true and
+              .authAcceptance.status == "PASSED" and
+              .authAcceptance.candidateDependenciesVerified == true and
+              .authAcceptance.acceptanceRunId != null and
+              (.changedComponents == ["admin", "coordinator"]) and
+              .authAcceptance.ownerTesting.enabled == true and
+              .authAcceptance.ownerTesting.status ==
+                (if .state == "OWNER_TEST_DEPLOYED_UNCERTIFIED" then "DEPLOYED_UNCERTIFIED" else "AUTHENTICATED_UNCERTIFIED" end) and
+              .subjectDiagnostic.enabled == true and
+              .subjectDiagnostic.adminSourceSha == .releaseSha and
+              .subjectDiagnostic.adminVersionId == .authAcceptance.candidateDependencies.admin.versionId and
+              (.subjectDiagnostic.status == "ACTIVE_UNCERTIFIED" or .subjectDiagnostic.status == "EXPIRED" or .subjectDiagnostic.status == "ROLLED_BACK" or .subjectDiagnostic.status == "NOT_ACTIVATED") and
+              .authAcceptance.candidateDependencies.admin.sourceSha == .releaseSha and
+              .authAcceptance.candidateDependencies.admin.status == "NEW_CANDIDATE" and
+              .authAcceptance.candidateDependencies.coordinator.sourceSha == .releaseSha and
+              .authAcceptance.candidateDependencies.coordinator.status == "NEW_CANDIDATE" and
+              .subjectDiagnostic.expiresAt == .authAcceptance.candidateDependencies.subjectDiagnosticExpiresAt and
+              .recovery.independentRecoveryStatus == "DEFERRED_BY_OWNER_EXCEPTION" and
+              (.recovery.publicReleaseBlockers | index("independent_recovery_destination")) != null
+            ' .artifacts/release/release-manifest.json >/dev/null
+            echo 'Owner diagnostic acceptance passed for the exact candidate. The release remains NO-GO because independent recovery is unresolved; the temporary diagnostic expires automatically.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            jq -e '
+              .status == "NO-GO" and .productionStatus == "NO-GO" and
+              .releaseClass == "AUTH_CRITICAL_RELEASE" and
+              .authAcceptance.required == true and
+              .authAcceptance.status == "OWNER_TEST_PENDING" and
+              .authAcceptance.acceptanceRunId == null and
+              .authAcceptance.ownerTesting.enabled == true and
+              .authAcceptance.ownerTesting.status ==
+                (if .state == "OWNER_TEST_DEPLOYED_UNCERTIFIED" then "DEPLOYED_UNCERTIFIED" else "PENDING" end)
+            ' .artifacts/release/release-manifest.json >/dev/null
+          fi
+            {
+              echo '## Authentication certification status'
+              echo
+            if [[ "$RELEASE_MODE" == owner_testing_subject_diagnostic_exception ]]; then
+              if jq -e '.state == "OWNER_TEST_DEPLOYED_UNCERTIFIED" and .authAcceptance.status == "PASSED"' .artifacts/release/release-manifest.json >/dev/null; then
+                echo 'Owner authentication acceptance passed for the exact candidate. The release remains NO-GO because independent recovery is unresolved; the temporary diagnostic expires automatically.'
+              else
+                state="$(jq -r '.state' .artifacts/release/release-manifest.json)"
+                echo "Owner diagnostic release did not complete (state: ${state}); the release remains NO-GO and independent recovery is unresolved. Original failure evidence is preserved in the manifest."
+              fi
+              else
+              if jq -e '.state == "OWNER_TEST_DEPLOYED_UNCERTIFIED"' .artifacts/release/release-manifest.json >/dev/null; then
+                echo 'Owner-test deployment and smoke checks completed. Authentication certification remains PENDING; this release is explicitly NO-GO until real owner journey evidence is collected and independently verified.'
+              else
+                state="$(jq -r '.state' .artifacts/release/release-manifest.json)"
+                echo "Owner-test release did not complete deployment and smoke checks (state: ${state}). Authentication certification remains PENDING and this release remains NO-GO. Original failure evidence is preserved in the manifest."
+              fi
+              fi
+            } >> "$GITHUB_STEP_SUMMARY"
       - name: Create sanitized manifest integrity digest
         if: always()
         run: sha256sum .artifacts/release/release-manifest.json > .artifacts/release/release-manifest.sha256
