@@ -39,8 +39,8 @@ const allocatedJobsDiagnosticFiles = new Map([
   // Exact comment hooks independently reviewed at 211f0e064b501ec6ed680c891ee36bd3e38d8a41.
   // PR #1127 adds independently reviewed, default-off feedback and privacy hooks.
   ['apps/lythaus-jobs/src/index.ts', '1145049fc3d6d1f5afbf9754c4f8d949245caa70'],
-  // The alpha waitlist verification gate stays on one exact API source revision.
-  ['apps/lythaus-public-api/src/index.ts', 'c04b83e9fa36f07b8d5807c260e5eb7f82aceb8c'],
+  // Ordinary links retain their token/password form while invitations require the matching address.
+  ['apps/lythaus-public-api/src/index.ts', '9fc28f5402dc45f225cfad71c36980bf063d4d19'],
   ['apps/lythaus-jobs/src/reputation-session-diagnostic.ts', '058811914e95c404369a31d696c834b4d43d77f8'],
   ['apps/lythaus-public-api/src/jobs-reputation-session-bridge.ts', 'be480beb3c083c9ce4c7edc9310781c42987db31'],
   ['packages/contracts/src/jobs-reputation-session.ts', 'eb501f6cfa74188b6b3a280507b2f17575893e27'],
@@ -1152,6 +1152,7 @@ test('allocated Jobs pins reject altered historical and unrelated source paths',
       for (const previousPublicApiBlob of [
         '36635cfd97bcedcb047bfed4f3c2de3b95a4e70d',
         '5ca637b72d241d89df5178bec6f0f730aafe41cd',
+        'c04b83e9fa36f07b8d5807c260e5eb7f82aceb8c',
       ]) {
         assert.notEqual(previousPublicApiBlob, expected, 'Only the exact combined API revision is allocated');
         assert.throws(() => assertAllocatedJobsDiagnosticFile(filename, previousPublicApiBlob), assert.AssertionError);
@@ -1216,6 +1217,7 @@ test('feedback allocation rejects predecessor blobs and missing default-off or p
     ['apps/lythaus-public-api/src/index.ts', 'aacfbb522f8387a72db133fa8c5384dcf9d4e2f2', [
       ['remove read default-off gate', disabledGate, 0, 2],
       ['remove write default-off gate', disabledGate, 1, 2],
+      ['remove the invite-only address requirement', "if (input.email === undefined) throw new Error('verification_token_invalid');", 0, 1],
     ]],
     ['apps/lythaus-jobs/src/index.ts', '9d192e7f489fd5d0f6db0e010bfcb1dd79c02a12', [
       ['remove deletion hook', 'await purgeContributionFeedback(client, subjectId);', 0, 1],
