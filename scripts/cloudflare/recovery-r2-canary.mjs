@@ -8,7 +8,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const size = 60; // 12-byte IV, 32-byte synthetic payload, 16-byte GCM tag.
 
-function signedRequest(raw, operation, now) {
+export function signedRequest(raw, operation, now) {
   const url = new URL(raw);
   const prefix = `/${bucket}/routine/synthetic/`;
   if (url.origin !== origin || url.username || url.password || url.hash ||
@@ -55,22 +55,24 @@ function encryptedCanary() {
   }
 }
 
-async function readVerified(response, digest) {
+export async function readVerified(response, digest, expectedBytes = size) {
   if (response.status !== 200 || !response.body) {
     await response.body?.cancel();
     throw new Error('authenticated_read_unconfirmed');
   }
-  const hash = createHash('sha256');
+  const chunks = [];
   let total = 0;
   for await (const chunk of response.body) {
     total += chunk.length;
-    if (total > size) throw new Error('ciphertext_length_mismatch');
-    hash.update(chunk);
+    if (total > expectedBytes) throw new Error('ciphertext_length_mismatch');
+    chunks.push(chunk);
   }
-  if (total !== size || hash.digest('hex') !== digest) throw new Error('ciphertext_integrity_mismatch');
+  const bytes = Buffer.concat(chunks, total);
+  if (total !== expectedBytes || sha256(bytes) !== digest) throw new Error('ciphertext_integrity_mismatch');
+  return bytes;
 }
 
-async function verifyAnonymousDenial(response) {
+export async function verifyAnonymousDenial(response) {
   if ([401, 403].includes(response.status)) {
     await response.body?.cancel();
     return;
