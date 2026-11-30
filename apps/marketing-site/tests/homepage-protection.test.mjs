@@ -27,6 +27,7 @@ const upstreamProtectedPaths = [
   'scripts/ci/materialize-public-waitlist-deploy.mjs',
 ];
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+const nativeJobsEmailWorkerdTest = 'apps/lythaus-jobs/tests/transactional-email-runtime.workerd.mjs';
 const nativeModerationWorkerdTest = 'packages/authenticity/tests/openai-moderation.workerd.mjs';
 const publicationPg17Script = 'node scripts/ci/run-publication-pg17.mjs';
 const textReviewScript = 'node scripts/ci/run-text-review-tests.mjs';
@@ -56,13 +57,13 @@ function assertAllocatedJobsDiagnosticFile(filename, blob) {
 }
 function assertOnlyAllocatedJobsDiagnosticRegistration(before, after) {
   const script = 'test:native-architecture';
-  const expected = `${before.scripts[script]} ${nativeModerationWorkerdTest} ${allocatedJobsDiagnosticTests} ${allocatedWaitlistInviteTests}`;
-  assert.equal(after.scripts[script], expected, 'Only the exact allocated Jobs and waitlist invite tests may follow native moderation');
+  const expected = `${before.scripts[script]} ${nativeJobsEmailWorkerdTest} ${nativeModerationWorkerdTest} ${allocatedJobsDiagnosticTests} ${allocatedWaitlistInviteTests}`;
+  assert.equal(after.scripts[script], expected, 'Only the exact reviewed Jobs email, moderation, Jobs diagnostic and waitlist invite tests may be appended');
   for (const filename of allocatedJobsDiagnosticFiles.keys()) {
     assertAllocatedJobsDiagnosticFile(filename, git('hash-object', `--path=${filename}`, filename));
   }
   const normalized = structuredClone(after);
-  normalized.scripts[script] = expected.slice(0, -(` ${allocatedJobsDiagnosticTests} ${allocatedWaitlistInviteTests}`).length);
+  normalized.scripts[script] = `${before.scripts[script]} ${nativeModerationWorkerdTest}`;
   assertOnlyReviewedNativeModerationTestRegistration(before, normalized);
 }
 function assertOnlyReviewedWaitlistWorkerLock(source, frozen) {
@@ -1115,8 +1116,14 @@ test('allocated Jobs registration rejects missing reordered duplicate extra comm
   const before = { scripts: { 'test:native-architecture': 'node --test scripts/tests/native-architecture.test.mjs',
     'marketing:test': 'node --test apps/marketing-site/tests/*.test.mjs' }, dependencies: { astro: '5.0.0' } };
   const after = structuredClone(before);
-  after.scripts['test:native-architecture'] += ` ${nativeModerationWorkerdTest} ${allocatedJobsDiagnosticTests} ${allocatedWaitlistInviteTests}`;
+  after.scripts['test:native-architecture'] += ` ${nativeJobsEmailWorkerdTest} ${nativeModerationWorkerdTest} ${allocatedJobsDiagnosticTests} ${allocatedWaitlistInviteTests}`;
   assert.doesNotThrow(() => assertOnlyAllocatedJobsDiagnosticRegistration(structuredClone(before), after));
+  for (const prefix of [nativeModerationWorkerdTest, `${nativeModerationWorkerdTest} ${nativeJobsEmailWorkerdTest}`,
+    `${nativeJobsEmailWorkerdTest} ${nativeJobsEmailWorkerdTest} ${nativeModerationWorkerdTest}`]) {
+    const changed = structuredClone(after);
+    changed.scripts['test:native-architecture'] = `${before.scripts['test:native-architecture']} ${prefix} ${allocatedJobsDiagnosticTests} ${allocatedWaitlistInviteTests}`;
+    assert.throws(() => assertOnlyAllocatedJobsDiagnosticRegistration(structuredClone(before), changed), assert.AssertionError);
+  }
   const paths = allocatedJobsDiagnosticTests.split(' ');
   for (const suffix of ['', paths[0], paths.toReversed().join(' '),
     allocatedJobsDiagnosticTests + ' ' + paths[0], allocatedJobsDiagnosticTests + ' --skip-cleanup',
@@ -1127,7 +1134,7 @@ test('allocated Jobs registration rejects missing reordered duplicate extra comm
     `${allocatedJobsDiagnosticTests} ${allocatedWaitlistInviteTests} --skip-cleanup`,
     `${allocatedJobsDiagnosticTests} ${allocatedWaitlistInviteTests} scripts/tests/unreviewed.test.mjs`]) {
     const changed = structuredClone(after);
-    changed.scripts['test:native-architecture'] = `${before.scripts['test:native-architecture']} ${nativeModerationWorkerdTest}${suffix ? ' ' + suffix : ''}`;
+    changed.scripts['test:native-architecture'] = `${before.scripts['test:native-architecture']} ${nativeJobsEmailWorkerdTest} ${nativeModerationWorkerdTest}${suffix ? ' ' + suffix : ''}`;
     assert.throws(() => assertOnlyAllocatedJobsDiagnosticRegistration(structuredClone(before), changed), assert.AssertionError);
   }
   for (const change of [value => { value.scripts['marketing:test'] += ' --update-snapshots'; },
