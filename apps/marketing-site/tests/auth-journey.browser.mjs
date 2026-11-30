@@ -56,7 +56,7 @@ for (const [engine, type] of Object.entries({ chromium, webkit })) {
         assert.equal(Object.hasOwn(body, 'passwordConfirmation'), false);
         let status = 200, result;
         if (url.pathname.endsWith('/email/verify')) {
-          assert.deepEqual(body, { token, password: setupPassword, email: 'synthetic@example.invalid' });
+          assert.deepEqual(body, { token, password: setupPassword });
           verified = true;
           result = { state: 'verified' };
         } else if (body.mode === 'register') {
@@ -122,8 +122,7 @@ for (const [engine, type] of Object.entries({ chromium, webkit })) {
       assert.equal(calls.length, beforeProof, 'Opening proof must not redeem it');
       await screenshot('verification');
       assert.equal(await page.locator('input[name="passwordConfirmation"]').count(), 0);
-      assert.equal(await page.locator('input[required]').count(), 2);
-      await page.locator('#verification-email').fill('synthetic@example.invalid');
+      assert.equal(await page.locator('input[required]').count(), 1);
       await page.locator('#verification-password').fill(setupPassword);
       await page.getByRole('button', { name: 'Verify email and finish setup', exact: true }).click();
       await page.locator('[data-email-verification-signin]').waitFor({ state: 'visible' });
@@ -664,7 +663,7 @@ for(const [engine,type] of Object.entries({chromium,webkit})) for(const viewport
       if(request.url().endsWith('/email')&&body.mode==='login'){
         status=loginStatus;result=status===200?{accessToken:'synthetic-only',sessionTransport:'cookie-v1',expiresIn:900}:{error:'email_verification_required'};
       }else if(request.url().endsWith('/email/verify')){
-        status=verifyCount++===0?200:400;result=status===200?{state:'verified'}:{error:'verification_token_invalid'};
+        status=body.email==='synthetic@example.invalid' && verifyCount++===0?200:400;result=status===200?{state:'verified'}:{error:'verification_token_invalid'};
       }else if(request.url().endsWith('/password/reset/request')) {
         status=resetRequestError?429:202;
         result=resetRequestError?{error:'rate_limit_exceeded',correlationId:resetReference}:{state:'reset_if_eligible',correlationId:resetReference};
@@ -720,6 +719,11 @@ for(const [engine,type] of Object.entries({chromium,webkit})) for(const viewport
     await navigate(`/verify-email#token=${token}`,'Confirm your email');
     await page.waitForURL(origin+'/verify-email');
     assert.equal(requests.length,beforeGet,'Opening an email must not redeem it');
+    await page.locator('input[name=password]').fill('synthetic chosen password');
+    await page.locator('button[type=submit]').click();
+    await page.locator('[data-email-verification-status]').filter({hasText:'Enter the address where you received it'}).waitFor();
+    assert.equal(await page.locator('#verification-email').evaluate(element=>element===document.activeElement),true);
+    assert.equal(page.url(),origin+'/verify-email');
     await page.locator('#verification-email').fill('synthetic@example.invalid');
     await page.locator('input[name=password]').fill('synthetic chosen password');
     await page.locator('button[type=submit]').click();

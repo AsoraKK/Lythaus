@@ -8,8 +8,7 @@ const forgotPassword = fs.readFileSync(path.join(root, 'src/pages/forgot-passwor
 const resetPassword = fs.readFileSync(path.join(root, 'src/pages/reset-password.astro'), 'utf8');
 const resendVerification = fs.readFileSync(path.join(root, 'src/pages/resend-verification.astro'), 'utf8');
 const signIn = fs.readFileSync(path.join(root, 'src/pages/sign-in.astro'), 'utf8');
-const verifyEmailSource = fs.readFileSync(path.join(root, 'src/pages/verify-email.astro'), 'utf8');
-const verifyEmail = verifyEmailSource.replace(', email: email.value', '');
+const verifyEmail = fs.readFileSync(path.join(root, 'src/pages/verify-email.astro'), 'utf8');
 const checkEmail = fs.readFileSync(path.join(root, 'src/pages/check-email.astro'), 'utf8');
 const signup = fs.readFileSync(path.join(root, 'src/pages/signup.astro'), 'utf8');
 const layout = fs.readFileSync(path.join(root, 'src/layouts/BaseLayout.astro'), 'utf8');
@@ -67,7 +66,7 @@ test('verification page never mutates on GET and consumes the token with deliber
   assert.match(verifyEmail, /Confirm your email/); // email-bound verification
   assert.match(verifyEmail, /window\.history\.replaceState\(null, '', '\/verify-email'\)/);
   assert.match(verifyEmail, /method: 'POST'/);
-  assert.match(verifyEmail, /body: JSON\.stringify\(\{ token, password: password.value \}\)/);
+  assert.match(verifyEmail, /body: JSON\.stringify\(\{ token, password: password.value, email: suppliedEmail \|\| undefined \}\)/);
   assert.match(verifyEmail, /window.addEventListener\('hashchange', captureLink\)/);
   assert.match(verifyEmail, /generation !== linkGeneration/);
   assert.doesNotMatch(verifyEmail, /method:\s*['"]GET['"]/);
@@ -75,10 +74,10 @@ test('verification page never mutates on GET and consumes the token with deliber
   assert.match(verifyEmail, /already used/);
 });
 
-test('verification POST binds the one-time proof to the entered mailbox', () => {
-  assert.ok(verifyEmailSource.includes('body: JSON.stringify({ token, password: password.value, email: email.value })'));
-  assert.match(verifyEmailSource, /<label for="verification-email">Email address<\/label>/);
-  assert.match(verifyEmailSource, /Enter the address where you received this link\./);
+test('verification allows ordinary links and explains the email field for invitations', () => {
+  assert.match(verifyEmail, /<label for="verification-email">Email address<\/label>/);
+  assert.doesNotMatch(verifyEmail.match(/<input id="verification-email"[^>]*>/)[0], /\brequired\b/);
+  assert.match(verifyEmail, /If this is an invitation, enter the address where you received it\./);
 });
 
 test('check-email and token-bearing pages use neutral, non-indexed security copy', () => {
