@@ -318,6 +318,8 @@ void main() {
 
     // Edit a waitlist signup
     //
+    // The source may be updated independently. A requested status transition requires manual status updates to be enabled and sends no invitation.
+    //
     //Future<WaitlistStatusResponse> adminWaitlistPatch(String waitlistId, AdminWaitlistPatch adminWaitlistPatch) async
     test('test adminWaitlistPatch', () async {
       // TODO

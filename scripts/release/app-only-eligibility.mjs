@@ -14,7 +14,7 @@ export const REVIEWED_APP_INPUTS = Object.freeze({
   assets: ['040000', 'tree', 'fb36838c65b1e2467fe5198031db94a3b125215c'],
   'cloudflare/pages-release.sh': ['100644', 'blob', '3f2a7d2e3fe8a39a53531684557768444d4d9070'],
   integration_test: ['040000', 'tree', 'b26618289337c2c20d8e0001b3f86a9fce0b92ce'],
-  lib: ['040000', 'tree', 'a77c92bef68a18b3f55a0b515635a88323df8e06'],
+  lib: ['040000', 'tree', '0241167a6e6d230bb9edc301ddce136145bb6a2f'],
   // PR #1133's reviewed follow-redirects fix updates only its version, registry
   // URL, and integrity in the root lockfile; the test below freezes all other bytes.
   'package-lock.json': ['100644', 'blob', 'c2f497fda82aee9ed291c179748ba5c0b0f7459c'],

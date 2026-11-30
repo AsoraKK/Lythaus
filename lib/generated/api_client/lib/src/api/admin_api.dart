@@ -3800,7 +3800,7 @@ class AdminApi {
   }
 
   /// Edit a waitlist signup
-  ///
+  /// The source may be updated independently. A requested status transition requires manual status updates to be enabled and sends no invitation.
   ///
   /// Parameters:
   /// * [waitlistId]

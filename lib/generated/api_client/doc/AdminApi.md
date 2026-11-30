@@ -1896,6 +1896,8 @@ Name | Type | Description  | Notes
 
 Edit a waitlist signup
 
+The source may be updated independently. A requested status transition requires manual status updates to be enabled and sends no invitation.
+
 ### Example
 ```dart
 import 'package:lythaus_api_client/api.dart';

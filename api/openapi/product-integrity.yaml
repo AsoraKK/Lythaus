@@ -1214,6 +1214,7 @@ components:
       properties:
         id: { type: string, format: uuid }
         status: { type: string, enum: [waiting, invited, converted, unsubscribed] }
+        source: { type: string, maxLength: 120, description: The current source is returned by the edit endpoint. }
     WaitlistRetentionHoldUpdate:
       type: object
       additionalProperties: false
@@ -1521,6 +1522,7 @@ paths:
     patch:
       operationId: adminWaitlistPatch
       summary: Edit a waitlist signup
+      description: The source may be updated independently. A requested status transition requires manual status updates to be enabled and sends no invitation.
       tags: [Admin]
       security: [{ cloudflareAccess: [] }]
       parameters:
