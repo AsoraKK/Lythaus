@@ -530,7 +530,10 @@ class _OwnerPostsSection extends ConsumerWidget {
                 ref.read(ownerPostsTimelineProvider(key).notifier).refresh(),
             retryLabel: 'Retry posts',
           ),
-          data: (timeline) => _buildTimeline(context, ref, key, timeline),
+          data: (timeline) => FocusTraversalGroup(
+            policy: WidgetOrderTraversalPolicy(),
+            child: _buildTimeline(context, ref, key, timeline),
+          ),
         ),
       ],
     );
