@@ -87,7 +87,7 @@ test('reviewed root lock changes only follow-redirects to the approved 1.16.2 ar
 });
 
 test('the pinned CI successor only adds the synthetic app-only browser regression', () => {
-  const predecessor = execFileSync('git', ['show', 'fee93bdb60e782507d8f27b6811b536d4fe14422:.github/workflows/ci.yml'], { encoding: 'utf8' });
+  const predecessor = execFileSync('git', ['show', '68a1828881f32f98b3a11cefc327bdebfed66a4f:.github/workflows/ci.yml'], { encoding: 'utf8' });
   const current = readFileSync('.github/workflows/ci.yml', 'utf8');
   const addition = '      - name: Verify app-only browser acceptance against a synthetic API\n'
     + '        env:\n          APP_ONLY_AUTH_SYNTHETIC_ARTIFACT: ${{ github.workspace }}/build/web\n'

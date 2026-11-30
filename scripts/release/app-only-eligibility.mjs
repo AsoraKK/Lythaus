@@ -7,14 +7,14 @@ import { parseProductionDeploymentState, WORKER_VERSION_ID } from '../ci/resolve
 export const REVIEWED_APP_INPUTS = Object.freeze({
   '.fvmrc': ['100644', 'blob', '1ac27ca4207c5b18b82a1adc127dd49dbf56865b'],
   '.github/actions/flutter-setup': ['040000', 'tree', '5b06f0586953e8519b853568c82440fef038800b'],
-  // The candidate differs from fee93 main only by registering the synthetic
-  // app-only browser regression on build/web.
-  '.github/workflows/ci.yml': ['100644', 'blob', '5a9b45972e05e1b1799c33ddf4ad363f8352777a'],
+  // Relative to protected main at 68a18288 this workflow adds only
+  // the synthetic app-only browser regression on build/web.
+  '.github/workflows/ci.yml': ['100644', 'blob', '5c4176061abf5bbea500bad661210f804ddf5083'],
   'api/openapi/dist/openapi.json': ['100644', 'blob', '7d8c84b566daac9739e030a39dda45a1b132e52b'],
   assets: ['040000', 'tree', 'fb36838c65b1e2467fe5198031db94a3b125215c'],
   'cloudflare/pages-release.sh': ['100644', 'blob', '3f2a7d2e3fe8a39a53531684557768444d4d9070'],
   integration_test: ['040000', 'tree', 'b26618289337c2c20d8e0001b3f86a9fce0b92ce'],
-  lib: ['040000', 'tree', '45107f731039265033cc558eb7acbce4e5cae6b8'],
+  lib: ['040000', 'tree', '85c908896378010ebd3894d24118859e1c06bc62'],
   // PR #1133's reviewed follow-redirects fix updates only its version, registry
   // URL, and integrity in the root lockfile; the test below freezes all other bytes.
   'package-lock.json': ['100644', 'blob', 'c2f497fda82aee9ed291c179748ba5c0b0f7459c'],

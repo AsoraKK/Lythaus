@@ -8,6 +8,12 @@ Pages deployments; only the Flutter Pages artifact is a deployment candidate.
 It does not apply a migration or grant, activate contribution feedback, change
 reputation or rewards, or redeploy another component.
 
+The integrated app branch also includes the invite-only signup changes from
+#1136. Its OpenAPI contract adds an Admin invite endpoint and differs from
+the permitted dormant feedback extension. The combined branch therefore
+requires the coordinated release path. The app-only contract and package
+pins remain bound to the narrower candidate.
+
 ## Serving identity evidence
 
 The app-only route consumes a bounded dashboard receipt because the Pages API

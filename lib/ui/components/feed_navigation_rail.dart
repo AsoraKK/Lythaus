@@ -89,6 +89,9 @@ class _FeedNavigationRailState extends State<FeedNavigationRail> {
                     padding: const EdgeInsets.only(right: 20),
                     child: Semantics(
                       selected: widget.ids[index] == widget.selectedId,
+                      hint: widget.ids[index] == 'discover'
+                          ? 'Public posts, newest first.'
+                          : null,
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           border: Border(
