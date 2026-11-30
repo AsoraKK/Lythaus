@@ -1,0 +1,35 @@
+import { hyperdriveTarget, isPlatformHyperdriveUrl, type AdminRecoverySessionRow } from './subject-diagnostic.ts';
+import type { RebindPolicy } from './rebind-protocol.ts';
+
+function fail(): never { throw new Error('admin_subject_rebind_target_unverified'); }
+
+export async function rebindRuntimeTarget(connectionString: string, policy: RebindPolicy) {
+  const url = new URL(connectionString);
+  const local = url.hostname === 'hyperdrive.local' || url.hostname.endsWith('.hyperdrive.local');
+  if (!local) {
+    const target = await hyperdriveTarget(connectionString);
+    if (target.branchId !== policy.databaseTarget.branchId || target.databaseName !== policy.databaseTarget.databaseName
+      || target.originFingerprint !== policy.databaseTarget.originFingerprint || target.roleFingerprint !== policy.databaseTarget.roleFingerprint) fail();
+    return { kind: 'physical' as const, role: target.role, username: target.username };
+  }
+  if (!isPlatformHyperdriveUrl(url)
+    || policy.bindingProof.hyperdriveId !== '6bfbb0eab42642e8ad294dbf59294ed3'
+    || policy.bindingProof.checkedAt * 1000 > Date.now() || Date.now() >= policy.bindingProof.expiresAt * 1000) fail();
+  // The proxy URL cannot reveal its physical origin. Only the protected
+  // function-owned, version-bound control-plane proof supplies that origin.
+  // The database session must independently match the primary branch and role.
+  return { kind: 'platform-local' as const };
+}
+
+export async function rebindSessionMatches(row: AdminRecoverySessionRow,
+  policy: RebindPolicy, target: Awaited<ReturnType<typeof rebindRuntimeTarget>>): Promise<boolean> {
+  if (row.branch_primary !== true || row.database_name !== policy.databaseTarget.databaseName
+    || typeof row.current_user !== 'string' || row.current_user !== row.session_user) return false;
+  if (target.kind === 'physical' && ![target.role, target.username].includes(row.current_user)) return false;
+  const suffix = '.' + policy.databaseTarget.branchId;
+  const role = row.current_user.endsWith(suffix) ? row.current_user.slice(0, -suffix.length) : row.current_user;
+  if (!/^[A-Za-z_][A-Za-z0-9_$]*$/.test(role)) return false;
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`lythaus-admin-diagnostic-role:v1:${role}`));
+  const fingerprint = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+  return fingerprint === policy.databaseTarget.roleFingerprint;
+}

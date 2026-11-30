@@ -26,17 +26,24 @@ approval cannot authorize it. The qualification report records the selected
 mode. A pre-0021 qualification is not post-0021 evidence, and a passing
 qualification alone does not certify recovery or authorize release.
 
-The fixed backup and target below are historical pins. A future attempt still
-needs separately reviewed fresh pins, complete history reconciliation including
-the later successful qualification and cleanup, current access and budget
-admission, and a new explicit action packet. This source change does not
-authorize or make those changes, choose a backup, or waive any gate.
+Each new attempt must supply explicit per-run pins for one backup ID and exact
+completion timestamp, one unique target name, and a storage size from 20 to 32
+GiB. There is no default target, current-date target generation, or automatic
+“latest backup” selection. The read-only plan and execute modes both require
+those pins. The execute approval contains the complete canonical backup
+snapshot and history, target size, release SHA and schema mode, bound by
+`planSha256`; the workflow checks the supplied pins against that plan before
+dependencies or provider access. A changed backup, target, size, source, expiry,
+protection state or restore history blocks the run. Historical pins below are
+examples of past evidence, not current plan inputs or permission to act. A
+future attempt still needs complete history reconciliation, current access and
+budget admission, and a new explicit action packet. No gate is waived.
 
 Execution is restricted to protected current main in repository ID 1010752912,
 attempt 1, a named human's normal production approval, and an exact approval
 record. Every prior execute run in the complete workflow history blocks another
-execution, even across SHAs. The only reconciled prior executions are the four
-exact pinned runs #7, #8, #9 and #12; complete history must include all four and every other
+execution, even across SHAs. The only reconciled prior executions are the five
+exact pinned runs #7, #8, #9, #12 and #14; complete history must include all five and every other
 non-plan execution blocks. Run #7 (`40184823787`, SHA
 `43829abc3424a88a22826695bbfdc7be4a116e62`) must remain a terminal cancellation
 with no production approval, one terminal job with no runner and an explicit
@@ -61,15 +68,84 @@ runner or step sequence, or after an uncertain provider mutation. Run #12 is
 bound to its original denied reset and reviewed cleanup #2 as described below;
 it remains FAILED and NOT_CERTIFIED.
 
-Source is `lythaus/lythaus-core/main` (`vqa2g2xc9wsl`), candidate backup
-`6vew80jo0epr` (provisional until a fresh API read confirms its exact metadata).
-The only target is `lythaus-0021-native-restore-check-20261027-01`: PS-5 ARM,
-Frankfurt, zero replicas, minimum and maximum 21474836480 bytes. Any preexisting
-target is refused. The runner creates no database, role, GitHub secret,
-Hyperdrive, binding, traffic route or application deployment. Source passwords
-are never reset. Migration 0021 is never applied. These source pins do not approve
-backup selection, protection or a restore. Run #9 remains bound independently to
-its original backup `zw0so7f5jbpu` and target
+Run #14 (`40470687953`, attempt 1, workflow `394786946`, source SHA
+`8dd80c4734ac5dad57c4e7338660b4e629c58da1`) is reconciled only with its exact
+reviewed cleanup run #3 (`40475075010`, attempt 1, workflow `394840164`, job
+`122091204998`). The retained cleanup log binds evidence commit
+`cd7512a19353874586cc0573b97158a8086b6468`, historical record hash
+`c8af5a2658260bfd1999db2c692da4ab26571c774b8f18a75374214b196b1ca1`, target
+`p5953kdp72ac`, final artifact `12720920605`, and the result
+`DELETED_AND_READBACK_VERIFIED` with `recoveryCertified:false`. The log reports
+digest text `3b99b99de6374e227dfe8b6b63e2835d799e7335f5f862bbb5d9f00a1b43379e`
+for that cleanup ZIP. The runner pins these recovered log statements in
+source; it does not fetch or parse the old logs at runtime. The artifact and
+original qualification ZIP are no longer available, so neither digest is
+byte-verified. The checked-in qualification
+report does match SHA-256
+`741b984dc35cf651156bdb99a9abedb9c4fef04b27a0f0ccc7413e82e343f354`; the
+original qualification ZIP digest `7e66ea427d9804594946aa71bb9321c6d4f25a906dfd59eef17d6b43e2c6583f`
+remains pinned text only. Current evidence record
+`8658fad0d90b44b94ac7c2def552f3cbae10e7c05fb6420f2b5fb6fd2ea2bcda` verifies
+against its canonical hash and remains qualification-only; the linked report
+states `NOT_CERTIFIED`. Its owner testing RPO/RTO acceptance is dated after cleanup and does not measure actual
+transaction loss or full production failover RTO. Independent recovery remains
+unresolved. This history entry is bookkeeping for one exact cleanup event, not
+current restore evidence or recovery certification. The runner also refuses
+the historical target ID if it reappears under any branch name. Fresh target
+absence, full branch inventory, backup restore history and protected backup
+checks remain required before a future restore. All current restore verification,
+artifact/hash review, accepted RPO/RTO, cost, operator/reviewer approval, and
+independent-recovery gates remain in force; unknown or changed executions still
+fail closed.
+
+Run #12 retains its original strict archive-metadata verifier whenever either
+qualification or cleanup archive inventory contains an artifact. A missing,
+partial, expired or changed artifact in that path still fails; a strict-path
+failure never falls back to another profile. When both complete inventories
+are empty, the separate historical log profile requires the exact original
+qualification bytes and review record preserved in Git commit
+`1f00a9f6d6df8dd88a136c8d962a7da8ba529d99`, their raw SHA-256 hashes and the
+original canonical review hash, the existing exact run/job/production-approval
+checks, PR #1119's exact head, and its unchanged owner attestation. The preserved
+cleanup log for job `121741463878` reports `DELETED_AND_READBACK_VERIFIED`; it is
+a reviewed historical statement, not a replacement ZIP. The copied original
+JSON files live under `historical-cleanup/run12`, outside the current restore
+evidence directory. No pending/final payload or original archive is recreated.
+The receipt explicitly reports all missing archive and cleanup-payload byte
+checks as false. Run #12 remains FAILED and NOT_CERTIFIED. The runner must still
+establish current target absence, and all current backup, restore, cost, review,
+RPO/RTO and independent-recovery gates remain required.
+
+Runs #8 and #9 have separate historical profiles only when each run's complete
+artifact inventory is empty. Any available artifact retains that run's original
+strict verifier; a strict failure never falls back. Run #8 requires the exact
+new log-observation bytes under `historical-cleanup/run8`, plus its original
+run, ordered job steps and named human production approval. Its retained log
+reports `copied_role_metadata_invalid`, `NOT_NEEDED` and a null target ID; the
+pinned original source places source-role validation before creation and the
+later restored-role validation after target-ID assignment. This is an explicit
+log/source attestation, not verified original qualification JSON. The original
+payload hash and mutation/credential counts are unknown, and no bytes or zero
+counts are invented. Run #9 reuses the unchanged manual-cleanup payload checker
+against the exact tracked qualification and manual receipt bytes, together with
+the original run/job/production approval. These payloads do not prove membership
+in the missing original ZIP. Both profiles report NOT_CERTIFIED and explicitly
+false archive-byte verification. They do not establish current target absence,
+fresh recovery proof or permission to create a target. The complete-history
+unknown-execution guard and all current backup, cost, retention, approval,
+restore, release and cleanup gates remain unchanged.
+
+Source is `lythaus/lythaus-core/main` (`vqa2g2xc9wsl`). The read-only inventory
+below recorded `muprxxetwfet` and
+`lythaus-0021-native-restore-check-20261027-01` as past candidate pins; neither
+is a default or current selection. Each attempt binds its explicit target name
+and storage size in the approved plan. Fixed PS-5 ARM, Frankfurt, zero replicas
+and production classification remain unchanged. Any preexisting target is
+refused. The runner creates no database, role, GitHub
+secret, Hyperdrive, binding, traffic route or application deployment. Source
+passwords are never reset. Migration 0021 is never applied. These source pins do
+not approve backup selection, protection or a restore. Run #9 remains bound
+independently to its original backup `zw0so7f5jbpu` and target
 `lythaus-0021-native-restore-check-20261022`; its evidence is unchanged.
 
 This qualification restores the exact backup snapshot by sending its
@@ -77,25 +153,38 @@ This qualification restores the exact backup snapshot by sending its
 restoring that backup's schema and data. `restore_point` is a separate optional
 PostgreSQL PITR request and is omitted from the fixed create body. The backup's
 completion time is validated from API `completed_at` metadata; it is distinct
-from the dashboard's snapshot label. The read-only inventory reports normalized
-`completedAt` as `2026-10-27T02:27:08.161Z` in inventory run `40455833265`
-on source `9e9759181069c3636af3ffefe1d8ec9a3de22f37`. Its collector normalizes timestamps
-to millisecond ISO strings and omits `restored_branches`; this is provisional pin
-preparation. Before execution, the dedicated read-only plan must confirm exact
-raw API `completed_at` equality, complete restore history and fresh target
-absence. Any difference blocks execution and requires a reviewed pin correction.
-Provider completion plus independent SQL checks must establish what was
-restored; all 17 previously approved privileges are tested directly. Neither
-backup timestamps nor the provider checklist certify restored grants.
+from the dashboard's snapshot label. The read-only inventory artifact from run
+`42577742585` was generated on 2026-11-09 at 07:12:38 UTC from source
+`88b42ec9918353aa23892a6960c7a142fbd57fb1` (artifact SHA-256
+`5129b6db45f6c4fb911c02ae8b563521738f688eb3f4e83e4b478a8a5e64cd91`). It
+reports candidate `muprxxetwfet` as successful and unprotected, with source
+branch `main`/`vqa2g2xc9wsl`, normalized completion time
+`2026-11-09T02:51:08.741Z`, expiry `2026-11-11T02:49:03.258Z`, PVC size
+27917287424 bytes (26 GiB), uncompressed size 53352281 bytes, and compressed
+size 9510195 bytes. This is metadata-only inventory, not a protected or restored
+backup; it omits `restored_branches`. The collector normalizes timestamps to
+millisecond ISO strings, so the dedicated read-only plan must confirm exact raw
+API `completed_at`, protection state, complete restore history, and fresh target
+absence immediately before any action. A read-only target GET returned 404 at
+2026-11-09 21:03 UTC; repeat it, read the complete branch inventory and check the
+backup's restore history before creation. Any difference blocks execution and
+requires a reviewed pin correction. Provider completion plus independent SQL
+checks must establish what was restored; all 17 previously approved privileges
+are tested directly. Neither backup timestamps nor the provider checklist
+certify restored grants.
 References: [backup GET](https://planetscale.com/docs/api/reference/get_backup),
 [branch creation](https://planetscale.com/docs/api/reference/create_branch).
 
 The whole two-hour window must fit before the backup reaches 24 hours old and
-before expiry. From the provisional completion, start before
-`2026-10-28T00:27:08.161Z` and finish before
-`2026-10-28T02:27:08.161Z`; the inventory reports expiry
-`2026-10-29T02:25:03.601Z`. Allow queue and setup time before that runner start;
-recompute these limits from a fresh API read.
+before expiry. From the provisional completion, the runner must start before
+`2026-11-10T00:51:08.741Z` and finish before
+`2026-11-10T02:51:08.741Z`; the inventory reports expiry
+`2026-11-11T02:49:03.258Z`. Reserve five minutes for setup, so the final
+preflight must begin by `2026-11-10T00:46:08.741Z`, plus any observed queue time.
+The 00:46 cutoff is for the pre-dependency admission step, not the dispatch
+time. Dispatch earlier to allow actual queue delay and the checkout, main-guard,
+and Node-setup steps. Recompute these limits from a fresh API read; this
+inventory's timestamp is not an authorization to act.
 Freshness and expiry are different gates. No replacement is silently chosen.
 The backup must already be protected under a separately approved, finite
 retention and end-action plan before qualification. Neither phase changes
@@ -116,6 +205,22 @@ these workflows perform none of that setup. The dedicated token needs the ten
 database actions checked below and organization `read_service_tokens` for its
 self-read. Secret presence alone does not prove those grants or authorize a
 restore, copied-role reset, migration or deletion.
+
+For an approved private handoff to this secret, the same protected qualification
+job can check delivery before any PlanetScale grants. Use the reviewed current
+main SHA, `credential_delivery_only=true`, `execute=false`, an empty approval
+record, and `plan_pins_json` containing only `{"expectedTokenId":"<public-id>"}`.
+Only enter the issued public token ID in dispatch inputs. The secret value
+belongs solely in the existing protected environment secret. A matching public
+ID and a well-formed, nonempty credential in the job produce `delivery_id_matched`.
+The check contacts no provider, receives no SQL credential and produces no
+qualification artifact. If the ID differs or the value is missing or malformed,
+pause the handoff. An ID match alone cannot verify the secret bytes or clear an
+ambiguous save. Reconcile it with the private writer's confirmed submission of
+the complete pair before approving any grant. Provider authentication, exact
+grants and expiry still need the normal read-only plan after separately
+approved grants. The workflow
+continues to label every read-only invocation as a plan in its run history.
 
 Qualification also uses the existing `PLANETSCALE_SCHEMA_READ_DATABASE_URL`. It first reads
 database identity and that token's own permissions. Missing `read_service_tokens`
@@ -149,6 +254,15 @@ failure evidence retains numeric HTTP status, a UUID-shaped request ID from
 recognized correlation headers, and an allowlisted error code from at most
 8 KiB of response JSON. Messages, arbitrary codes, headers and response bodies
 are redacted; unavailable correlation fields remain null. No mutation is retried.
+
+If the opening source database GET returns HTTP 401, 403 or 404, the read-only
+plan makes one GET for the configured restore token's own metadata. The
+`sourceAccessAfterDenial` entry records whether the returned token matches
+the configured credential and whether its visible access rows explicitly grant
+`read_database` on the pinned source database. A null field means the runner
+could not verify it. A false grant observation describes only the returned rows.
+The original source denial remains the failure. The check stops before branch,
+backup or SQL access. Execution and cleanup retain their existing gates.
 
 Read-only plans preserve an `authorityDiagnostic` checkpoint before rejecting
 missing database-specific permissions. Version 3 projects every access row up
@@ -286,44 +400,107 @@ checks cannot reserve GitHub queue capacity. Dispatch only with a named
 available reviewer/operator and enough remaining time for the observed queue,
 all setup limits and the original two hours. A runner-started failed preflight is not eligible for the
 one pinned pre-runner cancellation. Only the exact pinned run #8 pre-create
-failure and run #9's separately verified manual deletion described above can
-be reconciled after a runner starts. No later failure is automatically eligible.
+failure, run #9's separately verified manual deletion, run #12's reviewed
+cleanup, and run #14's log-attested cleanup described above can be reconciled
+after a runner starts. No other execution is automatically eligible.
 
-Known two-hour compute/storage plus a conservative 20-GiB additional backup/WAL
-day and 10-MiB egress is about US$0.038604429 before tax/fees. The packet must
-include a positive reviewed fee/uncertainty allowance; estimate plus allowance
-must be at most US$5. This is a metered allowance, not a provider hard cap.
+For the exact 32-GiB target with zero replicas, the best available known
+compute-and-disk component is about **US$0.023971114 for two hours**. It uses
+the verified PS-5 ARM single-instance rate of US$5/month, 10 decimal GB of
+included disk, 24.359738368 billable decimal GB at the conservative documented
+Frankfurt gp3 rate of US$0.149/GB-month, and a 30-day/720-hour proration. The
+known compute-and-disk run rate while retained is about US$0.287653367/day or
+US$8.629601017/month. These are component estimates, not an all-in quote. The
+two-hour component alone is below the runner's US$0.04 minimum approved subtotal.
+Actual cost for target retention, backup/WAL protection, egress if applicable,
+taxes and fees remains unpriced and must be resolved before approval. The packet
+must include a positive reviewed fee/uncertainty allowance; the complete new
+attempt estimate plus allowance must be at most US$10. This is a metered owner
+budget, not a provider hard cap.
 The observed US$10 email threshold is an alert. Previously denied Cloudflare
-billing reads are not retried. Existing older protected backups already bound
+billing reads are not retried. Existing older retained backups can bind
 the oldest WAL window; do not assume all incremental retention charges are zero
 or promise indefinite protection fits this exercise budget. Before creation,
 the named operator needs a separately approved retention end action, decision
 time within two hours, end time no later than 24 hours from start, and positive
-incremental retention estimate included in the US$5 total. The runner validates
+incremental retention estimate included in the US$10 total. The runner validates
 this finite plan but cannot enforce provider billing or perform its end action.
-If retention must continue past that end time, obtain a separately bounded
-retention/cost decision; the exercise does not approve indefinite protection.
-No automatic unprotect, backup deletion or denied billing-read workaround exists.
-The US$5 ceiling is cumulative across this exercise, including run `40212030891`
+That 24-hour limit applies to the new protected restore backup. Pre-existing
+unprotected backups may extend `cumulativeBudget.priorRetentionEndsAt` beyond
+24 hours only to the exact latest provider expiry in a fresh, release-bound
+inventory snapshot. Include every unprotected successful backup row from that
+snapshot, its exact ID, source branch, protection state, completion/expiry
+times and provider-reported sizes, plus the inventory run ID, artifact ID,
+artifact SHA-256, generation time and source main SHA. The snapshot must be no
+more than 24 hours old, its source main SHA must equal the executing release SHA,
+and its complete unprotected-backup count must match the included rows. Each row
+must still be unprotected and unexpired, and `priorRetentionEndsAt` must equal
+the latest listed `expiresAt`, no more than 72 hours after the inventory time.
+The cost packet must provide a positive prior-retention upper bound and the cumulative total
+must remain at or below US$10. This uses provider-reported expiry; it does not
+claim a provider-enforced billing cap. Incomplete, stale, or mismatched inventory
+remains blocked. Immediately before the restore-create request, the runner also
+reads the complete paginated main-backup inventory with the existing restore
+token and derives the current unprotected set itself. It requires an exact match
+to every submitted unprotected row, the count, provider-reported sizes and latest
+expiry; a new, omitted, changed, newly protected or unresolved row blocks before
+the create request. Other protected successful backups are also blocked as
+unaccounted liabilities. This read is metadata-only and fail-closed if the
+existing token cannot list the backups. The run/artifact IDs and archive digest
+are owner-reviewed provenance references; the runner does not download the
+historical archive. The live complete provider list, not those reference fields,
+enforces the set and expiry used for admission. The runner rechecks protected
+main after that paginated read before issuing the create request.
+If retention must continue past the new target's end time,
+obtain a separately bounded retention/cost decision; the exercise does not
+approve indefinite protection. No automatic unprotect, backup deletion or
+denied billing-read workaround exists.
+The US$10 ceiling is cumulative across this exercise, including run `40212030891`
 and any continuing protected-backup liability. The packet must bind an explicit
 owner-reviewed upper bound to private supporting evidence by SHA256 and reference.
 The runner checks the arithmetic and human approval, not the underlying bill.
 Unknown prior spend or unbounded retention cannot be represented as zero. A
-completed prior retention end action may be recorded with its actual past end
-time; a future action needs separate authority and an end within 24 hours.
+pre-existing unprotected backup's finite provider expiry is represented by the
+inventory evidence above and does not waive the positive cost allowance or the
+cumulative ceiling. The new protected backup's manual end action still needs
+separate authority and an end within 24 hours.
 The dedicated token's documented `expires_at` must cover the original cleanup
 deadline (or explicitly be null). This does not renew a token or authorize its use.
 
-`approval_json` fields (replace placeholders; arrays must preserve this order):
+`approval_json` fields (replace every placeholder with verified, owner-reviewed
+values; arrays must preserve this order). This is a schema sketch only, not an
+executable approval: the known compute/disk component is not a complete price
+and the following string placeholders deliberately fail numeric validation
+until the subtotal, retention charge, and separate fee allowance are supported
+by current evidence.
 
 ```json
 {
   "releaseSha": "EXACT_REVIEWED_MERGED_SHA",
-  "backupId": "tfqwht9d9bt4",
-  "target": "lythaus-0021-native-restore-check-20261026-01",
-  "maximumUsd": 5,
-  "estimatedSubtotalUsd": 0.05,
-  "taxAndFeeAllowanceUsd": 1,
+  "planSha256": "SHA256_OF_CANONICAL_APPROVED_PLAN",
+  "plan": {
+    "schemaVersion": "lythaus-native-restore-plan-v1",
+    "releaseSha": "EXACT_REVIEWED_MERGED_SHA",
+    "schemaMode": "pre-0021",
+    "sourceBranchId": "vqa2g2xc9wsl",
+    "backup": {
+      "id": "EXACT_BACKUP_ID",
+      "completedAt": "EXACT_API_COMPLETION_TIME",
+      "expiresAt": "EXACT_API_EXPIRY_TIME",
+      "pvcBytes": 0,
+      "uncompressedBytes": 0,
+      "protected": true,
+      "restoredBranches": []
+    },
+    "target": {
+      "name": "EXACT_UNIQUE_APPROVED_TARGET_NAME",
+      "minimumStorageBytes": 34359738368,
+      "maximumStorageBytes": 34359738368
+    }
+  },
+  "maximumUsd": 10,
+  "estimatedSubtotalUsd": "REPLACE_WITH_REVIEWED_SUBTOTAL_USD",
+  "taxAndFeeAllowanceUsd": "REPLACE_WITH_POSITIVE_REVIEWED_ALLOWANCE_USD",
   "backupSnapshotAcknowledged": true,
   "reference": "EXACT_OWNER_APPROVAL_REFERENCE",
   "manualOperator": "OWNER_GITHUB_LOGIN",
@@ -335,10 +512,30 @@ deadline (or explicitly be null). This does not renew a token or authorize its u
     "operator": "OWNER_GITHUB_LOGIN", "priorQualificationRunId": "40212030891",
     "evidenceSha256": "SHA256_OF_PRIVATE_REVIEWED_PRIOR_COST_AND_RETENTION_EVIDENCE",
     "reference": "OWNER_REVIEWED_UPPER_BOUND_REFERENCE",
-    "priorSpendUpperBoundUsd": 0,
-    "priorRetentionUpperBoundUsd": 0,
+    "priorSpendUpperBoundUsd": "REPLACE_WITH_REVIEWED_UPPER_BOUND_USD",
+    "priorRetentionUpperBoundUsd": "REPLACE_WITH_REVIEWED_UPPER_BOUND_USD",
     "priorRetentionEndActionReference": "SEPARATE_PRIOR_RETENTION_END_ACTION_AUTHORITY_OR_RECEIPT",
-    "priorRetentionEndsAt": "ACTUAL_OR_SEPARATELY_APPROVED_FINITE_END_TIME"
+    "priorRetentionEndsAt": "EXACT_LATEST_EXPIRY_FROM_FRESH_INVENTORY",
+    "priorRetentionEvidence": {
+      "inventoryRunId": "EXACT_INVENTORY_RUN_ID",
+      "inventoryArtifactId": 0,
+      "inventoryArtifactSha256": "SHA256_OF_INVENTORY_ARCHIVE_WITHOUT_PREFIX",
+      "observedAt": "UTC_GENERATED_AT_WITHIN_24_HOURS",
+      "sourceMainSha": "EXACT_REVIEWED_MERGED_SHA",
+      "sourceBranchId": "vqa2g2xc9wsl",
+      "unprotectedBackupCount": 1,
+      "unprotectedBackups": [{
+        "id": "EXACT_UNPROTECTED_BACKUP_ID",
+        "completedAt": "EXACT_PROVIDER_COMPLETION_TIME",
+        "expiresAt": "EXACT_PROVIDER_EXPIRY_TIME",
+        "deletedAt": null,
+        "protected": false,
+        "sourceBranchId": "vqa2g2xc9wsl",
+        "state": "success",
+        "successful": true,
+        "providerReportedSizes": {"pvc_size": 1, "size": 1, "uncompressed_size": 1}
+      }]
+    }
   },
   "reviewWindow": {
     "reviewer": "REVIEWER_GITHUB_LOGIN", "operator": "OWNER_GITHUB_LOGIN", "reserved": true,
@@ -349,15 +546,25 @@ deadline (or explicitly be null). This does not renew a token or authorize its u
     "manualEndActionApprovalReference": "SEPARATE_MANUAL_END_ACTION_APPROVAL",
     "endAction": "separately_approved_manual_decision_no_automatic_unprotect",
     "decisionBy": "UTC_WITHIN_TWO_HOURS", "endsAt": "UTC_WITHIN_24_HOURS",
-    "estimatedUsd": 0.015
+    "estimatedUsd": "REPLACE_WITH_REVIEWED_RETENTION_ESTIMATE_USD"
   }
 }
 ```
 
-`estimatedSubtotalUsd` is the reviewed known estimate, with `taxAndFeeAllowanceUsd`
-reserved on top for any remaining taxes/fees and uncertainty. Their sum is the
-new-attempt allowance; add both prior upper bounds for the cumulative ceiling.
-The zero prior-spend placeholder is deliberately rejected. No secret belongs in this record. The approver's
+The placeholders above are intentionally non-executable. For post-0021 mode,
+also include outer `"schemaMode": "post-0021"`. Dispatch input
+`plan_pins_json` must contain exactly `backupId`, `backupCompletedAt`, `target`,
+and `targetBytes`, and all four values must match the approved plan. The runner
+rebuilds the plan from the exact provider response and checks the pinned backup
+metadata and complete restore history; a plan hash never replaces live checks.
+
+`estimatedSubtotalUsd` must include the reviewed compute, disk, target-retention,
+and backup/WAL amounts; the component estimate above alone is insufficient.
+Reserve `taxAndFeeAllowanceUsd` on top for remaining taxes/fees and uncertainty.
+Their sum is the new-attempt allowance; add both prior upper bounds for the
+cumulative ceiling. The string placeholders are deliberately rejected until
+replaced with finite, evidence-backed numbers, and unknown prior spend or
+retention must not be represented as zero. No secret belongs in this record. The approver's
 actual GitHub review history must match `manualOperator`; supplying JSON does
 not substitute for normal protected production review. Placeholder zero permit
 values are rejected. Read the active cleanup workflow's numeric ID and next
@@ -463,7 +670,7 @@ After qualification completes, use this operator-controlled sequence:
 1. Verify the successful immutable artifact upload and preserve its exact
    `qualification.json` bytes at
    `docs/evidence/production-cutover/0021-restore-evidence/artifacts/qualification-<run-id>.json`.
-   Commit it with the canonical `6vew80jo0epr.json` record in a same-repository
+   Commit it with the canonical `<backup-id>.json` record in a same-repository
    evidence-only PR descended from the exact qualification source SHA. Preserve
    the original `zw0so7f5jbpu.json` and run-9 qualification/manual-cleanup files
    unchanged. Keep protected main at that qualified SHA through cleanup; reserve exclusive
@@ -528,7 +735,7 @@ Separate cleanup approval JSON (all fields bind the reviewed record):
   "cleanupSha": "QUALIFIED_CURRENT_PROTECTED_MAIN_SHA", "evidenceSha": "PINNED_REVIEWED_EVIDENCE_PR_HEAD_SHA",
   "qualificationRunId": "ORIGINAL_RUN_ID", "targetId": "ACKNOWLEDGED_NEW_PROVIDER_ID",
   "recordSha256": "CANONICAL_RECORD_HASH", "operator": "OWNER_GITHUB_LOGIN",
-  "maximumUsd": 5, "reference": "SEPARATE_OWNER_DELETION_APPROVAL",
+  "maximumUsd": 10, "reference": "SEPARATE_OWNER_DELETION_APPROVAL",
   "expiresAt": "UTC_NO_LATER_THAN_ORIGINAL_TWO_HOUR_DEADLINE"
 }
 ```
