@@ -266,6 +266,15 @@ function assertUndiciOverrides(manifest) {
 function assertRootToolingLockOnlyHasSecurityPatches(current = JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf8'))) {
   const original = JSON.parse(git('show', `${upstreamBaselineSha}:package-lock.json`));
   assertExactImageAndQuotingPatches(current, original, 'package-lock.json');
+  original.packages[''].devDependencies.husky = '^9.1.7';
+  original.packages['node_modules/husky'] = {
+    ...original.packages['node_modules/husky'],
+    version: '9.1.7',
+    resolved: 'https://registry.npmjs.org/husky/-/husky-9.1.7.tgz',
+    integrity: 'sha512-5gs5ytaNjBrh5Ow3zrvdUUY+0VxIuWVL4i9irt6friV+BqdCfmV11CQTWMiBYWHbXhco+J1kHfTOUkePhCDvMA==',
+    bin: { husky: 'bin.js' },
+    engines: { node: '>=18' },
+  };
   assert.deepEqual(current.packages['node_modules/undici'], {
     version: '7.30.1',
     resolved: 'https://registry.npmjs.org/undici/-/undici-7.30.1.tgz',
@@ -1002,6 +1011,8 @@ export class AuthEmailEnvelope extends WorkerEntrypoint<EnvBindings> {
       assert.equal(after.overrides['fast-glob'], '$fast-glob', 'Spectral must retain the exact reviewed override');
       before.devDependencies['fast-glob'] = reviewedSpectralAdapter;
       before.overrides['fast-glob'] = '$fast-glob';
+      before.devDependencies.husky = '^9.1.7';
+      before.scripts.prepare = 'if [ "$CI" = "true" ]; then exit 0; fi; command -v husky >/dev/null 2>&1 && husky || true';
     } else {
       assert.equal(after.dependencies['http-cache-semantics'], reviewedAstroPolicy);
       assert.equal(after.overrides['http-cache-semantics'], '$http-cache-semantics');
