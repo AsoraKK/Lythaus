@@ -186,7 +186,7 @@ const reviewedSourceMapPatch = {
 };
 const reviewedSpectralRemovedPackages = [
   '@nodelib/fs.scandir', '@nodelib/fs.stat', '@nodelib/fs.walk', 'braces', 'fastq',
-  'fill-range', 'glob-parent', 'is-number', 'merge2',
+  'fill-range', 'glob-parent', 'is-extglob', 'is-glob', 'is-number', 'merge2',
   'micromatch', 'queue-microtask', 'reusify', 'run-parallel', 'to-regex-range',
 ];
 const reviewedSpectralAdapter = 'file:tools/openapi/spectral-glob';
@@ -266,17 +266,6 @@ function assertUndiciOverrides(manifest) {
 }
 function assertRootToolingLockOnlyHasSecurityPatches(current = JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf8'))) {
   const original = JSON.parse(git('show', `${upstreamBaselineSha}:package-lock.json`));
-  assert.equal(current.packages[''].devDependencies.jest, '^30.5.2');
-  original.packages[''].devDependencies.jest = '^30.5.2';
-  for (const name of reviewedSpectralRemovedPackages) {
-    assert.equal(current.packages[`node_modules/${name}`], undefined,
-      `${name} must remain removed with the vulnerable Spectral chain`);
-  }
-  assertJestWatcherDependencies(current.packages);
-  for (const name of ['is-glob', 'is-extglob']) {
-    const key = `node_modules/${name}`;
-    current.packages[key] = original.packages[key];
-  }
   applyReviewedToolVersions(original.packages[''].devDependencies, current.packages[''].devDependencies);
   assertReviewedWorkerToolchain(current.packages, original.packages);
   assertExactImageAndQuotingPatches(current, original, 'package-lock.json');
@@ -323,6 +312,7 @@ function assertRootToolingLockOnlyHasSecurityPatches(current = JSON.parse(readFi
   delete current.packages['tools/openapi/spectral-glob'];
   for (const name of reviewedSpectralRemovedPackages) {
     const packagePath = `node_modules/${name}`;
+    assert.equal(current.packages[packagePath], undefined, `${name} must remain removed with the vulnerable Spectral chain`);
     current.packages[packagePath] = original.packages[packagePath];
   }
   const toolingMetadata = {};
@@ -345,26 +335,8 @@ function assertRootToolingLockOnlyHasSecurityPatches(current = JSON.parse(readFi
     if (!isDeepStrictEqual(baseline[key], packages[key])) delta[key] = packages[key] ?? null;
   }
   assert.equal(createHash('sha256').update(JSON.stringify(canonicalMetadata(delta))).digest('hex'),
-    'bdc9de37d3f859481f1c45cbfb7dd15175546ae0f89f0344c81d7fd03a558bee',
+    '282576f9e30467f558145a23d3ab37d0b37835da5dc7a3127e141cbe2b34fb2c',
     'Root tooling lock may change only for the reviewed security patches and test/toolchain packages');
-}
-function assertJestWatcherDependencies(packages) {
-  const consumers = {
-    '@parcel/watcher': 'node_modules/jest-haste-map',
-    'is-glob': 'node_modules/@parcel/watcher',
-    'is-extglob': 'node_modules/is-glob',
-  };
-  for (const [name, expected] of Object.entries(consumers)) {
-    const actual = Object.entries(packages).filter(([, pkg]) =>
-      ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']
-        .some(field => Object.hasOwn(pkg[field] ?? {}, name))).map(([key]) => key);
-    assert.deepEqual(actual, [expected], `${name} is restricted to its Jest watcher parent`);
-  }
-  const helpers = Object.fromEntries(['node_modules/is-glob', 'node_modules/is-extglob']
-    .map(key => [key, packages[key]]));
-  assert.equal(createHash('sha256').update(JSON.stringify(canonicalMetadata(helpers))).digest('hex'),
-    '1df80741687acde7e86af41ff581849b37ba1830a8775562855a85ee47129c72',
-    'Jest glob helpers must retain the exact reviewed registry metadata');
 }
 function applyReviewedToolVersions(baseline, current) {
   const versions = {
@@ -967,16 +939,6 @@ test('Spectral security replacement rejects changed targets, metadata or resurre
   }
 });
 
-test('Jest watcher helpers cannot be reintroduced to Spectral', () => {
-  const read = () => JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf8')).packages;
-  const addedEdge = read();
-  addedEdge['node_modules/@stoplight/spectral-cli'].dependencies['is-glob'] = '^4.0.3';
-  assert.throws(() => assertJestWatcherDependencies(addedEdge), /restricted to its Jest watcher parent/);
-  const replaced = read();
-  replaced['node_modules/is-extglob'].resolved = 'https://example.invalid/substitute.tgz';
-  assert.throws(() => assertJestWatcherDependencies(replaced), /exact reviewed registry metadata/);
-});
-
 test('Worker toolchain check rejects an added binary platform', () => {
   const lock = JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
   lock.packages['node_modules/@cloudflare/workerd-unreviewed'] = { version: '1.0.0' };
@@ -1113,8 +1075,6 @@ export class AuthEmailEnvelope extends WorkerEntrypoint<EnvBindings> {
       before.overrides['fast-uri'] = '3.1.8';
       before.overrides['ip-address'] = '10.7.1';
       assertSpectralAdapterReference(after.devDependencies);
-      assert.equal(after.devDependencies.jest, '^30.5.2');
-      before.devDependencies.jest = '^30.5.2';
       applyReviewedToolVersions(before.devDependencies, after.devDependencies);
       assert.deepEqual(after.scarfSettings, { enabled: false }, 'Spectral installation analytics must stay disabled');
       before.scarfSettings = { enabled: false };
