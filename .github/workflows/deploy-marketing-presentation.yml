@@ -197,6 +197,9 @@ jobs:
           MARKETING_LIVE_QA_DIR: ${{ runner.temp }}/marketing-presentation-release/browser
         run: node --test scripts/tests/marketing-presentation-live.browser.mjs
       - name: Verify compiled signup bundle on the immutable URL and both public hosts
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/ci/marketing-presentation-deployment.mjs verify-served
       - name: Verify live deployment and artifact binding again
         env:

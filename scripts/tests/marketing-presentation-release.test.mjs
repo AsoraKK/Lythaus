@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { classifyPresentationChanges, classifyStaticToolchainChanges, parseRawChanges, STATIC_TOOLCHAIN_RELEASE,
   verifyMarketingArtifact, verifyPresentationScope } from '../ci/marketing-presentation-scope.mjs';
@@ -79,11 +80,66 @@ test('immutable Pages and both public hosts must serve the exact candidate signu
         : (wrong && mode === 'stale script' ? 'stale bytes' : 'candidate bytes'));
     };
   }
-  const result = await verifyServedSignupBundle(next, root, read('current'));
+  const options = mode => ({ fetchImpl: read(mode), assertCurrent: async () => {}, sleep: () => assert.fail('Should not retry') });
+  const result = await verifyServedSignupBundle(next, root, options('current'));
   assert.equal(result.resource, script);
   for (const host of [new URL(next.deploymentUrl).hostname, 'lythaus.co', 'www.lythaus.co']) assert.ok(seen.includes(host));
   for (const mode of ['stale page', 'stale script', 'other host']) {
-    await assert.rejects(verifyServedSignupBundle(next, root, read(mode)), /marketing_(?:served_bundle_unverified|public_route_invalid)/);
+    await assert.rejects(verifyServedSignupBundle(next, root, options(mode)), /marketing_(?:served_bundle_unverified|public_route_invalid)/);
+  }
+});
+
+test('bounded propagation requires the same canonical candidate and the known prior module before a public-host retry', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'marketing-propagation-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'signup')); fs.mkdirSync(path.join(root, '_astro'));
+  const resource = '/_astro/signup.current.js', priorResource = '/_astro/signup.prior.js';
+  const html = url => `<script type="module" src="${url}"></script>`;
+  fs.writeFileSync(path.join(root, 'signup/index.html'), html(resource));
+  fs.writeFileSync(path.join(root, resource), 'candidate');
+  const baseline = { resource: priorResource, sha256: createHash('sha256').update('previous').digest('hex') };
+  for (const mode of ['previous then current', 'candidate then missing asset', 'always previous', 'unknown prior bytes',
+    'wrong bytes at candidate URL', 'unrecognized markup', 'immutable changed', 'canonical changed',
+    'canonical changed after reads', 'empty module response']) {
+    let round = 1, boundChecks = 0, evidence;
+    const options = {
+      baseline, sleep: async () => { round++; }, record: item => { evidence = item; },
+      assertCurrent: async () => {
+        boundChecks++;
+        if ((mode === 'canonical changed' && boundChecks === 3) || (mode === 'canonical changed after reads' && boundChecks === 2))
+          throw new Error('marketing_candidate_not_current');
+      },
+      fetchImpl: async value => {
+        const url = new URL(value);
+        if (url.hostname === 'www.lythaus.co') return Response.redirect('https://lythaus.co' + url.pathname, 301);
+        const immutable = url.origin === next.deploymentUrl;
+        const delayed = !immutable && (mode === 'always previous' || round === 1);
+        if (url.pathname === '/signup/') {
+          if (mode === 'immutable changed' && immutable) return new Response(html(priorResource));
+          if (delayed && mode === 'unrecognized markup') return new Response(html('/_astro/signup.unknown.js'));
+          return new Response(html(delayed && mode !== 'candidate then missing asset' ? priorResource : resource));
+        }
+        if (url.pathname === priorResource) return new Response(mode === 'unknown prior bytes' ? 'unexpected' : 'previous');
+        assert.equal(url.pathname, resource);
+        if (delayed && mode === 'wrong bytes at candidate URL') return new Response('previous');
+        if (delayed && mode === 'empty module response') return new Response(null, { status: 204 });
+        return delayed ? new Response('not found', { status: 404 }) : new Response('candidate');
+      },
+    };
+    if (['previous then current', 'candidate then missing asset'].includes(mode)) {
+      const result = await verifyServedSignupBundle(next, root, options);
+      assert.equal(result.attempts.length, 2);
+      assert.equal(boundChecks, 4);
+      assert.ok(result.attempts.every(item => item.canonicalBefore && item.canonicalAfter));
+      assert.equal(result.attempts[0].observations[2].page.redirect, 'canonical_apex');
+      assert.equal(result.attempts[0].observations[2].bundle.status, 404);
+      if (mode === 'previous then current') assert.equal(result.attempts[0].observations[1].previousBundle.sha256, baseline.sha256);
+      assert.equal(result.attempts[1].observations[1].bundle.sha256, result.sha256);
+    } else {
+      await assert.rejects(verifyServedSignupBundle(next, root, options), /marketing_(?:served_bundle_unverified|candidate_not_current)/, mode);
+      assert.equal(evidence.attempts.length, mode === 'always previous' ? 7 : 1, mode);
+      if (mode === 'canonical changed after reads') assert.equal(evidence.attempts[0].canonicalAfter, false);
+    }
   }
 });
 
