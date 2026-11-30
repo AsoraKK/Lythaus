@@ -112,30 +112,87 @@ export async function readPublicSurfaces(fetchImpl = fetch) {
   return rows;
 }
 
-export async function verifyServedSignupBundle(candidate, artifactDir, fetchImpl = fetch) {
+// The previous signup module was verified on the immutable deployment bound by STATIC_TOOLCHAIN_RELEASE.
+const previousSignup = Object.freeze({
+  resource: '/_astro/signup.astro_astro_type_script_index_0_lang.B-KXfGgn.js',
+  sha256: '77eeee3fff728fded891b45dd47fa82afa9598f595ddcfb59275411135b7a40b',
+});
+
+export async function verifyServedSignupBundle(candidate, artifactDir, {
+  assertCurrent, record = () => {}, baseline = previousSignup, fetchImpl = fetch,
+  sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
+}) {
   assertStoredDeployment(candidate);
   const signup = fs.readFileSync(path.join(artifactDir, 'signup/index.html'), 'utf8');
-  const scripts = [...signup.matchAll(/<script type="module" src="(\/_astro\/signup\.[\w.-]+\.js)">/g)];
+  const scriptPattern = /<script type="module" src="(\/_astro\/signup\.[\w.-]+\.js)">/g;
+  const scripts = [...signup.matchAll(scriptPattern)];
   if (scripts.length !== 1) throw new Error('marketing_signup_bundle_unidentified');
-  const [tag, resource] = scripts[0];
+  const resource = scripts[0][1];
   const expected = digest(fs.readFileSync(path.join(artifactDir, resource)));
   const hosts = [candidate.deploymentUrl, 'https://lythaus.co', 'https://www.lythaus.co'];
+  const deadline = AbortSignal.timeout(180000);
   async function get(origin, route) {
-    const options = { redirect: 'manual', signal: AbortSignal.timeout(30000) };
-    let response = await fetchImpl(origin + route, options);
-    if (origin === 'https://www.lythaus.co' && [301, 302, 307, 308].includes(response.status)) {
-      const target = response.headers.get('location');
-      if (!target || new URL(target, origin).href !== 'https://lythaus.co' + route) throw new Error('marketing_public_route_invalid');
-      response = await fetchImpl('https://lythaus.co' + route, options);
+    const options = { redirect: 'manual', signal: AbortSignal.any([deadline, AbortSignal.timeout(10000)]) };
+    const evidence = { status: null, redirectStatus: null, redirect: null };
+    try {
+      let response = await fetchImpl(origin + route, options);
+      if ([301, 302, 303, 307, 308].includes(response.status)) {
+        evidence.redirectStatus = response.status;
+        evidence.status = response.status;
+        evidence.redirect = 'unexpected';
+        const location = response.headers.get('location');
+        if (origin !== 'https://www.lythaus.co' || response.status === 303 || !location
+          || new URL(location, origin).href !== 'https://lythaus.co' + route) return { evidence };
+        evidence.redirect = 'canonical_apex';
+        response = await fetchImpl('https://lythaus.co' + route, options);
+      }
+      evidence.status = response.status;
+      if (response.status !== 200) return { evidence };
+      const bytes = Buffer.from(await response.arrayBuffer());
+      evidence.sha256 = digest(bytes);
+      return { evidence, bytes };
+    } catch {
+      evidence.readFailed = true;
+      return { evidence };
     }
-    if (response.status !== 200) throw new Error('marketing_served_bundle_unverified');
-    return Buffer.from(await response.arrayBuffer());
   }
-  for (const origin of hosts) {
-    if (!(await get(origin, '/signup/')).includes(Buffer.from(tag))
-      || digest(await get(origin, resource)) !== expected) throw new Error('marketing_served_bundle_unverified');
+  async function observe(origin) {
+    const [page, bundle] = await Promise.all([get(origin, '/signup/'), get(origin, resource)]);
+    const matches = page.bytes ? [...page.bytes.toString('utf8').matchAll(scriptPattern)] : [];
+    const reference = matches.length === 1 ? matches[0][1] : null;
+    page.evidence.version = !page.bytes ? 'unavailable' : reference === resource ? 'candidate'
+      : reference === baseline.resource ? 'baseline' : 'unknown';
+    bundle.evidence.version = !bundle.bytes ? 'unavailable' : bundle.evidence.sha256 === expected ? 'candidate' : 'unknown';
+    const result = { origin, page: page.evidence, bundle: bundle.evidence };
+    if (page.evidence.version === 'baseline') {
+      const previous = await get(origin, baseline.resource);
+      result.previousBundle = { ...previous.evidence, version: previous.evidence.sha256 === baseline.sha256 ? 'baseline' : 'unknown' };
+    }
+    return result;
   }
-  return { hosts, resource, sha256: expected };
+  const delays = [0, 5000, 10000, 15000, 30000, 30000, 30000];
+  const attempts = [];
+  for (const delay of delays) {
+    if (delay) await sleep(delay);
+    if (deadline.aborted) break;
+    await assertCurrent();
+    const observations = await Promise.all(hosts.map(observe));
+    const attempt = { observedAt: new Date().toISOString(), canonicalBefore: true, canonicalAfter: false, observations };
+    attempts.push(attempt);
+    const receipt = { deploymentId: candidate.deploymentId, sourceSha: candidate.commitSha, hosts, resource, sha256: expected, baseline, attempts };
+    try { await assertCurrent(); attempt.canonicalAfter = true; }
+    finally { record(receipt); }
+    if (observations.every(row => row.page.version === 'candidate' && row.bundle.version === 'candidate')) return receipt;
+    if (observations.some(row => [row.page, row.bundle, row.previousBundle].some(result => result?.redirect === 'unexpected')))
+      throw new Error('marketing_public_route_invalid');
+    const immutable = observations[0];
+    if (immutable.page.version !== 'candidate' || immutable.bundle.version !== 'candidate') break;
+    // Only the verified prior module on a public host or a missing new asset can be propagation.
+    if (!observations.slice(1).every(row =>
+      (row.page.version === 'candidate' || (row.page.version === 'baseline' && row.previousBundle?.version === 'baseline'))
+      && (row.bundle.version === 'candidate' || row.bundle.status === 404))) break;
+  }
+  throw new Error('marketing_served_bundle_unverified');
 }
 
 export async function rollbackMarketing({ before, candidate, releaseSha, token, account = ACCOUNT, fetchImpl = fetch,
@@ -206,8 +263,13 @@ async function main() {
       || candidate.deploymentUrl !== process.env.MARKETING_DEPLOYMENT_URL) throw new Error('marketing_candidate_binding_invalid');
     write('candidate', candidate);
   } else if (operation === 'verify-served') {
-    if (read('scope').status === 'STATIC_TOOLCHAIN_ONLY')
-      write('served-bundle', await verifyServedSignupBundle(read('candidate'), artifact));
+    if (read('scope').status === 'STATIC_TOOLCHAIN_ONLY') {
+      const before = read('before'), candidate = read('candidate');
+      await verifyServedSignupBundle(candidate, artifact, {
+        assertCurrent: async () => assertCandidateBound(before, candidate, await readCanonical({ token, account }), releaseSha),
+        record: receipt => write('served-bundle', receipt),
+      });
+    }
   } else if (operation === 'verify-current') {
     const before = read('before'), candidate = read('candidate');
     assertCandidateBound(before, candidate, await readCanonical({ token, account }), releaseSha);
