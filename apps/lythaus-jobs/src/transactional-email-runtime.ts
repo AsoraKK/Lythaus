@@ -215,9 +215,18 @@ export async function lockDeliverableEmail(
   waitlistInviteSchemaEnabled = false,
   purpose: TransactionalEmailPurpose = 'verification',
 ): Promise<boolean> {
-  const schema = await client.query<{ invites_present: boolean; delivery_lock_present: boolean }>(
-    `SELECT pg_catalog.to_regclass('marketing.waitlist_invites') IS NOT NULL AS invites_present,
-            pg_catalog.to_regprocedure('marketing.lock_waitlist_invite_delivery(uuid,uuid,text)') IS NOT NULL AS delivery_lock_present`,
+  // Inspect catalog rows directly: the baseline Jobs role has no USAGE on marketing.
+  // Unexpected object kinds/signatures return NULL; overloads produce multiple rows.
+  const schema = await client.query<{ invites_present: boolean | null; delivery_lock_present: boolean | null }>(
+    `SELECT CASE WHEN rel.oid IS NULL THEN false WHEN rel.relkind = 'r' THEN true END AS invites_present,
+            CASE WHEN proc.oid IS NULL THEN false
+                 WHEN proc.prokind = 'f' AND proc.proargtypes = ARRAY[
+                   'pg_catalog.uuid'::pg_catalog.regtype, 'pg_catalog.uuid'::pg_catalog.regtype,
+                   'pg_catalog.text'::pg_catalog.regtype]::pg_catalog.oidvector THEN true END AS delivery_lock_present
+       FROM (VALUES ('marketing'::name)) AS target(schema_name)
+       LEFT JOIN pg_catalog.pg_namespace ns ON ns.nspname = target.schema_name
+       LEFT JOIN pg_catalog.pg_class rel ON rel.relnamespace = ns.oid AND rel.relname = 'waitlist_invites'
+       LEFT JOIN pg_catalog.pg_proc proc ON proc.pronamespace = ns.oid AND proc.proname = 'lock_waitlist_invite_delivery'`,
   );
   const schemaState = schema.rows[0];
   if (schema.rowCount !== 1 || typeof schemaState?.invites_present !== 'boolean'

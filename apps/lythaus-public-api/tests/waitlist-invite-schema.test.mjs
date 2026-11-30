@@ -193,7 +193,8 @@ test('reissue eligibility covers expiry, known-transient failure, and safe recov
   assert.match(dispatch, /marketing\.waitlist_invite_reissue_user\(\$1, decode\(\$2, 'base64'\)\)/);
   assert.doesNotMatch(dispatch, /FROM marketing\.waitlist_invites/);
   assert.match(jobsRuntime, /marketing\.lock_waitlist_invite_delivery\(\$1, \$2, \$3\)/);
-  assert.match(jobsRuntime, /to_regprocedure\('marketing\.lock_waitlist_invite_delivery\(uuid,uuid,text\)'\)/);
+  assert.match(jobsRuntime, /proc\.pronamespace = ns\.oid AND proc\.proname = 'lock_waitlist_invite_delivery'/);
+  assert.match(jobsRuntime, /proc\.proargtypes = ARRAY\[\s*'pg_catalog\.uuid'::pg_catalog\.regtype, 'pg_catalog\.uuid'::pg_catalog\.regtype,\s*'pg_catalog\.text'::pg_catalog\.regtype\]::pg_catalog\.oidvector/);
   assert.doesNotMatch(jobsRuntime, /FROM marketing\.waitlist_invites|NOT EXISTS\s*\(SELECT[^)]*marketing\.waitlist_invites/s);
   assert.doesNotMatch(schema, /REVOKE UPDATE \(status, invited_at, converted_at\) ON marketing\.waitlist_signups FROM lythaus_admin/);
 });

@@ -19,12 +19,12 @@ test('legacy email delivery remains available when the optional waitlist schema 
   const statements = [];
   const client = { query: async (sql, values) => {
     statements.push({ sql, values });
-    if (sql.includes('to_regclass')) return { rows: [{ invites_present: false, delivery_lock_present: false }], rowCount: 1 };
+    if (sql.includes('AS delivery_lock_present')) return { rows: [{ invites_present: false, delivery_lock_present: false }], rowCount: 1 };
     return { rows: [{ valid: true }], rowCount: 1 };
   } };
   assert.equal(await lockDeliverableEmail(client, '01900000-0000-7000-8000-000000000001', null), true);
   assert.equal(statements.length, 2);
-  assert.match(statements[0].sql, /to_regclass/);
+  assert.match(statements[0].sql, /pg_catalog\.pg_namespace/);
   assert.doesNotMatch(statements.slice(1).map(({ sql }) => sql).join('\n'), /lock_waitlist_invite_delivery/);
 });
 
@@ -32,7 +32,7 @@ test('enabled waitlist delivery requires a complete authorization result and can
   const statements = [];
   const client = { query: async (sql, values) => {
     statements.push({ sql, values });
-    if (sql.includes('to_regclass')) return { rows: [{ invites_present: true, delivery_lock_present: true }], rowCount: 1 };
+    if (sql.includes('AS delivery_lock_present')) return { rows: [{ invites_present: true, delivery_lock_present: true }], rowCount: 1 };
     if (sql.includes('lock_waitlist_invite_delivery')) return { rows: [{ found: false, deliverable: false }], rowCount: 1 };
     if (sql.includes('pg_advisory_xact_lock')) return { rows: [], rowCount: 1 };
     return { rows: [{ valid: true }], rowCount: 1 };
@@ -46,7 +46,7 @@ test('enabled waitlist delivery requires a complete authorization result and can
   const linked = [];
   assert.equal(await lockDeliverableEmail({ query: async (sql, values) => {
     linked.push({ sql, values });
-    if (sql.includes('to_regclass')) return { rows: [{ invites_present: true, delivery_lock_present: true }], rowCount: 1 };
+    if (sql.includes('AS delivery_lock_present')) return { rows: [{ invites_present: true, delivery_lock_present: true }], rowCount: 1 };
     if (sql.includes('lock_waitlist_invite_delivery')) return { rows: [{ found: true, deliverable: true }], rowCount: 1 };
     if (sql.includes('pg_advisory_xact_lock')) return { rows: [], rowCount: 1 };
     return { rows: [{ valid: true }], rowCount: 1 };
@@ -65,7 +65,7 @@ test('enabled waitlist delivery requires a complete authorization result and can
   const cancelled = [];
   const blocked = await lockDeliverableEmail({ query: async sql => {
     cancelled.push(sql);
-    if (sql.includes('to_regclass')) return { rows: [{ invites_present: true, delivery_lock_present: true }], rowCount: 1 };
+    if (sql.includes('AS delivery_lock_present')) return { rows: [{ invites_present: true, delivery_lock_present: true }], rowCount: 1 };
     if (sql.includes('lock_waitlist_invite_delivery')) return { rows: [{ found: true, deliverable: false }], rowCount: 1 };
     return { rows: [], rowCount: 1 };
   } }, '01900000-0000-7000-8000-000000000004', null, true);
@@ -78,7 +78,7 @@ test('installed waitlist delivery authorization is enforced even with its operat
   const statements = [];
   const blocked = await lockDeliverableEmail({ query: async sql => {
     statements.push(sql);
-    if (sql.includes('to_regclass')) return { rows: [{ invites_present: true, delivery_lock_present: true }], rowCount: 1 };
+    if (sql.includes('AS delivery_lock_present')) return { rows: [{ invites_present: true, delivery_lock_present: true }], rowCount: 1 };
     if (sql.includes('lock_waitlist_invite_delivery')) return { rows: [{ found: true, deliverable: false }], rowCount: 1 };
     return { rows: [], rowCount: 1 };
   } }, '01900000-0000-7000-8000-000000000006', '01900000-0000-7000-8000-000000000066', false);
@@ -86,7 +86,7 @@ test('installed waitlist delivery authorization is enforced even with its operat
   assert.match(statements[1], /lock_waitlist_invite_delivery/);
   assert.ok(statements.some(sql => sql.includes("SET state='cancelled'")));
 
-  await assert.rejects(lockDeliverableEmail({ query: async sql => sql.includes('to_regclass')
+  await assert.rejects(lockDeliverableEmail({ query: async sql => sql.includes('AS delivery_lock_present')
     ? { rows: [{ invites_present: true, delivery_lock_present: false }], rowCount: 1 }
     : { rows: [], rowCount: 0 } }, '01900000-0000-7000-8000-000000000007', null, false),
   /email_waitlist_authorization_unavailable/, 'a partial invite schema fails closed while the flag is off');
@@ -96,7 +96,7 @@ test('installed invitation lock receives the claimed purpose so unrelated recove
   const statements = [];
   assert.equal(await lockDeliverableEmail({ query: async (sql, values) => {
     statements.push({ sql, values });
-    if (sql.includes('to_regclass')) return { rows: [{ invites_present: true, delivery_lock_present: true }], rowCount: 1 };
+    if (sql.includes('AS delivery_lock_present')) return { rows: [{ invites_present: true, delivery_lock_present: true }], rowCount: 1 };
     if (sql.includes('lock_waitlist_invite_delivery')) return { rows: [{ found: false, deliverable: false }], rowCount: 1 };
     if (sql.includes('pg_advisory_xact_lock')) return { rows: [], rowCount: 1 };
     return { rows: [{ valid: true }], rowCount: 1 };
@@ -132,7 +132,7 @@ test('mixed25-message burst reconciles lifecycle before slow sends and bounds pr
     body: { type: `cf.email.sending.message.${event}`, payload: { messageId: `synthetic-${event}` } }, acknowledged: 0,
     ack() { this.acknowledged++; }, retry() { assert.fail('Matched lifecycle must not retry'); } });
   const query = async (sql, values = []) => {
-    if (sql.includes('to_regclass')) return { rows: [{ invites_present: false, delivery_lock_present: false }], rowCount: 1 };
+    if (sql.includes('AS delivery_lock_present')) return { rows: [{ invites_present: false, delivery_lock_present: false }], rowCount: 1 };
     if (sql.includes('WITH claimable')) {
       const row = pending.get(values[1]);
       pending.delete(values[1]);
