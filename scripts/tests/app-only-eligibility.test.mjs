@@ -42,15 +42,33 @@ test('reviewed input inventory accepts exact blob, tree, and mode identities', (
   assert.ok(Object.isFrozen(REVIEWED_APP_INPUTS.lib));
 });
 
-test('the focused navigation and reload changes match the exact reviewed input identities', () => {
+test('the full-stack recovery changes stay outside the reviewed app-only input trees', () => {
   const directory = mkdtempSync(path.join(tmpdir(), 'lythaus-app-only-pins-'));
   const env = { ...process.env, GIT_INDEX_FILE: path.join(directory, 'index') };
   const git = (...args) => execFileSync('git', args, { env, encoding: 'utf8' }).trim();
   try {
+    const recoveryChanges = [
+      ['lib/features/feed/application/post_creation_providers.dart', '42c91ee945f22eaacc9f6ac8b0811390633e0bd8', 'bc4ca4f07f315d199f6b725634f1fa00781b60ee'],
+      ['test/browser/content_journey_entry.dart', 'ac4f400763ad776850cee2d1ef68c399faae00af', '223edde463effac69e168a44f1282e6465801f24'],
+      ['test/features/feed/presentation/content_submission_gate_test.dart', 'fdfe32f9b0c1f55605802ca16e5cd8755fe8b2c9', '10fca5ea6660990544044c3a1d290b98bc3ccddc'],
+    ];
     git('read-tree', 'HEAD');
     git('add', '--', 'lib/core/config/web_release_reload_gate.dart',
-      'test/core/config/web_release_reload_gate_test.dart', 'scripts/tests/flutter-auth.browser.mjs');
-    const tree = git('write-tree');
+      'test/core/config/web_release_reload_gate_test.dart', 'scripts/tests/flutter-auth.browser.mjs',
+      ...recoveryChanges.map(([file]) => file));
+    const candidateTree = git('write-tree');
+    for (const name of ['lib', 'test']) {
+      const entries = structuredClone(REVIEWED_APP_INPUTS);
+      entries[name][2] = git('rev-parse', `${candidateTree}:${name}`);
+      assert.throws(() => assertReviewedEntries(entries), /reviewed app input/, name);
+    }
+    // Restore only the three exact prior identities in the temporary index.
+    // A fresh squash checkout may lack their contents, but a Git tree records hashes.
+    for (const [file, prior, current] of recoveryChanges) {
+      assert.equal(git('ls-files', '--stage', '--', file), `100644 ${current} 0\t${file}`);
+      git('update-index', '--cacheinfo', `100644,${prior},${file}`);
+    }
+    const tree = git('write-tree', '--missing-ok');
     const entries = git('ls-tree', tree, '--', 'lib', 'test', 'scripts/tests/flutter-auth.browser.mjs');
     for (const line of entries.split('\n')) {
       const match = /^(\d+) (\w+) ([a-f0-9]{40})\t(.+)$/.exec(line);
