@@ -293,6 +293,15 @@ describe('Public API authentication failures in native Workerd', { timeout: 180_
   before(async () => { fixture = await createFixture(); });
   after(async () => { await fixture?.dispose(); });
 
+  test('private auth errors retain their complete contract under default compression negotiation', async () => {
+    const response = await fixture.request('/api/auth/email', {
+      mode: 'login', email: 'not-an-email', password: 'synthetic login input',
+    }, { acceptEncoding: null });
+    const encoding = response.headers.get('mf-content-encoding');
+    assert.ok(['gzip', 'br'].includes(encoding), 'Miniflare must report a supported compressed response');
+    assertPrivateError(response, await response.json(), 400, 'invalid_email', { 'mf-content-encoding': encoding });
+  });
+
   test('provider failures fail closed before account or email intent persistence', async () => {
     const cases = [
       { name: 'screening redirect', screening: 'redirect', expected: 'password_screening_unavailable', expectedStatus: 503, screeningCalls: 1, turnstileCalls: 0 },
@@ -825,7 +834,7 @@ async function createFixture() {
     email: fixtureEmail,
     idempotencyKey: fixtureIdempotencyKey,
     rateLimitIp() { return `${ipPrefix}::ffff`; },
-    async request(path, body, options = {}) {
+    async request(path, body, { acceptEncoding = 'gzip', ...options } = {}) {
       const ip = options.ip ?? `${ipPrefix}::${(++requestSequence).toString(16)}`;
       const scope = ['/api/auth/email', '/api/auth/email/verify'].includes(path) ? `auth:${path}` : 'public-api';
       rateLimitSubjects.set(`${scope}\u0000${ip}`, { scope, subject: ip });
@@ -836,6 +845,7 @@ async function createFixture() {
         rateLimitSubjects.set(`${addressScope}\u0000${addressLookup}`, { scope: addressScope, subject: addressLookup });
       }
       const headers = new Headers({ 'content-type': 'application/json', 'cf-connecting-ip': ip });
+      if (acceptEncoding !== null) headers.set('accept-encoding', acceptEncoding);
       if (options.idempotencyKey) headers.set('idempotency-key', options.idempotencyKey);
       if (options.access) headers.set('authorization', `Bearer ${options.access}`);
       const response = await worker.dispatchFetch(`https://api.lythaus.test${path}`, {
