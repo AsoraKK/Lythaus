@@ -216,7 +216,7 @@ function assertSpectralAdapterReference(dependencies) {
 }
 const reviewedImageAndQuotingPatchHashes = {
   'package-lock.json': 'ea852c24e87d78b7ac561de93135b0cbd0efbe99ae7f480ac5f8fe283267bd33',
-  'apps/marketing-site/package-lock.json': '868d4b02354c9f1e7a0815ff5d946d7c43460eb56fa3a63d042a32ba09b071b3',
+  'apps/marketing-site/package-lock.json': '56c2a6078dc427a69a47ad58a3b90e78fbc51444073e14223609fd551ab74f0a',
 };
 const sharpLinuxPlatforms = [
   ['linux-arm', 'arm', 'glibc'],
@@ -250,12 +250,15 @@ function canonicalMetadata(value) {
   }
   return value;
 }
+function metadataDigest(value) {
+  return createHash('sha256').update(JSON.stringify(canonicalMetadata(value))).digest('hex');
+}
 function assertExactImageAndQuotingPatches(current, original, filename) {
   assertSharpLinuxPlatformMetadata(current);
   const paths = Object.keys(original.packages).filter(packagePath => ['node_modules/sharp', 'node_modules/shell-quote'].includes(packagePath)
     || packagePath.startsWith('node_modules/@img/sharp-')).sort();
   const metadata = Object.fromEntries(paths.map(packagePath => [packagePath, current.packages[packagePath]]));
-  const digest = createHash('sha256').update(JSON.stringify(canonicalMetadata(metadata))).digest('hex');
+  const digest = metadataDigest(metadata);
   assert.equal(digest, reviewedImageAndQuotingPatchHashes[filename], 'Image and quoting packages must use exact reviewed security patch metadata');
   for (const packagePath of paths) current.packages[packagePath] = original.packages[packagePath];
 }
@@ -307,48 +310,40 @@ const reviewedAstroPolicy = 'file:../../tools/marketing/astro-cache-policy';
 function assertMarketingLockOnlyHasSecurityPatch(current = JSON.parse(readFileSync(path.join(root, 'apps/marketing-site/package-lock.json'), 'utf8'))) {
   const filename = 'apps/marketing-site/package-lock.json';
   const original = JSON.parse(git('show', `${baselineSha}:${filename}`));
-  assertExactImageAndQuotingPatches(current, original, filename);
+  assertExactImageAndQuotingPatches(structuredClone(current), original, filename);
   assert.deepEqual(current.packages['node_modules/zod'], {
     ...original.packages['node_modules/zod'],
-    version: '4.6.6',
-    resolved: 'https://registry.npmjs.org/zod/-/zod-4.6.6.tgz',
-    integrity: 'sha512-4UmzQUF5fxvfcYHlbjBmejU+w+hbDnWFx4aS8kBx7nPBHcO2SqPbpAG8snbdg+Xse4pRefR98hgjFgIMCI/UhA==',
+    version: '4.6.7',
+    resolved: 'https://registry.npmjs.org/zod/-/zod-4.6.7.tgz',
+    integrity: 'sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==',
   }, 'Zod must use the exact reviewed security patch metadata');
-  current.packages['node_modules/zod'] = original.packages['node_modules/zod'];
   assert.deepEqual(current.packages['node_modules/undici'], {
-    version: '8.12.2',
-    resolved: 'https://registry.npmjs.org/undici/-/undici-8.12.2.tgz',
-    integrity: 'sha512-XtuDWVdqTLr3NAxm2ly9/hU6kUsJOgGh1RASzMBbsw6aWCOaQzHdW+QQDfdERjfJ2V5vL5pRPa4RetO9UfivDg==',
+    version: '8.14.0',
+    resolved: 'https://registry.npmjs.org/undici/-/undici-8.14.0.tgz',
+    integrity: 'sha512-MqM6wqORYo0jb1WFUwFKZTFWFz6VeBMPj9op5Hq+RvlrQjISQCyLEfx5+/iqOLWC/LL1HliJ5t0NP1BgYpXeVQ==',
     license: 'MIT',
     engines: { node: '>=22.19.0' },
   }, 'Marketing Undici must use the exact reviewed security patch metadata');
-  current.packages['node_modules/undici'] = original.packages['node_modules/undici'];
-  assert.deepEqual(current.packages['node_modules/vite'], {
-    ...original.packages['node_modules/vite'],
-    version: '8.1.6',
-    resolved: 'https://registry.npmjs.org/vite/-/vite-8.1.6.tgz',
-    integrity: 'sha512-aRAHIxx5SW5zc1sMqFwJU/t5qaFfXb5Hj0J7W0VXihu/X99+346tz6080tO1T1xVIJORX/b3zVTXGFqUXh35uw==',
-  }, 'Vite must use the exact reviewed security patch metadata');
-  current.packages['node_modules/vite'] = original.packages['node_modules/vite'];
+  assert.equal(metadataDigest(current.packages['node_modules/vite'] ?? null),
+    '1d24cca3569411989d5ec33a00d22731f78fdac0eb31fb679034538eb4108dfa',
+    'Vite must use the exact reviewed security patch metadata');
   assert.deepEqual(current.packages['node_modules/source-map-js'], reviewedSourceMapPatch,
     'source-map-js must use the exact reviewed security patch');
-  current.packages['node_modules/source-map-js'] = original.packages['node_modules/source-map-js'];
   assert.deepEqual(current.packages['node_modules/devalue'], {
-    version: '5.9.3',
-    resolved: 'https://registry.npmjs.org/devalue/-/devalue-5.9.3.tgz',
-    integrity: 'sha512-xRumYOCUZN/EesqHEU3WOXanOZNvfZFZ/o1AHVFDX1yI0UAkZkOgDXt341CzKoBVIkgQba55/+DjGBKrIoKcHw==',
+    version: '6.0.4',
+    resolved: 'https://registry.npmjs.org/devalue/-/devalue-6.0.4.tgz',
+    integrity: 'sha512-8L3d5HaKt6/wnWKRtwmJu7qrLM6YiGb6mxktIFfgjQzQzIAR5vAZdHioZv/252Pp4SN/xu47oxe7RlwoZzWTTA==',
     license: 'MIT',
+    engines: { node: '>=18' },
   }, 'devalue must use the exact reviewed security patch');
-  current.packages['node_modules/devalue'] = original.packages['node_modules/devalue'];
   assert.equal(current.packages[''].dependencies['http-cache-semantics'], reviewedAstroPolicy, 'Astro must use the exact reviewed local policy');
-  delete current.packages[''].dependencies['http-cache-semantics'];
   assert.deepEqual(current.packages['node_modules/http-cache-semantics'], { resolved: '../../tools/marketing/astro-cache-policy', link: true },
     'Astro must link only the exact reviewed local policy');
-  current.packages['node_modules/http-cache-semantics'] = original.packages['node_modules/http-cache-semantics'];
   assert.deepEqual(current.packages['../../tools/marketing/astro-cache-policy'], { name: '@lythaus/astro-cache-policy', version: '1.0.0', license: 'MIT' },
     'Astro policy lock metadata must remain exact and dependency-free');
-  delete current.packages['../../tools/marketing/astro-cache-policy'];
-  assert.deepEqual(current, original, 'Marketing lock may change only for the exact reviewed security repairs');
+  // Bind the entire Astro 7.4.13 graph, including optional platforms and all transitive integrity values.
+  assert.equal(metadataDigest(current), '10f5026a78cd22c14a957b75a732e1260bef5cc1341882cfb7eb1d3d6c3524d2',
+    'Marketing lock may change only for the exact reviewed security repairs');
 }
 const authRepairPaths = new Set([
   'package.json',
@@ -829,7 +824,7 @@ test('Zod security patch rejects vulnerable or unreviewed metadata and unrelated
   for (const [field, value] of [
     ['version', '4.5.4'],
     ['version', '4.6.5'],
-    ['version', '4.6.7'],
+    ['version', '4.6.6'],
     ['resolved', 'https://example.invalid/zod.tgz'],
     ['integrity', 'sha512-invalid'],
     ['dependencies', { unexpected: '1.0.0' }],
@@ -1003,6 +998,7 @@ export class AuthEmailEnvelope extends WorkerEntrypoint<EnvBindings> {
       before.devDependencies['fast-glob'] = reviewedSpectralAdapter;
       before.overrides['fast-glob'] = '$fast-glob';
     } else {
+      before.dependencies.astro = '7.4.13';
       assert.equal(after.dependencies['http-cache-semantics'], reviewedAstroPolicy);
       assert.equal(after.overrides['http-cache-semantics'], '$http-cache-semantics');
       assert.equal(after.overrides['source-map-js'], '1.2.2');
