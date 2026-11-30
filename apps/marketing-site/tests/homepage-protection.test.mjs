@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
 
 export const baselineSha = '8e3b3ebad2f846e61db2bfe819376723da7e9863';
 const upstreamBaselineSha = '8c5ad6f311c6b14819edae5995eedce33c7465b6';
@@ -185,7 +186,7 @@ const reviewedSourceMapPatch = {
 };
 const reviewedSpectralRemovedPackages = [
   '@nodelib/fs.scandir', '@nodelib/fs.stat', '@nodelib/fs.walk', 'braces', 'fastq',
-  'fill-range', 'glob-parent', 'is-extglob', 'is-glob', 'is-number', 'merge2',
+  'fill-range', 'glob-parent', 'is-number', 'merge2',
   'micromatch', 'queue-microtask', 'reusify', 'run-parallel', 'to-regex-range',
 ];
 const reviewedSpectralAdapter = 'file:tools/openapi/spectral-glob';
@@ -265,6 +266,17 @@ function assertUndiciOverrides(manifest) {
 }
 function assertRootToolingLockOnlyHasSecurityPatches(current = JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf8'))) {
   const original = JSON.parse(git('show', `${upstreamBaselineSha}:package-lock.json`));
+  assert.equal(current.packages[''].devDependencies.jest, '^30.5.2');
+  original.packages[''].devDependencies.jest = '^30.5.2';
+  for (const name of reviewedSpectralRemovedPackages) {
+    assert.equal(current.packages[`node_modules/${name}`], undefined,
+      `${name} must remain removed with the vulnerable Spectral chain`);
+  }
+  assertJestWatcherDependencies(current.packages);
+  for (const name of ['is-glob', 'is-extglob']) {
+    const key = `node_modules/${name}`;
+    current.packages[key] = original.packages[key];
+  }
   assertExactImageAndQuotingPatches(current, original, 'package-lock.json');
   assert.deepEqual(current.packages['node_modules/undici'], {
     version: '7.30.1',
@@ -298,10 +310,38 @@ function assertRootToolingLockOnlyHasSecurityPatches(current = JSON.parse(readFi
   delete current.packages['tools/openapi/spectral-glob'];
   for (const name of reviewedSpectralRemovedPackages) {
     const packagePath = `node_modules/${name}`;
-    assert.equal(current.packages[packagePath], undefined, `${name} must remain removed with the vulnerable Spectral chain`);
     current.packages[packagePath] = original.packages[packagePath];
   }
-  assert.deepEqual(current, original, 'Root tooling lock may change only for the reviewed security patches');
+  const { packages: baseline, ...baselineHeader } = original;
+  const { packages, ...header } = current;
+  assert.deepEqual(header, baselineHeader);
+  // The complete package metadata delta pins new and changed tarballs while null
+  // records keep removed packages frozen. The other security checks run above.
+  const delta = {};
+  for (const key of new Set([...Object.keys(baseline), ...Object.keys(packages)])) {
+    if (!isDeepStrictEqual(baseline[key], packages[key])) delta[key] = packages[key] ?? null;
+  }
+  assert.equal(createHash('sha256').update(JSON.stringify(canonicalMetadata(delta))).digest('hex'),
+    '569c308b09c71f9951641ad22761f208b24143a548b61c00f44d7b35bbbda44c',
+    'Root tooling lock may change only for the reviewed security patches and exact Jest upgrade');
+}
+function assertJestWatcherDependencies(packages) {
+  const consumers = {
+    '@parcel/watcher': 'node_modules/jest-haste-map',
+    'is-glob': 'node_modules/@parcel/watcher',
+    'is-extglob': 'node_modules/is-glob',
+  };
+  for (const [name, expected] of Object.entries(consumers)) {
+    const actual = Object.entries(packages).filter(([, pkg]) =>
+      ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']
+        .some(field => Object.hasOwn(pkg[field] ?? {}, name))).map(([key]) => key);
+    assert.deepEqual(actual, [expected], `${name} is restricted to its Jest watcher parent`);
+  }
+  const helpers = Object.fromEntries(['node_modules/is-glob', 'node_modules/is-extglob']
+    .map(key => [key, packages[key]]));
+  assert.equal(createHash('sha256').update(JSON.stringify(canonicalMetadata(helpers))).digest('hex'),
+    '1df80741687acde7e86af41ff581849b37ba1830a8775562855a85ee47129c72',
+    'Jest glob helpers must retain the exact reviewed registry metadata');
 }
 const reviewedAstroPolicy = 'file:../../tools/marketing/astro-cache-policy';
 function assertMarketingLockOnlyHasSecurityPatch(current = JSON.parse(readFileSync(path.join(root, 'apps/marketing-site/package-lock.json'), 'utf8'))) {
@@ -869,6 +909,16 @@ test('Spectral security replacement rejects changed targets, metadata or resurre
   }
 });
 
+test('Jest watcher helpers cannot be reintroduced to Spectral', () => {
+  const read = () => JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf8')).packages;
+  const addedEdge = read();
+  addedEdge['node_modules/@stoplight/spectral-cli'].dependencies['is-glob'] = '^4.0.3';
+  assert.throws(() => assertJestWatcherDependencies(addedEdge), /restricted to its Jest watcher parent/);
+  const replaced = read();
+  replaced['node_modules/is-extglob'].resolved = 'https://example.invalid/substitute.tgz';
+  assert.throws(() => assertJestWatcherDependencies(replaced), /exact reviewed registry metadata/);
+});
+
 test('approved copy refresh preserves homepage scripts, waitlist controls and metadata wiring', () => {
   const read = filename => readFileSync(path.join(root, filename), 'utf8').replaceAll('\r\n', '\n');
   const scripts = source => [...source.replace(/<script\b[^>]*\/>/g, '').matchAll(/<script\b[^>]*>[\s\S]*?<\/script>/g)].map(match => match[0]).join('\n');
@@ -999,6 +1049,8 @@ export class AuthEmailEnvelope extends WorkerEntrypoint<EnvBindings> {
       before.overrides['fast-uri'] = '3.1.8';
       before.overrides['ip-address'] = '10.7.1';
       assertSpectralAdapterReference(after.devDependencies);
+      assert.equal(after.devDependencies.jest, '^30.5.2');
+      before.devDependencies.jest = '^30.5.2';
       assert.equal(after.overrides['fast-glob'], '$fast-glob', 'Spectral must retain the exact reviewed override');
       before.devDependencies['fast-glob'] = reviewedSpectralAdapter;
       before.overrides['fast-glob'] = '$fast-glob';
