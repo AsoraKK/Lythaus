@@ -4,9 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import test from 'node:test';
-import { classifyPresentationChanges, parseRawChanges, verifyPresentationScope } from '../ci/marketing-presentation-scope.mjs';
+import { classifyPresentationChanges, classifyStaticToolchainChanges, parseRawChanges, STATIC_TOOLCHAIN_RELEASE,
+  verifyMarketingArtifact, verifyPresentationScope } from '../ci/marketing-presentation-scope.mjs';
 import { artifactDigest, assertCandidateBound, assertCleanBuildInputs, assertSnapshotUnchanged, canonicalMarketingProject,
-  readPublicSurfaces, rollbackMarketing } from '../ci/marketing-presentation-deployment.mjs';
+  readPublicSurfaces, rollbackMarketing, verifyServedSignupBundle } from '../ci/marketing-presentation-deployment.mjs';
 import { verifyMarketingReleaseEvidence } from '../ci/marketing-presentation-evidence.mjs';
 
 const base = '2961ad91f9ad62ff3276f87195b0a7a821b559e1';
@@ -21,10 +22,69 @@ const project = (commitSha, deploymentId) => ({ success: true, result: { id: pro
     deployment_trigger: { metadata: { branch: 'main', commit_dirty: false, commit_hash: commitSha } } } } });
 const before = canonicalMarketingProject(project(base, beforeId)), next = canonicalMarketingProject(project(candidate, newId));
 
+test('the static toolchain exception accepts only the reviewed Astro manifests', () => {
+  const approved = {
+    'apps/marketing-site/package.json': { base: '89abec1eefd8c09b36a8cc7cf9ba2e3d8c3970feb67d6b112d88375f7fde19ff',
+      candidate: 'd6d77f7fb2aba5bf1929f422b9f035a211afdbef358e69e8e6e8ac8e9e181490' },
+    'apps/marketing-site/package-lock.json': { base: 'e2433286fe599edf2ceec9d83825b2f607a8d943266bf10d28a6a1ac29f43b6d',
+      candidate: 'ec454e19511f32c76e205d26f7965df5248256167a8e520c0060aa16954b123c' },
+  };
+  const rows = Object.keys(approved).map(name => ({ name, status: 'M', newMode: '100644', oldMode: '100644' }));
+  const readHash = (side, name) => approved[name][side];
+  const scoped = classifyStaticToolchainChanges([...rows, { name: 'apps/lythaus-admin-api/src/index.ts' }], readHash);
+  assert.equal(scoped.status, 'STATIC_TOOLCHAIN_ONLY');
+  assert.equal(scoped.repositoryChangeCount, 3);
+  assert.deepEqual(scoped.changes, Object.keys(approved).sort());
+  for (const name of ['apps/marketing-site/src/pages/signup.astro', 'apps/marketing-site/src/pages/index.astro',
+    'apps/marketing-site/functions/worker.js', 'apps/marketing-site/public/_headers', 'design/tokens.json',
+    'packages/contracts/src/password-policy.ts', '.env.production']) {
+    assert.throws(() => classifyStaticToolchainChanges([...rows, { name }], readHash), /marketing_toolchain_input_set_changed/);
+  }
+  assert.throws(() => classifyStaticToolchainChanges(rows, () => '00'), /marketing_toolchain_input_unapproved/);
+});
+
+test('the Astro release binds the exact serving deployment and all output bytes', () => {
+  const expected = STATIC_TOOLCHAIN_RELEASE, scope = { status: 'STATIC_TOOLCHAIN_ONLY' };
+  const current = { commitSha: expected.baseSha, deploymentId: expected.baselineDeploymentId };
+  const inventory = { sha256: expected.artifactSha256, fileCount: expected.fileCount };
+  verifyMarketingArtifact(scope, current, inventory);
+  for (const [releaseScope, deployment, files] of [
+    [{ status: 'PRESENTATION_ONLY' }, current, inventory], [scope, { ...current, deploymentId: newId }, inventory],
+    [scope, { ...current, commitSha: candidate }, inventory], [scope, current, { ...inventory, fileCount: 61 }],
+    [scope, current, { ...inventory, sha256: expected.baselineArtifactSha256 }],
+  ]) assert.throws(() => verifyMarketingArtifact(releaseScope, deployment, files), /marketing_qualified_artifact_mismatch/);
+});
+
 test('actual deployed-to-main comparison admits only the reviewed presentation bytes', () => {
   const result = verifyPresentationScope(base, candidate);
   assert.equal(result.status, 'PRESENTATION_ONLY'); assert.equal(result.recovery, 'NOT_APPLICABLE');
   assert.equal(result.changes.length, 11); assert.ok(result.changes.includes('apps/marketing-site/src/pages/index.astro'));
+});
+
+test('immutable Pages and both public hosts must serve the exact candidate signup module and bytes', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'marketing-served-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'signup')); fs.mkdirSync(path.join(root, '_astro'));
+  const script = '/_astro/signup.candidate.js', html = `<script type="module" src="${script}"></script>`;
+  fs.writeFileSync(path.join(root, 'signup/index.html'), html);
+  fs.writeFileSync(path.join(root, script), 'candidate bytes');
+  const seen = [];
+  function read(mode) {
+    return async (value, options) => {
+      assert.equal(options.redirect, 'manual');
+      const url = new URL(value); seen.push(url.hostname);
+      if (url.hostname === 'www.lythaus.co') return Response.redirect((mode === 'other host' ? 'https://example.invalid' : 'https://lythaus.co') + url.pathname, 301);
+      const wrong = url.hostname === 'lythaus.co';
+      return new Response(url.pathname === '/signup/' ? (wrong && mode === 'stale page' ? '<p>prior</p>' : html)
+        : (wrong && mode === 'stale script' ? 'stale bytes' : 'candidate bytes'));
+    };
+  }
+  const result = await verifyServedSignupBundle(next, root, read('current'));
+  assert.equal(result.resource, script);
+  for (const host of [new URL(next.deploymentUrl).hostname, 'lythaus.co', 'www.lythaus.co']) assert.ok(seen.includes(host));
+  for (const mode of ['stale page', 'stale script', 'other host']) {
+    await assert.rejects(verifyServedSignupBundle(next, root, read(mode)), /marketing_(?:served_bundle_unverified|public_route_invalid)/);
+  }
 });
 
 for (const name of ['package-lock.json', 'apps/marketing-site/package.json', 'tools/marketing/astro-cache-policy/index.cjs',

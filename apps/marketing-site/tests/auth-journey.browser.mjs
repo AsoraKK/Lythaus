@@ -79,7 +79,10 @@ for (const [engine, type] of Object.entries({ chromium, webkit })) {
       const browser = await type.launch({ headless: true, proxy: { server: fixture.proxy } });
       t.after(() => browser.close());
       const context = await browser.newContext({ viewport, ignoreHTTPSErrors: true, serviceWorkers: 'block' });
-      await context.route('https://challenges.cloudflare.com/**', route => route.abort());
+      // The production build includes this script. The widget below handles the challenge entirely inside the fixture.
+      await context.route('https://challenges.cloudflare.com/**', route =>
+        route.request().method() === 'GET' && route.request().url() === 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
+          ? route.fulfill({ status: 200, contentType: 'application/javascript', body: '' }) : route.abort());
       await context.addInitScript(() => {
         const widgets = new Map(); let sequence = 0;
         window.turnstile = { render: (_target, options) => { const id = sequence++; widgets.set(id, options); return id; },
