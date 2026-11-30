@@ -186,7 +186,7 @@ const reviewedSourceMapPatch = {
 };
 const reviewedSpectralRemovedPackages = [
   '@nodelib/fs.scandir', '@nodelib/fs.stat', '@nodelib/fs.walk', 'braces', 'fastq',
-  'fill-range', 'glob-parent', 'is-extglob', 'is-glob', 'is-number', 'merge2',
+  'fill-range', 'glob-parent', 'is-number', 'merge2',
   'micromatch', 'queue-microtask', 'reusify', 'run-parallel', 'to-regex-range',
 ];
 const reviewedSpectralAdapter = 'file:tools/openapi/spectral-glob';
@@ -266,9 +266,29 @@ function assertUndiciOverrides(manifest) {
 }
 function assertRootToolingLockOnlyHasSecurityPatches(current = JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf8'))) {
   const original = JSON.parse(git('show', `${upstreamBaselineSha}:package-lock.json`));
+  assert.equal(current.packages[''].devDependencies.jest, '^30.5.2');
+  original.packages[''].devDependencies.jest = '^30.5.2';
+  for (const name of reviewedSpectralRemovedPackages) {
+    assert.equal(current.packages[`node_modules/${name}`], undefined,
+      `${name} must remain removed with the vulnerable Spectral chain`);
+  }
+  assertJestWatcherDependencies(current.packages);
+  for (const name of ['is-glob', 'is-extglob']) {
+    const key = `node_modules/${name}`;
+    current.packages[key] = original.packages[key];
+  }
   applyReviewedToolVersions(original.packages[''].devDependencies, current.packages[''].devDependencies);
   assertReviewedWorkerToolchain(current.packages, original.packages);
   assertExactImageAndQuotingPatches(current, original, 'package-lock.json');
+  original.packages[''].devDependencies.husky = '^9.1.7';
+  original.packages['node_modules/husky'] = {
+    ...original.packages['node_modules/husky'],
+    version: '9.1.7',
+    resolved: 'https://registry.npmjs.org/husky/-/husky-9.1.7.tgz',
+    integrity: 'sha512-5gs5ytaNjBrh5Ow3zrvdUUY+0VxIuWVL4i9irt6friV+BqdCfmV11CQTWMiBYWHbXhco+J1kHfTOUkePhCDvMA==',
+    bin: { husky: 'bin.js' },
+    engines: { node: '>=18' },
+  };
   assert.deepEqual(current.packages['node_modules/undici'], {
     version: '7.30.1',
     resolved: 'https://registry.npmjs.org/undici/-/undici-7.30.1.tgz',
@@ -312,7 +332,6 @@ function assertRootToolingLockOnlyHasSecurityPatches(current = JSON.parse(readFi
   delete current.packages['tools/openapi/spectral-glob'];
   for (const name of reviewedSpectralRemovedPackages) {
     const packagePath = `node_modules/${name}`;
-    assert.equal(current.packages[packagePath], undefined, `${name} must remain removed with the vulnerable Spectral chain`);
     current.packages[packagePath] = original.packages[packagePath];
   }
   const toolingMetadata = {};
@@ -335,8 +354,26 @@ function assertRootToolingLockOnlyHasSecurityPatches(current = JSON.parse(readFi
     if (!isDeepStrictEqual(baseline[key], packages[key])) delta[key] = packages[key] ?? null;
   }
   assert.equal(createHash('sha256').update(JSON.stringify(canonicalMetadata(delta))).digest('hex'),
-    '43f290ae2271efb0579107d819b892bafde46728f02479d59e5ad540dbe0ee54',
+    'b4bbc562e85f86439068604144df45190d4bdaa9a5500a3b896551021025d6a6',
     'Root tooling lock may change only for the reviewed security patches and test/toolchain packages');
+}
+function assertJestWatcherDependencies(packages) {
+  const consumers = {
+    '@parcel/watcher': 'node_modules/jest-haste-map',
+    'is-glob': 'node_modules/@parcel/watcher',
+    'is-extglob': 'node_modules/is-glob',
+  };
+  for (const [name, expected] of Object.entries(consumers)) {
+    const actual = Object.entries(packages).filter(([, pkg]) =>
+      ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']
+        .some(field => Object.hasOwn(pkg[field] ?? {}, name))).map(([key]) => key);
+    assert.deepEqual(actual, [expected], `${name} is restricted to its Jest watcher parent`);
+  }
+  const helpers = Object.fromEntries(['node_modules/is-glob', 'node_modules/is-extglob']
+    .map(key => [key, packages[key]]));
+  assert.equal(createHash('sha256').update(JSON.stringify(canonicalMetadata(helpers))).digest('hex'),
+    '1df80741687acde7e86af41ff581849b37ba1830a8775562855a85ee47129c72',
+    'Jest glob helpers must retain the exact reviewed registry metadata');
 }
 function applyReviewedToolVersions(baseline, current) {
   const versions = {
@@ -943,6 +980,16 @@ test('Spectral security replacement rejects changed targets, metadata or resurre
   }
 });
 
+test('Jest watcher helpers cannot be reintroduced to Spectral', () => {
+  const read = () => JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf8')).packages;
+  const addedEdge = read();
+  addedEdge['node_modules/@stoplight/spectral-cli'].dependencies['is-glob'] = '^4.0.3';
+  assert.throws(() => assertJestWatcherDependencies(addedEdge), /restricted to its Jest watcher parent/);
+  const replaced = read();
+  replaced['node_modules/is-extglob'].resolved = 'https://example.invalid/substitute.tgz';
+  assert.throws(() => assertJestWatcherDependencies(replaced), /exact reviewed registry metadata/);
+});
+
 test('Worker toolchain check rejects an added binary platform', () => {
   const lock = JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
   lock.packages['node_modules/@cloudflare/workerd-unreviewed'] = { version: '1.0.0' };
@@ -1079,6 +1126,8 @@ export class AuthEmailEnvelope extends WorkerEntrypoint<EnvBindings> {
       before.overrides['fast-uri'] = '3.1.8';
       before.overrides['ip-address'] = '10.7.1';
       assertSpectralAdapterReference(after.devDependencies);
+      assert.equal(after.devDependencies.jest, '^30.5.2');
+      before.devDependencies.jest = '^30.5.2';
       applyReviewedToolVersions(before.devDependencies, after.devDependencies);
       assert.deepEqual(after.scarfSettings, { enabled: false }, 'Spectral installation analytics must stay disabled');
       before.scarfSettings = { enabled: false };
@@ -1088,6 +1137,8 @@ export class AuthEmailEnvelope extends WorkerEntrypoint<EnvBindings> {
       assert.equal(after.overrides['fast-glob'], '$fast-glob', 'Spectral must retain the exact reviewed override');
       before.devDependencies['fast-glob'] = reviewedSpectralAdapter;
       before.overrides['fast-glob'] = '$fast-glob';
+      before.devDependencies.husky = '^9.1.7';
+      before.scripts.prepare = 'if [ "$CI" = "true" ]; then exit 0; fi; command -v husky >/dev/null 2>&1 && husky || true';
     } else {
       assert.equal(after.dependencies['http-cache-semantics'], reviewedAstroPolicy);
       assert.equal(after.overrides['http-cache-semantics'], '$http-cache-semantics');
