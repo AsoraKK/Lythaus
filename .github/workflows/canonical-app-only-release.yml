@@ -150,7 +150,7 @@ jobs:
           [[ "$proof_artifact" =~ ^lythaus-app-only-pages-serving-[0-9a-f]{64}$ ]]
           echo "artifact_name=$proof_artifact" >> "$GITHUB_OUTPUT"
       - name: Preserve the consumed serving-proof receipt
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ${{ steps.serving_proof.outputs.artifact_name }}
           path: ${{ runner.temp }}/app-only-release/serving-proof-consumption.json
@@ -289,7 +289,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
       - name: Preserve sanitized preparation and acceptance evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: app-only-preparation-${{ inputs.release_sha }}
           if-no-files-found: ignore
@@ -377,7 +377,7 @@ jobs:
         run: node scripts/ci/finalize-app-only-release.mjs
       - name: Preserve sanitized finalization evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: app-only-finalization-${{ inputs.release_sha }}
           path: ${{ runner.temp }}/app-only-finalization

@@ -71,7 +71,7 @@ jobs:
           node scripts/ci/product-privilege-preflight.mjs > "$RUNNER_TEMP/product-privilege-summary.json"
       - name: Retain only sanitized role and privilege evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: product-privilege-preflight-${{ inputs.release_sha }}
           path: ${{ runner.temp }}/product-privilege-summary.json

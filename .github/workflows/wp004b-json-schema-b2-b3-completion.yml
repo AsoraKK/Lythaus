@@ -44,7 +44,7 @@ jobs:
           test "$(find "$target" -maxdepth 1 -type f | wc -l)" -eq 3
       - name: Upload sanitized B2 B3 artifacts
         if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: wp004b-json-schema-b2-b3-completion-result
           path: wp004b-json-schema-b2-b3-completion-sanitized-artifacts
