@@ -101,7 +101,7 @@ test('governance retains required checks and destructive-action protections', ()
 test('release preflight uses readable Actions evidence and fail-closed fanout', () => {
   assert.match(workflow, /REF_PROTECTED/);
   assert.match(workflow, /get_run\(\)/);
-  assert.match(workflow, /actions\/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c/);
+  assert.match(workflow, /actions\/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333/);
   assert.match(workflow, /security-run-evidence-CodeQL-\$\{\{ inputs\.release_sha \}\}/);
   assert.match(workflow, /security-run-evidence-Dependency-review-\$\{\{ inputs\.release_sha \}\}/);
   assert.match(workflow, /security-run-evidence-Native-secret-scan-\$\{\{ inputs\.release_sha \}\}/);
@@ -168,7 +168,7 @@ test('canonical parent reuses exact source evidence without weakening direct dis
 });
 
 test('the exact CI run publishes the immutable artifact consumed by production release', () => {
-  assert.match(ciWorkflow, /actions\/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a/);
+  assert.match(ciWorkflow, /actions\/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9/);
   assert.match(ciWorkflow, /name: flutter-web-release/);
   assert.match(ciWorkflow, /path: build\/web/);
   assert.match(ciWorkflow, /if-no-files-found: error/);

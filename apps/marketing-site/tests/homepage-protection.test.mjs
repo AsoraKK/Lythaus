@@ -69,12 +69,12 @@ function assertOnlyReviewedWaitlistWorkerLock(source, frozen) {
   assert.equal(frozen.split(before).length, 2, 'Frozen waitlist workflow must contain exactly one original concurrency block');
   const previousUpload = 'actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f';
   assert.equal(frozen.split(previousUpload).length, 2, 'The frozen workflow must contain exactly one artifact upload');
-  assert.equal(source, frozen.replace(before, after).replace(previousUpload, 'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a'),
+  assert.equal(source, frozen.replace(before, after).replace(previousUpload, 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'),
     'The waitlist workflow must retain the exact shared Worker concurrency group and reviewed upload action');
 }
 function assertReviewedMarketingRecoveryWorkflow(filename, blob) {
   assert.equal(filename, '.github/workflows/deploy-marketing.yml', 'The recovery exception covers only the marketing deployment workflow');
-  assert.equal(blob, '8fbed1c11486171e3ff53e55633a928b2e677c2d',
+  assert.equal(blob, '5c407612c963fc7fa65a25fd1540f09d7a4ad904',
     'Marketing deployment must match the independently reviewed owner recovery gate and preserve all frozen behavior');
 }
 const protectedPaths = [

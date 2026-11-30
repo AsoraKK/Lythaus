@@ -13,7 +13,7 @@ test('bootstrap activation is a protected, Admin-only, pre-bootstrap path', () =
   assert.match(workflow, /test "\$CONFIRM_PRODUCTION" = 'true'/);
   assert.match(workflow, /git merge-base --is-ancestor "\$CANDIDATE_SOURCE_SHA" HEAD/);
   assert.match(workflow, /test -z "\$\(git diff --name-only "\$CANDIDATE_SOURCE_SHA" HEAD -- apps\/lythaus-admin-api\)"/);
-  assert.match(workflow, /actions\/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c/);
+  assert.match(workflow, /actions\/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333/);
   assert.match(workflow, /production-cutover-\$\{\{ inputs\.candidate_source_sha \}\}/);
   assert.match(workflow, /Probe admin candidate without production traffic \(CANDIDATE gate\)/);
   assert.match(workflow, /git show "\$CANDIDATE_SOURCE_SHA:apps\/lythaus-admin-api\/src\/bootstrap-wrapper\.ts"/);

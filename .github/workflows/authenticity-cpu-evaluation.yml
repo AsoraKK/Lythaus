@@ -83,7 +83,7 @@ jobs:
           GITHUB_RUN_ID: ${{ github.run_id }}
         run: node scripts/authenticity/consume-evaluation-authorization.mjs --approval "$RUNNER_TEMP/authenticity-approval.json" --source-sha "$RELEASE_SHA" --output "$RUNNER_TEMP/consumed-authorization.json"
       - name: Persist consumed authorization marker
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ${{ steps.consume.outputs.artifact_name }}
           path: ${{ runner.temp }}/consumed-authorization.json
@@ -153,7 +153,7 @@ jobs:
           rm -rf "$RUNNER_TEMP/authenticity-evaluation" "$RUNNER_TEMP/authenticity-evaluation.tgz" "$RUNNER_TEMP/authenticity-approval.json" "$RUNNER_TEMP/private-beta-cpu-receipt.json" "$RUNNER_TEMP/private-beta-preflight.json" "$RUNNER_TEMP/authenticity-model"
       - name: Upload sanitized receipt only
         if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: authenticity-cpu-evaluation-${{ inputs.release_sha }}
           path: ${{ runner.temp }}/authenticity-cpu-receipt-sanitized.json
