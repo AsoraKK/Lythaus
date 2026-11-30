@@ -184,7 +184,7 @@ test('workflow selects the production CLI, real pinned upload action and secret-
     ['prepare', 'download', 'stage', 'verify-pending', 'delete', 'reconcile']);
   const upload = steps.find(step => step.id === 'pending'), stage = steps.findIndex(step => step.run === `${command} stage`);
   const verify = steps.findIndex(step => step.run === `${command} verify-pending`), deletion = steps.findIndex(step => step.run === `${command} delete`);
-  assert.match(upload.uses, /^actions\/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02$/);
+  assert.match(upload.uses, /^actions\/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a$/);
   assert.equal(upload.with.overwrite, false); assert.ok(stage < steps.indexOf(upload) && steps.indexOf(upload) < verify && verify < deletion);
   for (const step of steps) if (step.env?.PLANETSCALE_RESTORE_API_TOKEN) assert.ok([`${command} delete`, `${command} reconcile`].includes(step.run));
   assert.equal(workflow.permissions.actions, 'read'); assert.equal(workflow.jobs.cleanup.environment, 'production');

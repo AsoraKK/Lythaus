@@ -185,7 +185,7 @@ jobs:
           require_successful_run 'Native secret scan' "$SECRET_SCAN_RUN_ID"
           require_successful_run 'Historical branch reconciliation' "$HISTORICAL_RECONCILIATION_RUN_ID"
       - name: Download exact historical reconciliation evidence
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: historical-branch-reconciliation-${{ inputs.release_sha }}
           path: ${{ runner.temp }}/historical-reconciliation
@@ -193,7 +193,7 @@ jobs:
           repository: ${{ github.repository }}
           run-id: ${{ inputs.historical_reconciliation_run_id }}
       - name: Download exact security evidence
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: security-run-evidence-CodeQL-${{ inputs.release_sha }}
           path: ${{ runner.temp }}/security-evidence/CodeQL
@@ -201,7 +201,7 @@ jobs:
           repository: ${{ github.repository }}
           run-id: ${{ inputs.codeql_run_id }}
       - name: Download exact dependency review evidence
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: security-run-evidence-Dependency-review-${{ inputs.release_sha }}
           path: ${{ runner.temp }}/security-evidence/Dependency-review
@@ -209,7 +209,7 @@ jobs:
           repository: ${{ github.repository }}
           run-id: ${{ inputs.dependency_review_run_id }}
       - name: Download exact secret scan evidence
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: security-run-evidence-Native-secret-scan-${{ inputs.release_sha }}
           path: ${{ runner.temp }}/security-evidence/Native-secret-scan
@@ -344,7 +344,7 @@ jobs:
         run: node scripts/ci/verify-production-recovery-readiness.mjs
       - name: Upload sanitized persistent recovery readiness
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: recovery-readiness-${{ inputs.release_sha }}
           path: ${{ runner.temp }}/recovery-readiness.json
@@ -444,7 +444,7 @@ jobs:
       - name: Create sanitized manifest integrity digest
         run: sha256sum .artifacts/release/release-manifest.json > .artifacts/release/release-manifest.sha256
       - name: Upload preflight manifest
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: canonical-release-preflight-${{ inputs.release_sha }}
           if-no-files-found: error
@@ -751,7 +751,7 @@ jobs:
           test "$PLANETSCALE_STATUS" = VERIFIED
       - name: Upload exact-SHA provider evidence
         if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: canonical-provider-evidence-${{ inputs.release_sha }}
           if-no-files-found: warn
@@ -956,7 +956,7 @@ jobs:
           ref: ${{ inputs.release_sha }}
           fetch-depth: 1
       - name: Download exact predeployment rollback snapshots
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: production-cutover-${{ inputs.release_sha }}
           path: ${{ runner.temp }}/production-cutover
@@ -1123,7 +1123,7 @@ jobs:
           exit "$rollback_failed"
       - name: Upload downstream rollback evidence
         if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: production-release-rollback-${{ inputs.release_sha }}
           path: ${{ runner.temp }}/production-rollback
@@ -1361,7 +1361,7 @@ jobs:
         run: sha256sum .artifacts/release/release-manifest.json > .artifacts/release/release-manifest.sha256
       - name: Upload canonical release manifest
         if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: lythaus-release-manifest-${{ inputs.release_sha }}
           if-no-files-found: error

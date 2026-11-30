@@ -818,7 +818,7 @@ to obtain the raw ZIP. It accepts one HTTPS redirect to GitHub's documented
 artifact-storage domains, sends no token or cookies on that redirected request,
 and bounds each response and read. It checks the raw archive SHA-256 and exact
 extracted bytes; artifact-action success alone is insufficient. The pinned
-[upload action](https://github.com/actions/upload-artifact/blob/ea165f8d65b6e75b540449e92b4886f43607fa02/src/shared/upload-artifact.ts)
+[upload action](https://github.com/actions/upload-artifact/blob/043fb46d1a93c77aae656e7c1c64a875d1fc6a0a/src/shared/upload-artifact.ts)
 provides the actual immutable archive ID and digest. No REST upload endpoint,
 new artifact store or new credential is introduced.
 Ordinary CodeQL CI also rehearses this transport with a tiny synthetic JSON
