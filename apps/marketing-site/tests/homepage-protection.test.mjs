@@ -303,6 +303,17 @@ function assertRootToolingLockOnlyHasSecurityPatches(current = JSON.parse(readFi
     current.packages[packagePath] = original.packages[packagePath];
   }
   assertSpectralAdapterReference(current.packages[''].devDependencies);
+  original.packages[''].devDependencies.playwright = '^1.64.0';
+  for (const [name, integrity] of [
+    ['playwright', 'sha512-kVzTnYFYEyQ9RGzBjNCd2+yEqWmVbxl3AHPynv3qQ6JTjv4a+kwRcnqQwIpuP3NnrnIrE/Q6wWAIAvMfIE2/Yg=='],
+    ['playwright-core', 'sha512-T9r+MZkTECl2+oUcZ26YgZzTrYidTsIhYYkJix+6iDOymOb1FB2RLLSOxRGnZGv5DStt+aduIVbt+E8WygXYpg=='],
+  ]) {
+    const reviewed = original.packages[`node_modules/${name}`];
+    Object.assign(reviewed, { version: '1.64.0', resolved: `https://registry.npmjs.org/${name}/-/${name}-1.64.0.tgz`, integrity });
+  }
+  original.packages['node_modules/playwright'].dependencies['playwright-core'] = '1.64.0';
+  delete original.packages['node_modules/playwright'].optionalDependencies;
+  delete original.packages['node_modules/playwright/node_modules/fsevents'];
   delete current.packages[''].devDependencies['fast-glob'];
   assert.deepEqual(current.packages['node_modules/fast-glob'], { resolved: 'tools/openapi/spectral-glob', link: true },
     'Spectral must link only the exact reviewed local adapter');
@@ -1109,6 +1120,7 @@ export class AuthEmailEnvelope extends WorkerEntrypoint<EnvBindings> {
       before.scarfSettings = { enabled: false };
       assert.equal(after.devDependencies.wrangler, '^4.151.3');
       before.devDependencies.wrangler = '^4.151.3';
+      before.devDependencies.playwright = '^1.64.0';
       assert.equal(after.overrides['fast-glob'], '$fast-glob', 'Spectral must retain the exact reviewed override');
       before.devDependencies['fast-glob'] = reviewedSpectralAdapter;
       before.overrides['fast-glob'] = '$fast-glob';
