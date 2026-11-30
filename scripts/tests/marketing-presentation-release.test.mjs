@@ -8,7 +8,7 @@ import test from 'node:test';
 import { classifyPresentationChanges, classifyStaticToolchainChanges, parseRawChanges, STATIC_TOOLCHAIN_RELEASE,
   verifyMarketingArtifact, verifyPresentationScope } from '../ci/marketing-presentation-scope.mjs';
 import { artifactDigest, assertCandidateBound, assertCleanBuildInputs, assertSnapshotUnchanged, canonicalMarketingProject,
-  readPublicSurfaces, rollbackMarketing, verifyServedSignupBundle } from '../ci/marketing-presentation-deployment.mjs';
+  readPublicSurfaces, rollbackMarketing, verifyRestoredPublicSurfaces, verifyServedSignupBundle } from '../ci/marketing-presentation-deployment.mjs';
 import { verifyMarketingReleaseEvidence } from '../ci/marketing-presentation-evidence.mjs';
 
 const base = '2961ad91f9ad62ff3276f87195b0a7a821b559e1';
@@ -248,6 +248,43 @@ test('unchanged, replaced or uncertain deployment never causes a blind rollback'
   await assert.rejects(() => rollbackMarketing({ before, candidate: next, releaseSha: candidate, token: 'synthetic', account,
     fetchImpl: mockFetch([json(project(candidate, newId)), new Error('unknown POST outcome')], posts) }), /unknown POST outcome/);
   assert.equal(posts.length, 1);
+});
+
+test('rollback compares both whole documents, routes and headers against the bound baseline', async () => {
+  const plain = '1f81887c49b5d295114d1a77a831395a91d4b4a3ed2779a2d8f2c97cf26da734';
+  const withBeacon = 'a22a814e7aa7564c20ff0299337ae557a0ca3c2269d32cbadf872a8960eb64d2';
+  const baseline = { ...before, deploymentId: STATIC_TOOLCHAIN_RELEASE.baselineDeploymentId,
+    commitSha: STATIC_TOOLCHAIN_RELEASE.baseSha };
+  const rows = hash => ['https://lythaus.co', 'https://www.lythaus.co'].map(origin => ({
+    origin, finalUrl: 'https://lythaus.co/', headers: { 'x-frame-options': 'DENY' }, bodySha256: hash,
+  }));
+  async function verify(previous, expected, observed) {
+    let reads = 0, checks = 0;
+    const records = [];
+    await verifyRestoredPublicSurfaces(previous, expected, {
+      assertCurrent: async () => { checks++; }, sleep: async () => {},
+      readSurfaces: async () => observed[Math.min(reads++, observed.length - 1)],
+      record: attempts => records.push(attempts.at(-1).surfaces),
+    });
+    assert.equal(checks, 2 * reads);
+    assert.equal(records.length, reads);
+    return reads;
+  }
+  assert.equal(await verify(baseline, rows(plain), [rows(withBeacon)]), 1);
+  assert.equal(await verify(baseline, rows(withBeacon), [rows('f'.repeat(64)), rows(plain)]), 2);
+  assert.equal(await verify(before, rows(plain), [rows(plain)]), 1);
+  for (const changed of [rows('f'.repeat(64)), rows(withBeacon).reverse(), rows(withBeacon).slice(1),
+    rows(withBeacon).map(row => ({ ...row, finalUrl: 'https://www.lythaus.co/' })),
+    rows(withBeacon).map(row => ({ ...row, headers: { 'x-frame-options': 'SAMEORIGIN' } }))]) {
+    await assert.rejects(() => verify(baseline, rows(plain), [changed]), /marketing_rollback_surface_unverified/);
+  }
+  await assert.rejects(() => verify({ ...baseline, commitSha: candidate }, rows(plain), [rows(withBeacon)]), /unverified/);
+  await assert.rejects(() => verify({ ...baseline, deploymentId: newId }, rows(plain), [rows(withBeacon)]), /unverified/);
+  let checks = 0;
+  await assert.rejects(() => verifyRestoredPublicSurfaces(baseline, rows(plain), {
+    assertCurrent: async () => { if (++checks === 2) throw Error('deployment changed'); },
+    readSurfaces: async () => rows(plain), record: () => {},
+  }), /deployment changed/);
 });
 
 test('public surface evidence requires both canonical hosts, headers and waitlist form', async () => {
