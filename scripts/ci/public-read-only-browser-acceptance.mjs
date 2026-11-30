@@ -111,10 +111,21 @@ try {
           responseCompleted: response ? (await response.finished()) === null : false };
         const loading = page.getByText('Loading posts', { exact: true }).first();
         await loading.waitFor({ state: 'hidden', timeout: 30_000 }).catch(() => {});
-        app.guestFeed.loadingVisible = await loading.isVisible();
-        app.guestFeed.emptyVisible = await page.getByText(/^No (?:public )?posts yet$/u).first().isVisible();
-        app.guestFeed.errorVisible = await page.getByText('Couldn’t load posts', { exact: true }).first().isVisible();
+        const empty = page.getByText(/^No (?:public )?posts yet$/u);
+        const error = page.getByText('Couldn’t load posts', { exact: true });
         const cards = page.getByRole('button', { name: 'Post actions', exact: true });
+        if (app.guestFeed.httpStatus === 200 && app.guestFeed.responseCompleted) {
+          // Flutter can finish the request before its next accessibility-tree update.
+          const result = empty.or(error).or(cards).filter({ visible: true }).first();
+          try {
+            await result.waitFor({ state: 'visible', timeout: 15_000 });
+          } catch (cause) {
+            if (cause.name !== 'TimeoutError') throw cause;
+          }
+        }
+        app.guestFeed.loadingVisible = await loading.isVisible();
+        app.guestFeed.emptyVisible = await empty.first().isVisible();
+        app.guestFeed.errorVisible = await error.first().isVisible();
         app.guestFeed.visiblePostCardCount = (await Promise.all(Array.from({ length: await cards.count() },
           (_, index) => cards.nth(index).isVisible()))).filter(Boolean).length;
         app.guestFeed.status = app.guestFeed.loadingVisible ? 'FEED_STILL_LOADING'
