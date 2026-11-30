@@ -117,6 +117,8 @@ jobs:
           rg -F 'challenges.cloudflare.com/turnstile/v0/api.js' apps/marketing-site/dist/index.html
           rg -F 'waitlist_signup' apps/marketing-site/dist/index.html
           node scripts/ci/marketing-presentation-deployment.mjs artifact
+      - name: Exercise the compiled signup, verification and session handoff in a local fixture
+        run: node --test --test-name-pattern='single password journey retains mailbox setup and explicit sign-in' apps/marketing-site/tests/auth-journey.browser.mjs
       - name: Recheck main, artifact and active deployment
         id: predeploy
         env:
