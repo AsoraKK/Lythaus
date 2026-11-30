@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { verifyMarketingArtifact, verifyPresentationScope } from './marketing-presentation-scope.mjs';
+import { STATIC_TOOLCHAIN_RELEASE, verifyMarketingArtifact, verifyPresentationScope } from './marketing-presentation-scope.mjs';
 
 const ACCOUNT = 'e5b7ae46e04698f507b7e4b3d4ef1af0';
 const PROJECT = 'lythaus-marketing';
@@ -110,6 +110,40 @@ export async function readPublicSurfaces(fetchImpl = fetch) {
     rows.push({ origin, finalUrl: response.url, headers, bodySha256: digest(body) });
   }
   return rows;
+}
+
+// These two entire HTML documents differ only by the zone's 367-byte analytics
+// insertion immediately before </body> on the qualified rollback deployment.
+const rollbackHomepage = new Set([
+  '1f81887c49b5d295114d1a77a831395a91d4b4a3ed2779a2d8f2c97cf26da734',
+  'a22a814e7aa7564c20ff0299337ae557a0ca3c2269d32cbadf872a8960eb64d2',
+]);
+
+export async function verifyRestoredPublicSurfaces(before, expected, {
+  assertCurrent, readSurfaces = readPublicSurfaces, record,
+  sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds)),
+}) {
+  const origins = ['https://lythaus.co', 'https://www.lythaus.co'];
+  const hasBothHosts = rows => Array.isArray(rows) && rows.length === origins.length
+    && rows.every((row, i) => row.origin === origins[i]);
+  if (!hasBothHosts(expected)) throw new Error('marketing_rollback_snapshot_invalid');
+  const qualified = before.deploymentId === STATIC_TOOLCHAIN_RELEASE.baselineDeploymentId
+    && before.commitSha === STATIC_TOOLCHAIN_RELEASE.baseSha;
+  const observations = [];
+  for (const delay of [0, 5000, 15000]) {
+    if (delay) await sleep(delay);
+    await assertCurrent();
+    const observed = await readSurfaces();
+    observations.push({ observedAt: new Date().toISOString(), surfaces: observed });
+    record(observations);
+    await assertCurrent();
+    if (hasBothHosts(observed) && observed.every((row, i) => {
+      const prior = expected[i];
+      const recognized = qualified && rollbackHomepage.has(prior.bodySha256) && rollbackHomepage.has(row.bodySha256);
+      return encode(prior) === encode(recognized ? { ...row, bodySha256: prior.bodySha256 } : row);
+    })) return;
+  }
+  throw new Error('marketing_rollback_surface_unverified');
 }
 
 // The previous signup module was verified on the immutable deployment bound by STATIC_TOOLCHAIN_RELEASE.
@@ -286,8 +320,12 @@ async function main() {
     }
   } else if (operation === 'verify-rollback-surface') {
     const rollback = read('rollback');
-    if (!['BASELINE_UNCHANGED', 'ROLLED_BACK_PROVIDER_READBACK'].includes(rollback.status)
-      || encode(await readPublicSurfaces()) !== encode(read('before-surface'))) throw new Error('marketing_rollback_surface_unverified');
+    if (!['BASELINE_UNCHANGED', 'ROLLED_BACK_PROVIDER_READBACK'].includes(rollback.status)) throw new Error('marketing_rollback_surface_unverified');
+    const before = read('before');
+    await verifyRestoredPublicSurfaces(before, read('before-surface'), {
+      assertCurrent: async () => assertSnapshotUnchanged(before, await readCanonical({ token, account })),
+      record: observations => write('rollback-surfaces', observations),
+    });
     write('rollback', { ...rollback, status: rollback.status === 'BASELINE_UNCHANGED'
       ? 'BASELINE_UNCHANGED_AND_SURFACES_VERIFIED' : 'ROLLED_BACK_AND_SURFACES_VERIFIED' });
   } else throw new Error('marketing_operation_invalid');

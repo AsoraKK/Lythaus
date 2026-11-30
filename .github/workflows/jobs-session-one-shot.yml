@@ -65,7 +65,7 @@ jobs:
         run: node --experimental-strip-types scripts/ci/jobs-session-executor.mjs prepare
       - name: Persist immutable sanitized recovery record before mutation
         id: baseline
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: jobs-session-recovery-${{ github.run_id }}
           path: .artifacts/jobs-session/recovery.json
@@ -82,7 +82,7 @@ jobs:
         run: node --experimental-strip-types scripts/ci/jobs-session-executor.mjs execute
       - name: Preserve sanitized execution and restoration outcome
         if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: jobs-session-outcome-${{ github.run_id }}
           include-hidden-files: true

@@ -56,6 +56,39 @@ test('coverage includes direct and transitive Dart, runtime Node and every pinne
   assert.throws(() => resolvedDependencies('requirements.txt', 'torch>=2'));
 });
 
+test('the two Jest aliases retain their exact lock evidence and require native coverage by installation name', () => {
+  const file = 'package-lock.json';
+  const lock = { lockfileVersion: 3, packages: {
+    'node_modules/pretty-format': { version: '30.5.1', dependencies: {
+      '@jest/react-is-18': 'npm:react-is@^18.3.1', '@jest/react-is-19': 'npm:react-is@^19.2.5',
+    } },
+  } };
+  for (const version of ['18.3.1', '19.3.1']) {
+    lock.packages[`node_modules/@jest/react-is-${version.split('.')[0]}`] = {
+      name: 'react-is', version, integrity: `fixture-${version}`, license: 'MIT', dev: true,
+      resolved: `https://registry.npmjs.org/react-is/-/react-is-${version}.tgz`,
+    };
+  }
+  const expected = resolvedDependencies(file, JSON.stringify(lock)).filter(row => row.aliasEvidence)
+    .map(row => ({ ...row, manifest: file }));
+  assert.deepEqual(expected.map(row => [row.name, row.version]), [['@jest/react-is-18', '18.3.1'], ['@jest/react-is-19', '19.3.1']]);
+  for (const row of expected) {
+    const entry = lock.packages[row.aliasEvidence.path];
+    assert.equal(row.aliasEvidence.canonicalName, 'react-is');
+    assert.equal(row.aliasEvidence.integrity, entry.integrity);
+    assert.equal(row.aliasEvidence.resolved, entry.resolved);
+    assert.equal(row.aliasEvidence.specifier, lock.packages['node_modules/pretty-format'].dependencies[row.name]);
+  }
+  const native = expected.map(row => ({ ...row, change_type: 'added' }));
+  assert.deepEqual(missingCoverage(expected, native), []);
+  for (const override of [{ name: 'react-is' }, { version: 'different' }, { manifest: 'other/package-lock.json' }]) {
+    assert.equal(missingCoverage(expected, native.map(row => ({ ...row, ...override }))).length, 2);
+  }
+  const other = { packages: { 'node_modules/@other/react-is': { name: 'react-is', version: '19.3.1' } } };
+  assert.equal(resolvedDependencies(file, JSON.stringify(other))[0].name, 'react-is');
+  assert.equal(resolvedDependencies('other/package-lock.json', JSON.stringify(lock)).some(row => row.aliasEvidence), false);
+});
+
 test('dependency review ignores package scripts and normalizes dependency ordering', () => {
   const before = { scripts: { test: 'node --test' }, dependencies: { astro: '7.1.6', zod: '4.0.0' } };
   const after = { scripts: { test: 'node --test tests/*.mjs' }, dependencies: { zod: '4.0.0', astro: '7.1.6' } };

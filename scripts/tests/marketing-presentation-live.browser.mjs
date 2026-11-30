@@ -24,6 +24,25 @@ async function pixels(page) {
   return { png, left, right, amber };
 }
 
+async function verifyFallback(page, scenario) {
+  await page.waitForLoadState('load');
+  const layout = await page.evaluate(() => {
+    const styles = [...document.querySelectorAll('link[rel~="stylesheet"]')]
+      .filter(link => new URL(link.href).origin === location.origin);
+    return {
+      styled: styles.length > 0 && styles.every(link => link.sheet?.cssRules.length > 0),
+      visibility: getComputedStyle(document.querySelector('.wordmark-fallback')).visibility,
+      width: document.documentElement.scrollWidth,
+      viewport: innerWidth,
+    };
+  });
+  assert.ok(layout.styled, `${scenario}: the homepage stylesheet must load`);
+  assert.equal(layout.visibility, 'visible', `${scenario}: the wordmark must be visible`);
+  const heading = page.getByRole('heading', { level: 1, name: 'Lythaus', exact: true });
+  assert.equal(await heading.count(), 1, `${scenario}: one accessible Lythaus heading`);
+  assert.ok(layout.width <= layout.viewport, `${scenario}: layout width ${layout.width} exceeds viewport ${layout.viewport}`);
+}
+
 for (const [name, engine] of Object.entries({ chromium, firefox, webkit })) {
   test(`${name}: live presentation and safe form behavior`, { timeout: 120000 }, async () => {
     const browser = await engine.launch();
@@ -87,9 +106,7 @@ for (const [name, engine] of Object.entries({ chromium, firefox, webkit })) {
       for (const options of [{ javaScriptEnabled: false }, { reducedMotion: 'reduce' }]) {
         const { context, page } = await open({ viewport: { width: 390, height: 844 }, ...options });
         try {
-          assert.equal(await page.locator('.wordmark-fallback').evaluate(element => getComputedStyle(element).visibility), 'visible');
-          assert.equal(await page.getByRole('heading', { level: 1, name: 'Lythaus', exact: true }).count(), 1);
-          assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+          await verifyFallback(page, options.javaScriptEnabled === false ? 'JavaScript disabled' : 'reduced motion');
         } finally { await context.close(); }
       }
       for (const [setup, waitForResolved] of [
@@ -99,9 +116,7 @@ for (const [name, engine] of Object.entries({ chromium, firefox, webkit })) {
         const { context, page, errors } = await open({ viewport: { width: 390, height: 844 } }, false, setup);
         try {
           if (waitForResolved) await page.waitForFunction(() => document.documentElement.dataset.opening === 'resolved');
-          assert.equal(await page.locator('.wordmark-fallback').evaluate(element => getComputedStyle(element).visibility), 'visible');
-          assert.equal(await page.getByRole('heading', { level: 1, name: 'Lythaus', exact: true }).count(), 1);
-          assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+          await verifyFallback(page, waitForResolved ? 'animation initialization failed' : 'SVG masks unavailable');
           assert.deepEqual(errors, []);
         } finally { await context.close(); }
       }

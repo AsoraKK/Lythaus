@@ -24,10 +24,21 @@ export function resolvedDependencies(file, content) {
     const lock = JSON.parse(content);
     if (!lock.packages) throw new Error(`UNSUPPORTED_LOCK_SCHEMA:${file}`);
     const localTargets = new Set(Object.values(lock.packages).filter(value => value.link && typeof value.resolved === 'string').map(value => value.resolved));
-    return Object.entries(lock.packages).filter(([key, value]) => key && !value.link).map(([key, value]) => ({
-      ecosystem: 'npm', name: localTargets.has(key) && !key.includes('node_modules/') ? key : value.name ?? key.split('node_modules/').at(-1),
-      version: value.version, relationship: 'resolved',
-    }));
+    return Object.entries(lock.packages).filter(([path, value]) => path && !value.link).map(([path, value]) => {
+      const installedName = path.split('node_modules/').at(-1);
+      const dependency = { ecosystem: 'npm', version: value.version, relationship: 'resolved' };
+      // GitHub indexes these two Jest aliases by their installation names. The
+      // license step independently verifies their exact canonical archives and advisories.
+      if (file === 'package-lock.json' && ['node_modules/@jest/react-is-18', 'node_modules/@jest/react-is-19'].includes(path)) {
+        const parent = lock.packages['node_modules/pretty-format'];
+        return { ...dependency, name: installedName, aliasEvidence: {
+          path, lockfileVersion: lock.lockfileVersion, canonicalName: value.name, resolved: value.resolved,
+          integrity: value.integrity, license: value.license, development: value.dev,
+          parentVersion: parent?.version, specifier: parent?.dependencies?.[installedName],
+        } };
+      }
+      return { ...dependency, name: localTargets.has(path) && !path.includes('node_modules/') ? path : value.name ?? installedName };
+    });
   }
   if (file.endsWith('pubspec.lock')) {
     const lock = parse(content);
@@ -49,6 +60,7 @@ export function resolvedDependencies(file, content) {
 }
 
 const key = value => `${value.ecosystem.toLowerCase()}:${value.name.toLowerCase().replace(value.ecosystem.toLowerCase() === 'pip' ? /[-_.]+/g : /$^/, '-')}@${value.version}`;
+const lockedKey = value => value.aliasEvidence ? JSON.stringify([key(value), value.aliasEvidence]) : key(value);
 export function missingCoverage(expected, changes) {
   const observed = new Set(changes.filter(value => value.change_type === 'added').map(value => `${value.manifest}:${key(value)}`));
   return expected.filter(value => !observed.has(`${value.manifest}:${key(value)}`));
@@ -81,8 +93,8 @@ function expectedChanges(base, head) {
   for (const file of files) {
     const before = beforeFiles.has(file) ? resolvedDependencies(file, git(['show', `${base}:${file}`])) : [];
     const after = resolvedDependencies(file, git(['show', `${head}:${file}`]));
-    const prior = new Set(before.map(key));
-    changes.push(...after.filter(value => !prior.has(key(value))).map(value => ({ ...value, manifest: file })));
+    const prior = new Set(before.map(lockedKey));
+    changes.push(...after.filter(value => !prior.has(lockedKey(value))).map(value => ({ ...value, manifest: file })));
   }
   for (const file of changed) {
     if (/(^|\/)(Gemfile\.lock|Podfile\.lock|.*\.gradle(?:\.kts)?|Cargo\.lock|go\.sum|poetry\.lock|uv\.lock)$/.test(file)) throw new Error(`UNSUPPORTED_COVERAGE_VERIFIER:${file}`);
