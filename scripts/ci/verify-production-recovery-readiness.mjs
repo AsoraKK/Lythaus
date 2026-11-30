@@ -60,6 +60,10 @@ const report = {
 };
 report.blockers = [...new Set(blockers)];
 report.ok = report.ready;
+if (process.env.ASSESS_ONE_CUTOVER_PACKET === 'true') {
+  const { decisionReport } = await import('./one-cutover-recovery-inputs.mjs');
+  report.proposedOneCutoverDecision = await decisionReport(process.env, assessment);
+}
 const output = `${JSON.stringify(report, null, 2)}\n`;
 if (process.env.RECOVERY_READINESS_REPORT_FILE) {
   fs.mkdirSync(path.dirname(process.env.RECOVERY_READINESS_REPORT_FILE), { recursive: true });
