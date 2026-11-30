@@ -2,10 +2,10 @@
 -- Implements invite delivery as an additive lifecycle on the existing
 -- encrypted marketing waitlist and transactional email outbox.
 -- Provision lythaus_waitlist_invite_function_owner as a NOLOGIN role before
--- rehearsal. Grant it to lythaus_migrations with SET only (no INHERIT/ADMIN),
--- and stage CREATE on marketing for that owner before this proposal runs. The
--- production migration runner currently applies roles.sql after migrations;
--- it needs an approved pre-grant step before this proposal can be activated.
+-- rehearsal. Grant it to lythaus_migrations with SET only (no INHERIT/ADMIN).
+-- The isolated PostgreSQL rehearsal stages the required privileges, installs
+-- these objects as lythaus_migrations and withdraws its one-time DDL grants in
+-- one transaction. Production activation requires separate provisioning review.
 
 DO $preflight$
 BEGIN
@@ -62,7 +62,6 @@ CREATE INDEX waitlist_invites_pending_delivery_idx
 REVOKE ALL ON marketing.waitlist_invites FROM PUBLIC;
 GRANT SELECT (waitlist_id, created_at, revoked_at, redeemed_at)
   ON marketing.waitlist_invites TO lythaus_admin;
-GRANT USAGE ON SCHEMA marketing TO lythaus_jobs;
 CREATE OR REPLACE FUNCTION marketing.waitlist_invite_eligible(p_waitlist_id uuid, p_email_lookup_hmac bytea)
 RETURNS boolean
 LANGUAGE plpgsql
@@ -468,7 +467,10 @@ GRANT EXECUTE ON FUNCTION marketing.unsubscribe_waitlist_entry(uuid) TO lythaus_
 -- The functions execute with a dedicated NOLOGIN owner, not the broad
 -- migration login or an application role. Column ACLs supply only the fields
 -- their lock, eligibility, and lifecycle code reads or updates.
-GRANT SELECT, INSERT, UPDATE ON marketing.waitlist_invites TO lythaus_waitlist_invite_function_owner;
+GRANT SELECT (id, waitlist_id, user_id, challenge_id, outbox_id, email_lookup_hmac, revoked_at, redeemed_at),
+  INSERT (id, waitlist_id, user_id, challenge_id, outbox_id, actor_id, email_lookup_hmac),
+  UPDATE (challenge_id, outbox_id, actor_id, email_lookup_hmac, created_at, revoked_at, redeemed_at)
+  ON marketing.waitlist_invites TO lythaus_waitlist_invite_function_owner;
 
 ALTER FUNCTION marketing.waitlist_invite_eligible(uuid, bytea) OWNER TO lythaus_waitlist_invite_function_owner;
 ALTER FUNCTION marketing.waitlist_invite_reissue_user(uuid, bytea) OWNER TO lythaus_waitlist_invite_function_owner;
@@ -481,4 +483,3 @@ ALTER FUNCTION marketing.revoke_waitlist_invites(uuid) OWNER TO lythaus_waitlist
 ALTER FUNCTION marketing.on_waitlist_restriction() OWNER TO lythaus_waitlist_invite_function_owner;
 ALTER FUNCTION marketing.unsubscribe_waitlist_entry(uuid) OWNER TO lythaus_waitlist_invite_function_owner;
 ALTER FUNCTION marketing.cancel_waitlist_invite_before_delete() OWNER TO lythaus_waitlist_invite_function_owner;
-REVOKE CREATE ON SCHEMA marketing FROM lythaus_waitlist_invite_function_owner;
