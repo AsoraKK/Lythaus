@@ -70,27 +70,33 @@ try {
       await closeMenu.waitFor({ state: 'visible' });
       const notifications = page.getByRole('button', { name: 'Notifications', exact: true });
       await notifications.waitFor({ state: 'visible' });
-      const row = await notifications.boundingBox();
+      // Flutter exposes drawer semantics before its horizontal slide finishes.
+      // Wait on the drawer itself so a clipped destination still fails the checks below.
+      await page.waitForFunction(() => {
+        const drawer = document.querySelector('[aria-label="Navigation menu"]');
+        const rect = drawer?.getBoundingClientRect();
+        return rect && rect.width > 0 && rect.right === innerWidth;
+      });
+      const notificationLabel = page.getByText('Notifications', { exact: true });
+      const { row, labelLines, renderedLabels, viewport } = await notificationLabel.evaluate(element => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return {
+          row: element.closest('[role="button"]')?.getBoundingClientRect().toJSON(),
+          labelLines: [...range.getClientRects()]
+            .filter(rect => rect.width > 0 && rect.height > 0)
+            .map(rect => rect.toJSON()),
+          renderedLabels: JSON.parse(window.lythausNavigationTextGeometry()),
+          viewport: { width: innerWidth, height: innerHeight },
+        };
+      });
       if (scale === 1) {
         assert.ok(row && row.height < 80,
           'The compact Notifications destination fits within 80 px');
       }
-      const notificationLabel = page.getByText('Notifications', { exact: true });
-      await notificationLabel.waitFor({ state: 'visible' });
-      const labelLines = await notificationLabel.evaluate(element => {
-        const range = document.createRange();
-        range.selectNodeContents(element);
-        return [...range.getClientRects()]
-          .filter(rect => rect.width > 0 && rect.height > 0)
-          .map(rect => ({ x: rect.x, y: rect.y, width: rect.width, height: rect.height,
-            right: rect.right, bottom: rect.bottom }));
-      });
       assert.equal(labelLines.length, 1,
         `The Notifications label stays on one line at text scale ${scale}`);
       if (scale === 2) {
-        const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
-        const renderedLabels = await page.evaluate(() =>
-          JSON.parse(window.lythausNavigationTextGeometry()));
         const renderedLabel = renderedLabels[0];
         const renderedTextBox = renderedLabel?.box;
         const renderedTextLines = renderedLabel?.lines ?? [];
