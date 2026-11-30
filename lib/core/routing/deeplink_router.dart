@@ -10,6 +10,38 @@ import 'package:lythaus/features/notifications/presentation/notifications_settin
 /// Deep-link router for handling notification navigation
 /// Parses deep-link URIs and navigates to appropriate screens
 class DeeplinkRouter {
+  /// Whether this link identifies an existing supported first-party screen.
+  static bool canNavigate(String deeplink) => _supportedLink(deeplink) != null;
+
+  static _NormalizedDeepLink? _supportedLink(String deeplink) {
+    try {
+      final uri = Uri.tryParse(deeplink);
+      if (uri == null) return null;
+      if (uri.hasScheme &&
+          uri.scheme != 'lythaus' &&
+          !(uri.scheme == 'https' && uri.host == 'app.lythaus.co')) {
+        return null;
+      }
+      if (!uri.hasScheme && (uri.hasAuthority || !uri.path.startsWith('/'))) {
+        return null;
+      }
+      final parsed = _normalize(uri);
+      if (parsed == null) return null;
+      final hasId = parsed.id != null && parsed.id!.isNotEmpty;
+      final supported = switch (parsed.type) {
+        'post' || 'user' => hasId,
+        'comment' => hasId && _commentPostId(parsed) != null,
+        'settings' => parsed.id == 'notifications',
+        'moderation' => parsed.id == null || parsed.id == 'appeal',
+        'invite' => hasId || (parsed.query['code'] ?? '').isNotEmpty,
+        _ => false,
+      };
+      return supported ? parsed : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
   /// Parse and navigate to deep-linked content
   /// Supported formats:
   /// - https://app.lythaus.co/post/{postId} - Navigate to post detail
@@ -17,14 +49,9 @@ class DeeplinkRouter {
   /// - https://app.lythaus.co/invite/{code} - Navigate to invite redemption
   /// - lythaus://post/{postId} - Native-scheme compatibility
   static Future<void> navigate(BuildContext context, String deeplink) async {
-    final uri = Uri.tryParse(deeplink);
-    if (uri == null) {
-      debugPrint('[DeepLink] Invalid deeplink: $deeplink');
-      return;
-    }
-    final parsed = _normalize(uri);
+    final parsed = _supportedLink(deeplink);
     if (parsed == null) {
-      debugPrint('[DeepLink] Invalid deeplink: $deeplink');
+      debugPrint('[DeepLink] Unavailable destination');
       return;
     }
 
@@ -84,9 +111,9 @@ class DeeplinkRouter {
     BuildContext context,
     String userId,
   ) async {
-    await Navigator.of(
-      context,
-    ).push(MaterialPageRoute<void>(builder: (_) => const ProfileScreen()));
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => ProfileScreen(userId: userId)),
+    );
   }
 
   static Future<void> _navigateToComment(
@@ -94,12 +121,7 @@ class DeeplinkRouter {
     String commentId,
     _NormalizedDeepLink parsed,
   ) async {
-    final postId =
-        parsed.query['postId'] ??
-        parsed.query['post'] ??
-        (parsed.remainingPathSegments.isNotEmpty
-            ? parsed.remainingPathSegments.first
-            : null);
+    final postId = _commentPostId(parsed);
     if (postId == null || postId.isEmpty) {
       debugPrint(
         '[DeepLink] Missing postId for comment deep-link: comment=$commentId',
@@ -107,6 +129,17 @@ class DeeplinkRouter {
       return;
     }
     await _navigateToPost(context, postId, initialCommentId: commentId);
+  }
+
+  static String? _commentPostId(_NormalizedDeepLink parsed) {
+    for (final candidate in [
+      parsed.query['postId'],
+      parsed.query['post'],
+      ...parsed.remainingPathSegments.take(1),
+    ]) {
+      if (candidate != null && candidate.isNotEmpty) return candidate;
+    }
+    return null;
   }
 
   static Future<void> _navigateToModeration(
@@ -154,8 +187,8 @@ class DeeplinkRouter {
     BuildContext context,
     Map<String, dynamic> data,
   ) async {
-    final deeplink = data['deeplink'] as String?;
-    if (deeplink != null) {
+    final deeplink = data['deeplink'];
+    if (deeplink is String) {
       await navigate(context, deeplink);
     }
   }

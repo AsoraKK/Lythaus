@@ -67,7 +67,15 @@ class _CaptureAdapter implements HttpClientAdapter {
   ) async {
     lastRequestOptions = options;
     return ResponseBody.fromString(
-      '{}',
+      jsonEncode({
+        'user': {
+          'id': 'u1',
+          'displayName': 'Saved owner',
+          'moderationState': 'allowed',
+          'publicVisibility': true,
+          'trustPassportVisibility': 'public_expanded',
+        },
+      }),
       200,
       headers: {
         Headers.contentTypeHeader: ['application/json'],
@@ -83,6 +91,19 @@ Dio _makeDio(_MockAdapter adapter) {
   final dio = Dio(BaseOptions(baseUrl: 'http://test'));
   dio.httpClientAdapter = adapter;
   return dio;
+}
+
+Future<T> readSubscribed<T>(
+  ProviderContainer container,
+  ProviderListenable<Future<T>> provider,
+) async {
+  final subscription = container.listen(provider, (_, _) {});
+  addTearDown(container.dispose);
+  try {
+    return await container.read(provider);
+  } finally {
+    subscription.close();
+  }
 }
 
 void main() {
@@ -109,7 +130,10 @@ void main() {
         ],
       );
 
-      final user = await container.read(publicUserProvider('u1').future);
+      final user = await readSubscribed(
+        container,
+        publicUserProvider('u1').future,
+      );
       expect(user.id, 'u1');
       expect(user.displayName, 'Alice');
       expect(user.reputationScore, 42);
@@ -129,7 +153,10 @@ void main() {
         ],
       );
 
-      final user = await container.read(publicUserProvider('u1').future);
+      final user = await readSubscribed(
+        container,
+        publicUserProvider('u1').future,
+      );
       expect(user.displayName, 'Guest');
     });
 
@@ -146,7 +173,10 @@ void main() {
         ],
       );
 
-      final user = await container.read(publicUserProvider('u1').future);
+      final user = await readSubscribed(
+        container,
+        publicUserProvider('u1').future,
+      );
       expect(user.displayName, 'Guest');
     });
 
@@ -162,7 +192,7 @@ void main() {
       );
 
       expect(
-        () => container.read(publicUserProvider('u1').future),
+        () => readSubscribed(container, publicUserProvider('u1').future),
         throwsA(isA<DioException>()),
       );
     });
@@ -195,7 +225,10 @@ void main() {
         ],
       );
 
-      final passport = await container.read(trustPassportProvider('u2').future);
+      final passport = await readSubscribed(
+        container,
+        trustPassportProvider('u2').future,
+      );
       expect(passport.userId, 'u2');
       expect(passport.transparencyStreakCategory, 'Consistent');
       expect(passport.jurorReliabilityTier, 'Silver');
@@ -220,7 +253,10 @@ void main() {
         ],
       );
 
-      final passport = await container.read(trustPassportProvider('u1').future);
+      final passport = await readSubscribed(
+        container,
+        trustPassportProvider('u1').future,
+      );
       expect(passport.userId, 'u1');
     });
 
@@ -247,7 +283,8 @@ void main() {
           ],
         );
 
-        final passport = await container.read(
+        final passport = await readSubscribed(
+          container,
           trustPassportProvider('u3').future,
         );
         expect(passport.userId, 'u3');
@@ -272,7 +309,10 @@ void main() {
         ],
       );
 
-      final passport = await container.read(trustPassportProvider('u4').future);
+      final passport = await readSubscribed(
+        container,
+        trustPassportProvider('u4').future,
+      );
       expect(passport.userId, 'u4');
     });
   });
@@ -284,12 +324,14 @@ void main() {
       dio.httpClientAdapter = adapter;
       final service = ProfilePreferencesService(dio);
 
-      await service.updateTrustPassportVisibility(
+      final saved = await service.updateTrustPassportVisibility(
         accessToken: 'token-1',
         visibility: 'public_expanded',
       );
 
       expect(adapter.lastRequestOptions?.method, 'PATCH');
+      expect(saved.user.id, 'u1');
+      expect(saved.user.trustPassportVisibility, 'public_expanded');
       expect(adapter.lastRequestOptions?.path, '/api/users/me');
       expect(
         adapter.lastRequestOptions?.headers['Authorization'],

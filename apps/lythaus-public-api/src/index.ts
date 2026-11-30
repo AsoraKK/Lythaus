@@ -1,20 +1,53 @@
-import { databaseExpectationsFromEnv, databaseReadinessResponse, enqueueTransactionalEmailIntent, inspectDatabaseIdentity, listUserActivity, recordUserActivity, transaction, query, type DatabaseClient, type HyperdriveBinding } from '@lythaus/db';
+import { readCommentThread, commentThreadErrorStatus } from './comment-thread-reader.ts';
+import { commentReplyTargetQuery, nestedReplyDepth } from '../../../packages/db/src/comment-visibility.ts';
+import { commentNotificationVisibilitySql } from '../../../packages/db/src/comment-notifications.ts';
+import { databaseExpectationsFromEnv, databaseReadinessResponse, enqueueTransactionalEmailIntent, inspectDatabaseIdentity, listUserActivity, recordUserActivity, transaction, query, createSupportFeedbackRuntime, handleSupportFeedbackRequest, isSupportFeedbackPath, supportAuthentication, type DatabaseClient, type HyperdriveBinding } from '@lythaus/db';
 import type { EnvBindings } from '@lythaus/cloudflare-env';
 import { APPEAL_POLICY, PLATFORM_SAFETY_LIMITS, REPUTATION_POLICY, REWARD_ACCESS_POLICY, REWARD_CATALOG, normalizeUserTier, validateTurnstileResponse, type ActivityCategory, type ActivityEventType, type CreatePostInput, type ReputationEffect, type UserTier } from '@lythaus/contracts';
-import { createPresignedPutUrl, ALLOWED_IMAGE_TYPES, MAX_IMAGE_BYTES, type AllowedImageType } from '@lythaus/media';
+import { MAX_IMAGE_BYTES } from '@lythaus/media';
+import { parseStandardUpload, verifyStandardUploadBytes, UploadIntegrityError, readBoundedRequestBody } from '../../../packages/media/src/standard-upload.ts';
 import { assertExpectedHostname, correlationId, json, logEvent } from '@lythaus/observability';
-import { constantTimeEqual, decryptField, encryptField, hashAuthToken, hashPassword, hashResetToken, hmacLookup, needsPasswordRehash, randomToken, signAccessToken, uuidv7, verifyAccessToken, verifyPassword, type PasswordHash, type Principal } from '@lythaus/security';
+import { constantTimeEqual, decryptField, encryptField, hashAuthToken, hashPassword, hashResetToken, hmacLookup, needsPasswordRehash, randomToken, signAccessToken, uuidv7, verifyAccessToken, verifyLoginPassword, verifyPassword, type PasswordHash, type Principal } from '@lythaus/security';
 import { classifyPublicError, idempotencyKey, isCurrentActivePrincipal, normalizeEmailAddress, planEmailLogin, planEmailRegistration, planExistingIdempotencyRecord, prepareEmailAuthAttempt, rateLimitPlan, requireAuthSecrets, requireRefreshToken, requireResetPassword, requireToken, requiresTurnstileVerification } from './auth-runtime-policy.ts';
 import { runClaimedIdempotentWork } from './idempotency-runtime.ts';
+import { handleOwnerContentRead } from './owner-content-reader.ts';
+import { handleBetaApi } from './authenticity-beta.ts';
+import { handleAlphaApi } from './authenticity-alpha.ts';
 import { issueAuthSession, revokeAllAuthSessions, rotateAuthSession } from './auth-session-runtime.ts';
+import { lockLoginAccount, lockRefreshSession } from './auth-account-transaction.ts';
+import { expiredRefreshCookie, optionalRefreshCookie, refreshCookie, sessionTransport, sessionTransportResult, validateAuthRequestOrigin } from './auth-session-transport.ts';
+import { handleActivityMeasurement } from './activity-measurement-handler.ts';
+import { passwordScreeningFailureLogFields, requireUncompromisedPassword } from './auth-password-screen.ts';
+import { claimRegistrationAddress, establishVerifiedCredential, findRecoveryUser, lockRecoveryAccount, persistRecoveryIntake, recoveryAddressReason, recoveryPlan, recoverySupportReason } from './auth-recovery-policy.ts';
+import { idempotentAuthIntake } from './auth-intake-runtime.ts';
+import { publishCommittedEmailDispatch } from './auth-email-dispatch-queue.ts';
 import { assertDistinctReactionAuthor, contentDeletionPlan, planCommentCreation, planCommentRevision, planPostPublication, planPostRevision, planReactionChange, planRelationshipMutation, replyDepth } from './content-runtime-policy.ts';
-import { assertCommentFeedItemEligibility, assertCustomFeedAvailable, assertFeedItemEligibility, assertNewsBoardItemEligibility, commentPublicLabel, entitlementsForTier, feedResponsePlan, requireNewsBoardAccess, type FeedSurface } from './feed-runtime-policy.ts';
-import { optionalPrivacyRequestType, privacyExportAccessActivity, privacyRequestPlan, requirePrivacyExportDependencies, requirePrivacyExportObject, retentionRulePlan } from './privacy-runtime-policy.ts';
+import { assertCommentFeedItemEligibility, assertCustomFeedAvailable, assertFeedItemEligibility, assertNewsBoardItemEligibility, commentPublicLabel, entitlementsForTier, feedResponsePlan, requireFeedPostId, requireNewsBoardAccess, type FeedSurface } from './feed-runtime-policy.ts';
+import { optionalPrivacyRequestType, privacyExportAccessActivity, privacyExportRetryAfter, privacyRequestPlan, requirePrivacyExportDependencies, requirePrivacyExportObject, requirePrivacyExportRequestId, retentionRulePlan } from './privacy-runtime-policy.ts';
 import { normalizeNotificationDevice, normalizeNotificationPreferences } from './notification-policy.ts';
-import { encodeCursor, enforceContentDeclaration, normalizeCustomFeedRules, pageRequest, reputationBand } from './product-policy.ts';
+import { assertTextOnlyPostInput, encodeCursor, enforceContentDeclaration, normalizeCustomFeedRules, pageRequest, reputationBand } from './product-policy.ts';
+import { readStandardMediaStatus } from './standard-media-status.ts';
+import {
+  enforcePostTagLimit,
+  normalizeTagSearchQuery,
+  TAG_SEARCH_PROPOSAL_VERSION,
+  TAG_SEARCH_PROPOSED_MAX_DISTINCT_TAGS_PER_POST,
+} from './tag-search-policy.ts';
+import { maintainPostTagIndex, tagSearchCandidateScanLimit, tagSearchMaxDistinctTags } from './tag-search-indexing.ts';
+import { FEED_AUTHOR_FIELDS, FEED_AUTHOR_JOINS } from './feed-author-projection.ts';
+import { TAGGED_DISCOVERY_SQL } from './tag-search-query.ts';
 import { readBoundedJson } from './request-body-runtime.ts';
+import { parseProfileUpdate, readPresentationPreferences } from './profile-runtime-policy.ts';
+import { acceptanceContextToken } from '@lythaus/contracts';
 import { createWaitlistRouteHandler } from './waitlist-handler.ts';
 import { parseWaitlistRequest, requireWaitlistSecrets, verifyWaitlistTurnstile } from './waitlist-runtime-policy.ts';
+import { communityReviewQueue, readCommunityAppeal } from '../../../packages/db/src/community-appeal-access.ts';
+import { castCommunityBallot, submitCommunityAppeal, withdrawCommunityAppeal, type CommunityBallotInput } from '../../../packages/db/src/community-appeal-mutations.ts';
+import { MONTHLY_REPUTATION_POLICY_VERSION } from '../../../packages/contracts/src/monthly-reputation-policy.ts';
+import { recordMonthlyEmailControl } from '../../../packages/db/src/monthly-maintenance.ts';
+import { handleMonthlyReputationRead } from './monthly-reputation-routes.ts';
+import { handleJobsReputationSessionBridge } from './jobs-reputation-session-bridge.ts';
+import { JOBS_SESSION_PATH } from '../../../packages/contracts/src/jobs-reputation-session.ts';
 
 interface Env extends EnvBindings {
   WORKER_VERSION: NonNullable<EnvBindings['WORKER_VERSION']>;
@@ -23,8 +56,19 @@ interface Env extends EnvBindings {
   PRIVATE_EXPORTS: NonNullable<EnvBindings['PRIVATE_EXPORTS']>;
   MODERATION_QUEUE: NonNullable<EnvBindings['MODERATION_QUEUE']>;
   JOBS_COMPATIBILITY: NonNullable<EnvBindings['JOBS_COMPATIBILITY']>;
+  JOBS_REPUTATION_SESSION_DIAGNOSTIC_ENABLED?: string;
   R2_ACCOUNT_ID: string;
   LYTHAUS_CONFIG?: NonNullable<EnvBindings['LYTHAUS_CONFIG']>;
+  COMMUNITY_APPEAL_RULES_VERSION?: string;
+  MONTHLY_REPUTATION_MAINTENANCE_RULES?: string;
+  MONTHLY_REPUTATION_SNAPSHOT_RULES?: string;
+  MONTHLY_REPUTATION_SELECTION_RULES?: string;
+  SUPPORT_FEEDBACK_ENABLED?: string;
+  SUPPORT_FEEDBACK_POLICY?: string;
+  TAG_SEARCH_INDEX_MAINTENANCE_ENABLED?: string;
+  TAG_SEARCH_INDEX_READ_ENABLED?: string;
+  TAG_SEARCH_MAX_DISTINCT_TAGS_PER_POST?: string;
+  TAG_SEARCH_MAX_CANDIDATES_PER_REQUEST?: string;
 }
 
 function hasReadinessAuthorization(request: Request, env: Env): boolean {
@@ -100,10 +144,10 @@ async function acceptanceContext(request: Request, env: Env): Promise<Acceptance
         AND candidate_version = $4
         AND status IN ('pending', 'in_progress')
         AND expires_at > now()`,
-    [runId, await acceptanceContextDigest(context), releaseSha, env.WORKER_VERSION.id],
+    [runId, await acceptanceContextDigest(acceptanceContextToken(context)), releaseSha, env.WORKER_VERSION.id],
   );
   if (result.rowCount !== 1) throw new Error('authentication_required');
-  return { runId, context, releaseSha, candidateSourceSha };
+  return { runId, context: acceptanceContextToken(context), releaseSha, candidateSourceSha };
 }
 
 interface ActivityDescriptor {
@@ -159,8 +203,8 @@ async function sha256Hex(value: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-async function enforceRateLimit(request: Request, env: Env, scope: string, limit: number): Promise<void> {
-  const subject = request.headers.get('cf-connecting-ip')
+async function enforceRateLimit(request: Request, env: Env, scope: string, limit: number, addressSubject?: string): Promise<void> {
+  const subject = addressSubject ?? request.headers.get('cf-connecting-ip')
     ?? request.headers.get('authorization')
     ?? 'anonymous';
   const subjectHash = await sha256Hex(`${scope}:${subject}`);
@@ -234,7 +278,8 @@ function hashConfiguredPassword(env: Env, password: string, pepper: string): Pas
   });
 }
 
-async function verifyTurnstile(env: Env, token: unknown): Promise<{ observedAt: string; hostname: string; action: string } | undefined> {
+async function verifyTurnstile(env: Env, token: unknown, expectedAction: 'account_signup' | 'verification_resend' | 'password_reset_request'): Promise<{ observedAt: string; hostname: string; action: string } | undefined> {
+  if (env.ENVIRONMENT === 'production' && (env.TURNSTILE_REQUIRED !== 'true' || !env.TURNSTILE_EXPECTED_HOSTNAMES?.trim())) throw new Error('turnstile_unavailable');
   if (!requiresTurnstileVerification(env.TURNSTILE_REQUIRED, env.TURNSTILE_SECRET_KEY, token)) return undefined;
   let response: Response;
   try {
@@ -244,8 +289,10 @@ async function verifyTurnstile(env: Env, token: unknown): Promise<{ observedAt: 
       body: JSON.stringify({
         secret: env.TURNSTILE_SECRET_KEY,
         response: token,
-        idempotency_key: randomToken(16),
+        idempotency_key: uuidv7(),
       }),
+      redirect: 'manual',
+      signal: AbortSignal.timeout(8000),
     });
   } catch {
     throw new Error('turnstile_unavailable');
@@ -257,7 +304,7 @@ async function verifyTurnstile(env: Env, token: unknown): Promise<{ observedAt: 
   } catch {
     throw new Error('turnstile_unavailable');
   }
-  validateTurnstileResponse(result, env.TURNSTILE_EXPECTED_HOSTNAMES, env.TURNSTILE_EXPECTED_ACTION);
+  validateTurnstileResponse(result, env.TURNSTILE_EXPECTED_HOSTNAMES, expectedAction);
   if (typeof result.hostname !== 'string' || typeof result.action !== 'string') throw new Error('turnstile_failed');
   return { observedAt: new Date().toISOString(), hostname: result.hostname, action: result.action };
 }
@@ -282,49 +329,47 @@ async function recordAcceptanceTurnstile(env: Env, acceptance: AcceptanceContext
 async function issueSession(
   env: Env,
   userId: string,
+  verifiedPasswordHash: PasswordHash,
   roles: string[] = [],
   onSessionCreated?: (client: DatabaseClient) => Promise<void>,
 ): Promise<{ accessToken: string; refreshToken: string; expiresIn: number }> {
   const secrets = requireAuthSecrets(env);
-  return issueAuthSession({
-    loadAccount: async (subjectId) => {
-      const account = await query<{ status: string; token_version: number }>(env.DB_APP_FRESH,
-        `SELECT status, token_version FROM identity.users WHERE id = $1`, [subjectId]);
-      const row = account.rows[0];
-      return row ? { status: row.status, tokenVersion: Number(row.token_version) } : undefined;
-    },
-    createRefreshFamilyAndSession: async (input) => transaction(env.DB_APP_FRESH, async (client) => {
+  return transaction(env.DB_APP_FRESH, async (client) => issueAuthSession({
+    loadAccount: (subjectId) => lockLoginAccount(client, subjectId, verifiedPasswordHash),
+    createRefreshFamilyAndSession: async (input) => {
       await client.query(`INSERT INTO identity.refresh_token_families (id, user_id) VALUES ($1, $2)`, [input.familyId, input.userId]);
       await client.query(`INSERT INTO identity.auth_sessions (id, user_id, refresh_family_id, refresh_token_hash, expires_at) VALUES ($1, $2, $3, decode($4, 'base64'), now() + ($5::integer * interval '1 day'))`, [input.sessionId, input.userId, input.familyId, input.refreshTokenHash, input.refreshSessionDays]);
       if (onSessionCreated) await onSessionCreated(client);
-    }),
+    },
     randomToken,
     hashRefreshToken: hashResetToken,
     newId: uuidv7,
     signAccessToken: ({ userId: subjectId, roles: subjectRoles, tokenVersion }) => signAccessToken({ userId: subjectId, roles: [...subjectRoles], tokenVersion, privateKeyPem: secrets.privateKey, keyId: secrets.keyId }),
-  }, { userId, roles });
+  }, { userId, roles }));
 }
 
 async function queueTransactionalEmail(
   client: DatabaseClient,
   input: {
     userId: string;
-    purpose: 'verification' | 'password_reset' | 'invite' | 'email_change';
-    challengeId: string;
+    purpose: 'verification' | 'password_reset' | 'invite' | 'email_change' | 'password_changed';
+    challengeId?: string;
     token: string;
     recipient: string;
     deliveryEncryptionKey: string;
     correlationId: string;
     acceptance?: AcceptanceContext;
+    recordAcceptanceEvent?: boolean;
   },
-): Promise<void> {
+): Promise<string> {
   const envelope = await encryptField(JSON.stringify({
     to: input.recipient,
     token: input.token,
     acceptanceContext: input.acceptance?.context,
   }), input.deliveryEncryptionKey, 'v1');
+  const outboxId = uuidv7();
   await enqueueTransactionalEmailIntent(client, {
-    id: uuidv7(),
+    id: outboxId,
     userId: input.userId,
     contactEmailUserId: input.userId,
     purpose: input.purpose,
@@ -335,6 +380,24 @@ async function queueTransactionalEmail(
     acceptanceRunId: input.acceptance?.runId,
     correlationId: input.correlationId,
   });
+  if (input.acceptance && input.recordAcceptanceEvent !== false && ['verification', 'password_reset'].includes(input.purpose)) {
+    await client.query(
+      `INSERT INTO system.production_auth_acceptance_events (id, run_id, event_type)
+       SELECT $1, id, CASE WHEN $2='password_reset' THEN 'password_reset_requested'
+         WHEN resend_fixture_user_id=$3::uuid THEN 'resend_requested' ELSE 'initial_verification_requested' END
+       FROM system.production_auth_acceptance_runs WHERE id=$4
+       ON CONFLICT (run_id, event_type) DO NOTHING`,
+      [uuidv7(), input.purpose, input.userId, input.acceptance.runId],
+    );
+  }
+  return outboxId;
+}
+
+async function cancelPendingAuthEmails(client: DatabaseClient, userId: string, purpose: 'verification' | 'password_reset'): Promise<void> {
+  await client.query(
+    `UPDATE system.transactional_email_outbox SET state='cancelled', terminal_at=now(), updated_at=now(),
+            delivery_envelope_ciphertext=NULL, delivery_envelope_encryption_key_version=NULL
+      WHERE user_id=$1 AND purpose=$2 AND state IN ('queued','processing','failed')`, [userId, purpose]);
 }
 
 function requiredTransactionalEmailKey(env: Env): string {
@@ -379,62 +442,66 @@ async function proveTransactionalEmailKeyCompatibility(request: Request, env: En
   });
 }
 
-async function queueAccountVerificationEmail(request: Request, env: Env, userId: string, recipient: string, acceptance?: AcceptanceContext): Promise<void> {
-  const verificationToken = randomToken(32);
-  const challengeId = uuidv7();
-  const sourceEventId = uuidv7();
+async function queueRecoveryEmail(request: Request, env: Env, lookup: string, intent: 'verification' | 'recovery', acceptance?: AcceptanceContext): Promise<void> {
   const secrets = requireAuthSecrets(env);
-  await transaction(env.DB_APP_FRESH, async (client) => {
-    const account = await client.query<{ id: string; status: string; verified_at: string | null }>(
-      `SELECT u.id, u.status, c.verified_at
-         FROM identity.users u
-         JOIN identity.email_credentials c ON c.user_id = u.id
-        WHERE u.id = $1
-        FOR UPDATE`,
-      [userId],
-    );
-    if (!account.rows[0] || account.rows[0].verified_at || !['active', 'relink_required'].includes(account.rows[0].status)) {
-      throw new Error('account_unavailable');
-    }
+  const deliveryEncryptionKey = requiredTransactionalEmailKey(env);
+  let outboxId: string | undefined;
+  const outcome = await transaction(env.DB_APP_FRESH, client => persistRecoveryIntake(client, correlationId(request), async () => {
+    const userId = await findRecoveryUser(client, lookup);
+    const account = userId ? await lockRecoveryAccount(client, userId) : undefined;
+    const plan = recoveryPlan(account);
+    if (!account || plan === 'suppressed') return plan;
+    if (plan === 'support_required') return `support_required:${recoverySupportReason(account)}`;
+    if (intent === 'verification' && plan === 'reset_password') return 'suppressed';
+    const purpose = plan === 'credential_setup' ? 'verification' : 'password_reset';
+    const table = purpose === 'verification' ? 'identity.email_verification_tokens' : 'identity.password_reset_tokens';
+    const pending = await client.query(
+      `SELECT id FROM ${table} WHERE user_id=$1 AND consumed_at IS NULL AND superseded_at IS NULL
+        AND expires_at>now() AND created_at>now()-interval '30 seconds'`, [account.id]);
+    if (pending.rowCount) return 'cooldown';
+    const recipient = normalizeEmailAddress(await decryptField({
+      ciphertext: account.contact_ciphertext!, encryptionKeyVersion: account.contact_key_version!,
+    }, secrets.encryptionKey));
+    const addressReason = recoveryAddressReason(account, lookup, hmacLookup(recipient, secrets.hmacKey));
+    if (addressReason) return `support_required:${addressReason}`;
+    const token = randomToken(32);
+    const challengeId = uuidv7();
+    await client.query(`UPDATE ${table} SET superseded_at=now() WHERE user_id=$1 AND consumed_at IS NULL AND superseded_at IS NULL`, [account.id]);
+    await cancelPendingAuthEmails(client, account.id, purpose);
     await client.query(
-      `UPDATE identity.email_verification_tokens
-          SET superseded_at = now()
-        WHERE user_id = $1 AND consumed_at IS NULL AND superseded_at IS NULL`,
-      [userId]);
-    await client.query(
-      `INSERT INTO identity.email_verification_tokens (id, user_id, token_hash, expires_at) VALUES ($1, $2, decode($3, 'base64'), now() + interval '30 minutes')`,
-      [challengeId, userId, hashAuthToken(verificationToken, 'verification')]);
-    await queueTransactionalEmail(client, {
-      userId,
-      purpose: 'verification',
-      challengeId,
-      token: verificationToken,
-      recipient,
-      deliveryEncryptionKey: requiredTransactionalEmailKey(env),
-      correlationId: acceptance?.runId ?? correlationId(request),
-      acceptance,
+      `INSERT INTO ${table}(id,user_id,token_hash,expires_at) VALUES($1,$2,decode($3,'base64'),now()+interval '30 minutes')`,
+      [challengeId, account.id, hashAuthToken(token, purpose)]);
+    outboxId = await queueTransactionalEmail(client, {
+      userId: account.id, purpose, challengeId, token, recipient, deliveryEncryptionKey,
+      correlationId: acceptance?.runId ?? correlationId(request), acceptance,
     });
-    await writeActivity(client, request, { userId }, sourceEventId, {
-      eventType: 'account.email_verification_requested', category: 'account',
-      title: 'You requested another verification email',
-      explanation: 'A new time-limited verification message was requested. The token is not stored in this log.',
-      objectType: 'account', objectId: userId, retentionClass: 'security',
-      metadata: { authenticationMethod: 'email' },
+    await writeActivity(client, request, { userId: account.id }, uuidv7(), {
+      eventType: purpose === 'verification' ? 'account.email_verification_requested' : 'account.password_reset_requested',
+      category: 'account', title: 'You requested account recovery',
+      explanation: 'A time-limited mailbox proof was queued. Provider acceptance and delivery are separate states.',
+      objectType: 'account', objectId: account.id, retentionClass: 'security',
+      reasonCode: plan, metadata: { authenticationMethod: 'email' },
     });
-  });
+    return 'queued';
+  }));
+  if (outcome === 'queued') await publishCommittedEmailDispatch(env, outboxId);
+  logEvent({ service: 'lythaus-public-api', event: 'auth_recovery_intake', outcome, correlationId: correlationId(request) });
 }
 
 async function emailAuth(request: Request, env: Env): Promise<Response> {
+  sessionTransport(request, env.CORS_ALLOWED_ORIGINS);
   const input = await readJson<EmailAuthInput>(request, 16 * 1024);
   const attempt = prepareEmailAuthAttempt(input);
   const { email, password, mode } = attempt;
+  if (mode === 'register') await requireUncompromisedPassword(password);
   const acceptance = await acceptanceContext(request, env);
   const turnstileObservation = mode === 'register' || mode === 'resend_verification'
-    ? await verifyTurnstile(env, attempt.turnstileToken)
+    ? await verifyTurnstile(env, attempt.turnstileToken, mode === 'register' ? 'account_signup' : 'verification_resend')
     : undefined;
   await recordAcceptanceTurnstile(env, acceptance, turnstileObservation);
   const secrets = requireAuthSecrets(env);
   const lookup = hmacLookup(email, secrets.hmacKey);
+  await enforceRateLimit(request, env, `auth-address:${mode}`, 10, lookup);
   const existing = await query<{ id: string; status: string; password_hash: PasswordHash; verified_at: string | null }>(env.DB_APP_FRESH,
     `SELECT u.id, u.status, c.password_hash, c.verified_at
        FROM identity.email_credentials c JOIN identity.users u ON u.id = c.user_id
@@ -445,11 +512,7 @@ async function emailAuth(request: Request, env: Env): Promise<Response> {
        FROM identity.contact_emails c JOIN identity.users u ON u.id = c.user_id
       WHERE c.email_lookup_hmac = decode($1, 'base64')`, [lookup])).rows[0];
   if (mode === 'resend_verification') {
-    if (account && !account.verified_at) {
-      try {
-        await queueAccountVerificationEmail(request, env, account.id, email, acceptance);
-      } catch { /* Keep resend enumeration-safe when queueing fails. */ }
-    }
+    await queueRecoveryEmail(request, env, lookup, 'verification', acceptance);
     return privateResponse(request, env, { state: 'verification_required' }, { status: 202 });
   }
   if (mode === 'register') {
@@ -459,11 +522,11 @@ async function emailAuth(request: Request, env: Env): Promise<Response> {
     );
     if (registrationPlan === 'resend_verification') {
       if (!account) throw new Error('account_unavailable');
-      await queueAccountVerificationEmail(request, env, account.id, email, acceptance);
+      await queueRecoveryEmail(request, env, lookup, 'verification', acceptance);
       return privateResponse(request, env, { state: 'verification_required' }, { status: 202 });
     }
     if (registrationPlan === 'neutral_existing_account') {
-      return privateResponse(request, env, { state: 'check_email' }, { status: 202 });
+      return privateResponse(request, env, { state: 'verification_required' }, { status: 202 });
     }
     const encrypted = await encryptField(email, secrets.encryptionKey, 'v1');
     const passwordHash = hashConfiguredPassword(env, password, secrets.pepper);
@@ -471,59 +534,21 @@ async function emailAuth(request: Request, env: Env): Promise<Response> {
     const challengeId = uuidv7();
     const sourceEventId = uuidv7();
     if (registrationPlan === 'attach_email_credential') {
-      if (!contactOwner) throw new Error('account_unavailable');
-      await transaction(env.DB_APP_FRESH, async (client) => {
-        await client.query(
-          `UPDATE identity.email_verification_tokens
-              SET superseded_at = now()
-            WHERE user_id = $1 AND consumed_at IS NULL AND superseded_at IS NULL`,
-          [contactOwner.id]);
-        await client.query(
-          `INSERT INTO identity.email_credentials (user_id, email_ciphertext, email_lookup_hmac, encryption_key_version, hmac_key_version, password_hash)
-           VALUES ($1, convert_to($2, 'utf8'), decode($3, 'base64'), 'v1', 'v1', $4::jsonb)`,
-          [contactOwner.id, encrypted.ciphertext, lookup, JSON.stringify(passwordHash)]);
-        await client.query(
-          `INSERT INTO identity.email_verification_tokens (id, user_id, token_hash, expires_at) VALUES ($1, $2, decode($3, 'base64'), now() + interval '30 minutes')`,
-          [challengeId, contactOwner.id, hashAuthToken(verificationToken, 'verification')]);
-        await queueTransactionalEmail(client, {
-          userId: contactOwner.id,
-          purpose: 'verification',
-          challengeId,
-          token: verificationToken,
-          recipient: email,
-          deliveryEncryptionKey: requiredTransactionalEmailKey(env),
-          correlationId: acceptance?.runId ?? correlationId(request),
-          acceptance,
-        });
-        if (acceptance) {
-          const bound = await client.query(
-            `UPDATE system.production_auth_acceptance_runs
-                SET primary_user_id = $2, status = 'in_progress'
-              WHERE id = $1 AND primary_user_id IS NULL AND expires_at > now()`,
-            [acceptance.runId, contactOwner.id],
-          );
-          if (bound.rowCount !== 1) throw new Error('acceptance_run_identity_binding_failed');
-        }
-        await client.query(
-          `INSERT INTO identity.account_events (id, user_id, event_type, metadata) VALUES ($1, $2, 'email_relink_started', '{"source":"contact_email"}'::jsonb)`,
-          [uuidv7(), contactOwner.id]);
-        await writeActivity(client, request, { userId: contactOwner.id }, sourceEventId, {
-          eventType: 'account.email_verification_requested', category: 'account',
-          title: 'You started email account recovery',
-          explanation: 'A password credential was attached to your preserved account and awaits email verification.',
-          result: 'pending', objectType: 'account', objectId: contactOwner.id, retentionClass: 'security',
-          metadata: { authenticationMethod: 'email', recoveryMethod: 'verified_contact_email' },
-        });
-      });
+      if (acceptance) throw new Error('acceptance_identity_collision');
+      await queueRecoveryEmail(request, env, lookup, 'verification');
       return privateResponse(request, env, { state: 'verification_required' }, { status: 202 });
     }
     const userId = uuidv7();
-    await transaction(env.DB_APP_FRESH, async (client) => {
+    const outboxId = await transaction(env.DB_APP_FRESH, async (client) => {
+      if (!await claimRegistrationAddress(client, lookup)) {
+        if (acceptance) throw new Error('acceptance_identity_collision');
+        return;
+      }
       await client.query(`INSERT INTO identity.users (id, is_production_acceptance) VALUES ($1, $2)`, [userId, acceptance !== undefined]);
       await client.query(`INSERT INTO identity.email_credentials (user_id, email_ciphertext, email_lookup_hmac, encryption_key_version, hmac_key_version, password_hash) VALUES ($1, convert_to($2, 'utf8'), decode($3, 'base64'), 'v1', 'v1', $4::jsonb)`, [userId, encrypted.ciphertext, lookup, JSON.stringify(passwordHash)]);
       await client.query(`INSERT INTO identity.contact_emails (user_id, email_ciphertext, email_lookup_hmac, encryption_key_version, source_provider) VALUES ($1, convert_to($2, 'utf8'), decode($3, 'base64'), 'v1', 'email')`, [userId, encrypted.ciphertext, lookup]);
       await client.query(`INSERT INTO identity.email_verification_tokens (id, user_id, token_hash, expires_at) VALUES ($1, $2, decode($3, 'base64'), now() + interval '30 minutes')`, [challengeId, userId, hashAuthToken(verificationToken, 'verification')]);
-      await queueTransactionalEmail(client, {
+      const queuedId = await queueTransactionalEmail(client, {
         userId,
         purpose: 'verification',
         challengeId,
@@ -549,24 +574,28 @@ async function emailAuth(request: Request, env: Env): Promise<Response> {
         objectType: 'account', objectId: userId, retentionClass: 'security',
         metadata: { authenticationMethod: 'email' },
       });
+      return queuedId;
     });
+    await publishCommittedEmailDispatch(env, outboxId);
     return privateResponse(request, env, { state: 'verification_required' }, { status: 202 });
   }
+  const passwordMatches = verifyLoginPassword(password, account?.password_hash, secrets.pepper);
   const loginPlan = planEmailLogin(account ? {
     status: account.status,
     verifiedAt: account.verified_at,
-    passwordMatches: verifyPassword(password, account.password_hash, secrets.pepper),
+    passwordMatches,
   } : undefined);
   if (loginPlan === 'invalid_credentials') throw new Error('invalid_credentials');
   if (loginPlan === 'email_verification_required') throw new Error('email_verification_required');
-  if (needsPasswordRehash(account.password_hash, 'v1')) {
-    const upgradedHash = hashConfiguredPassword(env, password, secrets.pepper);
-    await query(env.DB_APP_FRESH,
-      `UPDATE identity.email_credentials SET password_hash = $1::jsonb, updated_at = now() WHERE user_id = $2`,
-      [JSON.stringify(upgradedHash), account.id]);
-  }
+  const upgradedHash = needsPasswordRehash(account.password_hash, 'v1')
+    ? hashConfiguredPassword(env, password, secrets.pepper) : undefined;
   const sourceEventId = uuidv7();
-  const tokens = await issueSession(env, account.id, [], async (client) => {
+  const tokens = await issueSession(env, account.id, account.password_hash, [], async (client) => {
+    if (upgradedHash) {
+      await client.query(
+        `UPDATE identity.email_credentials SET password_hash = $1::jsonb, updated_at = now() WHERE user_id = $2`,
+        [JSON.stringify(upgradedHash), account.id]);
+    }
     await client.query(
       `INSERT INTO identity.account_events (id, user_id, event_type, metadata) VALUES ($1, $2, 'email_login', '{}'::jsonb)`,
       [uuidv7(), account.id]);
@@ -576,7 +605,8 @@ async function emailAuth(request: Request, env: Env): Promise<Response> {
       retentionClass: 'security', metadata: { authenticationMethod: 'email' },
     });
   });
-  return privateResponse(request, env, { ...tokens, tokenType: 'Bearer' });
+  const result = sessionTransportResult(request, env.CORS_ALLOWED_ORIGINS, tokens);
+  return privateResponse(request, env, result.body, { headers: result.headers });
 }
 
 async function createAcceptanceResendFixture(request: Request, env: Env): Promise<Response> {
@@ -585,6 +615,7 @@ async function createAcceptanceResendFixture(request: Request, env: Env): Promis
   const input = await readJson<{ email?: string }>(request, 8 * 1024);
   const email = normalizeEmailAddress(input.email);
   const secrets = requireAuthSecrets(env);
+  let outboxId: string | undefined;
   await transaction(env.DB_APP_FRESH, async (client) => {
     const run = await client.query<{
       resend_fixture_user_id: string | null;
@@ -600,21 +631,21 @@ async function createAcceptanceResendFixture(request: Request, env: Env): Promis
     if (row.resend_fixture_user_id) return;
     const userId = uuidv7();
     const challengeId = uuidv7();
-    await client.query(`INSERT INTO identity.users (id, is_production_acceptance) VALUES ($1, true)`, [userId]);
+    const token = randomToken(32);
+    const challengeCreatedAt = new Date().toISOString();
+    // Keep the fixture deliverable. The protected Keeper ages the challenge
+    // only after the provider has delivered its email.
+    const challengeExpiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+    await client.query(`INSERT INTO identity.users (id, status, is_production_acceptance) VALUES ($1, 'relink_required', true)`, [userId]);
     await client.query(
-      `INSERT INTO identity.email_credentials (user_id, email_ciphertext, email_lookup_hmac, encryption_key_version, hmac_key_version, password_hash)
-       VALUES ($1, convert_to($2, 'utf8'), decode($3, 'base64'), 'v1', 'v1', $4::jsonb)`,
-      [userId, (await encryptField(email, secrets.encryptionKey, 'v1')).ciphertext, hmacLookup(email, secrets.hmacKey), JSON.stringify(hashConfiguredPassword(env, randomToken(32), secrets.pepper))],
-    );
-    await client.query(
-      `INSERT INTO identity.contact_emails (user_id, email_ciphertext, email_lookup_hmac, encryption_key_version, source_provider)
-       VALUES ($1, convert_to($2, 'utf8'), decode($3, 'base64'), 'v1', 'email')`,
+      `INSERT INTO identity.contact_emails (user_id, email_ciphertext, email_lookup_hmac, encryption_key_version, source_provider, verified_at)
+       VALUES ($1, convert_to($2, 'utf8'), decode($3, 'base64'), 'v1', 'email', now())`,
       [userId, (await encryptField(email, secrets.encryptionKey, 'v1')).ciphertext, hmacLookup(email, secrets.hmacKey)],
     );
     await client.query(
-      `INSERT INTO identity.email_verification_tokens (id, user_id, token_hash, expires_at)
-       VALUES ($1, $2, decode($3, 'base64'), now() + interval '30 minutes')`,
-      [challengeId, userId, hashAuthToken(randomToken(32), 'verification')],
+      `INSERT INTO identity.email_verification_tokens (id, user_id, token_hash, created_at, expires_at)
+       VALUES ($1, $2, decode($3, 'base64'), $4::timestamptz, $5::timestamptz)`,
+      [challengeId, userId, hashAuthToken(token, 'verification'), challengeCreatedAt, challengeExpiresAt],
     );
     await client.query(
       `UPDATE system.production_auth_acceptance_runs
@@ -628,16 +659,113 @@ async function createAcceptanceResendFixture(request: Request, env: Env): Promis
        ON CONFLICT (run_id, event_type) DO NOTHING`,
       [uuidv7(), acceptance.runId],
     );
+    outboxId = await queueTransactionalEmail(client, {
+      userId,
+      purpose: 'verification',
+      challengeId,
+      token,
+      recipient: email,
+      deliveryEncryptionKey: requiredTransactionalEmailKey(env),
+      correlationId: acceptance.runId,
+      acceptance,
+      recordAcceptanceEvent: false,
+    });
   });
-  return privateResponse(request, env, { state: 'resend_fixture_ready' }, { status: 202 });
+  await publishCommittedEmailDispatch(env, outboxId);
+  const cooldown = await query<{ seconds: number }>(env.DB_APP_FRESH,
+    `SELECT GREATEST(0, CEIL(EXTRACT(EPOCH FROM t.created_at + interval '30 seconds' - now())))::integer AS seconds
+     FROM system.production_auth_acceptance_runs r
+     JOIN identity.email_verification_tokens t ON t.id=COALESCE(r.resend_verification_challenge_id,r.resend_previous_challenge_id)
+     WHERE r.id=$1`, [acceptance.runId]);
+  return privateResponse(request, env, { state: 'resend_fixture_ready', retryAfterSeconds: cooldown.rows[0]?.seconds ?? 0 }, { status: 202 });
+}
+
+async function ageAcceptanceResendFixture(request: Request, env: Env): Promise<Response> {
+  const acceptance = await acceptanceContext(request, env);
+  if (!acceptance) throw new Error('authentication_required');
+  const input = await readJson<{ token?: string }>(request, 8 * 1024);
+  const token = requireToken(input.token, 'verification_token_invalid');
+  await transaction(env.DB_APP_FRESH, async (client) => {
+    const result = await client.query<{ id: string; created_at: Date | string; expires_at: Date | string; delivered: boolean; consumed: boolean; superseded: boolean }>(
+      `SELECT t.id, t.created_at, t.expires_at,
+         o.state='delivered' AND o.provider='cloudflare-email' AND o.provider_message_id IS NOT NULL
+           AND o.accepted_at IS NOT NULL AND o.delivered_at IS NOT NULL AND o.delivered_at<=now() AS delivered,
+         t.consumed_at IS NOT NULL AS consumed,
+         t.superseded_at IS NOT NULL AS superseded
+       FROM system.production_auth_acceptance_runs r
+       JOIN identity.email_verification_tokens t
+         ON t.id=r.resend_previous_challenge_id AND t.user_id=r.resend_fixture_user_id
+       JOIN system.transactional_email_outbox o
+         ON o.challenge_id=t.id AND o.acceptance_run_id=r.id AND o.purpose='verification'
+       WHERE r.id=$1 AND t.token_hash=decode($2,'base64')
+       FOR UPDATE OF t`,
+      [acceptance.runId, hashAuthToken(token, 'verification')],
+    );
+    const fixture = result.rows[0];
+    const createdAt = fixture ? new Date(fixture.created_at).getTime() : Number.NaN;
+    const expiresAt = fixture ? new Date(fixture.expires_at).getTime() : Number.NaN;
+    const now = Date.now();
+    const needsAging = Number.isFinite(createdAt) && Number.isFinite(expiresAt) && createdAt <= now && expiresAt > now;
+    const alreadyAged = Number.isFinite(createdAt) && Number.isFinite(expiresAt)
+      && createdAt <= now - 24 * 60 * 60 * 1000 && expiresAt <= now;
+    if (!fixture || !fixture.delivered || fixture.consumed || fixture.superseded
+      || (!needsAging && !alreadyAged)) {
+      throw new Error('acceptance_expired_fixture_not_delivered');
+    }
+    if (needsAging) {
+      await client.query(
+        `UPDATE identity.email_verification_tokens
+            SET created_at=clock_timestamp() - interval '25 hours',
+                expires_at=clock_timestamp() - interval '24 hours 30 minutes'
+          WHERE id=$1 AND consumed_at IS NULL AND superseded_at IS NULL`,
+        [fixture.id],
+      );
+    }
+  });
+  return privateResponse(request, env, { state: 'expired_resend_fixture_aged' }, { status: 202 });
+}
+
+async function observeAcceptanceChallenge(request: Request, env: Env): Promise<Response> {
+  const acceptance = await acceptanceContext(request, env);
+  if (!acceptance) throw new Error('authentication_required');
+  const input = await readJson<{ token?: string; purpose?: string }>(request, 8 * 1024);
+  if (!['verification', 'password_reset'].includes(input.purpose ?? '')) throw new Error('invalid_request');
+  const reset = input.purpose === 'password_reset';
+  const token = requireToken(input.token, reset ? 'reset_token_invalid' : 'verification_token_invalid');
+  const result = await query<{ flow: string; delivered: boolean; consumed: boolean; expired: boolean; superseded: boolean; legacy_recovered: boolean }>(env.DB_APP_FRESH,
+    `SELECT CASE WHEN t.id=r.initial_verification_challenge_id THEN 'initial'
+       WHEN t.id=r.resend_previous_challenge_id THEN 'expired_resend_fixture'
+       WHEN t.id=r.resend_verification_challenge_id THEN 'resend' ELSE 'reset' END AS flow,
+       o.state='delivered' AND o.provider='cloudflare-email' AND o.provider_message_id IS NOT NULL
+         AND o.accepted_at IS NOT NULL AND o.delivered_at IS NOT NULL AND o.delivered_at<=now() AS delivered,
+       t.consumed_at IS NOT NULL AS consumed,
+       t.expires_at <= now() AS expired,
+       t.superseded_at IS NOT NULL AS superseded,
+       u.is_production_acceptance AND u.status='active' AND c.verified_at IS NOT NULL
+         AND u.id=r.resend_fixture_user_id AS legacy_recovered
+     FROM system.production_auth_acceptance_runs r
+     JOIN identity.${reset ? 'password_reset_tokens' : 'email_verification_tokens'} t ON
+       t.id=ANY(ARRAY[${reset ? 'r.password_reset_challenge_id' : 'r.initial_verification_challenge_id,r.resend_previous_challenge_id,r.resend_verification_challenge_id'}])
+     JOIN identity.users u ON u.id=t.user_id
+     LEFT JOIN identity.email_credentials c ON c.user_id=u.id
+     JOIN system.transactional_email_outbox o ON o.challenge_id=t.id AND o.acceptance_run_id=r.id
+     WHERE r.id=$1 AND t.token_hash=decode($2,'base64')`,
+    [acceptance.runId, hashAuthToken(token, reset ? 'password_reset' : 'verification')]);
+  if (result.rows.length !== 1) throw new Error('authentication_required');
+  const row = result.rows[0];
+  return privateResponse(request, env, { flow: row.flow, delivered: row.delivered, consumed: row.consumed, expired: row.expired, superseded: row.superseded, legacyRecovered: row.legacy_recovered });
 }
 
 async function verifyEmail(request: Request, env: Env): Promise<Response> {
   await acceptanceContext(request, env);
   const url = new URL(request.url);
   if (request.method !== 'POST') throw new Error('method_not_allowed');
-  const input = await readJson<{ token?: string }>(request, 8 * 1024);
+  const input = await readJson<{ token?: string; password?: string }>(request, 8 * 1024);
   const token = requireToken(url.searchParams.get('token') ?? input.token, 'verification_token_invalid');
+  if (input.password === undefined) throw new Error('password_setup_required');
+  const password = await requireUncompromisedPassword(input.password);
+  const secrets = requireAuthSecrets(env);
+  const passwordHash = hashConfiguredPassword(env, password, secrets.pepper);
   const tokenHash = hashAuthToken(token, 'verification');
   const sourceEventId = uuidv7();
   await transaction(env.DB_APP_FRESH, async (client) => {
@@ -647,11 +775,8 @@ async function verifyEmail(request: Request, env: Env): Promise<Response> {
     );
     if (!owner.rows[0]) throw new Error('verification_token_invalid');
     const userId = owner.rows[0].user_id;
-    const account = await client.query<{ status: string }>(
-      `SELECT status FROM identity.users WHERE id = $1 FOR UPDATE`,
-      [userId],
-    );
-    if (!account.rows[0] || !['active', 'relink_required'].includes(account.rows[0].status)) throw new Error('verification_token_invalid');
+    const account = await lockRecoveryAccount(client, userId);
+    if (!account || recoveryPlan(account) !== 'credential_setup') throw new Error('verification_token_invalid');
     const found = await client.query<{ id: string }>(
       `SELECT id FROM identity.email_verification_tokens
         WHERE token_hash = decode($1, 'base64')
@@ -662,15 +787,18 @@ async function verifyEmail(request: Request, env: Env): Promise<Response> {
     if (!found.rows[0]) throw new Error('verification_token_invalid');
     await client.query(`UPDATE identity.email_verification_tokens SET consumed_at = now() WHERE id = $1`, [found.rows[0].id]);
     await client.query(`UPDATE identity.email_verification_tokens SET superseded_at = now() WHERE user_id = $1 AND consumed_at IS NULL AND superseded_at IS NULL`, [userId]);
-    await client.query(`UPDATE identity.email_credentials SET verified_at = COALESCE(verified_at, now()), updated_at = now() WHERE user_id = $1`, [userId]);
-    await client.query(`UPDATE identity.contact_emails SET verified_at = COALESCE(verified_at, now()), updated_at = now() WHERE user_id = $1`, [userId]);
-    await client.query(`UPDATE identity.users SET status = 'active', updated_at = now() WHERE id = $1 AND status = 'relink_required'`, [userId]);
+    await establishVerifiedCredential(client, account, passwordHash);
+    await cancelPendingAuthEmails(client, userId, 'verification');
     await client.query(`INSERT INTO identity.account_events (id, user_id, event_type, metadata) VALUES ($1, $2, 'email_verified', '{}'::jsonb)`, [uuidv7(), userId]);
     await client.query(
       `INSERT INTO system.outbox_events (id, event_type, aggregate_type, aggregate_id, actor_id, payload)
        VALUES ($1, 'identity.email.verified', 'user', $2, $2, $3::jsonb)`,
       [sourceEventId, userId, JSON.stringify({ userId })],
     );
+    if (env.MONTHLY_REPUTATION_MAINTENANCE_RULES) {
+      await recordMonthlyEmailControl(client, { rulesVersion: env.MONTHLY_REPUTATION_MAINTENANCE_RULES,
+        sourceEventId, verificationTokenId: found.rows[0].id });
+    }
     await writeActivity(client, request, { userId }, sourceEventId, {
       eventType: 'account.email_verified', category: 'account', title: 'You verified your email',
       explanation: 'Your registered email was verified. The email address is not copied into this log.',
@@ -682,28 +810,17 @@ async function verifyEmail(request: Request, env: Env): Promise<Response> {
 }
 
 async function refreshSession(request: Request, env: Env): Promise<Response> {
+  const transport = sessionTransport(request, env.CORS_ALLOWED_ORIGINS);
   await acceptanceContext(request, env);
   const input = await readJson<{ refreshToken?: string; refresh_token?: string }>(request, 16 * 1024);
-  const refreshToken = requireRefreshToken(input);
+  const refreshToken = transport === 'cookie' ? refreshCookie(request) : requireRefreshToken(input);
   const secrets = requireAuthSecrets(env);
   const sourceEventId = uuidv7();
-  const tokens = await rotateAuthSession({
-    findRefreshSession: async (tokenHash) => {
-      const current = await query<{ session_id: string; user_id: string; family_id: string; status: string; token_state: 'active' | 'revoked' | 'expired' | 'family_revoked' }>(env.DB_APP_FRESH,
-        `SELECT s.id AS session_id, s.user_id, s.refresh_family_id AS family_id, u.status,
-                CASE
-                  WHEN s.revoked_at IS NOT NULL THEN 'revoked'
-                  WHEN s.expires_at <= now() THEN 'expired'
-                  WHEN f.revoked_at IS NOT NULL THEN 'family_revoked'
-                  ELSE 'active'
-                END AS token_state
-           FROM identity.auth_sessions s JOIN identity.refresh_token_families f ON f.id = s.refresh_family_id
-           JOIN identity.users u ON u.id = s.user_id
-          WHERE s.refresh_token_hash = decode($1, 'base64')`, [tokenHash]);
-      const session = current.rows[0];
-      return session ? { sessionId: session.session_id, userId: session.user_id, familyId: session.family_id, status: session.status, tokenState: session.token_state } : undefined;
-    },
-    rotatePresentedSession: async (rotation) => transaction(env.DB_APP_FRESH, async (client) => {
+  const outcome = await transaction(env.DB_APP_FRESH, async (client) => {
+    try {
+      return { tokens: await rotateAuthSession({
+    findRefreshSession: (tokenHash) => lockRefreshSession(client, tokenHash),
+    rotatePresentedSession: async (rotation) => {
       const revoked = await client.query(`UPDATE identity.auth_sessions SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL`, [rotation.sessionId]);
       if (revoked.rowCount !== 1) return false;
       await client.query(`UPDATE identity.refresh_token_families SET last_used_at = now() WHERE id = $1`, [rotation.familyId]);
@@ -715,12 +832,12 @@ async function refreshSession(request: Request, env: Env): Promise<Response> {
         metadata: { sessionAction: 'refresh' },
       });
       return true;
-    }),
+    },
     revokeRefreshFamily: async (familyId) => {
-      await query(env.DB_APP_FRESH, `UPDATE identity.refresh_token_families SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL`, [familyId]);
+      await client.query(`UPDATE identity.refresh_token_families SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL`, [familyId]);
     },
     loadActiveTokenVersion: async (subjectId: string) => {
-      const tokenVersion = await query<{ token_version: number }>(env.DB_APP_FRESH,
+      const tokenVersion = await client.query<{ token_version: number }>(
         `SELECT token_version FROM identity.users WHERE id = $1 AND status = 'active'`, [subjectId]);
       return tokenVersion.rows[0]?.token_version;
     },
@@ -728,15 +845,35 @@ async function refreshSession(request: Request, env: Env): Promise<Response> {
     hashRefreshToken: hashResetToken,
     newId: uuidv7,
     signAccessToken: ({ userId: subjectId, roles, tokenVersion }) => signAccessToken({ userId: subjectId, roles: [...roles], tokenVersion, privateKeyPem: secrets.privateKey, keyId: secrets.keyId }),
-  }, refreshToken);
-  return privateResponse(request, env, { ...tokens, tokenType: 'Bearer' });
+  }, refreshToken) };
+    } catch (error) {
+      if (error instanceof Error && error.message === 'refresh_token_reuse') return { error };
+      throw error;
+    }
+  });
+  if (outcome.error) throw outcome.error;
+  const result = sessionTransportResult(request, env.CORS_ALLOWED_ORIGINS, outcome.tokens);
+  return privateResponse(request, env, result.body, { headers: result.headers });
 }
 
 async function logout(request: Request, env: Env): Promise<Response> {
+  const transport = sessionTransport(request, env.CORS_ALLOWED_ORIGINS);
   await acceptanceContext(request, env);
-  const user = await principal(request, env);
+  const input = request.body ? await readJson<{ refreshToken?: string; refresh_token?: string }>(request, 8 * 1024) : {};
+  const refreshToken = transport === 'cookie' ? optionalRefreshCookie(request)
+    : input.refreshToken !== undefined || input.refresh_token !== undefined ? requireRefreshToken(input) : undefined;
+  if (transport === 'cookie' && refreshToken === undefined) {
+    return privateResponse(request, env, { loggedOut: true, sessionRevocation: 'no_browser_session' }, {
+      headers: { 'set-cookie': expiredRefreshCookie() },
+    });
+  }
+  const nativeUser = transport === 'native' && !refreshToken ? await principal(request, env) : undefined;
   const sourceEventId = uuidv7();
   await transaction(env.DB_APP_FRESH, async (client) => {
+    const session = refreshToken ? await lockRefreshSession(client, hashResetToken(refreshToken)) : undefined;
+    if (refreshToken && (!session || !['active','revoked'].includes(session.tokenState))) return;
+    const user = nativeUser ?? { userId: session!.userId };
+    await client.query(`SELECT id FROM identity.users WHERE id = $1 FOR UPDATE`, [user.userId]);
     await revokeAllAuthSessions({
       revokeAllSessions: async (subjectId) => { await client.query(`UPDATE identity.auth_sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, [subjectId]); },
       revokeAllRefreshFamilies: async (subjectId) => { await client.query(`UPDATE identity.refresh_token_families SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, [subjectId]); },
@@ -748,53 +885,20 @@ async function logout(request: Request, env: Env): Promise<Response> {
       retentionClass: 'security', metadata: { sessionAction: 'revoke_all' },
     });
   });
-  return privateResponse(request, env, { loggedOut: true });
+  return privateResponse(request, env, { loggedOut: true }, { headers: transport === 'cookie' ? { 'set-cookie': expiredRefreshCookie() } : {} });
 }
 
 async function requestPasswordReset(request: Request, env: Env): Promise<Response> {
   const input = await readJson<{ email?: string; turnstileToken?: string }>(request, 8 * 1024);
-  const acceptance = await acceptanceContext(request, env);
-  const turnstileObservation = await verifyTurnstile(env, input.turnstileToken);
-  await recordAcceptanceTurnstile(env, acceptance, turnstileObservation);
   const email = normalizeEmailAddress(input.email);
-  if (!env.PII_HMAC_KEY_V1 || !env.PII_ENCRYPTION_KEY_V1) throw new Error('authentication_not_configured');
-  const encryptionKey = env.PII_ENCRYPTION_KEY_V1;
-  const lookup = hmacLookup(email, env.PII_HMAC_KEY_V1);
-  const account = await query<{ id: string }>(env.DB_APP_FRESH,
-    `SELECT u.id FROM identity.email_credentials c JOIN identity.users u ON u.id = c.user_id
-      WHERE c.email_lookup_hmac = decode($1, 'base64') AND u.status = 'active'`, [lookup]);
-  if (account.rows[0]) {
-    const token = randomToken(32);
-    const challengeId = uuidv7();
-    const sourceEventId = uuidv7();
-    await transaction(env.DB_APP_FRESH, async (client) => {
-      const locked = await client.query<{ id: string; status: string }>(`SELECT id, status FROM identity.users WHERE id = $1 FOR UPDATE`, [account.rows[0].id]);
-      if (!locked.rows[0] || locked.rows[0].status !== 'active') return;
-      await client.query(
-        `UPDATE identity.password_reset_tokens SET superseded_at = now() WHERE user_id = $1 AND consumed_at IS NULL AND superseded_at IS NULL`,
-        [account.rows[0].id]);
-      await client.query(
-        `INSERT INTO identity.password_reset_tokens (id, user_id, token_hash, expires_at) VALUES ($1, $2, decode($3, 'base64'), now() + interval '30 minutes')`,
-        [challengeId, account.rows[0].id, hashAuthToken(token, 'password_reset')]);
-      await queueTransactionalEmail(client, {
-        userId: account.rows[0].id,
-        purpose: 'password_reset',
-        challengeId,
-        token,
-        recipient: email,
-        deliveryEncryptionKey: requiredTransactionalEmailKey(env),
-        correlationId: acceptance?.runId ?? correlationId(request),
-        acceptance,
-      });
-      await writeActivity(client, request, { userId: account.rows[0].id }, sourceEventId, {
-        eventType: 'account.password_reset_requested', category: 'account', title: 'A password reset was requested',
-        explanation: 'A time-limited reset message was issued. No password or reset token is stored in this log.',
-        objectType: 'account', objectId: account.rows[0].id, retentionClass: 'security',
-        metadata: { authenticationMethod: 'email' },
-      });
-    });
-  }
-  return response(request, env, { state: 'reset_if_eligible' }, { status: 202 });
+  const acceptance = await acceptanceContext(request, env);
+  const observation = await verifyTurnstile(env, input.turnstileToken, 'password_reset_request');
+  await recordAcceptanceTurnstile(env, acceptance, observation);
+  const secrets = requireAuthSecrets(env);
+  const lookup = hmacLookup(email, secrets.hmacKey);
+  await enforceRateLimit(request, env, 'auth-address:password_reset', 10, lookup);
+  await queueRecoveryEmail(request, env, lookup, 'recovery', acceptance);
+  return privateResponse(request, env, { state: 'reset_if_eligible', correlationId: correlationId(request) }, { status: 202 });
 }
 
 async function completePasswordReset(request: Request, env: Env): Promise<Response> {
@@ -803,14 +907,15 @@ async function completePasswordReset(request: Request, env: Env): Promise<Respon
   const input = await readJson<{ token?: string; password?: string }>(request, 16 * 1024);
   const token = requireToken(url.searchParams.get('token') ?? input.token, 'reset_token_invalid');
   const password = requireResetPassword(input.password);
+  await requireUncompromisedPassword(password);
   const secrets = requireAuthSecrets(env);
   const passwordHash = hashConfiguredPassword(env, password, secrets.pepper);
   const sourceEventId = uuidv7();
-  await transaction(env.DB_APP_FRESH, async (client) => {
+  const outboxId = await transaction(env.DB_APP_FRESH, async (client) => {
     const owner = await client.query<{ user_id: string }>(`SELECT user_id FROM identity.password_reset_tokens WHERE token_hash = decode($1, 'base64')`, [hashAuthToken(token, 'password_reset')]);
     if (!owner.rows[0]) throw new Error('reset_token_invalid');
-    const account = await client.query<{ status: string }>(`SELECT status FROM identity.users WHERE id = $1 FOR UPDATE`, [owner.rows[0].user_id]);
-    if (!account.rows[0] || account.rows[0].status !== 'active') throw new Error('reset_token_invalid');
+    const account = await lockRecoveryAccount(client, owner.rows[0].user_id);
+    if (!account || recoveryPlan(account) !== 'reset_password') throw new Error('reset_token_invalid');
     const found = await client.query<{ id: string; user_id: string }>(
       `SELECT id, user_id FROM identity.password_reset_tokens
         WHERE token_hash = decode($1, 'base64') AND consumed_at IS NULL AND superseded_at IS NULL AND expires_at > now()
@@ -826,6 +931,13 @@ async function completePasswordReset(request: Request, env: Env): Promise<Respon
       revokeAllRefreshFamilies: async (subjectId) => { await client.query(`UPDATE identity.refresh_token_families SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, [subjectId]); },
       bumpTokenVersion: async (subjectId) => { await client.query(`UPDATE identity.users SET token_version = token_version + 1, updated_at = now() WHERE id = $1`, [subjectId]); },
     }, found.rows[0].user_id);
+    await cancelPendingAuthEmails(client, account.id, 'password_reset');
+    const recipient = normalizeEmailAddress(await decryptField({ ciphertext: account.contact_ciphertext!, encryptionKeyVersion: account.contact_key_version! }, secrets.encryptionKey));
+    if (hmacLookup(recipient, secrets.hmacKey) !== account.contact_lookup) throw new Error('authentication_not_configured');
+    const queuedId = await queueTransactionalEmail(client, {
+      userId: account.id, purpose: 'password_changed', token: '', recipient,
+      deliveryEncryptionKey: requiredTransactionalEmailKey(env), correlationId: correlationId(request),
+    });
     await client.query(`INSERT INTO identity.account_events (id, user_id, event_type, metadata) VALUES ($1, $2, 'password_reset_completed', '{}'::jsonb)`, [uuidv7(), found.rows[0].user_id]);
     await writeActivity(client, request, { userId: found.rows[0].user_id }, sourceEventId, {
       eventType: 'account.password_reset', category: 'account', title: 'You reset your password',
@@ -833,8 +945,10 @@ async function completePasswordReset(request: Request, env: Env): Promise<Respon
       objectType: 'account', objectId: found.rows[0].user_id, retentionClass: 'security',
       metadata: { authenticationMethod: 'email', sessionAction: 'revoke_all' },
     });
+    return queuedId;
   });
-  return response(request, env, { state: 'password_reset_completed' });
+  await publishCommittedEmailDispatch(env, outboxId);
+  return privateResponse(request, env, { state: 'password_reset_completed' });
 }
 
 function corsOrigin(request: Request, env: Env): string | undefined {
@@ -865,6 +979,25 @@ function response(request: Request, env: Env, body: unknown, init: ResponseInit 
 function privateResponse(request: Request, env: Env, body: unknown, init: ResponseInit = {}): Response {
   const result = response(request, env, body, init);
   result.headers.set('cache-control', 'private, no-store');
+  return result;
+}
+
+function privateTextResponse(request: Request, env: Env, body: string, init: ResponseInit = {}): Response {
+  const result = new Response(body, init);
+  const origin = corsOrigin(request, env);
+  if (origin) {
+    result.headers.set('access-control-allow-origin', origin);
+    result.headers.set('access-control-allow-credentials', 'true');
+  }
+  result.headers.set('x-correlation-id', correlationId(request));
+  result.headers.set('vary', 'Origin, Authorization');
+  result.headers.set('cache-control', 'private, no-store');
+  if (coordinatorAuthorization(request, env)
+    && request.headers.has('x-lythaus-acceptance-run-id')
+    && request.headers.has('x-lythaus-acceptance-context')) {
+    result.headers.set('x-lythaus-candidate-version', env.WORKER_VERSION.id);
+    result.headers.set('x-lythaus-candidate-release', env.WORKER_VERSION.tag);
+  }
   return result;
 }
 
@@ -1118,9 +1251,15 @@ async function idempotentMutation(
 }
 
 async function createPost(request: Request, env: Env, user: Principal): Promise<Response> {
-  await enforceDailyAction(env, user.userId, 'post');
   const input = await readJson<CreatePostInput>(request, 64 * 1024);
+  assertTextOnlyPostInput(input);
   const declaration = enforceContentDeclaration(input);
+  await enforceDailyAction(env, user.userId, 'post');
+  const tagSearchMaintenanceEnabled = env.TAG_SEARCH_INDEX_MAINTENANCE_ENABLED === 'true';
+  const maxDistinctTags = tagSearchMaintenanceEnabled
+    ? TAG_SEARCH_PROPOSED_MAX_DISTINCT_TAGS_PER_POST
+    : 0;
+  if (tagSearchMaintenanceEnabled) enforcePostTagLimit(declaration.body, maxDistinctTags);
   const publication = planPostPublication(input.geoScope, input.placeId);
   const postId = uuidv7();
   const eventId = uuidv7();
@@ -1132,6 +1271,9 @@ async function createPost(request: Request, env: Env, user: Principal): Promise<
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9)`,
       [postId, user.userId, declaration.body, declaration.declaredCreationMode, publication.geoScope, publication.placeId ?? null, publication.moderationState, createdAt, eventId]
     );
+    if (tagSearchMaintenanceEnabled) {
+      await maintainPostTagIndex(client, postId, declaration.body, maxDistinctTags);
+    }
     if (publication.locationPrecision) {
       await client.query(
         `INSERT INTO content.post_locations (post_id, place_id, location_source, location_precision)
@@ -1192,35 +1334,26 @@ async function createPost(request: Request, env: Env, user: Principal): Promise<
 
 async function createUploadSession(request: Request, env: Env, user: Principal): Promise<Response> {
   await enforceDailyAction(env, user.userId, 'media');
-  const input = await readJson<{ contentType?: string; size?: number }>(request, 16 * 1024);
-  if (!input.contentType || !ALLOWED_IMAGE_TYPES.includes(input.contentType as AllowedImageType)) {
-    throw new Error('unsupported_media_type');
-  }
-  if (!input.size || input.size < 1 || input.size > MAX_IMAGE_BYTES) throw new Error('media_size_exceeded');
+  const input = parseStandardUpload(await readJson(request, 16 * 1024));
   const requestedBytes = input.size;
-  const requestedContentType = input.contentType as AllowedImageType;
-  const checksumSha256 = typeof (input as { checksumSha256?: unknown }).checksumSha256 === 'string'
-    ? (input as { checksumSha256: string }).checksumSha256.toLowerCase()
-    : '';
-  if (!/^[0-9a-f]{64}$/.test(checksumSha256)) throw new Error('checksum_required');
-  if (!env.R2_ACCESS_KEY_ID || !env.R2_SECRET_ACCESS_KEY) throw new Error('media_signing_not_configured');
+  const requestedContentType = input.contentType;
+  const checksumSha256 = input.checksumSha256;
   const quotaBytes = Number(env.MEDIA_QUOTA_BYTES);
   if (!Number.isSafeInteger(quotaBytes) || quotaBytes < 1) throw new Error('storage_quota_not_configured');
   const uploadSessionId = uuidv7();
   const objectKey = `quarantine/${user.userId}/${uploadSessionId}`;
-  const signed = await createPresignedPutUrl({
-    accountId: env.R2_ACCOUNT_ID,
-    bucket: env.MEDIA_QUARANTINE_BUCKET ?? 'lythaus-media-quarantine',
-    key: objectKey,
-    contentType: input.contentType as AllowedImageType,
-    accessKeyId: env.R2_ACCESS_KEY_ID,
-    secretAccessKey: env.R2_SECRET_ACCESS_KEY,
-  });
+  const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
   await transaction(env.DB_APP_FRESH, async (client) => {
+    await client.query(`INSERT INTO media.storage_ledger (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING`, [user.userId]);
     const ledger = await client.query<{ bytes_reserved: number; bytes_approved: number }>(
       `SELECT bytes_reserved, bytes_approved FROM media.storage_ledger WHERE user_id = $1 FOR UPDATE`, [user.userId]);
     const current = ledger.rows[0] ?? { bytes_reserved: 0, bytes_approved: 0 };
-    if (Number(current.bytes_reserved) + Number(current.bytes_approved) + requestedBytes > quotaBytes) throw new Error('storage_quota_exceeded');
+    const cleanup = await client.query<{ cleanup_bytes: string }>(
+      `SELECT COALESCE(sum(expected_bytes), 0) AS cleanup_bytes FROM media.upload_sessions
+        WHERE user_id = $1 AND purpose = 'standard' AND quarantine_deleted_at IS NULL
+          AND status IN ('approved', 'rejected', 'expired', 'cancelled')`, [user.userId]);
+    if (Number(current.bytes_reserved) + Number(current.bytes_approved)
+      + Number(cleanup.rows[0]?.cleanup_bytes ?? 0) + requestedBytes > quotaBytes) throw new Error('storage_quota_exceeded');
     await client.query(
       `INSERT INTO media.storage_ledger (user_id, bytes_reserved) VALUES ($1, $2)
        ON CONFLICT (user_id) DO UPDATE SET bytes_reserved = media.storage_ledger.bytes_reserved + EXCLUDED.bytes_reserved`,
@@ -1229,7 +1362,7 @@ async function createUploadSession(request: Request, env: Env, user: Principal):
     await client.query(
       `INSERT INTO media.upload_sessions (id, user_id, object_key, content_type, expected_bytes, checksum_sha256, expires_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [uploadSessionId, user.userId, objectKey, requestedContentType, requestedBytes, checksumSha256, signed.expiresAt]
+      [uploadSessionId, user.userId, objectKey, requestedContentType, requestedBytes, checksumSha256, expiresAt]
     );
     await writeActivity(client, request, user, uploadSessionId, {
       eventType: 'content.media_upload_started', category: 'content',
@@ -1241,41 +1374,172 @@ async function createUploadSession(request: Request, env: Env, user: Principal):
   });
   return privateResponse(request, env, {
     uploadSessionId,
-    objectKey,
-    putUrl: signed.url,
-    expiresAt: signed.expiresAt,
+    uploadUrl: new URL(`/api/media/uploads/${uploadSessionId}/bytes`, request.url).toString(),
+    expiresAt,
     contentType: input.contentType,
     maxBytes: MAX_IMAGE_BYTES,
     checksumSha256,
   }, { status: 201 });
 }
 
+async function uploadSessionStatus(request: Request, env: Env, user: Principal, sessionId: string): Promise<Response> {
+  const status = await readStandardMediaStatus(env.DB_APP_FRESH, user.userId, sessionId);
+  return privateResponse(request, env, status ?? { error: 'not_found' }, { status: status ? 200 : 404 });
+}
+
+async function uploadSessionBytes(request: Request, env: Env, user: Principal, sessionId: string): Promise<Response> {
+  const sessionResult = await query<{
+    object_key: string; expected_bytes: number; checksum_sha256: string; content_type: string; status: string; unexpired: boolean;
+  }>(env.DB_APP_FRESH,
+    `SELECT object_key, expected_bytes, checksum_sha256, content_type, status,
+            expires_at > clock_timestamp() AS unexpired
+       FROM media.upload_sessions WHERE id = $1 AND user_id = $2 AND purpose = 'standard'`,
+    [sessionId, user.userId]);
+  const session = sessionResult.rows[0];
+  if (!session || session.status !== 'pending' || session.unexpired !== true) {
+    return privateResponse(request, env, { error: 'upload_session_invalid' }, { status: 409 });
+  }
+  const account = await query<{ status: string; deleted_at: string | null }>(env.DB_APP_FRESH,
+    `SELECT status, deleted_at FROM identity.users WHERE id = $1`, [user.userId]);
+  if (!account.rows[0] || account.rows[0].status !== 'active' || account.rows[0].deleted_at !== null) {
+    return privateResponse(request, env, { error: 'upload_session_invalid' }, { status: 409 });
+  }
+  const requestContentType = request.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+  if (requestContentType !== session.content_type) {
+    return privateResponse(request, env, { error: 'unsupported_media_type' }, { status: 415 });
+  }
+
+  let bytes: Uint8Array;
+  try {
+    bytes = await readBoundedRequestBody(request, Math.min(Number(session.expected_bytes), MAX_IMAGE_BYTES));
+  } catch (error) {
+    if (error instanceof Error && error.message === 'media_size_limit_exceeded') {
+      return privateResponse(request, env, { error: 'media_size_exceeded' }, { status: 413 });
+    }
+    throw error;
+  }
+  try {
+    await verifyStandardUploadBytes({ size: bytes.byteLength, body: new Response(bytes).body! }, session);
+  } catch (error) {
+    if (error instanceof UploadIntegrityError) {
+      return privateResponse(request, env, { error: error.message }, { status: 400 });
+    }
+    throw error;
+  }
+
+  const stored = await transaction<'stored' | 'expired' | 'invalid'>(env.DB_APP_FRESH, async (client) => {
+    const locked = await client.query<{
+      object_key: string; expected_bytes: number; checksum_sha256: string; content_type: string; status: string; unexpired: boolean;
+    }>(
+      `SELECT object_key, expected_bytes, checksum_sha256, content_type, status,
+              expires_at > clock_timestamp() AS unexpired
+         FROM media.upload_sessions
+        WHERE id = $1 AND user_id = $2 AND purpose = 'standard'
+        FOR UPDATE NOWAIT`,
+      [sessionId, user.userId]);
+    const current = locked.rows[0];
+    if (!current) return 'invalid';
+    if (current.status !== 'pending' || current.unexpired !== true) return 'invalid';
+    const active = await client.query<{ status: string; deleted_at: string | null }>(
+      `SELECT status, deleted_at FROM identity.users WHERE id = $1`, [user.userId]);
+    if (!active.rows[0] || active.rows[0].status !== 'active' || active.rows[0].deleted_at !== null) {
+      const expired = await client.query(
+        `UPDATE media.upload_sessions SET status = 'expired'
+          WHERE id = $1 AND user_id = $2 AND purpose = 'standard' AND status = 'pending' RETURNING id`,
+        [sessionId, user.userId]);
+      if (expired.rowCount === 1) {
+        const released = await client.query(
+          `UPDATE media.storage_ledger SET bytes_reserved = bytes_reserved - $1, last_reconciled_at = now()
+            WHERE user_id = $2 AND bytes_reserved >= $1 RETURNING user_id`,
+          [current.expected_bytes, user.userId]);
+        if (released.rowCount !== 1) throw new Error('media_reservation_unavailable');
+      }
+      return 'expired';
+    }
+
+    const existing = await env.MEDIA_QUARANTINE.get(current.object_key);
+    if (existing) {
+      if (!existing.body) throw new Error('upload_object_conflict');
+      try {
+        await verifyStandardUploadBytes(existing, current);
+      } catch {
+        throw new Error('upload_object_conflict');
+      }
+    } else {
+      const created = await env.MEDIA_QUARANTINE.put(current.object_key, bytes, {
+        onlyIf: { etagDoesNotMatch: '*' },
+        httpMetadata: { contentType: current.content_type },
+        customMetadata: { uploadSessionId: sessionId, checksumSha256: current.checksum_sha256 },
+      });
+      if (!created) {
+        const winner = await env.MEDIA_QUARANTINE.get(current.object_key);
+        if (!winner?.body) throw new Error('upload_object_conflict');
+        try {
+          await verifyStandardUploadBytes(winner, current);
+        } catch {
+          throw new Error('upload_object_conflict');
+        }
+      }
+    }
+    const observed = await client.query(
+      `UPDATE media.upload_sessions SET observed_bytes = $1
+        WHERE id = $2 AND user_id = $3 AND status = 'pending' AND purpose = 'standard'
+          AND expires_at > clock_timestamp() RETURNING id`,
+      [bytes.byteLength, sessionId, user.userId]);
+    if (observed.rowCount !== 1) throw new Error('upload_session_changed');
+    return 'stored';
+  });
+  if (stored !== 'stored') return privateResponse(request, env, { error: 'upload_session_invalid' }, { status: 409 });
+  return privateResponse(request, env, { uploadSessionId: sessionId, status: 'stored' }, { status: 201 });
+}
+
 async function finaliseUpload(request: Request, env: Env, user: Principal, sessionId: string): Promise<Response> {
-  const result = await query<{ object_key: string; expected_bytes: number; checksum_sha256: string; status: string }>(env.DB_APP_FRESH,
-    `SELECT object_key, expected_bytes, checksum_sha256, status FROM media.upload_sessions WHERE id = $1 AND user_id = $2`,
+  const result = await query<{ object_key: string; expected_bytes: number; checksum_sha256: string; content_type: string; status: string; unexpired: boolean }>(env.DB_APP_FRESH,
+    `SELECT object_key, expected_bytes, checksum_sha256, content_type, status, expires_at > clock_timestamp() AS unexpired
+       FROM media.upload_sessions WHERE id = $1 AND user_id = $2 AND purpose = 'standard'`,
     [sessionId, user.userId]
   );
   const session = result.rows[0];
-  if (!session || session.status !== 'pending') throw new Error('upload_session_invalid');
-  const object = await env.MEDIA_QUARANTINE.head(session.object_key);
-  if (!object || object.size !== Number(session.expected_bytes)) {
-    await rejectUploadReservation(env, user.userId, sessionId, Number(session.expected_bytes));
-    throw new Error('upload_object_invalid');
+  if (!session) throw new Error('upload_session_invalid');
+  if (session.status === 'queued' || session.status === 'approved') {
+    const receipt = await query<{ id: string }>(env.DB_APP_FRESH,
+      `SELECT id FROM system.outbox_events
+        WHERE actor_id = $1 AND aggregate_id = $2 AND aggregate_type = 'upload_session'
+          AND event_type = 'media.upload.finalised'
+          AND payload ->> 'uploadSessionId' = $2::text AND payload ->> 'objectKey' = $3
+        LIMIT 2`, [user.userId, sessionId, session.object_key]);
+    if (receipt.rows.length !== 1) throw new Error('upload_session_invalid');
+    return privateResponse(request, env, { uploadSessionId: sessionId, status: 'queued', eventId: receipt.rows[0].id });
+  }
+  if (session.status === 'expired' || session.status === 'rejected' || session.status === 'cancelled') {
+    await env.MEDIA_QUARANTINE.delete(session.object_key);
+    throw new Error('upload_session_invalid');
+  }
+  if (session.status !== 'pending') throw new Error('upload_session_invalid');
+  if (session.unexpired !== true) {
+    const expired = await expirePendingUploadReservation(env, user.userId, sessionId, Number(session.expected_bytes));
+    if (expired) await env.MEDIA_QUARANTINE.delete(session.object_key);
+    throw new Error('upload_session_invalid');
   }
   const source = await env.MEDIA_QUARANTINE.get(session.object_key);
   if (!source) throw new Error('upload_object_invalid');
-  const digest = await crypto.subtle.digest('SHA-256', await new Response(source.body).arrayBuffer());
-  const checksum = Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, '0')).join('');
-  if (checksum !== session.checksum_sha256) {
-    await rejectUploadReservation(env, user.userId, sessionId, Number(session.expected_bytes));
-    throw new Error('upload_checksum_invalid');
+  try {
+    await verifyStandardUploadBytes(source, session);
+  } catch (error) {
+    if (error instanceof UploadIntegrityError) {
+      const rejected = await rejectUploadReservation(env, user.userId, sessionId, Number(session.expected_bytes));
+      if (rejected) await env.MEDIA_QUARANTINE.delete(session.object_key);
+    }
+    throw error;
   }
   const eventId = uuidv7();
   await transaction(env.DB_APP_FRESH, async (client) => {
     const updated = await client.query(
       `UPDATE media.upload_sessions SET status = 'queued', observed_bytes = $1, finalised_at = now()
-        WHERE id = $2 AND user_id = $3 AND status = 'pending'`,
-      [object.size, sessionId, user.userId]
+        WHERE id = $2 AND user_id = $3 AND status = 'pending' AND purpose = 'standard'
+          AND expires_at > clock_timestamp() AND object_key = $4 AND expected_bytes = $1
+          AND checksum_sha256 = $5 AND content_type = $6`,
+      [source.size, sessionId, user.userId, session.object_key, session.checksum_sha256, session.content_type]
     );
     if (updated.rowCount === 0) throw new Error('upload_session_invalid');
     await client.query(
@@ -1294,21 +1558,48 @@ async function finaliseUpload(request: Request, env: Env, user: Principal, sessi
   return privateResponse(request, env, { uploadSessionId: sessionId, status: 'queued', eventId });
 }
 
-async function rejectUploadReservation(env: Env, userId: string, sessionId: string, bytes: number): Promise<void> {
-  await transaction(env.DB_APP_FRESH, async (client) => {
+async function expirePendingUploadReservation(env: Env, userId: string, sessionId: string, bytes: number): Promise<boolean> {
+  return transaction(env.DB_APP_FRESH, async (client) => {
     const updated = await client.query(
-      `UPDATE media.upload_sessions SET status = 'rejected' WHERE id = $1 AND user_id = $2 AND status = 'pending'`,
+      `UPDATE media.upload_sessions SET status = 'expired'
+        WHERE id = $1 AND user_id = $2 AND status = 'pending' AND purpose = 'standard'
+          AND expires_at <= clock_timestamp() RETURNING id`,
       [sessionId, userId]);
-    if (updated.rowCount !== 0) await client.query(
-      `UPDATE media.storage_ledger SET bytes_reserved = greatest(bytes_reserved - $1, 0), bytes_rejected = bytes_rejected + $1, last_reconciled_at = now() WHERE user_id = $2`,
-      [bytes, userId]);
+    if (updated.rowCount === 0) return false;
+    const released = await client.query(
+      `UPDATE media.storage_ledger SET bytes_reserved = bytes_reserved - $1, last_reconciled_at = now()
+        WHERE user_id = $2 AND bytes_reserved >= $1 RETURNING user_id`, [bytes, userId]);
+    if (released.rowCount !== 1) throw new Error('media_reservation_unavailable');
+    return true;
+  });
+}
+
+async function rejectUploadReservation(env: Env, userId: string, sessionId: string, bytes: number): Promise<boolean> {
+  return transaction(env.DB_APP_FRESH, async (client) => {
+    const updated = await client.query(
+      `UPDATE media.upload_sessions SET status = 'rejected'
+        WHERE id = $1 AND user_id = $2 AND status = 'pending' AND purpose = 'standard' RETURNING id`,
+      [sessionId, userId]);
+    if (updated.rowCount === 0) return false;
+    const released = await client.query(
+      `UPDATE media.storage_ledger SET bytes_reserved = bytes_reserved - $1, bytes_rejected = bytes_rejected + $1, last_reconciled_at = now()
+        WHERE user_id = $2 AND bytes_reserved >= $1 RETURNING user_id`, [bytes, userId]);
+    if (released.rowCount !== 1) throw new Error('media_reservation_unavailable');
+    return true;
   });
 }
 
 async function getUserProfile(request: Request, env: Env, userId: string, privateView = false): Promise<Response> {
   const result = await query(env.DB_APP_FRESH,
     `SELECT u.id, u.display_name, u.created_at, h.handle, p.bio, p.avatar_object_id,
+            COALESCE(p.moderation_state, 'allowed') AS moderation_state,
+            COALESCE(p.public_visibility, true) AS public_visibility,
             COALESCE(p.trust_passport_visibility, 'public_minimal') AS trust_passport_visibility,
+            CASE WHEN $3::boolean THEN jsonb_build_object(
+              'leftHandedMode', to_jsonb(u)->'presentation_left_handed',
+              'horizontalSwipeEnabled', to_jsonb(u)->'presentation_profile_swipe',
+              'version', to_jsonb(u)->'presentation_preferences_version'
+            ) END AS presentation_preferences,
             COALESCE(r.current_level, 0)::integer AS reputation_level,
             COALESCE(r.status, 'active') AS reputation_status,
             COALESCE(r.policy_version, $2) AS reputation_policy_version,
@@ -1325,7 +1616,7 @@ async function getUserProfile(request: Request, env: Env, userId: string, privat
        LEFT JOIN trust.reputation_profiles r ON r.user_id = u.id
        LEFT JOIN identity.user_entitlements entitlement ON entitlement.user_id = u.id
       WHERE u.id = $1 AND u.status = 'active'
-        AND ($3::boolean OR (COALESCE(p.moderation_state, 'allowed') = 'allowed' AND COALESCE(p.public_visibility, true)))`, [userId, REPUTATION_POLICY.version, privateView]);
+        AND ($3::boolean OR (p.user_id IS NOT NULL AND COALESCE(p.moderation_state, 'allowed') = 'allowed' AND COALESCE(p.public_visibility, true)))`, [userId, REPUTATION_POLICY.version, privateView]);
   const profile = result.rows[0] as {
     id: string;
     display_name: string;
@@ -1338,9 +1629,16 @@ async function getUserProfile(request: Request, env: Env, userId: string, privat
     reputation_policy_version: string;
     subscription_tier: string;
     accountability_identity_declared: boolean;
+    moderation_state: string;
+    public_visibility: boolean;
+    presentation_preferences: unknown;
   } | undefined;
-  if (!profile) throw new Error('profile_not_found');
+  if (!profile) {
+    if (!privateView) return privateResponse(request, env, { error: 'not_found' }, { status: 404 });
+    throw new Error('profile_not_found');
+  }
   const level = Number(profile.reputation_level);
+  const levelName = REPUTATION_POLICY.levels.find((candidate) => candidate.level === level)?.name ?? 'New';
   const body: { user: Record<string, unknown> } = {
     user: {
       id: profile.id,
@@ -1349,25 +1647,28 @@ async function getUserProfile(request: Request, env: Env, userId: string, privat
       avatarUrl: null,
       bio: profile.bio,
       trustPassportVisibility: profile.trust_passport_visibility,
-      reputationLevel: level,
-      reputation: {
-        level,
-        label: REPUTATION_POLICY.levels.find((candidate) => candidate.level === level)?.name ?? 'New',
-        band: reputationBand(level),
-        status: profile.reputation_status,
-        policyVersion: profile.reputation_policy_version,
-      },
       journalistVerified: false,
       badges: [],
     },
   };
   if (privateView) {
+    body.user.reputationLevel = level;
+    body.user.reputation = {
+      level,
+      label: levelName,
+      band: reputationBand(level),
+      status: profile.reputation_status,
+      policyVersion: profile.reputation_policy_version,
+    };
     body.user.subscriptionTier = normalizeUserTier(profile.subscription_tier);
     body.user.accountabilityIdentityDeclared = profile.accountability_identity_declared;
+    body.user.moderationState = profile.moderation_state;
+    body.user.publicVisibility = profile.public_visibility;
+    body.user.presentationPreferences = readPresentationPreferences(profile.presentation_preferences);
+  } else if (profile.trust_passport_visibility !== 'private') {
+    body.user.reputation = { level, label: levelName };
   }
-  const output = privateView ? privateResponse(request, env, body) : response(request, env, body);
-  if (!privateView) output.headers.set('cache-control', 'public, max-age=30, s-maxage=30');
-  return output;
+  return privateResponse(request, env, body);
 }
 
 async function getUserInfo(request: Request, env: Env, userId: string): Promise<Response> {
@@ -1420,19 +1721,29 @@ async function getUserInfo(request: Request, env: Env, userId: string): Promise<
 }
 
 async function updateProfile(request: Request, env: Env, user: Principal): Promise<Response> {
-  const input = await readJson<{ displayName?: string; bio?: string; trustPassportVisibility?: string; accountabilityName?: string | null }>(request, 16 * 1024);
-  const displayName = input.displayName?.trim();
-  const bio = input.bio?.trim();
-  const visibility = input.trustPassportVisibility;
-  const accountabilityName = input.accountabilityName === undefined
-    ? undefined
-    : input.accountabilityName?.normalize('NFC').trim() || null;
-  if (displayName !== undefined && (displayName.length < 1 || displayName.length > 160)) throw new Error('invalid_display_name');
-  if (bio !== undefined && bio.length > 2000) throw new Error('invalid_bio');
-  if (visibility !== undefined && !['public_expanded', 'public_minimal', 'private'].includes(visibility)) throw new Error('invalid_profile_visibility');
-  if (accountabilityName !== undefined && accountabilityName !== null && (accountabilityName.length < 2 || accountabilityName.length > 160)) {
-    throw new Error('invalid_accountability_name');
+  const input = parseProfileUpdate(await readJson<unknown>(request, 16 * 1024));
+  if (input.presentationPreferences) {
+    const preferences = input.presentationPreferences;
+    await transaction(env.DB_APP_FRESH, async (client) => {
+      const current = await client.query<{ preferences: unknown }>(
+        `SELECT jsonb_build_object(
+           'leftHandedMode', to_jsonb(u)->'presentation_left_handed',
+           'horizontalSwipeEnabled', to_jsonb(u)->'presentation_profile_swipe',
+           'version', to_jsonb(u)->'presentation_preferences_version'
+         ) AS preferences FROM identity.users u WHERE id = $1 AND status = 'active' FOR UPDATE`, [user.userId]);
+      if (!current.rows[0]) throw new Error('user_not_found');
+      const saved = readPresentationPreferences(current.rows[0].preferences);
+      if (!saved) throw new Error('presentation_preferences_unavailable');
+      if (saved.version !== preferences.expectedVersion) throw new Error('presentation_preferences_conflict');
+      await client.query(
+        `UPDATE identity.users SET presentation_left_handed = $1, presentation_profile_swipe = $2,
+           presentation_preferences_version = presentation_preferences_version + 1, updated_at = now()
+         WHERE id = $3`, [preferences.leftHandedMode, preferences.horizontalSwipeEnabled, user.userId]);
+    });
+    return await getUserProfile(request, env, user.userId, true);
   }
+  const { displayName, bio, accountabilityName } = input;
+  const visibility = input.trustPassportVisibility;
   if (accountabilityName !== undefined && !env.PII_ENCRYPTION_KEY_V1) throw new Error('authentication_not_configured');
   await transaction(env.DB_APP_FRESH, async (client) => {
     const currentUser = await client.query<{ display_name: string }>(
@@ -1746,22 +2057,8 @@ async function createComment(request: Request, env: Env, user: Principal, postId
   await transaction(env.DB_APP_FRESH, async (client) => {
     await visiblePostForInteraction(client, postId, user.userId);
     if (comment.isReply) {
-      const parent = await client.query<{ depth: number }>(
-        `SELECT parent.depth FROM content.comments parent
-          WHERE parent.id = $1 AND parent.post_id = $2
-            AND parent.deleted_at IS NULL AND parent.moderation_state = 'allowed'
-            AND NOT EXISTS (
-              SELECT 1 FROM social.blocks block
-               WHERE (block.blocker_id = $3 AND block.blocked_id = parent.author_id)
-                  OR (block.blocker_id = parent.author_id AND block.blocked_id = $3)
-            )
-            AND NOT EXISTS (
-              SELECT 1 FROM social.mutes mute
-               WHERE mute.muter_id = $3 AND mute.muted_id = parent.author_id
-            )`,
-        [comment.parentId, postId, user.userId],
-      );
-      depth = replyDepth(parent.rows[0]);
+      const parent = await client.query<{ depth: number }>(commentReplyTargetQuery, [comment.parentId, postId, user.userId]);
+      depth = nestedReplyDepth(parent.rows[0]);
     }
     await client.query(`INSERT INTO content.comments (id, post_id, author_id, parent_id, body, depth, declared_creation_mode, moderation_source_event_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, [commentId, postId, user.userId, comment.parentId, declaration.body, depth, declaration.declaredCreationMode, sourceEventId]);
     await client.query(`INSERT INTO system.outbox_events (id, event_type, aggregate_type, aggregate_id, actor_id, payload) VALUES ($1, 'content.comment.created', 'comment', $2, $3, $4::jsonb)`, [sourceEventId, commentId, user.userId, JSON.stringify({ postId, commentId, parentId: comment.parentId, sourceEventId, declaredCreationMode: declaration.declaredCreationMode, bodyHash })]);
@@ -1788,6 +2085,10 @@ async function createComment(request: Request, env: Env, user: Principal, postId
 
 async function updatePost(request: Request, env: Env, user: Principal, postId: string): Promise<Response> {
   const input = await readJson<{ body?: string; declaredCreationMode?: unknown; visibility?: string }>(request, 64 * 1024);
+  const tagSearchMaintenanceEnabled = env.TAG_SEARCH_INDEX_MAINTENANCE_ENABLED === 'true';
+  const maxDistinctTags = tagSearchMaintenanceEnabled
+    ? TAG_SEARCH_PROPOSED_MAX_DISTINCT_TAGS_PER_POST
+    : 0;
   const sourceEventId = uuidv7();
   const updated = await transaction(env.DB_APP_FRESH, async (client) => {
     const current = await client.query<{ body: string; declared_creation_mode: string; visibility: string; moderation_state: string }>(
@@ -1801,11 +2102,17 @@ async function updatePost(request: Request, env: Env, user: Principal, postId: s
     });
     const declaration = enforceContentDeclaration({
       body: revision.bodyUpdated ? input.body : current.rows[0].body,
-      declaredCreationMode: input.declaredCreationMode ?? current.rows[0].declared_creation_mode,
+      declaredCreationMode: input.declaredCreationMode === undefined
+        ? current.rows[0].declared_creation_mode
+        : input.declaredCreationMode,
     });
+    if (tagSearchMaintenanceEnabled && revision.bodyUpdated) {
+      enforcePostTagLimit(declaration.body, maxDistinctTags);
+    }
     const changed = declaration.body !== current.rows[0].body
       || declaration.declaredCreationMode !== current.rows[0].declared_creation_mode
       || revision.visibility !== current.rows[0].visibility;
+    const bodyChanged = declaration.body !== current.rows[0].body;
     if (!changed) {
       return {
         id: postId,
@@ -1823,6 +2130,9 @@ async function updatePost(request: Request, env: Env, user: Principal, postId: s
         WHERE id = $6 AND author_id = $7`,
       [declaration.body, declaration.declaredCreationMode, revision.visibility, revision.moderationState, sourceEventId, postId, user.userId],
     );
+    if (bodyChanged && tagSearchMaintenanceEnabled) {
+      await maintainPostTagIndex(client, postId, declaration.body, maxDistinctTags);
+    }
     await client.query(
       `INSERT INTO system.outbox_events (id, event_type, aggregate_type, aggregate_id, actor_id, payload)
        VALUES ($1, 'content.post.updated', 'post', $2, $3, $4::jsonb)`,
@@ -2017,6 +2327,12 @@ async function createAppeal(request: Request, env: Env, user: Principal): Promis
   if (!input.caseId) throw new Error('case_id_required');
   const statement = input.statement?.normalize('NFC').trim() ?? '';
   if (!statement || statement.length > 2000) throw new Error('appeal_statement_required');
+  if (env.COMMUNITY_APPEAL_RULES_VERSION) {
+    const result = await transaction(env.DB_APP_FRESH, client => submitCommunityAppeal(client, {
+      userId: user.userId, caseId: input.caseId!, statement, rulesVersion: env.COMMUNITY_APPEAL_RULES_VERSION!,
+    }));
+    return privateResponse(request, env, result, { status: result.created ? 201 : 200 });
+  }
   const appealId = uuidv7();
   const sourceEventId = uuidv7();
   const result = await transaction(env.DB_APP_FRESH, async (client) => {
@@ -2059,6 +2375,9 @@ async function createAppeal(request: Request, env: Env, user: Principal): Promis
 }
 
 async function getAppeal(request: Request, env: Env, user: Principal, appealId: string): Promise<Response> {
+  if (env.COMMUNITY_APPEAL_RULES_VERSION && await isCommunityAppeal(env, appealId)) {
+    return privateResponse(request, env, { appeal: await transaction(env.DB_APP_FRESH, client => readCommunityAppeal(client, user.userId, appealId)) });
+  }
   const result = await query(env.DB_APP_FRESH,
     `SELECT a.id, a.case_id, a.state, a.risk_class, a.policy_version, a.created_at, a.expires_at, a.resolved_at,
             o.reviewer_panel_decision, o.final_decision, o.completed_reviewers, o.state AS outcome_state,
@@ -2073,7 +2392,19 @@ async function getAppeal(request: Request, env: Env, user: Principal, appealId: 
   return privateResponse(request, env, { appeal: result.rows[0] });
 }
 
+async function isCommunityAppeal(env: Env, appealId: string): Promise<boolean> {
+  const result = await query(env.DB_APP_FRESH, 'SELECT 1 FROM moderation.appeals WHERE id = $1 AND policy_version = $2', [appealId, MONTHLY_REPUTATION_POLICY_VERSION]);
+  return result.rowCount === 1;
+}
+
 async function submitAppealVote(request: Request, env: Env, user: Principal, appealId: string): Promise<Response> {
+  if (env.COMMUNITY_APPEAL_RULES_VERSION && await isCommunityAppeal(env, appealId)) {
+    const input = await readJson<Pick<CommunityBallotInput, 'choice' | 'reasonCode' | 'expectedRevision' | 'contextAcknowledged'>>(request, 8 * 1024);
+    const result = await transaction(env.DB_APP_FRESH, client => castCommunityBallot(client, {
+      ...input, appealId, userId: user.userId, idempotencyKey: request.headers.get('idempotency-key')?.trim() ?? '',
+    }));
+    return privateResponse(request, env, result, { status: result.created ? 201 : 200 });
+  }
   const input = await readJson<{ decision?: 'overturn' | 'uphold' }>(request, 8 * 1024);
   if (!input.decision || !['overturn', 'uphold'].includes(input.decision)) throw new Error('appeal_vote_invalid');
   const idempotencyKey = request.headers.get('idempotency-key')?.trim();
@@ -2187,7 +2518,9 @@ async function createPrivacyRequest(request: Request, env: Env, user: Principal)
   const plan = privacyRequestPlan(input.requestType);
   const requestId = uuidv7();
   const acceptedAt = await transaction(env.DB_APP_FRESH, async (client) => {
-    await client.query(`SELECT id FROM identity.users WHERE id = $1 FOR UPDATE`, [user.userId]);
+    const account = await client.query<{ status: string }>(
+      `SELECT status FROM identity.users WHERE id = $1 FOR UPDATE`, [user.userId]);
+    if (account.rows[0]?.status !== 'active') throw new Error('authentication_required');
     const active = await client.query(
       `SELECT 1 FROM privacy.requests
         WHERE subject_id = $1
@@ -2257,6 +2590,9 @@ async function getPrivacyRequestStatus(request: Request, env: Env, user: Princip
   );
   const row = result.rows[0];
   return privateResponse(request, env, {
+    ...(requestType === 'export' ? {
+      retryAfterSeconds: privacyExportRetryAfter(row?.created_at ?? null, Date.now(), PLATFORM_SAFETY_LIMITS.exportCooldownDays),
+    } : {}),
     request: row ? {
       requestId: row.id,
       requestType: row.request_type,
@@ -2273,6 +2609,7 @@ async function downloadPrivacyExport(
   user: Principal,
   requestId: string,
 ): Promise<Response> {
+  requirePrivacyExportRequestId(requestId);
   const manifest = await query<{
     id: string;
     object_key: string;
@@ -2411,18 +2748,25 @@ async function createCustomFeed(request: Request, env: Env, user: Principal): Pr
   const name = input.name?.trim() ?? '';
   if (!name || name.length > 120 || !Array.isArray(input.rules)) throw new Error('invalid_custom_feed');
   const rules = normalizeCustomFeedRules(input.rules);
-  const tier = await tierForUser(env, user.userId);
-  const existing = await query<{ count: string }>(env.DB_APP_FRESH,
-    `SELECT count(*)::text AS count FROM social.custom_feeds WHERE user_id = $1`, [user.userId]);
-  assertCustomFeedAvailable(tier, Number(existing.rows[0]?.count ?? 0));
+  const targetUserId = user.userId.toLowerCase();
   const feedId = uuidv7();
   const sourceEventId = uuidv7();
   await transaction(env.DB_APP_FRESH, async (client) => {
-    await client.query(`INSERT INTO social.custom_feeds (id, user_id, name) VALUES ($1, $2, $3)`, [feedId, user.userId, name]);
+    await client.query(
+      `SELECT pg_advisory_xact_lock(hashtextextended('user-entitlement:' || $1::uuid::text, 0))`,
+      [targetUserId],
+    );
+    const entitlement = await client.query<{ subscription_tier: string }>(
+      `SELECT subscription_tier FROM identity.user_entitlements WHERE user_id = $1`, [targetUserId]);
+    const tier = normalizeUserTier(entitlement.rows[0]?.subscription_tier);
+    const existing = await client.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM social.custom_feeds WHERE user_id = $1`, [targetUserId]);
+    assertCustomFeedAvailable(tier, Number(existing.rows[0]?.count ?? 0));
+    await client.query(`INSERT INTO social.custom_feeds (id, user_id, name) VALUES ($1, $2, $3)`, [feedId, targetUserId, name]);
     for (const rule of rules) {
       await client.query(`INSERT INTO social.custom_feed_rules (id, feed_id, rule) VALUES ($1, $2, $3::jsonb)`, [uuidv7(), feedId, JSON.stringify(rule)]);
     }
-    await writeActivity(client, request, user, sourceEventId, {
+    await writeActivity(client, request, { ...user, userId: targetUserId }, sourceEventId, {
       eventType: 'social.custom_feed_created', category: 'social', title: 'You created a custom feed',
       explanation: 'The custom feed and its selected rules were saved.', objectType: 'custom_feed', objectId: feedId,
       metadata: { relationshipType: 'custom_feed', targetType: 'feed' },
@@ -2490,7 +2834,7 @@ async function customFeedItems(request: Request, env: Env, user: Principal, feed
   if (!owned.rows[0]) throw new Error('custom_feed_not_found');
   const page = pageRequest(new URL(request.url));
   const result = await query<FeedResponseCandidate & { id: string; publishedAt: string }>(env.DB_APP_FRESH,
-    `SELECT p.id, p.author_id AS "authorId", p.body, p.published_at AS "publishedAt",
+    `SELECT p.id, p.author_id AS "authorId", ${FEED_AUTHOR_FIELDS}, p.body, p.published_at AS "publishedAt",
             p.visibility, p.moderation_state AS "moderationState", (p.deleted_at IS NOT NULL) AS "feedItemDeleted",
             declaration.public_label AS "publicLabel", d.topic, d.region_code AS "regionCode",
             COALESCE((SELECT jsonb_object_agg(counted.reaction_type, counted.reaction_count)
@@ -2506,6 +2850,7 @@ async function customFeedItems(request: Request, env: Env, user: Principal, feed
             EXISTS (SELECT 1 FROM social.follows f WHERE f.follower_id = $2 AND f.followed_id = p.author_id) AS "feedFollowsAuthor"
        FROM content.posts p
        JOIN identity.users author ON author.id = p.author_id AND author.status = 'active'
+       ${FEED_AUTHOR_JOINS}
        JOIN content.content_declarations declaration ON declaration.post_id = p.id
        LEFT JOIN feed.discovery_candidates d ON d.post_id = p.id
       WHERE p.visibility = 'public' AND p.moderation_state = 'allowed' AND p.deleted_at IS NULL
@@ -2577,9 +2922,77 @@ async function getNewsBoard(request: Request, env: Env, user: Principal): Promis
 }
 
 async function discoveryFeed(request: Request, env: Env, viewer?: Principal): Promise<Response> {
-  const page = pageRequest(new URL(request.url));
+  const url = new URL(request.url);
+  const tagValues = url.searchParams.getAll('tag');
+  if (tagValues.length > 1) throw new Error('invalid_tag_search');
+  const tag = tagValues.length === 1 ? normalizeTagSearchQuery(tagValues[0]) : undefined;
+  const page = pageRequest(url);
+  if (tag !== undefined) {
+    await enforceRateLimit(request, env, 'feed:tag-search', 30);
+    if (env.TAG_SEARCH_INDEX_READ_ENABLED !== 'true') throw new Error('tag_search_unavailable');
+    const maxDistinctTags = tagSearchMaxDistinctTags(env.TAG_SEARCH_MAX_DISTINCT_TAGS_PER_POST);
+    const maxCandidates = tagSearchCandidateScanLimit(env.TAG_SEARCH_MAX_CANDIDATES_PER_REQUEST);
+    let control;
+    try {
+      control = await query<{
+        policy_version: string;
+        policy_approved: boolean;
+        max_distinct_tags_per_post: number;
+        max_candidates_per_request: number;
+        backfill_complete: boolean;
+        reconciliation_complete: boolean;
+        search_enabled: boolean;
+      }>(env.DB_APP_FRESH,
+        `SELECT policy_version, policy_approved, max_distinct_tags_per_post, max_candidates_per_request,
+                backfill_complete, reconciliation_complete, search_enabled
+           FROM feed.tag_search_index_control WHERE singleton = true`, []);
+    } catch {
+      throw new Error('tag_search_unavailable');
+    }
+    const readiness = control.rows[0];
+    if (!readiness || readiness.policy_version !== TAG_SEARCH_PROPOSAL_VERSION
+      || !readiness.policy_approved || readiness.max_distinct_tags_per_post !== maxDistinctTags
+      || readiness.max_candidates_per_request !== maxCandidates
+      || !readiness.backfill_complete || !readiness.reconciliation_complete || !readiness.search_enabled) {
+      throw new Error('tag_search_unavailable');
+    }
+    const queryValues: unknown[] = [
+      viewer?.userId ?? null,
+      page.cursor?.timestamp ?? null,
+      page.cursor?.id ?? null,
+      page.limit + 1,
+      tag,
+      maxCandidates,
+    ];
+    let result;
+    try {
+      result = await query<FeedResponseCandidate & { id: string | null; publishedAt: string | null; tagSearchUnavailable: boolean }>(
+        env.DB_APP_FRESH, TAGGED_DISCOVERY_SQL, queryValues,
+      );
+    } catch {
+      // Includes statement cancellation and candidate-schema/query failures.
+      // Never turn an unavailable index into an empty successful page.
+      throw new Error('tag_search_unavailable');
+    }
+    if (result.rows.some((row) => row.tagSearchUnavailable)) throw new Error('tag_search_unavailable');
+    const indexedRows = result.rows.filter((row): row is typeof row & { id: string; publishedAt: string } => row.id !== null && row.publishedAt !== null);
+    assertFeedResponseCandidates(indexedRows, viewer);
+    const hasMore = indexedRows.length > page.limit;
+    const items = indexedRows.slice(0, page.limit);
+    const tail = items.at(-1);
+    return feedResponse(request, env, {
+      items: presentFeedItems(items.map(({ tagSearchUnavailable: _unavailable, ...item }) => item)),
+      nextCursor: hasMore && tail ? encodeCursor({ timestamp: tail.publishedAt, id: tail.id }) : null,
+    }, 'discovery', Boolean(viewer));
+  }
+  const queryValues: unknown[] = [
+    viewer?.userId ?? null,
+    page.cursor?.timestamp ?? null,
+    page.cursor?.id ?? null,
+    page.limit + 1,
+  ];
   const result = await query<FeedResponseCandidate & { id: string; publishedAt: string }>(env.DB_APP_FRESH,
-    `SELECT p.id, p.author_id AS "authorId", p.body, p.published_at AS "publishedAt",
+    `SELECT p.id, p.author_id AS "authorId", ${FEED_AUTHOR_FIELDS}, p.body, p.published_at AS "publishedAt",
             p.visibility, p.moderation_state AS "moderationState", (p.deleted_at IS NOT NULL) AS "feedItemDeleted",
             declaration.public_label AS "publicLabel", d.topic, d.region_code AS "regionCode",
             COALESCE((SELECT jsonb_object_agg(counted.reaction_type, counted.reaction_count)
@@ -2595,6 +3008,7 @@ async function discoveryFeed(request: Request, env: Env, viewer?: Principal): Pr
             EXISTS (SELECT 1 FROM social.follows f WHERE f.follower_id = $1 AND f.followed_id = p.author_id) AS "feedFollowsAuthor"
        FROM content.posts p
        JOIN identity.users author ON author.id = p.author_id AND author.status = 'active'
+       ${FEED_AUTHOR_JOINS}
        JOIN content.content_declarations declaration ON declaration.post_id = p.id
        LEFT JOIN feed.discovery_candidates d ON d.post_id = p.id
       WHERE p.visibility = 'public' AND p.moderation_state = 'allowed' AND p.deleted_at IS NULL
@@ -2604,8 +3018,7 @@ async function discoveryFeed(request: Request, env: Env, viewer?: Principal): Pr
           AND NOT EXISTS (SELECT 1 FROM social.mutes m WHERE m.muter_id = $1 AND m.muted_id = p.author_id)
         ))
         AND ($2::timestamptz IS NULL OR (p.published_at, p.id) < ($2::timestamptz, $3::uuid))
-      ORDER BY p.published_at DESC, p.id DESC LIMIT $4`,
-    [viewer?.userId ?? null, page.cursor?.timestamp ?? null, page.cursor?.id ?? null, page.limit + 1]);
+      ORDER BY p.published_at DESC, p.id DESC LIMIT $4`, queryValues);
   assertFeedResponseCandidates(result.rows, viewer);
   const hasMore = result.rows.length > page.limit;
   const items = result.rows.slice(0, page.limit);
@@ -2619,6 +3032,10 @@ async function notifications(request: Request, env: Env, user: Principal): Promi
   const [result, unread] = await Promise.all([
     query<{ id: string; createdAt: string }>(env.DB_APP_FRESH,
       `SELECT id, notification_type AS "notificationType", entity_id AS "entityId",
+              CASE WHEN notification_type IN ('reply', 'content.reply_received', 'content.comment_received')
+                THEN (SELECT '/post/' || comment.post_id::text || '?commentId=' || comment.id::text
+                        FROM content.comments comment WHERE comment.id = feed.notifications.entity_id)
+              END AS deeplink,
               CASE notification_type
                 WHEN 'reply' THEN 'New reply'
                 WHEN 'content.reply_received' THEN 'New reply'
@@ -2643,13 +3060,13 @@ async function notifications(request: Request, env: Env, user: Principal): Promi
               END AS title,
               read_at AS "readAt", created_at AS "createdAt"
          FROM feed.notifications
-        WHERE recipient_id = $1 AND dismissed_at IS NULL
+        WHERE recipient_id = $1 AND dismissed_at IS NULL AND ${commentNotificationVisibilitySql}
           AND ($2::timestamptz IS NULL OR (created_at, id) < ($2::timestamptz, $3::uuid))
         ORDER BY created_at DESC, id DESC LIMIT $4`,
       [user.userId, page.cursor?.timestamp ?? null, page.cursor?.id ?? null, page.limit + 1]),
     query<{ count: string }>(env.DB_APP_FRESH,
       `SELECT count(*)::text AS count FROM feed.notifications
-        WHERE recipient_id = $1 AND read_at IS NULL AND dismissed_at IS NULL`, [user.userId]),
+        WHERE recipient_id = $1 AND read_at IS NULL AND dismissed_at IS NULL AND ${commentNotificationVisibilitySql}`, [user.userId]),
   ]);
   const hasMore = result.rows.length > page.limit;
   const items = result.rows.slice(0, page.limit);
@@ -2765,6 +3182,28 @@ async function notificationDevices(request: Request, env: Env, user: Principal):
 }
 
 async function reputationSummary(request: Request, env: Env, userId: string, privateView: boolean): Promise<Response> {
+  if (!privateView) {
+    const visible = await query<{ user_id: string; current_level: number }>(env.DB_APP_FRESH,
+      `SELECT u.id AS user_id, COALESCE(r.current_level, 0)::integer AS current_level
+         FROM identity.users u
+         LEFT JOIN social.profiles p ON p.user_id = u.id
+         LEFT JOIN trust.reputation_profiles r ON r.user_id = u.id
+        WHERE u.id = $1 AND u.status = 'active'
+          AND p.user_id IS NOT NULL
+          AND COALESCE(p.moderation_state, 'allowed') = 'allowed'
+          AND COALESCE(p.public_visibility, true)
+          AND COALESCE(p.trust_passport_visibility, 'public_minimal') IN ('public_minimal', 'public_expanded')`, [userId]);
+    const publicProfile = visible.rows[0];
+    if (!publicProfile) return privateResponse(request, env, { error: 'not_found' }, { status: 404 });
+    const level = Number(publicProfile.current_level);
+    const levelName = REPUTATION_POLICY.levels.find((candidate) => candidate.level === level)?.name ?? 'New';
+    return privateResponse(request, env, {
+      userId: publicProfile.user_id,
+      level,
+      levelName,
+    });
+  }
+
   const result = await query<{
     current_level: number;
     policy_version: string;
@@ -2806,7 +3245,7 @@ async function reputationSummary(request: Request, env: Env, userId: string, pri
     promotionBlockers: profile?.promotion_blockers ?? [],
     evaluatedAt: profile?.evaluated_at ?? null,
   });
-  return privateView ? privateResponse(request, env, payload) : response(request, env, payload);
+  return privateResponse(request, env, payload);
 }
 
 async function reputationLedger(request: Request, env: Env, user: Principal): Promise<Response> {
@@ -2875,7 +3314,15 @@ async function rewardsSnapshot(request: Request, env: Env, user: Principal): Pro
     redemptionStatus: mature ? 'active' : 'restricted',
     fraudRiskStatus: 'normal',
     offers,
-    redemptionHistory: history.rows,
+    redemptionHistory: history.rows.map((item) => ({
+      id: item.id,
+      userId: user.userId,
+      rewardId: item.reward_id,
+      rewardLevel: item.reward_level,
+      rewardTitle: item.reward_title,
+      redeemedAt: item.redeemed_at,
+      status: item.status === 'confirmed' ? 'redeemed' : item.status,
+    })),
     affiliateDisclosure: 'Reward availability and partner relationships are disclosed before redemption.',
   });
 }
@@ -2892,8 +3339,8 @@ async function redeemReward(request: Request, env: Env, user: Principal, rewardI
   if (!mature || offer.rewardLevel > level || offer.rewardLevel > REWARD_ACCESS_POLICY.maximumReputationLevel) throw new Error('reward_locked');
   const redemptionId = uuidv7();
   const sourceEventId = uuidv7();
-  await transaction(env.DB_APP_FRESH, async (client) => {
-    const result = await client.query(
+  const redeemedAt = await transaction(env.DB_APP_FRESH, async (client) => {
+    const result = await client.query<{ redeemed_at: string }>(
       `INSERT INTO trust.reward_redemptions (id, user_id, reward_id, reward_level, reward_title)
        VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (user_id, reward_id) DO NOTHING RETURNING redeemed_at`,
@@ -2904,14 +3351,15 @@ async function redeemReward(request: Request, env: Env, user: Principal, rewardI
       explanation: 'The reward was redeemed based on your authoritative reputation eligibility.',
       objectType: 'reward_redemption', objectId: redemptionId, metadata: { rewardId: offer.id },
     });
+    return result.rows[0].redeemed_at;
   });
-  return privateResponse(request, env, { id: redemptionId, rewardId: offer.id, rewardLevel: offer.rewardLevel, rewardTitle: offer.title, status: 'redeemed' }, { status: 201 });
+  return privateResponse(request, env, { id: redemptionId, userId: user.userId, rewardId: offer.id, rewardLevel: offer.rewardLevel, rewardTitle: offer.title, redeemedAt, status: 'redeemed' }, { status: 201 });
 }
 
 async function getPersonalFeed(request: Request, env: Env, user: Principal): Promise<Response> {
   const page = pageRequest(new URL(request.url));
   const result = await query<FeedResponseCandidate & { id: string; cursor_timestamp: string }>(env.DB_APP_FRESH,
-    `SELECT p.id, p.author_id AS "authorId", p.body, p.declared_creation_mode AS "declaredCreationMode",
+    `SELECT p.id, p.author_id AS "authorId", ${FEED_AUTHOR_FIELDS}, p.body, p.declared_creation_mode AS "declaredCreationMode",
             p.visibility, p.moderation_state AS "moderationState", p.geo_scope AS "geoScope",
             p.place_id AS "placeId", p.published_at AS "publishedAt", p.created_at AS "createdAt",
             declaration.public_label AS "publicLabel", (p.deleted_at IS NOT NULL) AS "feedItemDeleted",
@@ -2930,6 +3378,7 @@ async function getPersonalFeed(request: Request, env: Env, user: Principal): Pro
        FROM feed.user_inbox i
        JOIN content.posts p ON p.id = i.post_id
        JOIN identity.users author ON author.id = p.author_id AND author.status = 'active'
+       ${FEED_AUTHOR_JOINS}
        JOIN content.content_declarations declaration ON declaration.post_id = p.id
       WHERE i.user_id = $1 AND p.deleted_at IS NULL AND p.moderation_state = 'allowed'
         AND declaration.public_label IN ('Human-authored', 'AI-assisted')
@@ -2948,8 +3397,9 @@ async function getPersonalFeed(request: Request, env: Env, user: Principal): Pro
 }
 
 async function getPost(request: Request, env: Env, postId: string, viewer?: Principal): Promise<Response> {
+  postId = requireFeedPostId(postId);
   const result = await query<FeedResponseCandidate & { id: string }>(env.DB_APP_FRESH,
-    `SELECT p.id, p.author_id AS "authorId", p.body, p.declared_creation_mode AS "declaredCreationMode",
+    `SELECT p.id, p.author_id AS "authorId", ${FEED_AUTHOR_FIELDS}, p.body, p.declared_creation_mode AS "declaredCreationMode",
             p.visibility, p.moderation_state AS "moderationState", p.geo_scope AS "geoScope",
             p.place_id AS "placeId", p.published_at AS "publishedAt", p.created_at AS "createdAt",
             declaration.public_label AS "publicLabel", (p.deleted_at IS NOT NULL) AS "feedItemDeleted",
@@ -2966,6 +3416,7 @@ async function getPost(request: Request, env: Env, postId: string, viewer?: Prin
             EXISTS (SELECT 1 FROM social.follows f WHERE f.follower_id = $2 AND f.followed_id = p.author_id) AS "feedFollowsAuthor"
        FROM content.posts p
        JOIN identity.users author ON author.id = p.author_id AND author.status = 'active'
+       ${FEED_AUTHOR_JOINS}
        JOIN content.content_declarations declaration ON declaration.post_id = p.id
       WHERE p.id = $1 AND p.deleted_at IS NULL AND p.moderation_state = 'allowed'
         AND declaration.public_label IN ('Human-authored', 'AI-assisted')
@@ -2981,49 +3432,76 @@ async function getPost(request: Request, env: Env, postId: string, viewer?: Prin
 }
 
 async function getComments(request: Request, env: Env, postId: string, viewer?: Principal): Promise<Response> {
-  const page = pageRequest(new URL(request.url), 100);
-  const result = await query<Omit<CommentFeedResponseCandidate, 'publicLabel'> & { id: string; createdAt: string; declaredCreationMode: unknown }>(env.DB_APP_FRESH,
-    `SELECT comment.id, comment.author_id AS "authorId", comment.parent_id AS "parentId",
-            CASE WHEN comment.deleted_at IS NULL THEN comment.body ELSE NULL END AS body,
-            comment.depth, comment.declared_creation_mode AS "declaredCreationMode",
-            comment.moderation_state AS "moderationState",
-            (comment.deleted_at IS NOT NULL) AS deleted, comment.created_at AS "createdAt", comment.updated_at AS "updatedAt",
-            post.visibility AS "feedPostVisibility", post.moderation_state AS "feedPostModerationState", (post.deleted_at IS NOT NULL) AS "feedPostDeleted",
-            (post.author_id = $2) AS "feedViewerIsPostAuthor",
-            EXISTS (SELECT 1 FROM social.follows f WHERE f.follower_id = $2 AND f.followed_id = post.author_id) AS "feedFollowsPostAuthor",
-            EXISTS (SELECT 1 FROM social.blocks b WHERE (b.blocker_id = $2 AND b.blocked_id = comment.author_id) OR (b.blocker_id = comment.author_id AND b.blocked_id = $2)) AS "feedBlockedCommentAuthor",
-            EXISTS (SELECT 1 FROM social.mutes m WHERE m.muter_id = $2 AND m.muted_id = comment.author_id) AS "feedMutedCommentAuthor"
-       FROM content.comments comment
-       JOIN content.posts post ON post.id = comment.post_id
-       JOIN identity.users author ON author.id = comment.author_id AND author.status = 'active'
-      WHERE comment.post_id = $1 AND comment.moderation_state = 'allowed'
-        AND post.deleted_at IS NULL AND post.moderation_state = 'allowed'
-        AND (post.visibility = 'public' OR post.author_id = $2 OR (post.visibility = 'followers' AND EXISTS (
-          SELECT 1 FROM social.follows f WHERE f.follower_id = $2 AND f.followed_id = post.author_id
-        )))
-        AND ($2::uuid IS NULL OR (
-          NOT EXISTS (SELECT 1 FROM social.blocks b WHERE (b.blocker_id = $2 AND b.blocked_id = comment.author_id) OR (b.blocker_id = comment.author_id AND b.blocked_id = $2))
-          AND NOT EXISTS (SELECT 1 FROM social.mutes m WHERE m.muter_id = $2 AND m.muted_id = comment.author_id)
-        ))
-        AND ($3::timestamptz IS NULL OR (comment.created_at, comment.id) > ($3::timestamptz, $4::uuid))
-      ORDER BY comment.created_at ASC, comment.id ASC LIMIT $5`,
-    [postId, viewer?.userId ?? null, page.cursor?.timestamp ?? null, page.cursor?.id ?? null, page.limit + 1]);
-  const candidates = result.rows.map((item) => ({ ...item, publicLabel: commentPublicLabel(item.declaredCreationMode) }));
-  assertCommentFeedResponseCandidates(candidates, viewer);
-  const hasMore = candidates.length > page.limit;
-  const items = candidates.slice(0, page.limit);
-  const tail = items.at(-1);
-  return feedResponse(request, env, { items: presentCommentFeedItems(items), nextCursor: hasMore && tail ? encodeCursor({ timestamp: tail.createdAt, id: tail.id }) : null }, 'comments', Boolean(viewer));
+  try {
+    const body = await readCommentThread({ request, postId, viewerId: viewer?.userId ?? null,
+      query: (sql, values) => query(env.DB_APP_FRESH, sql, [...values]) });
+    return privateResponse(request, env, body);
+  } catch (error) {
+    const status = commentThreadErrorStatus(error);
+    if (status) return privateResponse(request, env, { error: (error as Error).message }, { status });
+    throw error;
+  }
+}
+
+async function dispatchBeta(request: Request, env: Env): Promise<Response> {
+  const user = await principal(request, env);
+  const work = () => handleBetaApi(request, env, user.userId);
+  const operation = `beta.${request.method}.${new URL(request.url).pathname}`;
+  const result = request.method === 'GET' ? await work() : await idempotentMutation(request, env, user.userId, operation, work);
+  const origin = corsOrigin(request, env);
+  if (origin) { result.headers.set('access-control-allow-origin', origin); result.headers.set('access-control-allow-credentials', 'true'); }
+  result.headers.set('vary', 'Origin, Authorization');
+  result.headers.set('cache-control', 'private, no-store');
+  return result;
+}
+
+async function dispatchAlpha(request: Request, env: Env): Promise<Response> {
+  const user = await principal(request, env);
+  const work = () => handleAlphaApi(request, env, user.userId);
+  const operation = 'alpha.' + request.method + '.' + new URL(request.url).pathname;
+  const result = request.method === 'GET'
+    ? await work()
+    : await idempotentMutation(request, env, user.userId, operation, work);
+  const origin = corsOrigin(request, env);
+  if (origin) {
+    result.headers.set('access-control-allow-origin', origin);
+    result.headers.set('access-control-allow-credentials', 'true');
+  }
+  result.headers.set('vary', 'Origin, Authorization');
+  result.headers.set('cache-control', 'private, no-store');
+  return result;
+}
+
+async function authIntake(request: Request, env: Env, reset = false): Promise<Response> {
+  const payload = await readJson<EmailAuthInput>(request.clone() as Request, 16 * 1024);
+  const action = () => reset ? requestPasswordReset(request, env) : emailAuth(request, env);
+  if (!reset && !['register','resend_verification'].includes(payload.mode ?? 'login')) return action();
+  const result = await idempotentAuthIntake({
+    request, payload, scope: reset ? 'password_reset' : payload.mode!, candidateVersion: env.WORKER_VERSION.id,
+    key: env.PII_HMAC_KEY_V1 ?? '', database: env.DB_APP_FRESH, work: action,
+  });
+  const body = await result.json() as { correlationId?: string };
+  const replay = privateResponse(request, env, body, { status: result.status });
+  if (body.correlationId) replay.headers.set('x-correlation-id', body.correlationId);
+  return replay;
 }
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const id = correlationId(request);
+    const resetRequest = /^(?:\/api)?\/auth\/password\/reset\/request$/.test(new URL(request.url).pathname);
+    const id = resetRequest ? crypto.randomUUID() : correlationId(request);
+    const headers = new Headers(request.headers);
+    headers.set('x-correlation-id', id);
+    request = new Request(request, { headers });
     try {
       assertExpectedHostname(request, env.EXPECTED_HOSTNAMES);
       const url = new URL(request.url);
-      if (request.method === 'OPTIONS') return response(request, env, null, { status: 204, headers: { 'access-control-allow-methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS', 'access-control-allow-headers': 'Authorization, Content-Type, Idempotency-Key, X-Correlation-ID, X-Device-Rooted, X-Device-Emulator, X-Device-Debug, X-Live-Test-Mode' } });
+      if (request.method === 'OPTIONS') return response(request, env, null, { status: 204, headers: { 'access-control-allow-methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS', 'access-control-allow-headers': 'Authorization, Content-Type, Idempotency-Key, X-Correlation-ID, X-Device-Rooted, X-Device-Emulator, X-Device-Debug, X-Live-Test-Mode, X-Lythaus-Auth-Transport' } });
+      validateAuthRequestOrigin(request, env.CORS_ALLOWED_ORIGINS);
       if (request.method === 'GET' && (url.pathname === '/health' || url.pathname === '/api/health')) return response(request, env, { status: 'ok', service: 'lythaus-public-api', environment: env.ENVIRONMENT ?? 'unknown' });
+      if (url.pathname === JOBS_SESSION_PATH || url.pathname === '/api' + JOBS_SESSION_PATH) {
+        return await handleJobsReputationSessionBridge(request, env, hasReadinessAuthorization(request, env));
+      }
       if (request.method === 'GET' && (url.pathname === '/internal/readiness/database-identity' || url.pathname === '/api/internal/readiness/database-identity')) {
         if (!hasReadinessAuthorization(request, env)) return new Response(null, { status: 404 });
         const identity = await inspectDatabaseIdentity(env.DB_APP_FRESH, databaseExpectationsFromEnv(env));
@@ -3046,6 +3524,45 @@ export default {
       if (url.pathname === '/api/waitlist') return await waitlistRoute(request, env);
       const rateLimit = rateLimitPlan(url.pathname);
       await enforceRateLimit(request, env, rateLimit.scope, rateLimit.limit);
+      if (url.pathname === '/api/analytics/activity-consent' && ['GET', 'PUT'].includes(request.method)) {
+        if (request.method === 'PUT') sessionTransport(request, env.CORS_ALLOWED_ORIGINS);
+        const result = await handleActivityMeasurement(request, env, await principal(request, env));
+        return privateResponse(request, env, await result.json(), { status: result.status, headers: result.headers });
+      }
+      if (url.pathname === '/api/analytics/activity' && request.method === 'POST') {
+        sessionTransport(request, env.CORS_ALLOWED_ORIGINS);
+        const result = await handleActivityMeasurement(request, env, await principal(request, env));
+        return privateResponse(request, env, await result.json(), { status: result.status, headers: result.headers });
+      }
+      if (isSupportFeedbackPath(url.pathname, 'member')) {
+        if (env.SUPPORT_FEEDBACK_ENABLED !== 'true') {
+          return privateResponse(request, env, { error: 'feature_disabled' }, { status: 404 });
+        }
+        const service = await createSupportFeedbackRuntime({
+          binding: env.DB_APP_FRESH,
+          policy: env.SUPPORT_FEEDBACK_POLICY,
+          authentication: supportAuthentication(env),
+          channel: 'member',
+        });
+        return await handleSupportFeedbackRequest({
+          request,
+          service,
+          channel: 'member',
+          respond: (body, status) => privateResponse(request, env, body, { status }),
+          readBody: (bodyRequest, maxBytes) => readBoundedJson(bodyRequest, maxBytes),
+        }) ?? privateResponse(request, env, { error: 'not_found' }, { status: 404 });
+      }
+      const ownerItem = url.pathname.match(/^\/api\/(posts|comments)\/([^/]+)\/owner-view$/);
+      if (request.method === 'GET' && (ownerItem || url.pathname === '/api/users/me/posts' || url.pathname === '/api/users/me/comments')) {
+        const ownerContent = await handleOwnerContentRead(request, {
+          authenticate: () => principal(request, env),
+          query: (sql, values) => query(env.DB_APP_FRESH, sql, values),
+          respond: (body, status) => privateResponse(request, env, {
+            ...body, correlationId: correlationId(request),
+          }, { status }),
+        });
+        if (ownerContent) return ownerContent;
+      }
       if (request.method === 'GET' && url.pathname === '/api/feed/discover') {
         const user = request.headers.has('authorization') ? await principal(request, env) : undefined;
         return await discoveryFeed(request, env, user);
@@ -3178,6 +3695,18 @@ export default {
         const user = await principal(request, env);
         return await idempotentMutation(request, env, user.userId, 'appeal.create', () => createAppeal(request, env, user));
       }
+      if (request.method === 'GET' && url.pathname === '/api/appeals/review/queue') {
+        const user = await principal(request, env);
+        if (!env.COMMUNITY_APPEAL_RULES_VERSION) throw new Error('community_appeals_unavailable');
+        return privateResponse(request, env, await transaction(env.DB_APP_FRESH, client => communityReviewQueue(client, user.userId, env.COMMUNITY_APPEAL_RULES_VERSION!)));
+      }
+      const communityWithdraw = url.pathname.match(/^\/api\/appeals\/([^/]+)\/withdraw$/);
+      if (request.method === 'POST' && communityWithdraw) {
+        const user = await principal(request, env);
+        if (!env.COMMUNITY_APPEAL_RULES_VERSION) throw new Error('community_appeals_unavailable');
+        return await idempotentMutation(request, env, user.userId, 'appeal.withdraw', async () =>
+          privateResponse(request, env, await transaction(env.DB_APP_FRESH, client => withdrawCommunityAppeal(client, communityWithdraw[1], user.userId))));
+      }
       const appeal = url.pathname.match(/^\/api\/appeals\/([^/]+)$/);
       if (request.method === 'GET' && appeal) return await getAppeal(request, env, await principal(request, env), appeal[1]);
       const appealVote = url.pathname.match(/^\/api\/appeals\/([^/]+)\/vote$/);
@@ -3191,6 +3720,23 @@ export default {
         return await idempotentMutation(request, env, user.userId, 'appeal.recuse', () => recuseAppealReview(request, env, user, appealRecusal[1]), true);
       }
       if (request.method === 'GET' && url.pathname === '/api/appeals/reviewer/assignments') return await reviewerAssignments(request, env, await principal(request, env));
+      const monthlyReportRoute = url.pathname.match(/^\/api\/reputation\/me\/reports\/monthly\/([^/]+)$/);
+      const monthlyReportCsvRoute = url.pathname.match(/^\/api\/reputation\/me\/reports\/monthly\/([^/]+)\/export\.csv$/);
+      if (request.method === 'GET' && (monthlyReportRoute || monthlyReportCsvRoute || url.pathname === '/api/rewards/me/monthly')) {
+        const monthlyReputationResponse = await handleMonthlyReputationRead(request, {
+          authenticate: async (incoming) => {
+            const user = await principal(incoming, env);
+            return { userId: user.userId };
+          },
+          transaction: (work) => transaction(env.DB_APP_FRESH, work),
+          snapshotRulesVersion: env.MONTHLY_REPUTATION_SNAPSHOT_RULES,
+          selectionRulesVersion: env.MONTHLY_REPUTATION_SELECTION_RULES,
+          respond: (body, status, headers = {}) => typeof body === 'string'
+            ? privateTextResponse(request, env, body, { status, headers })
+            : privateResponse(request, env, body, { status, headers }),
+        });
+        if (monthlyReputationResponse) return monthlyReputationResponse;
+      }
       if (request.method === 'GET' && url.pathname === '/api/reputation/me') {
         const user = await principal(request, env);
         return await reputationSummary(request, env, user.userId, true);
@@ -3209,7 +3755,7 @@ export default {
       if (request.method === 'GET' && url.pathname === '/api/notifications/unread-count') {
         const user = await principal(request, env);
         const result = await query<{ count: string }>(env.DB_APP_FRESH,
-          `SELECT count(*)::text AS count FROM feed.notifications WHERE recipient_id = $1 AND read_at IS NULL AND dismissed_at IS NULL`, [user.userId]);
+          `SELECT count(*)::text AS count FROM feed.notifications WHERE recipient_id = $1 AND read_at IS NULL AND dismissed_at IS NULL AND ${commentNotificationVisibilitySql}`, [user.userId]);
         const unreadCount = Number(result.rows[0]?.count ?? 0);
         return privateResponse(request, env, { count: unreadCount, unreadCount });
       }
@@ -3266,10 +3812,12 @@ export default {
       if (url.pathname === '/api/auth/email' || url.pathname.startsWith('/api/auth/email/verify') || url.pathname.startsWith('/api/auth/password/reset')) {
         if (env.EMAIL_PROVIDER_MODE === 'disabled') return response(request, env, { error: 'provider_unavailable', provider: 'email', correlationId: id }, { status: 404 });
       }
-      if (request.method === 'POST' && url.pathname === '/api/auth/email') return await emailAuth(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/auth/email') return await authIntake(request, env);
       if (request.method === 'POST' && url.pathname === '/internal/production-auth-acceptance/resend-fixture') return await createAcceptanceResendFixture(request, env);
+      if (request.method === 'POST' && url.pathname === '/internal/production-auth-acceptance/age-resend-fixture') return await ageAcceptanceResendFixture(request, env);
+      if (request.method === 'POST' && url.pathname === '/internal/production-auth-acceptance/challenge-observation') return await observeAcceptanceChallenge(request, env);
       if (request.method === 'POST' && url.pathname === '/api/auth/email/verify') return await verifyEmail(request, env);
-      if (request.method === 'POST' && url.pathname === '/api/auth/password/reset/request') return await requestPasswordReset(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/auth/password/reset/request') return await authIntake(request, env, true);
       if (request.method === 'POST' && url.pathname === '/api/auth/password/reset/complete') return await completePasswordReset(request, env);
       if (request.method === 'POST' && url.pathname === '/api/auth/refresh') return await refreshSession(request, env);
       if (request.method === 'POST' && url.pathname === '/api/auth/logout') return await logout(request, env);
@@ -3277,10 +3825,30 @@ export default {
         const user = await principal(request, env);
         return await idempotentMutation(request, env, user.userId, 'post.create', () => createPost(request, env, user));
       }
+      if (['GET', 'POST'].includes(request.method) && url.pathname === '/api/authenticity/alpha/cases') return await dispatchAlpha(request, env);
+      if (['GET', 'DELETE'].includes(request.method) && url.pathname.match(/^\/api\/authenticity\/alpha\/cases\/([^/]+)$/)) return await dispatchAlpha(request, env);
+      if (request.method === 'GET' && url.pathname.match(/^\/api\/authenticity\/alpha\/cases\/([^/]+)\/image$/)) return await dispatchAlpha(request, env);
+      if (request.method === 'POST' && url.pathname.match(/^\/api\/authenticity\/alpha\/cases\/([^/]+)\/(finalise|feedback|review|cancel|advice)$/)) return await dispatchAlpha(request, env);
+      if (['GET','POST'].includes(request.method) && url.pathname === '/api/authenticity/cases') return await dispatchBeta(request, env);
+      if (['GET','DELETE'].includes(request.method) && url.pathname.match(/^\/api\/authenticity\/cases\/([^/]+)$/)) return await dispatchBeta(request, env);
+      if (request.method === 'GET' && url.pathname.match(/^\/api\/authenticity\/cases\/([^/]+)\/image$/)) return await dispatchBeta(request, env);
+      if (request.method === 'POST' && url.pathname.match(/^\/api\/authenticity\/cases\/([^/]+)\/(finalise|feedback|review|cancel)$/)) return await dispatchBeta(request, env);
       if (request.method === 'POST' && url.pathname === '/api/media/uploads' && env.MEDIA_UPLOADS_ENABLED !== 'true') return response(request, env, { error: 'feature_disabled', feature: 'media_uploads', correlationId: id }, { status: 404 });
       if (request.method === 'POST' && url.pathname === '/api/media/uploads') {
         const user = await principal(request, env);
         return await idempotentMutation(request, env, user.userId, 'media.upload.create', () => createUploadSession(request, env, user));
+      }
+      const uploadStatus = url.pathname.match(/^\/api\/media\/uploads\/([^/]+)$/);
+      if (request.method === 'GET' && uploadStatus && env.MEDIA_UPLOADS_ENABLED !== 'true') return response(request, env, { error: 'feature_disabled', feature: 'media_uploads', correlationId: id }, { status: 404 });
+      if (request.method === 'GET' && uploadStatus) {
+        const user = await principal(request, env);
+        return await uploadSessionStatus(request, env, user, uploadStatus[1]);
+      }
+      const uploadBytes = url.pathname.match(/^\/api\/media\/uploads\/([^/]+)\/bytes$/);
+      if (request.method === 'PUT' && uploadBytes && env.MEDIA_UPLOADS_ENABLED !== 'true') return response(request, env, { error: 'feature_disabled', feature: 'media_uploads', correlationId: id }, { status: 404 });
+      if (request.method === 'PUT' && uploadBytes) {
+        const user = await principal(request, env);
+        return await uploadSessionBytes(request, env, user, uploadBytes[1]);
       }
       const finalise = url.pathname.match(/^\/api\/media\/uploads\/([^/]+)\/finalise$/);
       if (request.method === 'POST' && finalise && env.MEDIA_UPLOADS_ENABLED !== 'true') return response(request, env, { error: 'feature_disabled', feature: 'media_uploads', correlationId: id }, { status: 404 });
@@ -3300,8 +3868,14 @@ export default {
         errorCode: classified.exposedCode,
         internalErrorCode: classified.internalCode,
         route: new URL(request.url).pathname,
+        ...passwordScreeningFailureLogFields(error),
       });
-      return privateResponse(request, env, { error: classified.exposedCode, correlationId: id }, { status: classified.status });
+      const clearCookie = new URL(request.url).pathname === '/api/auth/refresh'
+        && request.headers.get('x-lythaus-auth-transport') === 'cookie-v1' && classified.status === 401;
+      return privateResponse(request, env, { error: classified.exposedCode, correlationId: id }, { status: classified.status, headers: {
+        ...(clearCookie ? { 'set-cookie': expiredRefreshCookie() } : {}),
+        ...(classified.status === 429 ? { 'retry-after': String(60 - Math.floor(Date.now() / 1000) % 60) } : {}),
+      } });
     }
   },
 };

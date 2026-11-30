@@ -1,7 +1,13 @@
 // ignore_for_file: public_member_api_docs
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:lythaus/core/routing/auth_return_location.dart';
+import 'package:lythaus/ui/screens/home/feed_search_screen.dart';
+import 'package:lythaus/ui/screens/home/trending_feed_screen.dart';
+import 'package:lythaus/features/notifications/presentation/notifications_screen.dart';
+import 'package:lythaus/features/privacy/privacy_settings_screen.dart';
 
 import 'package:lythaus/features/auth/application/auth_providers.dart';
 import 'package:lythaus/features/auth/domain/user.dart';
@@ -13,6 +19,14 @@ import 'package:lythaus/features/moderation/presentation/screens/appeal_history_
 import 'package:lythaus/features/notifications/presentation/notifications_settings_screen.dart';
 import 'package:lythaus/ui/screens/adaptive_shell.dart';
 import 'package:lythaus/ui/screens/profile/profile_screen.dart';
+import 'package:lythaus/ui/screens/profile/optional_profile_screen.dart';
+import 'package:lythaus/ui/screens/profile/settings_screen.dart';
+import 'package:lythaus/ui/screens/profile/account_security_screen.dart';
+import 'package:lythaus/ui/components/reading_pane.dart';
+import 'package:lythaus/features/authenticity/beta_screen.dart';
+import 'package:lythaus/features/authenticity/alpha_screen.dart';
+import 'package:lythaus/features/support/support_feedback_config.dart';
+import 'package:lythaus/features/support/presentation/support_feedback_screen.dart';
 
 /// Route name constants.
 abstract final class AppRoutes {
@@ -20,10 +34,17 @@ abstract final class AppRoutes {
   static const String shell = 'shell';
   static const String post = 'post';
   static const String profile = 'profile';
+  static const String profileSetup = 'profile-setup';
   static const String invite = 'invite';
   static const String moderation = 'moderation';
   static const String moderationAppeal = 'moderation-appeal';
   static const String notificationSettings = 'notification-settings';
+  static const String rewards = 'rewards';
+  static const String settings = 'settings';
+  static const String accountSecurity = 'account-security';
+  static const String supportFeedback = 'support-feedback';
+  static const String supportProblem = 'support-problem';
+  static const String supportSuggestion = 'support-suggestion';
 }
 
 String? resolveAppRedirect({
@@ -31,6 +52,8 @@ String? resolveAppRedirect({
   required User? user,
   required bool isGuest,
   String? pendingCode,
+  bool profileSetupRequested = false,
+  Uri? requestedUri,
 }) {
   final isLoggedIn = user != null || isGuest;
   final isOnLogin = matchedLocation == '/login';
@@ -38,15 +61,37 @@ String? resolveAppRedirect({
   final isOnStaffModeration = matchedLocation == '/moderation';
   final canReviewModeration =
       user?.role == UserRole.moderator || user?.role == UserRole.admin;
+  final explicitReturn = requestedUri?.queryParameters['returnTo'];
+  final returnTo = safeAuthReturn(explicitReturn);
 
   if (isOnInvite) {
     return null;
   }
+  if (isOnLogin && explicitReturn != null && user == null) return null;
   if (isLoggedIn && pendingCode != null && pendingCode.isNotEmpty) {
     return '/invite/$pendingCode';
   }
-  if (!isLoggedIn && !isOnLogin) return '/login';
-  if (isLoggedIn && isOnLogin) return '/';
+  if (!isLoggedIn && !isOnLogin) {
+    final destination = safeAuthReturn(requestedUri?.toString());
+    return destination == '/' ? '/login' : signInLocation(destination);
+  }
+  if (matchedLocation == '/profile/setup' && user == null) return '/';
+  if (user != null &&
+      profileSetupRequested &&
+      matchedLocation != '/profile/setup') {
+    final destination = isOnLogin
+        ? returnTo
+        : safeAuthReturn(requestedUri?.toString());
+    return destination == '/'
+        ? '/profile/setup'
+        : Uri(
+            path: '/profile/setup',
+            queryParameters: {'returnTo': destination},
+          ).toString();
+  }
+  if (isLoggedIn && isOnLogin) {
+    return requestedUri?.queryParameters['entry'] == '1' ? null : returnTo;
+  }
   if (isOnStaffModeration && !canReviewModeration) return '/';
   return null;
 }
@@ -54,19 +99,23 @@ String? resolveAppRedirect({
 /// Provides the application [GoRouter] that is refreshed when auth state
 /// changes. Stage A: top-level routes wrapping existing screen widgets.
 final appRouterProvider = Provider<GoRouter>((ref) {
-  final authState = ref.watch(authStateProvider);
-  final isGuest = ref.watch(guestModeProvider);
-  final pendingCode = ref.watch(pendingInviteCodeProvider);
-
-  return GoRouter(
+  final refresh = ValueNotifier<int>(0);
+  ref.listen(authStateProvider, (_, _) => refresh.value += 1);
+  ref.listen(guestModeProvider, (_, _) => refresh.value += 1);
+  ref.listen(pendingInviteCodeProvider, (_, _) => refresh.value += 1);
+  ref.listen(profileSetupRequestedProvider, (_, _) => refresh.value += 1);
+  final router = GoRouter(
     debugLogDiagnostics: false,
     initialLocation: '/',
+    refreshListenable: refresh,
     redirect: (context, state) {
       return resolveAppRedirect(
         matchedLocation: state.matchedLocation,
-        user: authState.valueOrNull,
-        isGuest: isGuest,
-        pendingCode: pendingCode,
+        user: ref.read(authStateProvider).valueOrNull,
+        isGuest: ref.read(guestModeProvider),
+        pendingCode: ref.read(pendingInviteCodeProvider),
+        profileSetupRequested: ref.read(profileSetupRequestedProvider),
+        requestedUri: state.uri,
       );
     },
     routes: [
@@ -74,7 +123,20 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         name: AppRoutes.login,
         path: '/login',
-        builder: (context, state) => const AuthChoiceScreen(),
+        builder: (context, state) => ReadingPane(
+          child: AuthChoiceScreen(
+            onContinueAsGuest: () => context.go(
+              safeAuthReturn(state.uri.queryParameters['returnTo']),
+            ),
+          ),
+        ),
+      ),
+      GoRoute(
+        name: AppRoutes.profileSetup,
+        path: '/profile/setup',
+        builder: (context, state) => OptionalProfileScreen(
+          returnTo: safeAuthReturn(state.uri.queryParameters['returnTo']),
+        ),
       ),
 
       // Invite redemption — top-level public route so anonymous users can
@@ -86,12 +148,50 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             InviteRedeemScreen(inviteCode: state.pathParameters['code']),
       ),
 
-      // Alpha app shell (tabs: Discover, Create, Profile)
+      // Alpha app shell (tabs: Discover, Create, Profile, Rewards)
+      GoRoute(
+        name: AppRoutes.rewards,
+        path: '/rewards',
+        redirect: (context, state) => Uri(
+          path: '/',
+          queryParameters: {...state.uri.queryParameters, 'tab': 'rewards'},
+        ).toString(),
+      ),
+      GoRoute(
+        path: '/authenticity',
+        builder: (context, state) => const AuthenticityPrivateAlphaScreen(),
+      ),
+      GoRoute(
+        path: '/authenticity-beta',
+        builder: (context, state) => const AuthenticityBetaScreen(),
+      ),
       GoRoute(
         name: AppRoutes.shell,
         path: '/',
-        builder: (context, state) => const AdaptiveShell(),
+        builder: (context, state) => AdaptiveShell(
+          initialFeedId: state.uri.queryParameters['feed'],
+          initialIndex: switch (state.uri.queryParameters['tab']) {
+            'create' => 1,
+            'profile' => 2,
+            'rewards' => 3,
+            _ => 0,
+          },
+        ),
         routes: [
+          GoRoute(
+            path: 'search',
+            builder: (context, state) => FeedSearchScreen(
+              initialQuery: state.uri.queryParameters['q'] ?? '',
+            ),
+          ),
+          GoRoute(
+            path: 'trending',
+            builder: (context, state) => const TrendingFeedScreen(),
+          ),
+          GoRoute(
+            path: 'notifications',
+            builder: (context, state) => const NotificationsScreen(),
+          ),
           // Post detail
           GoRoute(
             name: AppRoutes.post,
@@ -124,14 +224,57 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             ],
           ),
 
-          // Notification settings
           GoRoute(
-            name: AppRoutes.notificationSettings,
-            path: 'settings/notifications',
-            builder: (context, state) => const NotificationsSettingsScreen(),
+            name: AppRoutes.settings,
+            path: 'settings',
+            builder: (context, state) =>
+                const ReadingPane(child: SettingsScreen()),
+            routes: [
+              GoRoute(
+                path: 'privacy',
+                builder: (context, state) => const PrivacySettingsScreen(),
+              ),
+              GoRoute(
+                name: AppRoutes.accountSecurity,
+                path: 'security',
+                builder: (context, state) => const AccountSecurityScreen(),
+              ),
+              GoRoute(
+                name: AppRoutes.notificationSettings,
+                path: 'notifications',
+                builder: (context, state) =>
+                    const NotificationsSettingsScreen(),
+              ),
+              if (supportFeedbackEnabled)
+                GoRoute(
+                  name: AppRoutes.supportFeedback,
+                  path: 'support',
+                  builder: (context, state) =>
+                      const SupportFeedbackScreen(initialKind: 'problem'),
+                ),
+              if (supportFeedbackEnabled)
+                GoRoute(
+                  name: AppRoutes.supportProblem,
+                  path: 'support/problems',
+                  builder: (context, state) =>
+                      const SupportFeedbackScreen(initialKind: 'problem'),
+                ),
+              if (supportFeedbackEnabled)
+                GoRoute(
+                  name: AppRoutes.supportSuggestion,
+                  path: 'support/suggestions',
+                  builder: (context, state) =>
+                      const SupportFeedbackScreen(initialKind: 'suggestion'),
+                ),
+            ],
           ),
         ],
       ),
     ],
   );
+  ref.onDispose(() {
+    router.dispose();
+    refresh.dispose();
+  });
+  return router;
 });

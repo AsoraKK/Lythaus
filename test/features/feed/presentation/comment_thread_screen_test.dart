@@ -3,6 +3,8 @@
 /// Verifies loading, empty, error, and comment-list render states.
 library;
 
+import 'package:lythaus/features/feed/application/content_recovery_storage.dart';
+import '../../../helpers/content_recovery.dart';
 import 'dart:async';
 
 import 'package:dio/dio.dart';
@@ -14,6 +16,7 @@ import 'package:mocktail/mocktail.dart';
 
 import 'package:lythaus/core/network/dio_client.dart';
 import 'package:lythaus/features/auth/application/auth_providers.dart';
+import 'package:lythaus/features/auth/domain/user.dart';
 import 'package:lythaus/features/feed/presentation/comment_thread_screen.dart';
 
 class _MockDio extends Mock implements Dio {}
@@ -41,7 +44,9 @@ DioException _networkError(String path) => DioException(
 
 Map<String, dynamic> _commentJson(String id) => {
   'id': id,
-  'text': 'Comment $id',
+  'body': 'Comment $id',
+  'declaredCreationMode': 'human',
+  'moderationState': 'allowed',
   'authorId': 'user-$id',
   'authorUsername': 'user$id',
   'avatarUrl': null,
@@ -58,7 +63,23 @@ Widget _buildApp({
 }) {
   return ProviderScope(
     overrides: [
+      contentRecoveryStorageProvider.overrideWithValue(
+        MemoryContentRecoveryStorage(),
+      ),
       secureDioProvider.overrideWithValue(dio),
+      currentUserProvider.overrideWithValue(
+        jwtToken == null
+            ? null
+            : User(
+                id: 'synthetic-comment-owner',
+                email: 'synthetic@example.invalid',
+                role: UserRole.user,
+                tier: UserTier.bronze,
+                reputationScore: 0,
+                createdAt: DateTime.utc(2026),
+                lastLoginAt: DateTime.utc(2026),
+              ),
+      ),
       jwtProvider.overrideWith((ref) async => jwtToken),
     ],
     child: MaterialApp(home: CommentThreadScreen(postId: postId)),
@@ -231,6 +252,92 @@ void main() {
 
   // ── Comment list ───────────────────────────────────────────────────────────
   group('Comment list', () {
+    for (final labelCase in [
+      (
+        name: 'display name',
+        displayName: 'Kai Rivers',
+        handle: 'kai',
+        label: 'Kai Rivers',
+      ),
+      (
+        name: 'missing profile',
+        displayName: null,
+        handle: null,
+        label: 'Lythaus member',
+      ),
+    ]) {
+      testWidgets(
+        '${labelCase.name} stays a public label in comment and reply',
+        (tester) async {
+          const authorId = '01a044e4-3860-7f76-b819-5be99e0000f6';
+          when(
+            () => dio.get<Map<String, dynamic>>(
+              any(),
+              queryParameters: any(named: 'queryParameters'),
+              options: any(named: 'options'),
+            ),
+          ).thenAnswer(
+            (_) async => _commentPageResponse(
+              items: [
+                {
+                  ..._commentJson('public-label'),
+                  'authorId': authorId,
+                  'authorUsername': null,
+                  'authorDisplayName': labelCase.displayName,
+                  'authorHandle': labelCase.handle,
+                },
+              ],
+            ),
+          );
+          await tester.pumpWidget(_buildApp(postId: 'p1', dio: dio));
+          await tester.pumpAndSettle();
+          expect(find.text(labelCase.label), findsOneWidget);
+          expect(find.text('@${labelCase.label}'), findsNothing);
+          expect(find.textContaining(authorId), findsNothing);
+          await tester.tap(find.widgetWithText(TextButton, 'Reply'));
+          await tester.pumpAndSettle();
+          expect(find.text('Replying to ${labelCase.label}'), findsOneWidget);
+          expect(find.text('Replying to @${labelCase.label}'), findsNothing);
+          expect(find.textContaining(authorId), findsNothing);
+        },
+      );
+    }
+
+    testWidgets(
+      'permitted handle fallback renders one prefix without an internal ID',
+      (tester) async {
+        const authorId = '01a044e4-3860-7f76-b819-5be99e0000f6';
+        when(
+          () => dio.get<Map<String, dynamic>>(
+            any(),
+            queryParameters: any(named: 'queryParameters'),
+            options: any(named: 'options'),
+          ),
+        ).thenAnswer(
+          (_) async => _commentPageResponse(
+            items: [
+              {
+                ..._commentJson('handle'),
+                'authorId': authorId,
+                'authorUsername': null,
+                'authorDisplayName': '',
+                'authorHandle': 'kai',
+              },
+            ],
+          ),
+        );
+        await tester.pumpWidget(_buildApp(postId: 'p1', dio: dio));
+        await tester.pumpAndSettle();
+        expect(find.text('@kai'), findsOneWidget);
+        expect(find.text('@@kai'), findsNothing);
+        expect(find.textContaining(authorId), findsNothing);
+        await tester.tap(find.widgetWithText(TextButton, 'Reply'));
+        await tester.pumpAndSettle();
+        expect(find.text('Replying to @kai'), findsOneWidget);
+        expect(find.text('Replying to @@kai'), findsNothing);
+      },
+    );
+
     testWidgets('renders comments returned by API', (tester) async {
       when(
         () => dio.get<Map<String, dynamic>>(
@@ -288,7 +395,13 @@ void main() {
         ),
       ).thenAnswer(
         (_) async => Response<Map<String, dynamic>>(
-          data: {'comment': _commentJson('new1')},
+          data: {
+            ..._commentJson('new1'),
+            'authorId': 'synthetic-comment-owner',
+            'postId': 'p1',
+            'body': 'Hello world',
+            'moderationState': 'under_review',
+          },
           statusCode: 201,
           requestOptions: RequestOptions(path: '/comments'),
         ),
@@ -298,6 +411,7 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextField), 'Hello world');
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Human-authored'));
       await tester.pump();
 
       final sendBtn = find.byIcon(Icons.send);
@@ -313,6 +427,14 @@ void main() {
           options: any(named: 'options'),
         ),
       ).called(1);
+      expect(
+        find.text('Under review. Publication checks are pending.'),
+        findsOneWidget,
+      );
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        isEmpty,
+      );
     });
 
     testWidgets('sign-in snackbar shown when no jwt token', (tester) async {
@@ -327,6 +449,9 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            contentRecoveryStorageProvider.overrideWithValue(
+              MemoryContentRecoveryStorage(),
+            ),
             secureDioProvider.overrideWithValue(dio),
             jwtProvider.overrideWith((ref) async => null),
           ],
@@ -335,12 +460,13 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.enterText(find.byType(TextField), 'Hello');
-      await tester.pump();
-      await tester.tap(find.byIcon(Icons.send));
-      await tester.pumpAndSettle();
-
-      expect(find.byType(SnackBar), findsOneWidget);
+      expect(tester.widget<TextField>(find.byType(TextField)).enabled, isFalse);
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithIcon(FilledButton, Icons.send))
+            .onPressed,
+        isNull,
+      );
       expect(find.textContaining('Sign in'), findsOneWidget);
     });
 
@@ -380,6 +506,7 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextField), 'Hello world');
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Human-authored'));
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send));
       await tester.pumpAndSettle();

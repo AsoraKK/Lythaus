@@ -1,4 +1,17 @@
 export type DeclaredCreationMode = 'human' | 'ai_assisted' | 'ai_generated';
+export {
+  MONTHLY_REPUTATION_POLICY_VERSION,
+  MONTHLY_REPUTATION_CATALOGUE_HASH,
+  MONTHLY_REPUTATION_LIMITS,
+  MONTHLY_REPUTATION_BANDS,
+  calculateMonthlyReputation,
+  nextReputationMonth,
+  reputationLevelForMonthlyScore,
+  requireSourceMonth,
+  type MonthlyReputationInput,
+  type MonthlyReputationCalculation,
+  type MonthlyReputationLevel,
+} from './monthly-reputation-policy.ts';
 export type PublicDeclaredCreationMode = Exclude<DeclaredCreationMode, 'ai_generated'>;
 
 export type PublicContentLabel =
@@ -38,6 +51,8 @@ export {
   type EmailRegistrationState,
 } from './auth-state-policy.ts';
 export { validateTurnstileResponse, type TurnstileSiteverifyResponse } from './turnstile-policy.ts';
+export { PASSWORD_POLICY, requirePasswordInput } from './password-policy.ts';
+export { PROFILE_NAME_MAX_LENGTH, isDisallowedProfileName, normalizeProfileName } from './profile-name-policy.ts';
 
 export interface TransactionalEmailProvider {
   sendVerification(input: { to: string; token: string }): Promise<EmailDeliveryReference>;
@@ -161,3 +176,5 @@ export const REWARD_CATALOG: readonly RewardCatalogItem[] = [
   { id: 'level-4-editorial', rewardLevel: 4, title: 'Editorial toolkit', description: 'Advanced editorial and long-form publishing tools.', partnerName: 'Lythaus Editorial' },
   { id: 'level-5-professional', rewardLevel: 5, title: 'Professional suite', description: 'Professional tooling for established contributors.', partnerName: 'Lythaus Professional' },
 ];
+export { acceptanceContextToken, requireAcceptanceRejection } from './acceptance-context.ts';
+export * from './account-support.ts';

@@ -1,16 +1,34 @@
 // ignore_for_file: public_member_api_docs
 
 import 'package:flutter/material.dart';
+import 'package:lythaus/design_system/tokens/semantic_colors.dart';
 import 'package:lythaus/state/models/feed_models.dart';
+import 'package:lythaus/design_system/theme/theme_build_context_x.dart';
 
 class TrustStripRow extends StatelessWidget {
-  const TrustStripRow({super.key, required this.summary, required this.onTap});
+  const TrustStripRow({
+    super.key,
+    required this.summary,
+    required this.onTap,
+    this.compact = false,
+    this.leading,
+  });
 
   final FeedTrustSummary summary;
   final VoidCallback onTap;
+  final bool compact;
+  final Widget? leading;
 
   @override
   Widget build(BuildContext context) {
+    if (compact) {
+      return _CompactTrustDetails(
+        summary: summary,
+        onTap: onTap,
+        leading: leading,
+      );
+    }
+
     final timeline = summary.timeline;
     final chips = <Widget>[
       _TimelineChip(
@@ -36,24 +54,132 @@ class TrustStripRow extends StatelessWidget {
         ),
     ];
 
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: Padding(
-        padding: const EdgeInsets.only(top: 8, bottom: 4),
-        child: Row(
-          children: [
-            Expanded(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(children: chips),
-              ),
-            ),
-            const SizedBox(width: 8),
-            _StatusChip(status: summary.trustStatus),
-          ],
+    return Semantics(
+      button: true,
+      label: 'View content history',
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(context.radius.sm),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              ...chips,
+              _StatusChip(status: summary.trustStatus),
+            ],
+          ),
         ),
       ),
+    );
+  }
+}
+
+class _CompactTrustDetails extends StatefulWidget {
+  const _CompactTrustDetails({
+    required this.summary,
+    required this.onTap,
+    this.leading,
+  });
+
+  final FeedTrustSummary summary;
+  final VoidCallback onTap;
+  final Widget? leading;
+
+  @override
+  State<_CompactTrustDetails> createState() => _CompactTrustDetailsState();
+}
+
+class _CompactTrustDetailsState extends State<_CompactTrustDetails> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final summary = widget.summary;
+
+    final detailsButton = MergeSemantics(
+      child: Semantics(
+        expanded: _expanded,
+        child: TextButton.icon(
+          onPressed: () => setState(() => _expanded = !_expanded),
+          style: ButtonStyle(
+            minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
+            padding: WidgetStatePropertyAll(
+              EdgeInsets.symmetric(horizontal: context.spacing.sm),
+            ),
+            foregroundColor: WidgetStatePropertyAll(
+              context.colorScheme.onSurfaceVariant,
+            ),
+            textStyle: WidgetStatePropertyAll(context.textTheme.bodySmall),
+            animationDuration: Duration.zero,
+            side: WidgetStateProperty.resolveWith(
+              (states) => BorderSide(
+                color: states.contains(WidgetState.focused)
+                    ? context.colorScheme.primary
+                    : LythSemanticColors.clear,
+                width: 2,
+              ),
+            ),
+          ),
+          icon: Icon(_expanded ? Icons.expand_less : Icons.expand_more),
+          label: const Text('Trust details'),
+        ),
+      ),
+    );
+    final leading = widget.leading;
+    final stackDisclosure = MediaQuery.textScalerOf(context).scale(14) > 18;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (leading != null)
+          if (stackDisclosure)
+            leading
+          else
+            Row(
+              children: [
+                Expanded(child: leading),
+                SizedBox(width: context.spacing.xs),
+                detailsButton,
+              ],
+            ),
+        if (summary.trustStatus == 'under_appeal')
+          Text('Appeal in progress', style: context.textTheme.bodySmall),
+        if (summary.trustStatus == 'actioned')
+          Text('Content restricted', style: context.textTheme.bodySmall),
+        if (summary.timeline.moderation == 'pending_review')
+          Text('Review pending', style: context.textTheme.bodySmall),
+        if (summary.proofSignalsProvided)
+          Text(
+            'Supporting evidence supplied',
+            style: context.textTheme.bodySmall,
+          ),
+        if (leading == null || stackDisclosure) detailsButton,
+        if (_expanded)
+          Padding(
+            padding: EdgeInsets.only(bottom: context.spacing.sm),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  summary.hasAppeal || summary.trustStatus == 'under_appeal'
+                      ? 'An appeal is on record. A declaration or attached evidence '
+                            'does not independently verify authorship.'
+                      : 'The authorship label records a declaration or assessment. '
+                            'A declaration does not independently verify authorship.',
+                  style: context.textTheme.bodySmall,
+                ),
+                TextButton(
+                  onPressed: widget.onTap,
+                  style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                  child: const Text('View content history'),
+                ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 }
@@ -77,7 +203,7 @@ class _TimelineChip extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
         color: colors.background,
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(context.radius.sm),
         border: Border.all(color: colors.border),
       ),
       child: Row(
@@ -85,11 +211,13 @@ class _TimelineChip extends StatelessWidget {
         children: [
           Icon(icon, size: 12, color: colors.foreground),
           const SizedBox(width: 4),
-          Text(
-            label,
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: colors.foreground,
-              fontWeight: FontWeight.w600,
+          Flexible(
+            child: Text(
+              '$label: ${state.replaceAll('_', ' ')}',
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: colors.foreground,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ],
@@ -109,7 +237,8 @@ class _StatusChip extends StatelessWidget {
       'under_appeal' => 'Under appeal',
       'actioned' => 'Actioned',
       'verified_signals_attached' => 'Verified signals attached',
-      _ => 'No extra signals',
+      'no_extra_signals' => 'No extra signals',
+      _ => status.replaceAll('_', ' '),
     };
     final colors = _colorsForState(context, status);
 
@@ -117,7 +246,7 @@ class _StatusChip extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
         color: colors.background,
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(context.radius.sm),
         border: Border.all(color: colors.border),
       ),
       child: Text(

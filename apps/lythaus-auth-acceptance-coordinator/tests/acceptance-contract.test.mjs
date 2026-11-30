@@ -38,7 +38,7 @@ test('acceptance run validation accepts the uuidv7 identifiers it generates', ()
 
 test('acceptance evidence is server derived and human interaction remains required', () => {
   const pendingResponses = coordinator.split("status: 'HUMAN_ACCEPTANCE_REQUIRED'").slice(1);
-  assert.equal(pendingResponses.length, 2);
+  assert.equal(pendingResponses.length, 5);
   assert.ok(pendingResponses.every((response) => response.slice(0, 320).includes('candidateDependencies: dependencies')));
   assert.match(coordinator, /source: 'runtime_observation'/);
   assert.match(coordinator, /outboxSummary: \{ source: 'read_only_database_query'/);
@@ -52,6 +52,31 @@ test('acceptance evidence is server derived and human interaction remains requir
   assert.doesNotMatch(observer, /\b(?:INSERT|UPDATE|DELETE|ALTER|CREATE|DROP)\b/);
 });
 
+test('live acceptance pins dependencies and records expired link, cooldown and account isolation proof', () => {
+  assert.match(coordinator, /body\.candidateDependencies === undefined/);
+  assert.match(coordinator, /acceptance_context_dependencies_required/);
+  assert.match(coordinator, /auth\.acceptance\.expired_verification_rejected/);
+  assert.match(coordinator, /auth\.acceptance\.resend_cooldown_observed/);
+  assert.match(coordinator, /auth\.acceptance\.account_switch_verified/);
+  assert.match(coordinator, /primarySessionRetainedAfterSecondaryLogout: true/);
+  assert.match(coordinator, /password: newPassword/);
+  assert.match(coordinator, /formatVersion: 'lythaus-real-email-acceptance-v3'/);
+  assert.match(coordinator, /source: 'cloudflare_email_sending_lifecycle'/);
+  assert.match(coordinator, /source: 'protected_human_mailbox_link_completion'/);
+  assert.match(coordinator, /expired_verification_required/);
+  assert.match(coordinator, /resend_cooldown_required/);
+  assert.match(coordinator, /account_switch_required/);
+});
+
+test('read-only subject diagnostic expiry is encrypted with and bounded to the exact Admin candidate', () => {
+  assert.match(coordinator, /subjectDiagnosticExpiresAt\?: string/);
+  assert.match(coordinator, /candidateDependencies\.admin\.status !== 'NEW_CANDIDATE'/);
+  assert.match(coordinator, /diagnosticRemainingMs > 3 \* 60 \* 60 \* 1000/);
+  assert.match(coordinator, /diagnosticRemainingMs < 100 \* 60 \* 1000/);
+  assert.match(coordinator, /candidateDependencies: await candidateDependencies\(env, run\) \?\? null/);
+  assert.match(coordinator, /subjectDiagnosticExpiresAt/);
+});
+
 test('service readiness authorization survives the Access edge without weakening human Access validation', () => {
   assert.match(coordinator, /request\.headers\.get\('x-lythaus-readiness-token'\)/);
   assert.match(coordinator, /request\.headers\.get\('authorization'\)\?\.match\(\/\^Bearer/);
@@ -62,12 +87,30 @@ test('service readiness authorization survives the Access edge without weakening
 test('refresh revocation proof is encrypted, bounded, and cleared after use', () => {
   assert.match(migration, /pre_reset_refresh_ciphertext text/);
   assert.match(migration, /pre_reset_refresh_encryption_key_version text/);
-  assert.match(coordinator, /candidate_pre_reset_refresh_accepted/);
+  assert.match(coordinator, /requireAcceptanceRejection\(\{ status: revokedRefresh.response.status/);
+  assert.match(coordinator, /401, \['refresh_token_invalid', 'refresh_token_reuse'\]/);
   assert.match(coordinator, /pre_reset_refresh_ciphertext = NULL/);
   assert.match(coordinator, /password_reset_sessions_revoked/);
   assert.match(coordinator, /SET status = 'completed'/);
   assert.match(coordinator, /completed_at = now\(\)/);
   assert.doesNotMatch(controlPanel, /localStorage|sessionStorage/);
+});
+
+test('human mutations cannot use the observer service token and mailbox lookup never needs token hashes', () => {
+  for (const operation of ['startRegistration', 'prepareResend', 'requestReset', 'initialSessionProof', 'sessionProof']) {
+    assert.match(coordinator.slice(coordinator.indexOf(`async function ${operation}`), coordinator.indexOf(`async function ${operation}`)+220), /await accessSubject\(request, env\)/);
+  }
+  assert.doesNotMatch(coordinator, /WHERE token_hash/);
+  assert.match(coordinator, /acceptanceContextToken\(await runContext/);
+  assert.match(coordinator, /acceptanceContextDigest\(acceptanceContextToken\(context\)\)/);
+  assert.match(coordinator, /completed.body.legacyRecovered !== true/);
+  assert.match(publicApi, /'relink_required', true/);
+  const challengeObserver = publicApi.slice(publicApi.indexOf('async function observeAcceptanceChallenge'), publicApi.indexOf('async function verifyEmail'));
+  assert.match(challengeObserver, /await acceptanceContext\(request, env\)/);
+  assert.match(challengeObserver, /if \(!acceptance\) throw new Error\('authentication_required'\)/);
+  assert.match(challengeObserver, /o.acceptance_run_id=r.id/);
+  assert.match(challengeObserver, /WHERE r.id=\$1 AND t.token_hash=decode\(\$2,'base64'\)/);
+  assert.doesNotMatch(challengeObserver, /return.*token_hash|return.*email_ciphertext/);
 });
 
 test('candidate registration binds only a production-acceptance identity to its run', () => {

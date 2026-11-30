@@ -156,6 +156,11 @@ describe('critical response examples', () => {
   }> = [
     { label: 'email auth', pathKey: '/auth/email', method: 'post', status: '200', exampleKey: 'success' },
     { label: 'auth userinfo', pathKey: '/auth/userinfo', method: 'get', status: '200', exampleKey: 'authenticated' },
+    { label: 'Free membership access', pathKey: '/subscription/status', method: 'get', status: '200', exampleKey: 'free' },
+    { label: 'Premium membership access', pathKey: '/subscription/status', method: 'get', status: '200', exampleKey: 'premium' },
+    { label: 'Black membership access', pathKey: '/subscription/status', method: 'get', status: '200', exampleKey: 'black' },
+    { label: 'membership access unauthorized', pathKey: '/subscription/status', method: 'get', status: '401', exampleKey: 'unauthenticated' },
+    { label: 'membership access unavailable', pathKey: '/subscription/status', method: 'get', status: '500', exampleKey: 'unavailable' },
     {
       label: 'password reset request',
       pathKey: '/auth/password/reset/request',
@@ -211,9 +216,45 @@ describe('critical response examples', () => {
       `${method.toUpperCase()} ${pathKey} ${status}`
     );
   });
+
+  test('membership status exposes only the server-issued tier and feed entitlements', () => {
+    const status = deref(getResponseContent('/subscription/status', 'get', '200').schema);
+    expect(status.required).toEqual(['tier', 'entitlements']);
+    expect(Object.keys(status.properties)).toEqual(['tier', 'entitlements']);
+    expect(status.properties.tier.enum).toEqual(['free', 'premium', 'black']);
+
+    const entitlements = status.properties.entitlements;
+    expect(entitlements.required).toEqual(['maxCustomFeeds', 'newsBoardAccess']);
+    expect(entitlements.properties.maxCustomFeeds.minimum).toBe(1);
+    expect(entitlements.properties.maxCustomFeeds.maximum).toBe(3);
+    expect(entitlements.properties.newsBoardAccess.enum).toEqual(['none', 'full']);
+    const unavailable = deref(getResponseContent('/subscription/status', 'get', '500').schema);
+    expect(unavailable.required).toEqual(['error', 'correlationId']);
+    expect(unavailable.properties.error.enum).toEqual(['request_failed']);
+  });
 });
 
 describe('critical parameter contracts', () => {
+  test('private owner comment pages validate pending replies and reject foreign-body extras', () => {
+    const content = getResponseContent('/users/me/comments', 'get', '200');
+    const comment = {
+      id: '0192c000-0000-7000-8000-000000000001',
+      authorId: '0192c000-0000-7000-8000-000000000002',
+      postId: '0192c000-0000-7000-8000-000000000003',
+      parentId: '0192c000-0000-7000-8000-000000000004',
+      depth: 1, body: 'Synthetic pending reply',
+      declaredCreationMode: 'human', moderationState: 'under_review', deleted: false,
+      createdAt: '2026-10-10T10:00:00Z', updatedAt: '2026-10-10T10:00:00Z',
+    };
+    const page = { items: [comment], nextCursor: null, correlationId: 'synthetic-request' };
+    expectValidSchema(content.schema, page, 'GET /users/me/comments pending reply');
+    const validate = ajv.compile(deref(content.schema));
+    expect(validate({ ...page, items: [{ ...comment, parentBody: 'Foreign parent body' }] })).toBe(false);
+    expect(validate({ ...page, items: [{ ...comment, moderationState: 'blocked' }] })).toBe(false);
+    expect(validate({ ...page, items: [{ ...comment, deleted: true }] })).toBe(false);
+    expectValidSchema(content.schema, { items: [], nextCursor: null }, 'GET /users/me/comments empty');
+    expect(getOperation('/users/me/comments', 'get').security).toEqual([{ bearerAuth: [] }]);
+  });
   test('feed query fixtures stay schema-valid', () => {
     expectValidSchema(getParameterSchema('/feed', 'get', 'cursor', 'query'), 'first', 'GET /feed cursor');
     expectValidSchema(getParameterSchema('/feed', 'get', 'limit', 'query'), 20, 'GET /feed limit');
@@ -240,10 +281,11 @@ describe('critical parameter contracts', () => {
       expect(conflict?.content?.['application/json']?.schema).toBeDefined();
       const errors = Object.values(conflict?.content?.['application/json']?.examples ?? {})
         .map((example: any) => example?.value?.error);
+      const supportMutation = operation.tags?.includes('SupportFeedback') || operation.tags?.includes('AdminSupportFeedback');
       expect(errors).toEqual(expect.arrayContaining([
-        'idempotency_key_conflict',
-        'idempotency_in_progress',
-        'idempotency_outcome_unknown',
+        ...(supportMutation
+          ? ['support_idempotency_conflict', 'support_revision_conflict', 'support_closed']
+          : ['idempotency_key_conflict', 'idempotency_in_progress', 'idempotency_outcome_unknown']),
       ]));
     }
 

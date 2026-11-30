@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import pg from 'pg';
 import { expectedMigrationPrefix, loadApprovedMigrations } from './planetscale-migration-manifest.mjs';
-import { APPLICATION_SCHEMAS, approvedPost0016Expectation, runtimeSchemaFingerprint } from './product-integrity-schema-contract.mjs';
+import { APPLICATION_SCHEMAS, approvedReleaseExpectation, REQUIRED_RELEASE_SCHEMA_VERSION, runtimeSchemaFingerprint } from './product-integrity-schema-contract.mjs';
+import { classifyMigrationState, assertCompleteMigrationPostconditions } from './planetscale-migration-reconciliation.mjs';
+import {rebindGrantPayload,inspectRebindCapabilityCatalog} from './admin-subject-rebind-capability.mjs';
 
 const { Client } = pg;
 const branch = process.env.PSCALE_BRANCH_NAME ?? '';
@@ -11,9 +13,11 @@ const emitContract = process.argv.includes('--emit-contract');
 const committedOnly = process.argv.includes('--committed') || process.env.CI === 'true';
 const requireBudgetMigration = process.env.REQUIRE_BUDGET_MIGRATION === 'true';
 const requireProductIntegrityMigration = process.env.REQUIRE_PRODUCT_INTEGRITY_MIGRATION === 'true';
+const releaseVersionNumber = REQUIRED_RELEASE_SCHEMA_VERSION.slice(0, 4);
+const releaseLabel = `post-${releaseVersionNumber}`;
 const manifest = loadApprovedMigrations({ committedOnly });
-const post0016Expectation = requireProductIntegrityMigration || emitContract
-  ? approvedPost0016Expectation(
+const releaseExpectation = requireProductIntegrityMigration || emitContract
+  ? approvedReleaseExpectation(
     process.env.EXPECTED_DATABASE_SCHEMA_FINGERPRINT ?? '',
     process.env.EXPECTED_DATABASE_RELATION_COUNT ?? '',
   )
@@ -33,6 +37,8 @@ if (connection.searchParams.get('sslmode') !== 'verify-full') throw new Error('p
 if (connection.searchParams.get('sslrootcert') === 'system') connection.searchParams.delete('sslrootcert');
 
 async function schemaContract(client, registryRows) {
+  const rebindCapability=await inspectRebindCapabilityCatalog(client,JSON.parse(process.env.PSCALE_ROLE_IDENTIFIERS??'{}'),
+    rebindGrantPayload({committedOnly}));
   const schemaParams = APPLICATION_SCHEMAS.map((_, index) => `$${index + 1}`).join(', ');
   // Keep a single pg.Client strictly sequential. Concurrent client.query()
   // calls are deprecated by node-postgres and will be rejected in pg@9.
@@ -75,12 +81,14 @@ async function schemaContract(client, registryRows) {
     ['extensions', extensions.rows],
     ['migrations', registryRows],
   ];
+  if(rebindCapability.state==='CATALOG_VERIFIED')catalogSections.push(['adminRecoveryCapability',[rebindCapability]]);
   const catalogPayload = catalogSections
     .map(([name, rows]) => `--${name}--\n${rows.map((row) => JSON.stringify(row)).join('\n')}`)
     .join('\n');
   return {
     fingerprint: runtimeSchemaFingerprint(relations.rows, registryRows),
-    relationCount: relations.rowCount ?? relations.rows.length,
+    relationCount: relations.rowCount??relations.rows.length,
+    rebindCapability,
     relations: relations.rows,
     catalogFingerprint: createHash('sha256').update(catalogPayload).digest('hex'),
   };
@@ -96,7 +104,7 @@ function fingerprintMismatch(contract, expectation) {
   const missing = [...expected].filter((key) => !observed.has(key)).sort();
   const extra = [...observed].filter((key) => !expected.has(key)).sort();
   return new Error(
-    `production post-0016 schema fingerprint mismatch: observed=${contract.fingerprint}; expected=${expectation.fingerprint}; `
+    `production ${releaseLabel} schema fingerprint mismatch: observed=${contract.fingerprint}; expected=${expectation.fingerprint}; `
     + `relations=${contract.relationCount}/${expectation.relationCount}; missing=${JSON.stringify(missing)}; extra=${JSON.stringify(extra)}`,
   );
 }
@@ -136,7 +144,7 @@ async function verifyWaitlistCatalog(client) {
        WHERE table_schema = 'system' AND table_name = 'transactional_email_outbox'
          AND column_name = 'acceptance_run_id' AND udt_name = 'uuid'
     ) AS acceptance_outbox_run_binding`);
-  if (Object.values(result.rows[0] ?? {}).some((value) => value !== true)) throw new Error('production post-0016 catalog contract is incomplete');
+  if (Object.values(result.rows[0] ?? {}).some((value) => value !== true)) throw new Error(`production ${releaseLabel} catalog contract is incomplete`);
 }
 
 async function verifyWaitlistPrivileges(client) {
@@ -144,8 +152,9 @@ async function verifyWaitlistPrivileges(client) {
   const runtime = roleIdentifiers.lythaus_runtime;
   const admin = roleIdentifiers.lythaus_admin;
   const privacy = roleIdentifiers.lythaus_privacy;
-  if (![runtime, admin, privacy].every((value) => /^pscale_api_[a-z0-9]+$/.test(value ?? ''))) {
-    throw new Error('post-0016 privilege verification requires canonical PlanetScale role identifiers');
+  const jobs = roleIdentifiers.lythaus_jobs;
+  if (![runtime, admin, privacy, jobs].every((value) => /^pscale_api_[a-z0-9]+$/.test(value ?? ''))) {
+    throw new Error(`${releaseLabel} privilege verification requires canonical PlanetScale role identifiers`);
   }
   const result = await client.query(`SELECT
     has_schema_privilege($1, 'system', 'USAGE') AS runtime_system_usage,
@@ -185,8 +194,14 @@ async function verifyWaitlistPrivileges(client) {
     has_table_privilege($3, 'marketing.waitlist_signups', 'DELETE') AS privacy_delete,
     has_column_privilege($3, 'marketing.waitlist_signups', 'purge_after', 'SELECT') AS privacy_select_purge,
     has_column_privilege($3, 'marketing.waitlist_signups', 'email_ciphertext', 'SELECT') AS privacy_select_ciphertext,
-    has_table_privilege($3, 'system.transactional_email_outbox', 'SELECT') AS privacy_email_outbox_select`,
-  [runtime, admin, privacy]);
+    has_table_privilege($3, 'system.transactional_email_outbox', 'SELECT') AS privacy_email_outbox_select,
+    has_column_privilege($1, 'system.audit_events', 'reason_code', 'INSERT') AS runtime_recovery_audit_insert,
+    (SELECT bool_and(has_column_privilege($4, t, c, 'SELECT'))
+       FROM unnest(ARRAY['identity.email_verification_tokens','identity.password_reset_tokens']) t
+       CROSS JOIN unnest(ARRAY['id','user_id','expires_at','consumed_at','superseded_at']) c) AS jobs_challenge_metadata_select,
+    has_column_privilege($4, 'identity.email_verification_tokens', 'token_hash', 'SELECT') AS jobs_verification_hash_select,
+    has_column_privilege($4, 'identity.password_reset_tokens', 'token_hash', 'SELECT') AS jobs_reset_hash_select`,
+  [runtime, admin, privacy, jobs]);
   const row = result.rows[0];
   if (!row?.runtime_system_usage || !row.runtime_rate_select || !row.runtime_rate_insert || !row.runtime_rate_update
     || !row.runtime_admin_memberships_select || row.runtime_admin_memberships_insert
@@ -202,7 +217,9 @@ async function verifyWaitlistPrivileges(client) {
     || !row.admin_acceptance_runs_select || !row.admin_acceptance_events_select
     || row.admin_verification_token_hash_select || row.admin_reset_token_hash_select || row.admin_acceptance_context_select
     || !row.admin_provider_message_id_select
-    || !row.privacy_delete || !row.privacy_select_purge || row.privacy_select_ciphertext || !row.privacy_email_outbox_select) {
+    || !row.privacy_delete || !row.privacy_select_purge || row.privacy_select_ciphertext || !row.privacy_email_outbox_select
+    || !row.runtime_recovery_audit_insert || !row.jobs_challenge_metadata_select
+    || row.jobs_verification_hash_select || row.jobs_reset_hash_select) {
     throw new Error('production waitlist/runtime least-privilege contract failed');
   }
 }
@@ -212,7 +229,7 @@ await client.connect();
 try {
   await client.query('BEGIN READ ONLY');
   const registry = await client.query('SELECT version, checksum FROM system.schema_migrations ORDER BY version');
-  const through = requireProductIntegrityMigration || emitContract ? '0016_transactional_email_envelope_boundary.sql' : requireBudgetMigration ? '0009_cost_budget_enforcement.sql' : '0008_legacy_relink_status.sql';
+  const through = requireProductIntegrityMigration || emitContract ? REQUIRED_RELEASE_SCHEMA_VERSION : requireBudgetMigration ? '0009_cost_budget_enforcement.sql' : '0008_legacy_relink_status.sql';
   const expected = expectedMigrationPrefix(through);
   if (registry.rows.length !== expected.length) throw new Error(`production migration registry contains ${registry.rows.length} entries; expected ${expected.length}`);
   expected.forEach((migration, index) => {
@@ -220,19 +237,21 @@ try {
     if (row?.version !== migration.name || row?.checksum !== migration.appliedSha256) throw new Error(`production migration registry mismatch: ${migration.name}`);
   });
   if (requireProductIntegrityMigration || emitContract) {
+    const releaseMigrations = expected.filter(({name}) => name >= '0017_').map(({name}) => name);
+    for (const state of await classifyMigrationState(client, releaseMigrations)) assertCompleteMigrationPostconditions(state);
     await verifyWaitlistCatalog(client);
     await verifyWaitlistPrivileges(client);
     const contract = await schemaContract(client, registry.rows);
     if (emitContract) {
       console.log(JSON.stringify({ branch, ...contract, relations: undefined }));
     } else {
-      if (contract.fingerprint !== post0016Expectation.fingerprint) throw fingerprintMismatch(contract, post0016Expectation);
-      if (contract.relationCount !== post0016Expectation.relationCount) {
-        throw new Error(`production post-0016 relation count is ${contract.relationCount}; expected ${post0016Expectation.relationCount}`);
+      if (contract.fingerprint !== releaseExpectation.fingerprint) throw fingerprintMismatch(contract, releaseExpectation);
+      if (contract.relationCount !== releaseExpectation.relationCount) {
+        throw new Error(`production ${releaseLabel} relation count is ${contract.relationCount}; expected ${releaseExpectation.relationCount}`);
       }
-      console.log(`Observed post-0016 schema fingerprint: ${contract.fingerprint}`);
-      console.log(`Observed post-0016 relation count: ${contract.relationCount}`);
-      console.log(`Observed post-0016 catalog SHA-256: ${contract.catalogFingerprint}`);
+      console.log(`Observed ${releaseLabel} schema fingerprint: ${contract.fingerprint}`);
+      console.log(`Observed ${releaseLabel} relation count: ${contract.relationCount}`);
+      console.log(`Observed ${releaseLabel} catalog SHA-256: ${contract.catalogFingerprint}`);
     }
   }
   await client.query('ROLLBACK');

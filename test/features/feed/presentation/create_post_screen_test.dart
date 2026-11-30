@@ -1,6 +1,8 @@
 /// Widget tests for post creation form
 library;
 
+import 'package:lythaus/features/feed/application/content_recovery_storage.dart';
+import '../../../helpers/content_recovery.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -119,6 +121,9 @@ void main() {
   }) {
     return ProviderScope(
       overrides: [
+        contentRecoveryStorageProvider.overrideWithValue(
+          MemoryContentRecoveryStorage(),
+        ),
         postRepositoryProvider.overrideWithValue(mockRepository),
         authStateProvider.overrideWith((ref) {
           return MockAuthStateNotifier(user);
@@ -312,6 +317,9 @@ void main() {
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
+              contentRecoveryStorageProvider.overrideWithValue(
+                MemoryContentRecoveryStorage(),
+              ),
               postRepositoryProvider.overrideWithValue(mockRepository),
               authStateProvider.overrideWith((ref) {
                 return MockAuthStateNotifier(createTestUser());
@@ -503,7 +511,7 @@ void main() {
     });
 
     group('Discard Confirmation', () {
-      testWidgets('shows discard dialog when closing with unsaved content', (
+      testWidgets('preserves saved text without a discard prompt', (
         tester,
       ) async {
         await tester.pumpWidget(createTestWidget(user: createTestUser()));
@@ -511,22 +519,20 @@ void main() {
 
         // Enter text
         final textField = find.byType(TextField);
-        await tester.enterText(textField, 'Unsaved post content');
-        await tester.pump();
+        await tester.enterText(textField, 'Saved post content');
+        await tester.pumpAndSettle();
+        expect(find.text('Draft saved on this device.'), findsOneWidget);
 
         // Tap close button
         final closeButton = find.byIcon(Icons.close);
         await tester.tap(closeButton);
         await tester.pumpAndSettle();
 
-        // Should show discard dialog
-        expect(find.text('Discard post?'), findsOneWidget);
+        expect(find.text('Discard post?'), findsNothing);
         expect(
-          find.text('Your post will be lost if you close this screen.'),
-          findsOneWidget,
+          tester.widget<TextField>(textField).controller!.text,
+          'Saved post content',
         );
-        expect(find.text('Keep editing'), findsOneWidget);
-        expect(find.text('Discard'), findsOneWidget);
       });
 
       testWidgets('closes without dialog when text is empty', (tester) async {
@@ -547,7 +553,12 @@ void main() {
   group('PostCreationNotifier Unit Tests', () {
     test('updateText updates state', () {
       final container = ProviderContainer(
-        overrides: [postRepositoryProvider.overrideWithValue(mockRepository)],
+        overrides: [
+          contentRecoveryStorageProvider.overrideWithValue(
+            MemoryContentRecoveryStorage(),
+          ),
+          postRepositoryProvider.overrideWithValue(mockRepository),
+        ],
       );
       addTearDown(container.dispose);
 
@@ -559,7 +570,12 @@ void main() {
 
     test('validate returns error for empty text', () {
       final container = ProviderContainer(
-        overrides: [postRepositoryProvider.overrideWithValue(mockRepository)],
+        overrides: [
+          contentRecoveryStorageProvider.overrideWithValue(
+            MemoryContentRecoveryStorage(),
+          ),
+          postRepositoryProvider.overrideWithValue(mockRepository),
+        ],
       );
       addTearDown(container.dispose);
 
@@ -571,7 +587,12 @@ void main() {
 
     test('validate returns error for text exceeding max length', () {
       final container = ProviderContainer(
-        overrides: [postRepositoryProvider.overrideWithValue(mockRepository)],
+        overrides: [
+          contentRecoveryStorageProvider.overrideWithValue(
+            MemoryContentRecoveryStorage(),
+          ),
+          postRepositoryProvider.overrideWithValue(mockRepository),
+        ],
       );
       addTearDown(container.dispose);
 
@@ -584,7 +605,12 @@ void main() {
 
     test('validate returns null for valid text', () {
       final container = ProviderContainer(
-        overrides: [postRepositoryProvider.overrideWithValue(mockRepository)],
+        overrides: [
+          contentRecoveryStorageProvider.overrideWithValue(
+            MemoryContentRecoveryStorage(),
+          ),
+          postRepositoryProvider.overrideWithValue(mockRepository),
+        ],
       );
       addTearDown(container.dispose);
 
@@ -598,7 +624,12 @@ void main() {
 
     test('reset clears state', () {
       final container = ProviderContainer(
-        overrides: [postRepositoryProvider.overrideWithValue(mockRepository)],
+        overrides: [
+          contentRecoveryStorageProvider.overrideWithValue(
+            MemoryContentRecoveryStorage(),
+          ),
+          postRepositoryProvider.overrideWithValue(mockRepository),
+        ],
       );
       addTearDown(container.dispose);
 

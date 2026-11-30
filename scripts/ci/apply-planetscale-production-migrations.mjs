@@ -3,6 +3,12 @@ import path from 'node:path';
 import pg from 'pg';
 import { APPROVED_MIGRATIONS, loadApprovedMigrations } from './planetscale-migration-manifest.mjs';
 import { assertCompleteMigrationPostconditions, assertMigrationDataPreconditions, classifyMigrationState, exactRegistryPrefix, incrementalMigrationNames, incrementalRegistryHead, migrationDataRiskReport } from './planetscale-migration-reconciliation.mjs';
+import { applyMediaQuarantineMigration, inspectMediaQuarantineMigration, verifyMediaQuarantineMigration } from './planetscale-media-quarantine-migration.mjs';
+import { MEDIA_QUARANTINE_MIGRATION_NAME } from './planetscale-media-quarantine-contract.mjs';
+import { rebindInstallConsent, installReviewedRebindCapability, withVerifiedRebindInstallation } from './admin-subject-rebind-capability.mjs';
+import { branchQualifiedDatabaseTarget } from './planetscale-0021-target-identity.mjs';
+import {assertRebindExecutorTarget,assertRebindMetadataVerifierTarget,verifyRebindExecutorProvider} from './admin-subject-rebind-executor.mjs';
+import {rebindSqlClient} from './admin-subject-rebind-connection.mjs';
 
 const { Client } = pg;
 const root = process.cwd();
@@ -12,6 +18,7 @@ const usageApproval = process.env.PLANETSCALE_MIGRATION_USAGE_APPROVED ?? '';
 const usageMaxUsd = Number(process.env.PLANETSCALE_MIGRATION_USAGE_MAX_USD ?? '0');
 const databaseUrl = process.env.PLANETSCALE_ADMIN_DATABASE_URL ?? '';
 const roleIdentifiers = JSON.parse(process.env.PSCALE_ROLE_IDENTIFIERS ?? '{}');
+const rebindConsent = rebindInstallConsent(process.env);
 
 if (branch !== 'main') throw new Error('production migrations require PSCALE_BRANCH_NAME=main');
 if (approval !== 'approved') throw new Error('production migrations require PLANETSCALE_PRODUCTION_MIGRATIONS_APPROVED=approved');
@@ -31,6 +38,13 @@ const quoteRoleIdentifier = (value) => {
 for (const label of ['runtime', 'admin', 'jobs', 'privacy', 'migrations']) {
   if (!roleIdentifiers[`lythaus_${label}`]) throw new Error(`missing PSCALE_ROLE_IDENTIFIERS entry for lythaus_${label}`);
   quoteRoleIdentifier(roleIdentifiers[`lythaus_${label}`]);
+}
+if (rebindConsent) {
+  const expected = JSON.parse(fs.readFileSync(path.join(root, 'infrastructure/cloudflare/native-hyperdrive-production.json'), 'utf8'));
+  assertRebindExecutorTarget(databaseUrl,roleIdentifiers,expected.expectedMainOriginFingerprint,rebindConsent.record.executor);
+  assertRebindMetadataVerifierTarget(process.env.PLANETSCALE_VERIFIER_DATABASE_URL,expected.expectedMainOriginFingerprint);
+  await verifyRebindExecutorProvider(process.env,rebindConsent.record.executor,
+    {requiredThrough:Date.parse(rebindConsent.record.expiresAt)+300000});
 }
 
 async function registryRows(client) {
@@ -87,13 +101,17 @@ async function applyMigration(client, migration, pendingRegistry = [], verifyPos
   }
 }
 
-async function recordFullyAppliedMigration(client, migration) {
+async function recordFullyAppliedMigration(client, migration, pendingRegistry = []) {
   await client.query('BEGIN');
   try {
     await acquireMigrationLock(client);
-    const [state] = await classifyMigrationState(client, [migration.name]);
-    verifyMigrationPostconditions(state);
-    await recordInsertOnly(client, migration);
+    if (migration.name === MEDIA_QUARANTINE_MIGRATION_NAME) {
+      await verifyMediaQuarantineMigration(client);
+    } else {
+      const [state] = await classifyMigrationState(client, [migration.name]);
+      verifyMigrationPostconditions(state);
+    }
+    for (const row of [...pendingRegistry, migration]) await recordInsertOnly(client, row);
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
@@ -147,8 +165,10 @@ async function applyGrants(client) {
   await client.query('BEGIN');
   try {
     await acquireMigrationLock(client);
-    await client.query(sql);
+    if (!rebindConsent) await client.query(sql);
+    const capability = await installReviewedRebindCapability(client, rebindConsent, roleIdentifiers);
     await client.query('COMMIT');
+    if (rebindConsent) console.log(JSON.stringify({ adminSubjectRebindCapability: capability }));
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
     throw error;
@@ -156,9 +176,18 @@ async function applyGrants(client) {
 }
 
 const { migrations } = loadApprovedMigrations({ root, committedOnly: process.env.CI === 'true' });
-const client = new Client({ connectionString: connection.toString(), ssl: { rejectUnauthorized: true } });
+const config = { connectionString: connection.toString(), ssl: { rejectUnauthorized: true } };
+const client = rebindConsent?rebindSqlClient(config,Client):new Client(config);
+let installationOwnsConnection=false;
 await client.connect();
 try {
+  if (rebindConsent) {
+    const target = branchQualifiedDatabaseTarget(databaseUrl);
+    const session = await client.query('SELECT current_database() AS database_name, current_user AS current_role, session_user AS session_role');
+    const row = session.rows[0];
+    if (session.rowCount !== 1 || row.database_name !== 'postgres' || row.current_role !== row.session_role
+      || ![target.role, target.username].includes(row.current_role)) throw new Error('admin_rebind_install_session_target_mismatch');
+  }
   const registry = await registryRows(client);
   let mode;
   let pending;
@@ -170,13 +199,23 @@ try {
     }
     mode = 'bootstrap';
     pending = migrations;
-  } else if (incrementalRegistryHead(registry) === '0016_transactional_email_envelope_boundary.sql') {
+  } else if (incrementalRegistryHead(registry) === migrations.at(-1).name) {
     mode = 'verified';
     pending = [];
+    await verifyMediaQuarantineMigration(client);
   } else if (incrementalRegistryHead(registry)) {
     const remainingNames = incrementalMigrationNames(incrementalRegistryHead(registry));
     const states = await classifyMigrationState(client, remainingNames);
-    const unsafe = states.filter(({ state }) => state === 'PARTIALLY_APPLIED');
+    const unsafe = [];
+    for (const state of states.filter(({ state: status }) => status === 'PARTIALLY_APPLIED')) {
+      if (state.name === MEDIA_QUARANTINE_MIGRATION_NAME) {
+        const staged = await inspectMediaQuarantineMigration(client);
+        if (['COLUMN_ONLY', 'INVALID_INDEX_RETRYABLE'].includes(staged.state)) continue;
+        unsafe.push({ name: state.name, state: state.state, staged });
+        continue;
+      }
+      unsafe.push(state);
+    }
     if (unsafe.length) throw new Error(`incremental migration reconciliation failed: ${JSON.stringify(unsafe)}`);
     const dataRisks = await migrationDataRiskReport(client);
     assertMigrationDataPreconditions(dataRisks);
@@ -190,11 +229,18 @@ try {
     throw new Error('production migration registry is neither a clean bootstrap nor an exact canonical migration prefix');
   }
 
+  if (rebindConsent && (mode !== 'verified' || pending.length !== 0)) {
+    throw new Error('admin_rebind_install_requires_existing_exact_migration_baseline');
+  }
   const bootstrapPending = [];
   for (const item of pending) {
     const migration = item.migration ?? item;
     process.stdout.write(`Applying ${migration.name} (${mode})\n`);
-    if (mode === 'incremental' && item.initialState === 'FULLY_APPLIED') {
+    if (migration.name === MEDIA_QUARANTINE_MIGRATION_NAME) {
+      await applyMediaQuarantineMigration(client, migration, {
+        afterVerified: () => recordFullyAppliedMigration(client, migration, mode === 'bootstrap' ? bootstrapPending.splice(0) : []),
+      });
+    } else if (mode === 'incremental' && item.initialState === 'FULLY_APPLIED') {
       await recordFullyAppliedMigration(client, migration);
     } else if (mode === 'bootstrap' && !['0000_preflight.sql', '0001_extensions_and_schemas.sql', '0002_core_tables.sql', '0003_domain_extensions.sql'].includes(migration.name)) {
       await applyMigration(client, migration, bootstrapPending.splice(0));
@@ -206,11 +252,25 @@ try {
     if (!currentRegistry || !exactRegistryPrefix(currentRegistry, migration.name)) throw new Error(`registry prefix verification failed after ${migration.name}`);
   }
   const finalRegistry = await registryRows(client);
-  if (!finalRegistry || !exactRegistryPrefix(finalRegistry, '0016_transactional_email_envelope_boundary.sql')) throw new Error('production migration registry is incomplete after apply');
-  await applyGrants(client);
-  await verifyWaitlistPrivileges(client);
-  await verifyRuntimeRateLimitPrivileges(client);
-  console.log(`Validated and applied PlanetScale production migrations on ${branch} (${mode}); no migration checksum was updated.`);
+  if (!finalRegistry || !exactRegistryPrefix(finalRegistry, migrations.at(-1).name)) throw new Error('production migration registry is incomplete after apply');
+  if(rebindConsent){
+    await verifyWaitlistPrivileges(client);
+    await verifyRuntimeRateLimitPrivileges(client);
+    let first=true;installationOwnsConnection=true;
+    const capability=await withVerifiedRebindInstallation({consent:rebindConsent,roles:roleIdentifiers,connect:async()=>{
+      if(first){first=false;return client;}
+      const reader=rebindSqlClient(config,Client);
+      try{await reader.connect();return reader;}catch{try{await reader.end();}catch{}throw new Error('admin_rebind_install_readback_connection_unverified');}
+    }});
+    console.log(JSON.stringify({adminSubjectRebindCapability:capability}));
+  }else{
+    await applyGrants(client);
+    await verifyWaitlistPrivileges(client);
+    await verifyRuntimeRateLimitPrivileges(client);
+  }
+  console.log(rebindConsent
+    ? 'Verified the existing baseline and installed only the disabled admin identity-rebind capability; canonical role grants and migrations were not applied.'
+    : `Validated and applied PlanetScale production migrations on ${branch} (${mode}); no migration checksum was updated.`);
 } finally {
-  await client.end();
+  if(!installationOwnsConnection)await client.end();
 }

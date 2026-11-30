@@ -1,3 +1,5 @@
+import 'package:lythaus/features/feed/application/content_recovery_storage.dart';
+import '../../helpers/content_recovery.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -79,6 +81,9 @@ _Harness _buildHarness({
 
   final container = ProviderContainer(
     overrides: [
+      contentRecoveryStorageProvider.overrideWithValue(
+        MemoryContentRecoveryStorage(),
+      ),
       postCreationProvider.overrideWith((ref) {
         notifier = _FakePostCreationNotifier(submitFn: submitFn, ref: ref);
         return notifier;
@@ -182,21 +187,16 @@ void main() {
     expect(find.textContaining('Retry after: 10 minutes'), findsOneWidget);
   });
 
-  testWidgets('attaches media via picker', (tester) async {
+  testWidgets('explains unavailable media without a pretend picker', (
+    tester,
+  ) async {
     final harness = _buildHarness(submitFn: (n) async => false);
-
     await tester.pumpWidget(harness.widget);
-    await tester.tap(find.text('Add media'));
-    await tester.pumpAndSettle();
-
-    await tester.enterText(
-      find.byType(TextField).last,
-      'https://example.com/img.jpg',
-    );
-    await tester.tap(find.text('Attach'));
-    await tester.pumpAndSettle();
-
-    expect(harness.notifier.state.mediaUrl, 'https://example.com/img.jpg');
+    expect(find.text('Add media'), findsNothing);
+    expect(find.text('Image'), findsNothing);
+    expect(find.text('Video'), findsNothing);
+    expect(find.textContaining('Photos are not available yet'), findsOneWidget);
+    expect(harness.notifier.state.mediaUrl, isNull);
   });
 
   testWidgets('CreateModalScreen.show opens create post screen', (

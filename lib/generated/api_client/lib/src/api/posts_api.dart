@@ -19,11 +19,15 @@ import 'package:lythaus_api_client/src/model/create_post_request.dart';
 import 'package:lythaus_api_client/src/model/error.dart';
 import 'package:lythaus_api_client/src/model/error_response.dart';
 import 'package:lythaus_api_client/src/model/forbidden_error.dart';
+import 'package:lythaus_api_client/src/model/owner_timeline_page.dart';
 import 'package:lythaus_api_client/src/model/post.dart';
 import 'package:lythaus_api_client/src/model/post_revision_response.dart';
+import 'package:lythaus_api_client/src/model/posts_comments_list503_response.dart';
 import 'package:lythaus_api_client/src/model/posts_delete200_response.dart';
 import 'package:lythaus_api_client/src/model/posts_get200_response.dart';
+import 'package:lythaus_api_client/src/model/posts_owner_view200_response.dart';
 import 'package:lythaus_api_client/src/model/rate_limit_error.dart';
+import 'package:lythaus_api_client/src/model/safety_limit_error.dart';
 import 'package:lythaus_api_client/src/model/unauthorized_error.dart';
 import 'package:lythaus_api_client/src/model/update_post_request.dart';
 import 'package:lythaus_api_client/src/model/validation_error_response.dart';
@@ -332,7 +336,7 @@ class PostsApi {
     );
   }
 
-  /// Submit a comment or one-level reply
+  /// Submit a comment or linked reply
   /// A submission is recorded as under review; it is not immediately published to public comment listings.
   ///
   /// Parameters:
@@ -439,12 +443,19 @@ class PostsApi {
   }
 
   /// List publicly visible comments
-  /// Only allowed comments are returned. Anonymous callers may read public posts; authenticated callers additionally receive relationship filtering.
+  /// Only allowed comments with currently eligible posts and ancestors are returned. Anonymous callers may read public posts; members receive relationship filtering. The conversations view pages top-level comments, newest by default. A conversationId pages its replies chronologically, preserving immediate parentId links at every level while visual depth stays capped at one. Deleted allowed ancestors remain tombstones; hidden or blocked ancestors withhold their descendants. Cursors bind the post, sort, view, conversation and microsecond snapshot. Refresh starts a new root snapshot; refresh&#x3D;true with a reply tail cursor explicitly checks for newer replies. Most relevant is unavailable until trusted comment usefulness signals are validated.
   ///
   /// Parameters:
   /// * [postId]
   /// * [cursor] - Opaque keyset cursor returned by the preceding page.
   /// * [limit]
+  /// * [view] - Omit for the legacy flat chronological list.
+  /// * [sort] - Sort top-level conversations. Replies remain chronological. Most relevant returns 503.
+  /// * [conversationId]
+  /// * [targetId] - Resolve one exact visible comment and its canonical conversation; cannot be combined with a cursor.
+  /// * [refresh] - Start a fresh reply snapshot after the supplied tail cursor. Requires conversationId.
+  /// * [revalidateIds] - Comma-separated cached root/reply UUIDs, at most 100 per request. Requires conversationId. Include the canonical root ID to revalidate its current body/tombstone and visible reply count independently of the tail cursor.
+  /// * [revalidationOnly] - Return only revalidation data without fetching a new reply page. Requires conversationId and revalidateIds; cannot be combined with a cursor or targetId.
   /// * [cancelToken] - A [CancelToken] that can be used to cancel the operation
   /// * [headers] - Can be used to add additional headers to the request
   /// * [extras] - Can be used to add flags to the request
@@ -458,6 +469,13 @@ class PostsApi {
     required String postId,
     String? cursor,
     int? limit = 25,
+    String? view,
+    String? sort,
+    String? conversationId,
+    String? targetId,
+    bool? refresh,
+    String? revalidateIds,
+    bool? revalidationOnly,
     CancelToken? cancelToken,
     Map<String, dynamic>? headers,
     Map<String, dynamic>? extra,
@@ -487,6 +505,13 @@ class PostsApi {
     final _queryParameters = <String, dynamic>{
       if (cursor != null) r'cursor': encodeQueryParameter(_serializers, cursor, const FullType(String)),
       if (limit != null) r'limit': encodeQueryParameter(_serializers, limit, const FullType(int)),
+      if (view != null) r'view': encodeQueryParameter(_serializers, view, const FullType(String)),
+      if (sort != null) r'sort': encodeQueryParameter(_serializers, sort, const FullType(String)),
+      if (conversationId != null) r'conversationId': encodeQueryParameter(_serializers, conversationId, const FullType(String)),
+      if (targetId != null) r'targetId': encodeQueryParameter(_serializers, targetId, const FullType(String)),
+      if (refresh != null) r'refresh': encodeQueryParameter(_serializers, refresh, const FullType(bool)),
+      if (revalidateIds != null) r'revalidateIds': encodeQueryParameter(_serializers, revalidateIds, const FullType(String)),
+      if (revalidationOnly != null) r'revalidationOnly': encodeQueryParameter(_serializers, revalidationOnly, const FullType(bool)),
     };
 
     final _response = await _dio.request<Object>(
@@ -801,6 +826,87 @@ class PostsApi {
     );
   }
 
+  /// Read the author&#39;s own allowed or pending post
+  /// Known-ID author-bound read. Public post/feed filters are unchanged; guests and other users never receive pending bodies.
+  ///
+  /// Parameters:
+  /// * [postId]
+  /// * [cancelToken] - A [CancelToken] that can be used to cancel the operation
+  /// * [headers] - Can be used to add additional headers to the request
+  /// * [extras] - Can be used to add flags to the request
+  /// * [validateStatus] - A [ValidateStatus] callback that can be used to determine request success based on the HTTP status of the response
+  /// * [onSendProgress] - A [ProgressCallback] that can be used to get the send progress
+  /// * [onReceiveProgress] - A [ProgressCallback] that can be used to get the receive progress
+  ///
+  /// Returns a [Future] containing a [Response] with a [PostsOwnerView200Response] as data
+  /// Throws [DioException] if API call or serialization fails
+  Future<Response<PostsOwnerView200Response>> postsOwnerView({
+    required String postId,
+    CancelToken? cancelToken,
+    Map<String, dynamic>? headers,
+    Map<String, dynamic>? extra,
+    ValidateStatus? validateStatus,
+    ProgressCallback? onSendProgress,
+    ProgressCallback? onReceiveProgress,
+  }) async {
+    final _path = r'/posts/{postId}/owner-view'.replaceAll('{' r'postId' '}', encodeQueryParameter(_serializers, postId, const FullType(String)).toString());
+    final _options = Options(
+      method: r'GET',
+      headers: <String, dynamic>{
+        ...?headers,
+      },
+      extra: <String, dynamic>{
+        'secure': <Map<String, String>>[
+          {
+            'type': 'http',
+            'scheme': 'bearer',
+            'name': 'bearerAuth',
+          },
+        ],
+        ...?extra,
+      },
+      validateStatus: validateStatus,
+    );
+
+    final _response = await _dio.request<Object>(
+      _path,
+      options: _options,
+      cancelToken: cancelToken,
+      onSendProgress: onSendProgress,
+      onReceiveProgress: onReceiveProgress,
+    );
+
+    PostsOwnerView200Response? _responseData;
+
+    try {
+      final rawResponse = _response.data;
+      _responseData = rawResponse == null ? null : _serializers.deserialize(
+        rawResponse,
+        specifiedType: const FullType(PostsOwnerView200Response),
+      ) as PostsOwnerView200Response;
+
+    } catch (error, stackTrace) {
+      throw DioException(
+        requestOptions: _response.requestOptions,
+        response: _response,
+        type: DioExceptionType.unknown,
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+
+    return Response<PostsOwnerView200Response>(
+      data: _responseData,
+      headers: _response.headers,
+      isRedirect: _response.isRedirect,
+      requestOptions: _response.requestOptions,
+      redirects: _response.redirects,
+      statusCode: _response.statusCode,
+      statusMessage: _response.statusMessage,
+      extra: _response.extra,
+    );
+  }
+
   /// Replace editable post fields and return the post to review
   ///
   ///
@@ -999,6 +1105,95 @@ class PostsApi {
     }
 
     return Response<PostRevisionResponse>(
+      data: _responseData,
+      headers: _response.headers,
+      isRedirect: _response.isRedirect,
+      requestOptions: _response.requestOptions,
+      redirects: _response.redirects,
+      statusCode: _response.statusCode,
+      statusMessage: _response.statusMessage,
+      extra: _response.extra,
+    );
+  }
+
+  /// List my own published and pending posts
+  /// Returns a private cursor-paginated timeline for the active author. Deleted, blocked, unsupported generated, or other users&#39; posts are never returned.
+  ///
+  /// Parameters:
+  /// * [limit]
+  /// * [cursor]
+  /// * [cancelToken] - A [CancelToken] that can be used to cancel the operation
+  /// * [headers] - Can be used to add additional headers to the request
+  /// * [extras] - Can be used to add flags to the request
+  /// * [validateStatus] - A [ValidateStatus] callback that can be used to determine request success based on the HTTP status of the response
+  /// * [onSendProgress] - A [ProgressCallback] that can be used to get the send progress
+  /// * [onReceiveProgress] - A [ProgressCallback] that can be used to get the receive progress
+  ///
+  /// Returns a [Future] containing a [Response] with a [OwnerTimelinePage] as data
+  /// Throws [DioException] if API call or serialization fails
+  Future<Response<OwnerTimelinePage>> usersMePostsList({
+    int? limit = 8,
+    String? cursor,
+    CancelToken? cancelToken,
+    Map<String, dynamic>? headers,
+    Map<String, dynamic>? extra,
+    ValidateStatus? validateStatus,
+    ProgressCallback? onSendProgress,
+    ProgressCallback? onReceiveProgress,
+  }) async {
+    final _path = r'/users/me/posts';
+    final _options = Options(
+      method: r'GET',
+      headers: <String, dynamic>{
+        ...?headers,
+      },
+      extra: <String, dynamic>{
+        'secure': <Map<String, String>>[
+          {
+            'type': 'http',
+            'scheme': 'bearer',
+            'name': 'bearerAuth',
+          },
+        ],
+        ...?extra,
+      },
+      validateStatus: validateStatus,
+    );
+
+    final _queryParameters = <String, dynamic>{
+      if (limit != null) r'limit': encodeQueryParameter(_serializers, limit, const FullType(int)),
+      if (cursor != null) r'cursor': encodeQueryParameter(_serializers, cursor, const FullType(String)),
+    };
+
+    final _response = await _dio.request<Object>(
+      _path,
+      options: _options,
+      queryParameters: _queryParameters,
+      cancelToken: cancelToken,
+      onSendProgress: onSendProgress,
+      onReceiveProgress: onReceiveProgress,
+    );
+
+    OwnerTimelinePage? _responseData;
+
+    try {
+      final rawResponse = _response.data;
+      _responseData = rawResponse == null ? null : _serializers.deserialize(
+        rawResponse,
+        specifiedType: const FullType(OwnerTimelinePage),
+      ) as OwnerTimelinePage;
+
+    } catch (error, stackTrace) {
+      throw DioException(
+        requestOptions: _response.requestOptions,
+        response: _response,
+        type: DioExceptionType.unknown,
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+
+    return Response<OwnerTimelinePage>(
       data: _responseData,
       headers: _response.headers,
       isRedirect: _response.isRedirect,

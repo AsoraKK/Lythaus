@@ -4,6 +4,16 @@
   "version": "0.1.0",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./wp004a": "./src/wp004a.ts",
+    "./wp004b": "./src/wp004b.ts",
+    "./wp005a": "./src/wp005a.ts",
+    "./wp005b": "./src/wp005b.ts",
+    "./wp006a": "./src/wp006a.ts",
+    "./wp006b": "./src/wp006b.ts",
+    "./wp006e": "./src/wp006e.ts",
+    "./wp007a": "./src/wp007a.ts",
+    "./wp007ah": "./src/wp007ah.ts",
+    "./wp007d": "./src/wp007d.ts"
   }
 }

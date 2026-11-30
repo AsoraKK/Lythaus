@@ -8,12 +8,15 @@
     "public-auth-runtime",
     "public-idempotency-runtime",
     "public-request-body-runtime",
+    "optional-profile-runtime",
     "public-auth-session-runtime",
     "public-content-runtime",
     "public-feed-runtime",
     "public-privacy-runtime",
     "public-waitlist-runtime",
     "admin-access-runtime",
+    "admin-account-support-runtime",
+    "admin-overview-runtime",
     "admin-waitlist-runtime",
     "admin-appeal-runtime",
     "jobs-runtime-policy"
@@ -35,20 +38,173 @@
   ],
   "domainCategoryOwners": {
     "authentication": ["public-auth-runtime", "public-auth-session-runtime", "admin-access-runtime", "worker-access-token-policy"],
-    "request-boundaries": ["public-request-body-runtime", "public-waitlist-runtime"],
+    "request-boundaries": ["public-request-body-runtime", "public-waitlist-runtime", "optional-profile-runtime"],
     "idempotency": ["public-idempotency-runtime", "reputation-persistence-policy"],
-    "content-publication": ["public-content-runtime", "content-declaration-publication-policy"],
+    "content-publication": ["public-content-runtime", "content-declaration-publication-policy", "profile-name-policy"],
     "feed-entitlements": ["public-feed-runtime", "content-social-feed-policy", "tier-entitlement-policy"],
     "privacy-dsr": ["public-privacy-runtime", "jobs-runtime-policy"],
     "moderation-appeals": ["admin-appeal-runtime", "jobs-runtime-policy", "moderation-appeal-policy"],
     "reputation": ["reputation-impact-policy", "reputation-persistence-policy"],
-    "activity-audit": ["privacy-activity-policy", "admin-appeal-runtime", "admin-waitlist-runtime", "jobs-runtime-policy"],
+    "activity-audit": ["privacy-activity-policy", "admin-appeal-runtime", "admin-waitlist-runtime", "admin-account-support-runtime", "admin-overview-runtime", "jobs-runtime-policy"],
     "security-crypto": ["worker-security-primitives", "worker-access-token-policy"],
     "notifications": ["notification-input-policy"],
     "authenticity-cost": ["authenticity-cost-admission-policy"],
     "waitlist-security": ["public-waitlist-runtime", "admin-access-runtime", "admin-waitlist-runtime", "worker-security-primitives"]
   },
   "modules": [
+    {
+      "id": "admin-overview-runtime",
+      "priority": "P2",
+      "runtimeSeam": true,
+      "sources": ["apps/lythaus-admin-api/src/overview-policy.ts", "apps/lythaus-admin-api/src/overview-runtime.ts"],
+      "tests": ["apps/lythaus-admin-api/tests/overview-policy.test.mjs", "apps/lythaus-admin-api/tests/overview-runtime.test.mjs"],
+      "rationale": "Current owner checks before cached aggregate disclosure, fail-closed audit, bounded source populations, UTC elapsed comparisons and explicit unavailable data; PostgreSQL separately reconciles records and query plans."
+    },
+    {
+      "id": "account-support-contract",
+      "priority": "P1",
+      "sources": ["packages/contracts/src/account-support.ts"],
+      "tests": ["packages/contracts/tests/account-support.test.mjs"],
+      "rationale": "Minimal account-state allowlist, strict microsecond timestamps and honest history coverage."
+    },
+    {
+      "id": "admin-account-support-runtime",
+      "priority": "P1",
+      "runtimeSeam": true,
+      "sources": ["apps/lythaus-admin-api/src/account-support-runtime.ts", "apps/lythaus-public-api/src/account-support-entrypoint.ts"],
+      "tests": ["apps/lythaus-admin-api/tests/account-support-runtime.test.mjs"],
+      "rationale": "Owner-only read-only support, private exact-email lookup, fail-closed audit and scoped history pagination; PostgreSQL separately proves existing grants."
+    },
+    {
+      "id": "optional-profile-runtime",
+      "priority": "P1",
+      "runtimeSeam": true,
+      "sources": ["apps/lythaus-public-api/src/profile-runtime-policy.ts"],
+      "tests": ["apps/lythaus-public-api/tests/profile-runtime-policy.test.mjs"],
+      "rationale": "Invoked owner profile patch validation and shared server name safeguards, including Unicode and legitimate-name false positives."
+    },
+    {
+      "id": "profile-name-policy",
+      "priority": "P1",
+      "sources": ["packages/contracts/src/profile-name-policy.ts"],
+      "tests": ["apps/lythaus-public-api/tests/profile-runtime-policy.test.mjs"],
+      "rationale": "Shared name safeguards used by owner updates and admin name parsing; the same fixture validates the Flutter precheck."
+    },
+    {
+      "id": "admin-private-email-envelope",
+      "priority": "P1",
+      "sources": ["apps/lythaus-admin-api/src/auth-email-dispatch-adapter.ts", "apps/lythaus-public-api/src/email-envelope-entrypoint.ts"],
+      "tests": ["apps/lythaus-admin-api/tests/auth-email-dispatch.test.mjs", "apps/lythaus-admin-api/tests/account-support-runtime.test.mjs"],
+      "rationale": "Private, bounded and candidate-aware identity/outbox delegation without copying keys or widening Admin grants; PostgreSQL separately proves transactions."
+    },
+    {
+      "id": "jobs-transactional-email-runtime",
+      "priority": "P1",
+      "runtimeSeam": true,
+      "sources": ["apps/lythaus-jobs/src/transactional-email-runtime.ts"],
+      "tests": ["apps/lythaus-jobs/tests/transactional-email-runtime.test.mjs", "apps/lythaus-jobs/tests/transactional-email-envelope.test.mjs", "apps/lythaus-jobs/tests/transactional-email-dispatch.test.mjs"],
+      "rationale": "Real dispatcher claim/send/failure/lifecycle code; PostgreSQL integration separately proves locks and grants."
+    },
+    {
+      "id": "transactional-email-contract",
+      "priority": "P1",
+      "sources": ["packages/contracts/src/transactional-email.ts"],
+      "tests": ["packages/contracts/tests/auth-state-and-email-policy.test.mjs", "apps/lythaus-jobs/tests/transactional-email-dispatch.test.mjs", "apps/lythaus-jobs/tests/transactional-email-runtime.test.mjs"],
+      "rationale": "Allowlisted fragment links, branded transactional templates and fail-closed retry state policy."
+    },
+    {
+      "id": "coordinator-email-landing",
+      "priority": "P1",
+      "runtimeSeam": true,
+      "sources": ["apps/lythaus-auth-acceptance-coordinator/src/email-landing.ts"],
+      "tests": ["apps/lythaus-auth-acceptance-coordinator/tests/email-landing.test.mjs"],
+      "rationale": "Scanner-safe Keeper email handoff and exact same-origin completion."
+    },
+    {
+      "id": "acceptance-context-boundary",
+      "priority": "P1",
+      "sources": ["packages/contracts/src/acceptance-context.ts"],
+      "tests": ["packages/contracts/tests/acceptance-context.test.mjs"],
+      "rationale": "Opaque mailbox context and typed fail-closed negative evidence shared by exact-candidate handlers."
+    },
+    {
+      "id": "acceptance-mailbox-provider",
+      "priority": "P1",
+      "runtimeSeam": true,
+      "sources": ["apps/lythaus-auth-acceptance-coordinator/src/mailbox-provider.ts"],
+      "tests": ["apps/lythaus-auth-acceptance-coordinator/tests/mailbox-provider.test.mjs"],
+      "rationale": "Independent recipient provider classification; mailbox receipt still requires consumed real challenges."
+    },
+    {
+      "id": "acceptance-human-access",
+      "priority": "P1",
+      "runtimeSeam": true,
+      "sources": ["apps/lythaus-auth-acceptance-coordinator/src/access-policy.ts"],
+      "tests": ["apps/lythaus-auth-acceptance-coordinator/tests/access-policy.test.mjs"],
+      "rationale": "Real RSA signature, issuer, audience and human-identity checks; service tokens cannot act as Keeper."
+    },
+    {
+      "id": "public-auth-recovery",
+      "priority": "P1",
+      "runtimeSeam": true,
+      "sources": ["apps/lythaus-public-api/src/auth-recovery-policy.ts"],
+      "tests": ["apps/lythaus-public-api/tests/auth-recovery-policy.test.mjs"],
+      "rationale": "Canonical mailbox linkage and same-user credential recovery; real PostgreSQL race tests additionally validate transactions."
+    },
+    {
+      "id": "public-auth-account-locking",
+      "priority": "P1",
+      "runtimeSeam": true,
+      "sources": ["apps/lythaus-public-api/src/auth-account-transaction.ts"],
+      "tests": ["apps/lythaus-public-api/tests/auth-account-transaction.test.mjs"],
+      "rationale": "Locked current credential/session snapshots prevent authorization issued across reset."
+    },
+    {
+      "id": "public-auth-intake",
+      "priority": "P1",
+      "runtimeSeam": true,
+      "sources": ["apps/lythaus-public-api/src/auth-intake-runtime.ts"],
+      "tests": ["apps/lythaus-public-api/tests/auth-intake-runtime.test.mjs"],
+      "rationale": "Neutral intake idempotency without storing passwords or bearer tokens."
+    },
+    {
+      "id": "transactional-email-queue-hints",
+      "priority": "P1",
+      "runtimeSeam": true,
+      "sources": ["apps/lythaus-public-api/src/auth-email-dispatch-queue.ts"],
+      "tests": ["apps/lythaus-public-api/tests/auth-email-dispatch-queue.test.mjs"],
+      "rationale": "Default-off post-commit dispatch capability, authenticated opaque queue hints and safe durable-outbox fallback without credential logging."
+    },
+    {
+      "id": "transactional-email-dispatch-authentication",
+      "priority": "P1",
+      "sources": ["packages/security/src/transactional-email-dispatch.ts"],
+      "tests": ["apps/lythaus-public-api/tests/auth-email-dispatch-queue.test.mjs"],
+      "rationale": "Domain-separated HKDF/HMAC hints reject provider-payload confusion, altered intent identifiers and unauthorized producers."
+    },
+    {
+      "id": "public-auth-password-screen",
+      "priority": "P1",
+      "runtimeSeam": true,
+      "sources": ["apps/lythaus-public-api/src/auth-password-screen.ts"],
+      "tests": ["apps/lythaus-public-api/tests/auth-password-screen.test.mjs"],
+      "rationale": "Bounded fail-closed compromised-password screening using only a range prefix."
+    },
+    {
+      "id": "public-auth-cookie-transport",
+      "priority": "P1",
+      "runtimeSeam": true,
+      "sources": ["apps/lythaus-public-api/src/auth-session-transport.ts"],
+      "tests": ["apps/lythaus-public-api/tests/auth-session-transport.test.mjs"],
+      "rationale": "Origin-bound HttpOnly refresh transport, native compatibility and cookie clearing."
+    },
+    {
+      "id": "auth-password-policy",
+      "priority": "P1",
+      "sources": ["packages/contracts/src/password-policy.ts"],
+      "tests": ["apps/lythaus-public-api/tests/auth-runtime-policy.test.mjs"],
+      "rationale": "Shared Unicode code-point creation policy and legacy login bounds."
+    },
     {
       "id": "public-auth-runtime",
       "priority": "P1",
@@ -88,6 +244,14 @@
       "sources": ["apps/lythaus-public-api/src/content-runtime-policy.ts"],
       "tests": ["apps/lythaus-public-api/tests/content-runtime-policy.test.mjs"],
       "rationale": "Invoked public Worker post, comment, reaction, relationship, and deletion transitions."
+    },
+    {
+      "id": "private-owner-content-read",
+      "priority": "P1",
+      "runtimeSeam": true,
+      "sources": ["apps/lythaus-public-api/src/owner-content-reader.ts"],
+      "tests": ["apps/lythaus-public-api/tests/owner-content-reader.test.mjs"],
+      "rationale": "Invoked author-bound private post/comment reads with publication filters preserved."
     },
     {
       "id": "public-feed-runtime",

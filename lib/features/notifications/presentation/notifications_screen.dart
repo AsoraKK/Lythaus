@@ -12,6 +12,11 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lythaus/features/auth/application/auth_providers.dart';
+import 'package:lythaus/features/auth/application/auth_session_revision.dart';
+import 'package:lythaus/ui/components/sign_in_required.dart';
+import 'package:lythaus/core/routing/deeplink_router.dart';
+import 'package:lythaus/ui/components/reading_pane.dart';
 import 'package:lythaus/features/notifications/domain/notification_models.dart'
     as models;
 import 'package:lythaus/features/notifications/application/notification_providers.dart';
@@ -29,21 +34,52 @@ class NotificationsScreen extends ConsumerStatefulWidget {
 
 class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
   final ScrollController _scrollController = ScrollController();
+  final Set<String> _pending = {};
+  bool _markingAll = false;
+  bool _opening = false;
+  ModalRoute<dynamic>? _route;
+  Animation<double>? _coverAnimation;
+  int _navigationEpoch = 0;
+  ({int session, int token})? _scheduledReload;
+  ({int session, int token}) get _sessionEpoch => (
+    session: ref.read(authSessionRevisionProvider.notifier).revision,
+    token: ref.read(tokenVersionProvider),
+  );
 
   @override
   void initState() {
     super.initState();
     _scrollController.addListener(_onScroll);
     // Load notifications on init
-    Future.microtask(
-      () => ref
+    Future.microtask(() async {
+      if (!mounted || ref.read(guestModeProvider)) return;
+      await ref
           .read(notificationsControllerProvider.notifier)
-          .loadNotifications(),
-    );
+          .loadNotifications();
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route != _route) {
+      _coverAnimation?.removeStatusListener(_onCover);
+      _route = route;
+      _coverAnimation = route?.secondaryAnimation;
+      _coverAnimation?.addStatusListener(_onCover);
+      ++_navigationEpoch;
+    }
+    if (route?.isCurrent != true) ++_navigationEpoch;
+  }
+
+  void _onCover(AnimationStatus status) {
+    if (status != AnimationStatus.dismissed) ++_navigationEpoch;
   }
 
   @override
   void dispose() {
+    _coverAnimation?.removeStatusListener(_onCover);
     _scrollController.dispose();
     super.dispose();
   }
@@ -53,6 +89,7 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
     if (_scrollController.position.pixels >=
             _scrollController.position.maxScrollExtent * 0.8 &&
         !state.isLoadingMore &&
+        !state.hasError &&
         state.continuationToken != null) {
       ref.read(notificationsControllerProvider.notifier).loadMore();
     }
@@ -64,85 +101,238 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
         .loadNotifications();
   }
 
-  Future<void> _markAsRead(models.Notification notification) async {
-    await ref
+  void _message(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<bool> _markAsRead(models.Notification notification) async {
+    final epoch = _sessionEpoch;
+    if (_pending.contains(notification.id)) return false;
+    setState(() => _pending.add(notification.id));
+    final read = await ref
         .read(notificationsControllerProvider.notifier)
         .markAsRead(notification.id);
+    if (!mounted || epoch != _sessionEpoch) return false;
+    setState(() => _pending.remove(notification.id));
+    if (!read && !_markingAll) {
+      _message(
+        'Could not confirm this notification was read. Please try again.',
+      );
+    }
+    return read;
   }
 
   Future<void> _dismiss(models.Notification notification) async {
-    await ref
+    final epoch = _sessionEpoch;
+    if (_pending.contains(notification.id)) return;
+    setState(() => _pending.add(notification.id));
+    final dismissed = await ref
         .read(notificationsControllerProvider.notifier)
         .dismiss(notification.id);
+    if (!mounted || epoch != _sessionEpoch) return;
+    setState(() => _pending.remove(notification.id));
+    if (!dismissed) {
+      _message('Could not confirm dismissal. Please refresh or try again.');
+    }
+  }
+
+  Future<void> _markAllRead() async {
+    final epoch = _sessionEpoch;
+    if (_markingAll) return;
+    setState(() => _markingAll = true);
+    final unread = ref
+        .read(notificationsControllerProvider)
+        .notifications
+        .where((item) => !item.read)
+        .toList();
+    var failures = 0;
+    for (final item in unread) {
+      if (!mounted || epoch != _sessionEpoch) return;
+      if (!await _markAsRead(item)) failures += 1;
+    }
+    if (!mounted || epoch != _sessionEpoch) return;
+    setState(() => _markingAll = false);
+    _message(
+      failures == 0
+          ? 'Loaded notifications marked as read.'
+          : 'Some notifications could not be marked as read. Please try again.',
+    );
   }
 
   Future<void> _handleTap(models.Notification notification) async {
-    if (!notification.read) {
-      await _markAsRead(notification);
+    if (_opening || _pending.contains(notification.id)) return;
+    _opening = true;
+    final epoch = _sessionEpoch;
+    final navigationEpoch = _navigationEpoch;
+    final route = ModalRoute.of(context);
+    try {
+      if (!notification.read) await _markAsRead(notification);
+      if (!mounted ||
+          epoch != _sessionEpoch ||
+          navigationEpoch != _navigationEpoch ||
+          route?.isCurrent != true ||
+          ref.read(notificationsControllerProvider).authRequired) {
+        return;
+      }
+      final link = notification.deeplink;
+      if (link == null || !DeeplinkRouter.canNavigate(link)) {
+        _message('This notification has no available destination.');
+        return;
+      }
+      await DeeplinkRouter.navigate(context, link);
+    } finally {
+      if (mounted && epoch == _sessionEpoch) _opening = false;
     }
+  }
 
-    // TODO: Navigate via deep-link
-    if (notification.deeplink != null) {
-      debugPrint('Navigate to: ${notification.deeplink}');
-      // Implement deep-link navigation here
+  void _onSessionChanged() {
+    setState(() {
+      _pending.clear();
+      _markingAll = false;
+      _opening = false;
+    });
+    final epoch = _sessionEpoch;
+    if (ref.read(currentUserProvider) == null || _scheduledReload == epoch) {
+      return;
     }
+    _scheduledReload = epoch;
+    Future.microtask(() {
+      if (_scheduledReload == epoch) _scheduledReload = null;
+      if (mounted && epoch == _sessionEpoch) {
+        ref.read(notificationsControllerProvider.notifier).loadNotifications();
+      }
+    });
   }
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(authSessionRevisionProvider, (_, _) => _onSessionChanged());
+    ref.listen(tokenVersionProvider, (_, _) => _onSessionChanged());
+    if (ref.watch(guestModeProvider)) return _signIn();
     final state = ref.watch(notificationsControllerProvider);
+    if (state.authRequired) return _signIn();
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Notifications'),
-        actions: [
-          if (state.notifications.any((n) => !n.read))
-            LythButton.tertiary(
-              size: LythButtonSize.small,
-              label: 'Mark all read',
-              onPressed: () {
-                // TODO: Implement mark all as read
-              },
-            ),
-        ],
-      ),
-      body: state.isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : state.hasError
-          ? _ErrorState(
-              message: state.errorMessage ?? 'Failed to load notifications',
-              onRetry: _handleRefresh,
-            )
-          : state.notifications.isEmpty
-          ? _EmptyState(onRefresh: _handleRefresh)
-          : RefreshIndicator(
-              onRefresh: _handleRefresh,
-              child: ListView.separated(
-                controller: _scrollController,
-                itemCount:
-                    state.notifications.length +
-                    (state.continuationToken != null ? 1 : 0),
-                separatorBuilder: (context, index) => const Divider(height: 1),
-                itemBuilder: (context, index) {
-                  if (index >= state.notifications.length) {
-                    return const Padding(
-                      padding: EdgeInsets.all(16.0),
-                      child: Center(child: CircularProgressIndicator()),
-                    );
-                  }
+    return ReadingPane(
+      child: Scaffold(
+        appBar: AppBar(title: const Text('Notifications')),
+        body: SafeArea(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 760),
+              child: Column(
+                children: [
+                  if (state.notifications.any((n) => !n.read))
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: context.spacing.lg,
+                        ),
+                        child: LythButton(
+                          variant: LythButtonVariant.tertiary,
+                          size: LythButtonSize.small,
+                          label: 'Mark all read',
+                          tooltip: 'Mark loaded notifications as read',
+                          isLoading: _markingAll,
+                          onPressed: _markingAll ? null : _markAllRead,
+                        ),
+                      ),
+                    ),
+                  Expanded(
+                    child: state.isLoading && state.notifications.isEmpty
+                        ? const Center(child: CircularProgressIndicator())
+                        : state.hasError && state.notifications.isEmpty
+                        ? _ErrorState(
+                            message: state.serviceUnavailable
+                                ? 'Notifications are not available right now.'
+                                : 'Could not load notifications. Check your connection and try again.',
+                            onRetry: _handleRefresh,
+                          )
+                        : state.notifications.isEmpty
+                        ? _EmptyState(onRefresh: _handleRefresh)
+                        : RefreshIndicator(
+                            onRefresh: _handleRefresh,
+                            child: ListView.separated(
+                              controller: _scrollController,
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              itemCount:
+                                  state.notifications.length +
+                                  (state.continuationToken != null ||
+                                          state.hasError
+                                      ? 1
+                                      : 0),
+                              separatorBuilder: (context, index) =>
+                                  const Divider(height: 1),
+                              itemBuilder: (context, index) {
+                                if (index >= state.notifications.length) {
+                                  return Padding(
+                                    padding: EdgeInsets.all(context.spacing.lg),
+                                    child: state.isLoadingMore
+                                        ? const Center(
+                                            child: CircularProgressIndicator(),
+                                          )
+                                        : Column(
+                                            children: [
+                                              if (state.hasError)
+                                                Text(
+                                                  state.loadMoreFailed
+                                                      ? 'Could not load more notifications. Your loaded notifications are still available.'
+                                                      : 'Could not refresh notifications. Your loaded notifications are still available.',
+                                                ),
+                                              LythButton.secondary(
+                                                label: state.hasError
+                                                    ? 'Retry loading'
+                                                    : 'Load more',
+                                                onPressed:
+                                                    state.hasError &&
+                                                        !state.loadMoreFailed
+                                                    ? _handleRefresh
+                                                    : () => ref
+                                                          .read(
+                                                            notificationsControllerProvider
+                                                                .notifier,
+                                                          )
+                                                          .loadMore(),
+                                              ),
+                                            ],
+                                          ),
+                                  );
+                                }
 
-                  final notification = state.notifications[index];
-                  return _NotificationCard(
-                    notification: notification,
-                    onTap: () => _handleTap(notification),
-                    onMarkRead: () => _markAsRead(notification),
-                    onDismiss: () => _dismiss(notification),
-                  );
-                },
+                                final notification = state.notifications[index];
+                                return _NotificationCard(
+                                  notification: notification,
+                                  onTap: () => _handleTap(notification),
+                                  onMarkRead: () => _markAsRead(notification),
+                                  onDismiss: () => _dismiss(notification),
+                                  busy: _pending.contains(notification.id),
+                                );
+                              },
+                            ),
+                          ),
+                  ),
+                ],
               ),
             ),
+          ),
+        ),
+      ),
     );
   }
+
+  Widget _signIn() => ReadingPane(
+    child: Scaffold(
+      appBar: AppBar(title: const Text('Notifications')),
+      body: const SignInRequired(
+        message: 'Sign in to view your notifications.',
+        returnTo: '/notifications',
+      ),
+    ),
+  );
 }
 
 // ============================================================================
@@ -152,14 +342,16 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
 class _NotificationCard extends StatelessWidget {
   final models.Notification notification;
   final VoidCallback onTap;
-  final VoidCallback onMarkRead;
-  final VoidCallback onDismiss;
+  final Future<void> Function() onMarkRead;
+  final Future<void> Function() onDismiss;
+  final bool busy;
 
   const _NotificationCard({
     required this.notification,
     required this.onTap,
     required this.onMarkRead,
     required this.onDismiss,
+    required this.busy,
   });
 
   @override
@@ -169,7 +361,7 @@ class _NotificationCard extends StatelessWidget {
     final scheme = theme.colorScheme;
     final backgroundColor = notification.read
         ? scheme.surface
-        : scheme.primaryContainer.withValues(alpha: 0.18);
+        : scheme.surfaceContainerLow;
 
     return Dismissible(
       key: Key(notification.id),
@@ -187,22 +379,16 @@ class _NotificationCard extends StatelessWidget {
         alignment: Alignment.centerRight,
       ),
       confirmDismiss: (direction) async {
+        if (busy) return false;
         if (direction == DismissDirection.startToEnd) {
-          // Left swipe: mark as read
-          onMarkRead();
-          return false;
+          await onMarkRead();
         } else {
-          // Right swipe: dismiss
-          return true;
+          await onDismiss();
         }
-      },
-      onDismissed: (direction) {
-        if (direction == DismissDirection.endToStart) {
-          onDismiss();
-        }
+        return false;
       },
       child: LythCard.clickable(
-        onTap: onTap,
+        onTap: busy ? null : onTap,
         padding: EdgeInsets.all(spacing.lg),
         backgroundColor: backgroundColor,
         child: Row(
@@ -239,35 +425,53 @@ class _NotificationCard extends StatelessWidget {
                                 ? FontWeight.normal
                                 : FontWeight.bold,
                           ),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
                       if (!notification.read)
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: BoxDecoration(
-                            color: scheme.primary,
-                            shape: BoxShape.circle,
+                        Semantics(
+                          label: 'Unread',
+                          child: Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: scheme.primary,
+                              shape: BoxShape.circle,
+                            ),
                           ),
                         ),
+                      PopupMenuButton<String>(
+                        tooltip: 'Notification actions',
+                        enabled: !busy,
+                        onSelected: (action) async {
+                          if (action == 'read') await onMarkRead();
+                          if (action == 'dismiss') await onDismiss();
+                        },
+                        itemBuilder: (_) => [
+                          if (!notification.read)
+                            const PopupMenuItem(
+                              value: 'read',
+                              child: Text('Mark as read'),
+                            ),
+                          const PopupMenuItem(
+                            value: 'dismiss',
+                            child: Text('Dismiss notification'),
+                          ),
+                        ],
+                      ),
                     ],
                   ),
                   SizedBox(height: spacing.xs),
                   Text(
                     notification.body,
                     style: theme.textTheme.bodyMedium?.copyWith(
-                      color: scheme.onSurface.withValues(alpha: 0.7),
+                      color: scheme.onSurfaceVariant,
                     ),
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
                   ),
                   SizedBox(height: spacing.sm),
                   Text(
-                    _formatTime(notification.createdAt),
+                    _formatTime(context, notification.createdAt),
                     style: theme.textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurface.withValues(alpha: 0.5),
+                      color: scheme.onSurfaceVariant,
                     ),
                   ),
                 ],
@@ -281,6 +485,7 @@ class _NotificationCard extends StatelessWidget {
 
   IconData _getCategoryIcon(models.NotificationCategory category) {
     return switch (category) {
+      models.NotificationCategory.system => Icons.notifications_outlined,
       models.NotificationCategory.social => Icons.people,
       models.NotificationCategory.safety => Icons.shield,
       models.NotificationCategory.security => Icons.lock,
@@ -294,6 +499,7 @@ class _NotificationCard extends StatelessWidget {
     ColorScheme scheme,
   ) {
     return switch (category) {
+      models.NotificationCategory.system => scheme.secondary,
       models.NotificationCategory.social => scheme.primary,
       models.NotificationCategory.safety => scheme.tertiary,
       models.NotificationCategory.security => scheme.error,
@@ -307,6 +513,7 @@ class _NotificationCard extends StatelessWidget {
     ColorScheme scheme,
   ) {
     return switch (category) {
+      models.NotificationCategory.system => scheme.onSecondary,
       models.NotificationCategory.social => scheme.onPrimary,
       models.NotificationCategory.safety => scheme.onTertiary,
       models.NotificationCategory.security => scheme.onError,
@@ -315,7 +522,7 @@ class _NotificationCard extends StatelessWidget {
     };
   }
 
-  String _formatTime(DateTime time) {
+  String _formatTime(BuildContext context, DateTime time) {
     final now = DateTime.now();
     final diff = now.difference(time);
 
@@ -323,7 +530,7 @@ class _NotificationCard extends StatelessWidget {
     if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
     if (diff.inHours < 24) return '${diff.inHours}h ago';
     if (diff.inDays < 7) return '${diff.inDays}d ago';
-    return '${time.month}/${time.day}/${time.year}';
+    return MaterialLocalizations.of(context).formatCompactDate(time.toLocal());
   }
 }
 
@@ -367,34 +574,40 @@ class _ErrorState extends StatelessWidget {
     final spacing = context.spacing;
 
     return Center(
-      child: Padding(
-        padding: EdgeInsets.all(spacing.xxxl),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.error_outline, size: 80, color: theme.colorScheme.error),
-            SizedBox(height: spacing.xxl),
-            Text(
-              'Something went wrong',
-              style: theme.textTheme.headlineSmall?.copyWith(
-                fontWeight: FontWeight.bold,
+      child: SingleChildScrollView(
+        child: Padding(
+          padding: EdgeInsets.all(spacing.xxxl),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                Icons.error_outline,
+                size: 80,
+                color: theme.colorScheme.error,
               ),
-            ),
-            SizedBox(height: spacing.md),
-            Text(
-              message,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+              SizedBox(height: spacing.xxl),
+              Text(
+                'Something went wrong',
+                style: theme.textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.bold,
+                ),
               ),
-              textAlign: TextAlign.center,
-            ),
-            SizedBox(height: spacing.xxxl),
-            LythButton.primary(
-              label: 'Try Again',
-              onPressed: onRetry,
-              icon: Icons.refresh,
-            ),
-          ],
+              SizedBox(height: spacing.md),
+              Text(
+                message,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              SizedBox(height: spacing.xxxl),
+              LythButton.primary(
+                label: 'Try Again',
+                onPressed: onRetry,
+                icon: Icons.refresh,
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -416,38 +629,40 @@ class _EmptyState extends StatelessWidget {
     final spacing = context.spacing;
 
     return Center(
-      child: Padding(
-        padding: EdgeInsets.all(spacing.xxxl),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Icons.notifications_none_outlined,
-              size: 120,
-              color: theme.colorScheme.onSurface.withValues(alpha: 0.2),
-            ),
-            SizedBox(height: spacing.xxl),
-            Text(
-              'No Notifications',
-              style: theme.textTheme.headlineSmall?.copyWith(
-                fontWeight: FontWeight.bold,
+      child: SingleChildScrollView(
+        child: Padding(
+          padding: EdgeInsets.all(spacing.xxxl),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                Icons.notifications_none_outlined,
+                size: 64,
+                color: theme.colorScheme.onSurfaceVariant,
               ),
-            ),
-            SizedBox(height: spacing.md),
-            Text(
-              'When you get notifications, they will show up here',
-              style: theme.textTheme.bodyLarge?.copyWith(
-                color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+              SizedBox(height: spacing.xxl),
+              Text(
+                'No Notifications',
+                style: theme.textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.bold,
+                ),
               ),
-              textAlign: TextAlign.center,
-            ),
-            SizedBox(height: spacing.xxxl),
-            LythButton.secondary(
-              label: 'Refresh',
-              onPressed: onRefresh,
-              icon: Icons.refresh,
-            ),
-          ],
+              SizedBox(height: spacing.md),
+              Text(
+                'When you get notifications, they will show up here',
+                style: theme.textTheme.bodyLarge?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              SizedBox(height: spacing.xxxl),
+              LythButton.secondary(
+                label: 'Refresh',
+                onPressed: onRefresh,
+                icon: Icons.refresh,
+              ),
+            ],
+          ),
         ),
       ),
     );

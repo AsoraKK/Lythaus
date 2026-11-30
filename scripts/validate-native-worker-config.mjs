@@ -1,6 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { REQUIRED_RELEASE_SCHEMA_VERSION } from './ci/product-integrity-schema-contract.mjs';
+import { nativeWorkerDeploymentFailures, nativeWorkerSelectionFailures } from './native-worker-config-policy.mjs';
+
+const selectionFailures = nativeWorkerSelectionFailures(process.env, process.argv.slice(2));
+if (selectionFailures.length) throw new Error(selectionFailures.join('; '));
 
 const root = process.cwd();
 const configs = [
@@ -29,6 +34,14 @@ const expectedNames = {
 for (const relative of configs) {
   const file = path.join(root, relative);
   const source = fs.readFileSync(file, 'utf8');
+  if (generatedTypes.some(([config]) => config === relative)) {
+    try {
+      failures.push(...nativeWorkerDeploymentFailures(JSON.parse(source), relative)
+        .map((failure) => `${relative}: ${failure}`));
+    } catch {
+      failures.push(`${relative}: native Worker configuration must be valid JSON`);
+    }
+  }
   const production = source.slice(0, source.indexOf('"env"') === -1 ? source.length : source.indexOf('"env"'));
   if (!/"workers_dev"\s*:\s*false/.test(source)) failures.push(`${relative}: production workers_dev must be false`);
   if (!/"preview_urls"\s*:\s*false/.test(source)) failures.push(`${relative}: production preview_urls must be false`);
@@ -38,7 +51,10 @@ for (const relative of configs) {
   if (!new RegExp(`"name"\\s*:\\s*"${expectedNames[relative]}"`).test(production)) failures.push(`${relative}: production must reuse ${expectedNames[relative]}`);
   if (/"images"\s*:/.test(production)) failures.push(`${relative}: Cloudflare Images binding is forbidden for this migration`);
   if (!/HYPERDRIVE_QUERY_CACHE_MODE/.test(source) || !/disabled/.test(source)) failures.push(`${relative}: Hyperdrive cache-disabled intent missing`);
-  if (!/"EXPECTED_DATABASE_SCHEMA_VERSION"\s*:\s*"0016_transactional_email_envelope_boundary\.sql"/.test(production)) failures.push(`${relative}: production must require migration 0016`);
+  const escapedSchemaVersion = REQUIRED_RELEASE_SCHEMA_VERSION.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (!new RegExp(`"EXPECTED_DATABASE_SCHEMA_VERSION"\\s*:\\s*"${escapedSchemaVersion}"`).test(production)) {
+    failures.push(`${relative}: production must require ${REQUIRED_RELEASE_SCHEMA_VERSION}`);
+  }
   if (!/"EXPECTED_DATABASE_BUDGET_LEDGER_APPLIED"\s*:\s*"true"/.test(production)) failures.push(`${relative}: production must require the budget ledger`);
   if (/"EXPECTED_DATABASE_SCHEMA_VERSION"\s*:\s*"0008_legacy_relink_status\.sql"/.test(production)) failures.push(`${relative}: legacy 0008 production identity is forbidden`);
   if (relative.includes('public-api') && !/api\.lythaus\.co/.test(production)) failures.push(`${relative}: public API must use api.lythaus.co`);
@@ -56,7 +72,7 @@ for (const [config, types] of generatedTypes) {
   const result = spawnSync(
     npx,
     ['--yes', 'wrangler@4.123.0', 'types', '--check', types, '--config', config],
-    { cwd: root, encoding: 'utf8' },
+    { cwd: root, encoding: 'utf8', shell: process.platform === 'win32' },
   );
   if (result.error || result.status !== 0) {
     const detail = [result.stderr, result.stdout].filter(Boolean).join('\n').trim();

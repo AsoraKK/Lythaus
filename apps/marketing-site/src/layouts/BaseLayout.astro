@@ -11,8 +11,13 @@ const {
 const pageTitle = absoluteTitle ? title : title ? `${title} | Lythaus` : 'Lythaus';
 const siteUrl = Astro.site?.origin ?? 'https://lythaus.co';
 const canonicalUrl = `${siteUrl}${canonicalPath}`;
+const socialImageUrl = `${siteUrl}/brand/lythaus-four-colour/lythaus-social-card-1200x630.871084ba8f81.png`;
+import tokens from '../../../../design/tokens.json';
+import ApprovedBrand from '../components/ApprovedBrand.astro';
+import '../styles/palette.css';
 import '../styles/global.css';
 import homeOpening from '../scripts/home-opening.js?raw';
+import '../styles/brand.css';
 ---
 <!doctype html>
 <html lang="en">
@@ -23,23 +28,31 @@ import homeOpening from '../scripts/home-opening.js?raw';
     <meta name="description" content={description} />
     {noReferrer && <meta name="referrer" content="no-referrer" />}
     {noIndex && <meta name="robots" content="noindex, nofollow, noarchive" />}
-    <meta name="theme-color" content={homePage ? '#070706' : '#090a0b'} />
+    <meta name="theme-color" content={tokens.color.dark.canvas} />
     <title>{pageTitle}</title>
     <link rel="canonical" href={canonicalUrl} />
-    <link rel="icon" href="/favicon.ico" sizes="any" />
-    <link rel="icon" type="image/png" href="/favicon.png" sizes="64x64" />
+    <link rel="icon" type="image/svg+xml" href="/icons/lythaus-four-colour/favicon.843c17f8b307.svg" />
+    <link rel="icon" type="image/png" href="/icons/lythaus-four-colour/favicon-96x96.de330b9cd99a.png" sizes="96x96" />
+    <link rel="icon" type="image/x-icon" href="/icons/lythaus-four-colour/favicon.b3b17204ae17.ico" sizes="any" />
     <link rel="manifest" href="/site.webmanifest" />
-    <link rel="apple-touch-icon" type="image/png" href="/apple-touch-icon.png" sizes="180x180" />
+    <link rel="apple-touch-icon" type="image/png" href="/icons/lythaus-four-colour/apple-touch-icon.9a0cab560dae.png" sizes="180x180" />
 
     <meta property="og:type" content="website" />
     <meta property="og:title" content={pageTitle} />
     <meta property="og:description" content={description} />
     <meta property="og:url" content={canonicalUrl} />
     <meta property="og:site_name" content="Lythaus" />
+    <meta property="og:image" content={socialImageUrl} />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Lythaus wordmark" />
 
-    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content={pageTitle} />
     <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={socialImageUrl} />
+    <meta name="twitter:image:alt" content="Lythaus wordmark" />
 
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     {homePage ? (
@@ -60,18 +73,17 @@ import homeOpening from '../scripts/home-opening.js?raw';
   <body class:list={{ 'home-page': homePage }}>
     <header class="site-header">
       <a class="brand" href="/" aria-label="Lythaus home">
-        <img src="/brand/lythaus-mark.svg" alt="" width="34" height="34" />
-        <span>Lythaus</span>
+        <span class="brand-symbol-slot approved-brand" aria-hidden="true"><ApprovedBrand variant="symbol" /></span>
       </a>
       <nav class="site-nav" aria-label="Main navigation">
         {homePage ? (
           <>
-            <a href="#problem" data-nav-link="problem">Problem</a>
-            <a href="#platform" data-nav-link="platform">Platform</a>
-            <a href="#authorship" data-nav-link="authorship">Authorship</a>
-            <a href="#discovery" data-nav-link="discovery">Discovery</a>
-            <a href="#reputation" data-nav-link="reputation">Reputation</a>
-            <a href="#why-lythaus" data-nav-link="why-lythaus">Why Lythaus</a>
+            <a href="#platform" data-nav-link="platform">Share</a>
+            <a href="#discovery" data-nav-link="discovery">Conversations</a>
+            <a href="#reputation" data-nav-link="reputation">Rewards</a>
+            <a href="#authorship" data-nav-link="authorship">Trust</a>
+            <a href="/about">About</a>
+            <a href="/pricing">Pricing</a>
           </>
         ) : (
           <>
@@ -85,12 +97,12 @@ import homeOpening from '../scripts/home-opening.js?raw';
         <nav aria-label="Mobile navigation">
           {homePage ? (
             <>
-              <a href="#problem" data-nav-link="problem">Problem</a>
-              <a href="#platform" data-nav-link="platform">Platform</a>
-              <a href="#authorship" data-nav-link="authorship">Authorship</a>
-              <a href="#discovery" data-nav-link="discovery">Discovery</a>
-              <a href="#reputation" data-nav-link="reputation">Reputation</a>
-              <a href="#why-lythaus" data-nav-link="why-lythaus">Why Lythaus</a>
+              <a href="#platform" data-nav-link="platform">Share</a>
+              <a href="#discovery" data-nav-link="discovery">Conversations</a>
+              <a href="#reputation" data-nav-link="reputation">Rewards</a>
+              <a href="#authorship" data-nav-link="authorship">Trust</a>
+              <a href="/about">About</a>
+              <a href="/pricing">Pricing</a>
             </>
           ) : (
             <>
@@ -105,7 +117,7 @@ import homeOpening from '../scripts/home-opening.js?raw';
         <button class="mobile-nav-toggle" type="button" data-mobile-nav-toggle aria-controls="mobile-nav-panel" aria-expanded="false">
           Menu
         </button>
-        <a class="header-cta" href="/#waitlist">{homePage ? 'Join private beta' : 'Request invite'}</a>
+        <a class="header-cta" href="/#waitlist">Join the waitlist</a>
       </div>
     </header>
 
@@ -117,7 +129,7 @@ import homeOpening from '../scripts/home-opening.js?raw';
       <footer class="site-footer home-footer">
         <p>© 2026 Lythaus</p>
         <div class="footer-links">
-          <a href="#why-lythaus">Why Lythaus</a>
+          <a href="/about">About</a>
           <a href="/privacy">Privacy</a>
           <a href="/terms">Terms</a>
         </div>
@@ -125,8 +137,7 @@ import homeOpening from '../scripts/home-opening.js?raw';
     ) : (
       <footer class="site-footer">
         <a class="brand footer-brand" href="/" aria-label="Lythaus home">
-          <img src="/brand/lythaus-mark.svg" alt="" width="28" height="28" />
-          <span>Lythaus</span>
+          <span class="brand-wordmark-slot approved-brand" aria-hidden="true"><ApprovedBrand /></span>
         </a>
         <p>A calmer place for human ideas.</p>
         <div class="footer-links">

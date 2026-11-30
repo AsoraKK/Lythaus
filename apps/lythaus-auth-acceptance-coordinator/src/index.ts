@@ -1,7 +1,10 @@
 import type { EnvBindings } from '@lythaus/cloudflare-env';
 import { query, transaction, type DatabaseClient, type HyperdriveBinding } from '@lythaus/db';
-import { constantTimeEqual, decryptField, encryptField, hashAuthToken, randomToken, uuidv7 } from '@lythaus/security';
+import { constantTimeEqual, decryptField, encryptField, randomToken, uuidv7 } from '@lythaus/security';
 import { accessSubject } from './access-policy.ts';
+import { observeMailboxProviders } from './mailbox-provider.ts';
+import { acceptanceEmailLanding, requireEmailCompletionOrigin } from './email-landing.ts';
+import { acceptanceContextToken, requireAcceptanceRejection, requirePasswordInput } from '@lythaus/contracts';
 
 interface Env extends EnvBindings {
   WORKER_VERSION: NonNullable<EnvBindings['WORKER_VERSION']>;
@@ -9,6 +12,7 @@ interface Env extends EnvBindings {
   AUTH_ACCEPTANCE_PUBLIC_API_URL: string;
   AUTH_ACCEPTANCE_ROUTE_BASE_URL: string;
   AUTH_ACCEPTANCE_EMAIL_BASE?: string;
+  AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE?: string;
 }
 
 interface RunRow {
@@ -70,7 +74,7 @@ type CandidateDependency = {
   status: (typeof ACCEPTANCE_STATUS)[number];
   provenance: (typeof ACCEPTANCE_PROVENANCE)[number];
 };
-type CandidateDependencies = Record<AcceptanceComponent, CandidateDependency>;
+type CandidateDependencies = Record<AcceptanceComponent, CandidateDependency> & { subjectDiagnosticExpiresAt?: string };
 type RollbackVersion = { versionId: string; percentage: number };
 type RollbackRoute = { id: string; pattern: string; script: string | null };
 type AcceptanceRollbackSnapshot = {
@@ -136,7 +140,7 @@ async function acceptanceContextDigest(context: string): Promise<string> {
 function aliases(base: string, runId: string): { primary: string; resend: string } {
   const match = /^([^@+\s]{1,120})(?:\+[^@\s]+)?@([^@\s]+\.[^@\s]+)$/i.exec(base.trim());
   if (!match) throw new Error('auth_acceptance_email_base_invalid');
-  const suffix = runId.replace(/-/g, '').slice(0, 12);
+  const suffix = runId.replace(/-/g, '');
   return { primary: `${match[1]}+lythaus-${suffix}@${match[2]}`, resend: `${match[1]}+lythaus-resend-${suffix}@${match[2]}` };
 }
 
@@ -168,8 +172,8 @@ async function loadRun(env: Env, id: string, markExpired = true): Promise<RunRow
        FROM system.production_auth_acceptance_runs WHERE id = $1`, [id]);
   const run = result.rows[0];
   if (!run) throw new Error('acceptance_run_not_found');
-  if (new Date(run.expires_at).getTime() <= Date.now() && ['pending', 'in_progress'].includes(run.status)) {
-    if (markExpired) await query(env.DB_ADMIN_FRESH, `UPDATE system.production_auth_acceptance_runs SET status = 'expired' WHERE id = $1`, [id]);
+  if (new Date(run.expires_at).getTime() <= Date.now()) {
+    if (markExpired && ['pending', 'in_progress'].includes(run.status)) await query(env.DB_ADMIN_FRESH, `UPDATE system.production_auth_acceptance_runs SET status = 'expired' WHERE id = $1`, [id]);
     if (markExpired) throw new Error('acceptance_run_expired');
   }
   return run;
@@ -182,7 +186,9 @@ async function runContext(env: Env, run: RunRow): Promise<string> {
 function strictCandidateDependencies(value: unknown, candidateSourceSha: string, releaseSha?: string): CandidateDependencies {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('acceptance_context_dependencies_invalid');
   const input = value as Record<string, unknown>;
-  if (Object.keys(input).sort().join(',') !== [...ACCEPTANCE_COMPONENTS].sort().join(',')) {
+  const componentKeys = [...ACCEPTANCE_COMPONENTS].sort().join(',');
+  const keys = Object.keys(input).sort().join(',');
+  if (keys !== componentKeys && keys !== [...ACCEPTANCE_COMPONENTS, 'subjectDiagnosticExpiresAt'].sort().join(',')) {
     throw new Error('acceptance_context_dependencies_invalid');
   }
   const candidateDependencies = Object.fromEntries(ACCEPTANCE_COMPONENTS.map((component) => {
@@ -205,14 +211,25 @@ function strictCandidateDependencies(value: unknown, candidateSourceSha: string,
       status: dependency.status as CandidateDependency['status'],
       provenance: dependency.provenance as CandidateDependency['provenance'],
     }];
-  })) as CandidateDependencies;
+  })) as unknown as CandidateDependencies;
+  if (Object.hasOwn(input, 'subjectDiagnosticExpiresAt')) {
+    const expiresAt = strictTimestamp(input.subjectDiagnosticExpiresAt, 'acceptance_context_subject_diagnostic_expiry_invalid');
+    if (candidateDependencies.admin.status !== 'NEW_CANDIDATE'
+      || candidateDependencies.admin.workerName !== ACCEPTANCE_WORKERS.admin) {
+      throw new Error('acceptance_context_subject_diagnostic_candidate_invalid');
+    }
+    candidateDependencies.subjectDiagnosticExpiresAt = expiresAt;
+  }
   if (candidateDependencies.public.sourceSha !== candidateSourceSha.toLowerCase()
     || candidateDependencies.public.workerName !== 'lythaus-public-api-development') {
     throw new Error('acceptance_context_dependencies_invalid');
   }
-  if (releaseSha && Object.values(candidateDependencies).some((dependency) => (
-    dependency.status === 'NEW_CANDIDATE' && dependency.sourceSha !== releaseSha.toLowerCase()
-  ))) {
+  if (releaseSha && ACCEPTANCE_COMPONENTS.some((component) => {
+    const dependency = candidateDependencies[component];
+    return (
+      dependency.status === 'NEW_CANDIDATE' && dependency.sourceSha !== releaseSha.toLowerCase()
+    );
+  })) {
     throw new Error('acceptance_context_dependencies_invalid');
   }
   return candidateDependencies;
@@ -325,6 +342,22 @@ async function recordEvent(env: Env, runId: string, eventType: string): Promise<
      ON CONFLICT (run_id, event_type) DO NOTHING`, [uuidv7(), runId, eventType]);
 }
 
+async function recordAuditEvidence(env: Env, runId: string, action: string, targetId: string, metadata: Record<string, unknown>): Promise<void> {
+  await query(env.DB_ADMIN_FRESH,
+    `INSERT INTO system.audit_events (id, action, target_type, target_id, reason_code, correlation_id, metadata)
+     SELECT $1, $2, 'user', $3, 'AUTH_ACCEPTANCE', $4, $5::jsonb
+      WHERE NOT EXISTS (SELECT 1 FROM system.audit_events WHERE action = $2 AND correlation_id = $4)`,
+    [uuidv7(), action, targetId, runId, JSON.stringify(metadata)]);
+}
+
+async function auditEvidence(env: Env, runId: string, action: string, targetId?: string | null): Promise<{ created_at: string | Date; metadata: Record<string, unknown> } | undefined> {
+  const result = await query<{ created_at: string | Date; metadata: Record<string, unknown> }>(env.DB_ADMIN_FRESH,
+    `SELECT created_at, metadata FROM system.audit_events
+      WHERE action = $1 AND correlation_id = $2 AND ($3::uuid IS NULL OR target_id = $3::uuid)
+      ORDER BY created_at LIMIT 1`, [action, runId, targetId ?? null]);
+  return result.rows[0];
+}
+
 async function candidateFetch(env: Env, run: RunRow, path: string, init: RequestInit): Promise<Response> {
   const context = await runContext(env, run);
   const sourceSha = candidateSourceShaFromContext(context, run.release_sha);
@@ -380,13 +413,21 @@ async function createRun(request: Request, env: Env): Promise<Response> {
   const uploadedAt = strictTimestamp(body.candidateUploadedAt, 'acceptance_candidate_uploaded_at_invalid');
   const stagedAt = strictTimestamp(body.candidateStagedAt, 'acceptance_candidate_staged_at_invalid');
   if (Date.parse(stagedAt) < Date.parse(uploadedAt)) throw new Error('acceptance_candidate_stage_before_upload');
-  const candidateDependencies = body.candidateDependencies === undefined
-    ? undefined
-    : strictCandidateDependencies(body.candidateDependencies, candidateSourceSha, releaseSha);
+  if (Date.parse(stagedAt) > Date.now()) throw new Error('acceptance_candidate_stage_in_future');
+  if (body.candidateDependencies === undefined) throw new Error('acceptance_context_dependencies_required');
+  const candidateDependencies = strictCandidateDependencies(body.candidateDependencies, candidateSourceSha, releaseSha);
+  if (candidateDependencies.subjectDiagnosticExpiresAt) {
+    const diagnosticRemainingMs = Date.parse(candidateDependencies.subjectDiagnosticExpiresAt) - Date.now();
+    if (diagnosticRemainingMs <= 0
+      || diagnosticRemainingMs > 3 * 60 * 60 * 1000
+      || diagnosticRemainingMs < 100 * 60 * 1000) {
+      throw new Error('acceptance_context_subject_diagnostic_window_invalid');
+    }
+  }
   const rollbackSnapshot = body.rollbackSnapshot === undefined
     ? undefined
     : strictRollbackSnapshot(body.rollbackSnapshot, candidateDependencies);
-  if (candidateDependencies && !rollbackSnapshot) throw new Error('acceptance_rollback_snapshot_required');
+  if (!rollbackSnapshot) throw new Error('acceptance_rollback_snapshot_required');
   if (candidateDependencies && (candidateDependencies.public.versionId !== candidateVersion || candidateDependencies.public.workerName !== candidateWorker)) {
     throw new Error('acceptance_context_dependencies_invalid');
   }
@@ -398,6 +439,8 @@ async function createRun(request: Request, env: Env): Promise<Response> {
   const id = uuidv7();
   const context = JSON.stringify({ context: randomToken(32), releaseSha, candidateSourceSha, ...(candidateDependencies ? { candidateDependencies } : {}), ...(rollbackSnapshot ? { rollbackSnapshot } : {}) });
   const email = aliases(requiredSecret(env, 'AUTH_ACCEPTANCE_EMAIL_BASE'), id);
+  email.resend = aliases(requiredSecret(env, 'AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE'), id).resend;
+  await observeMailboxProviders(email.primary, email.resend);
   const encryptionKey = requiredSecret(env, 'AUTH_ACCEPTANCE_STATE_ENCRYPTION_KEY_V1');
   const [encryptedContext, encryptedPrimary, encryptedResend] = await Promise.all([
     encryptField(context, encryptionKey, 'v1'), encryptField(email.primary, encryptionKey, 'v1'), encryptField(email.resend, encryptionKey, 'v1'),
@@ -412,7 +455,7 @@ async function createRun(request: Request, env: Env): Promise<Response> {
      VALUES ($1, $2, $3, $4, $5::timestamptz, $6::timestamptz, $7::timestamptz,
              decode($8, 'base64'), $9, $10, $11, $12, decode($13, 'base64'), $14, $15, decode($16, 'base64'))`,
     [id, releaseSha, candidateWorker, candidateVersion, uploadedAt, stagedAt, expiresAt,
-      await acceptanceContextDigest(context), encryptedContext.ciphertext, encryptedContext.encryptionKeyVersion,
+      await acceptanceContextDigest(acceptanceContextToken(context)), encryptedContext.ciphertext, encryptedContext.encryptionKeyVersion,
       encryptedPrimary.ciphertext, encryptedPrimary.encryptionKeyVersion, await acceptanceContextDigest(email.primary),
       encryptedResend.ciphertext, encryptedResend.encryptionKeyVersion, await acceptanceContextDigest(email.resend)],
   );
@@ -439,6 +482,9 @@ async function runSummary(request: Request, env: Env, id: string): Promise<Respo
       WHERE acceptance_run_id = $1
       GROUP BY purpose, state
       ORDER BY purpose, state`, [id]);
+  const expiredVerification = await auditEvidence(env, id, 'auth.acceptance.expired_verification_rejected', run.resend_fixture_user_id);
+  const resendCooldown = await auditEvidence(env, id, 'auth.acceptance.resend_cooldown_observed', run.resend_fixture_user_id);
+  const accountSwitch = await auditEvidence(env, id, 'auth.acceptance.account_switch_verified', run.primary_user_id);
   return json({
     acceptanceRunId: run.id, releaseSha: run.release_sha, candidate: { workerName: run.candidate_worker, workerVersionId: run.candidate_version, sourceReleaseSha: await candidateSourceSha(env, run), uploadedAt: asIso(run.candidate_uploaded_at), stagedAt: asIso(run.candidate_staged_at) },
     candidateDependencies: await candidateDependencies(env, run) ?? null,
@@ -453,13 +499,20 @@ async function runSummary(request: Request, env: Env, id: string): Promise<Respo
       acceptedCount: Number(row.accepted_count),
       deliveredCount: Number(row.delivered_count),
     })),
+    expiredVerification: expiredVerification ? { status: 'rejected', observedAt: asIso(expiredVerification.created_at) } : { status: 'pending' },
+    resendCooldown: resendCooldown ? {
+      status: 'observed',
+      observedAt: asIso(resendCooldown.created_at),
+      retryAfterSeconds: Number(resendCooldown.metadata.retryAfterSeconds),
+    } : { status: 'pending' },
+    accountSwitch: accountSwitch ? { status: 'verified', observedAt: asIso(accountSwitch.created_at) } : { status: 'pending' },
   });
 }
 
 async function startRegistration(request: Request, env: Env, id: string): Promise<Response> {
-  await requireKeeper(request, env);
+  await accessSubject(request, env);
   const body = await readJson(request);
-  const password = typeof body.password === 'string' && body.password.length >= 15 && body.password.length <= 128 ? body.password : (() => { throw new Error('invalid_password'); })();
+  const password = requirePasswordInput(body.password, 'login');
   const turnstileToken = typeof body.turnstileToken === 'string' && body.turnstileToken.length >= 10 ? body.turnstileToken : (() => { throw new Error('turnstile_required'); })();
   const run = await loadRun(env, id);
   const email = await runEmail(env, run, 'primary');
@@ -472,13 +525,38 @@ async function startRegistration(request: Request, env: Env, id: string): Promis
 }
 
 async function prepareResend(request: Request, env: Env, id: string): Promise<Response> {
-  await requireKeeper(request, env);
+  await accessSubject(request, env);
   const body = await readJson(request);
   const turnstileToken = typeof body.turnstileToken === 'string' && body.turnstileToken.length >= 10 ? body.turnstileToken : (() => { throw new Error('turnstile_required'); })();
   const run = await loadRun(env, id);
+  const fixtureNeedsCreation = !run.resend_previous_challenge_id;
   const email = await runEmail(env, run, 'resend');
   const fixture = await candidateJson(env, run, '/internal/production-auth-acceptance/resend-fixture', { email });
   if (fixture.response.status !== 202) throw new Error('candidate_resend_fixture_rejected');
+  if (fixtureNeedsCreation) return json({ state: 'expired_verification_fixture_ready' }, { status: 202 });
+
+  const expiredProof = await auditEvidence(env, id, 'auth.acceptance.expired_verification_rejected', run.resend_fixture_user_id);
+  if (!expiredProof) throw new Error('acceptance_expired_link_proof_required');
+  const fixtureRetryAfter = fixture.body?.retryAfterSeconds;
+  const retryAfterSeconds = typeof fixtureRetryAfter === 'number' ? fixtureRetryAfter : 0;
+  if (retryAfterSeconds > 0) {
+    const before = await query<{ count: string }>(env.DB_ADMIN_FRESH,
+      `SELECT count(*)::text AS count FROM system.transactional_email_outbox
+        WHERE acceptance_run_id = $1 AND purpose = 'verification' AND user_id = $2`, [id, run.resend_fixture_user_id]);
+    const candidate = await candidateJson(env, run, '/api/auth/email', { mode: 'resend_verification', email, turnstileToken });
+    if (candidate.response.status !== 202) throw new Error('candidate_resend_rejected');
+    const after = await query<{ count: string }>(env.DB_ADMIN_FRESH,
+      `SELECT count(*)::text AS count FROM system.transactional_email_outbox
+        WHERE acceptance_run_id = $1 AND purpose = 'verification' AND user_id = $2`, [id, run.resend_fixture_user_id]);
+    const outboxDelta = Number(after.rows[0]?.count ?? 0) - Number(before.rows[0]?.count ?? 0);
+    if (outboxDelta !== 0) throw new Error('candidate_resend_cooldown_created_email');
+    await recordAuditEvidence(env, id, 'auth.acceptance.resend_cooldown_observed', run.resend_fixture_user_id!, {
+      retryAfterSeconds,
+      responseStatus: candidate.response.status,
+      outboxDelta,
+    });
+    return json({ state: 'resend_fixture_cooldown', retryAfterSeconds }, { status: 202 });
+  }
   const candidate = await candidateJson(env, run, '/api/auth/email', { mode: 'resend_verification', email, turnstileToken });
   if (candidate.response.status !== 202) throw new Error('candidate_resend_rejected');
   await setChallenge(env, id, 'resend');
@@ -487,7 +565,7 @@ async function prepareResend(request: Request, env: Env, id: string): Promise<Re
 }
 
 async function requestReset(request: Request, env: Env, id: string): Promise<Response> {
-  await requireKeeper(request, env);
+  await accessSubject(request, env);
   const body = await readJson(request);
   const turnstileToken = typeof body.turnstileToken === 'string' && body.turnstileToken.length >= 10 ? body.turnstileToken : (() => { throw new Error('turnstile_required'); })();
   const run = await loadRun(env, id);
@@ -499,11 +577,6 @@ async function requestReset(request: Request, env: Env, id: string): Promise<Res
   return json({ state: 'password_reset_email_requested' }, { status: 202 });
 }
 
-function linkPage(context: string, purpose: string, token: string): Response {
-  const escaped = (value: string) => value.replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character] ?? character));
-  const reset = purpose === 'password_reset';
-  return new Response(`<!doctype html><html><head><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex"><title>Lythaus secure confirmation</title></head><body><main><h1>${reset ? 'Choose a new password' : 'Verify your email'}</h1><p>This link only proceeds when you explicitly confirm.</p><form method="post" action="/api/admin/production-auth-acceptance/email/complete"><input type="hidden" name="context" value="${escaped(context)}"><input type="hidden" name="purpose" value="${escaped(purpose)}"><input type="hidden" name="token" value="${escaped(token)}">${reset ? '<label>New password <input name="password" type="password" minlength="15" maxlength="128" required></label>' : ''}<button type="submit">${reset ? 'Reset password' : 'Verify email'}</button></form></main></body></html>`, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex', 'x-content-type-options': 'nosniff' } });
-}
 
 async function runForEmailContext(env: Env, context: string): Promise<RunRow> {
   const result = await query<RunRow>(env.DB_ADMIN_FRESH,
@@ -517,62 +590,110 @@ async function runForEmailContext(env: Env, context: string): Promise<RunRow> {
       WHERE context_lookup_hmac = decode($1, 'base64')`, [await acceptanceContextDigest(context)]);
   const run = result.rows[0];
   if (!run) throw new Error('acceptance_context_invalid');
-  const actual = await runContext(env, run);
+  const actual = acceptanceContextToken(await runContext(env, run));
   if (!constantTimeEqual(new TextEncoder().encode(actual), new TextEncoder().encode(context))) throw new Error('acceptance_context_invalid');
   return loadRun(env, run.id);
 }
 
-async function markEmailCompletion(env: Env, run: RunRow, purpose: 'verification' | 'password_reset', token: string): Promise<void> {
-  const hash = hashAuthToken(token, purpose === 'verification' ? 'verification' : 'password_reset');
-  const table = purpose === 'verification' ? 'identity.email_verification_tokens' : 'identity.password_reset_tokens';
-  const found = await query<{ id: string }>(env.DB_ADMIN_FRESH, `SELECT id FROM ${table} WHERE token_hash = decode($1, 'base64')`, [hash]);
-  const id = found.rows[0]?.id;
-  if (!id) throw new Error('acceptance_challenge_not_found');
-  if (purpose === 'password_reset') {
-    if (id !== run.password_reset_challenge_id) throw new Error('acceptance_challenge_run_mismatch');
+async function markEmailCompletion(env: Env, run: RunRow, flow: string): Promise<void> {
+  if (flow === 'reset') {
     await recordEvent(env, run.id, 'password_reset_completed');
     await recordEvent(env, run.id, 'password_reset_replay_rejected');
     return;
   }
-  if (id === run.initial_verification_challenge_id) {
+  if (flow === 'initial') {
     await recordEvent(env, run.id, 'initial_verification_completed');
     await recordEvent(env, run.id, 'initial_verification_replay_rejected');
-  } else if (id === run.resend_verification_challenge_id) {
+  } else if (flow === 'resend') {
     await recordEvent(env, run.id, 'resend_verification_completed');
     await recordEvent(env, run.id, 'resend_verification_replay_rejected');
   } else throw new Error('acceptance_challenge_run_mismatch');
 }
 
 async function completeEmail(request: Request, env: Env): Promise<Response> {
+  await accessSubject(request, env);
+  requireEmailCompletionOrigin(request);
   const form = await request.formData();
   const context = typeof form.get('context') === 'string' ? String(form.get('context')) : '';
   const purpose = form.get('purpose') === 'password_reset' ? 'password_reset' : form.get('purpose') === 'verification' ? 'verification' : '';
   const token = typeof form.get('token') === 'string' ? String(form.get('token')) : '';
-  if (!context || !purpose || token.length < 32) throw new Error('acceptance_email_link_invalid');
+  if (!/^[a-f0-9]{64}$/.test(context) || !purpose || !/^[a-f0-9]{64}$/.test(token)) throw new Error('acceptance_email_link_invalid');
   const run = await runForEmailContext(env, context);
+  const observed = await candidateJson(env, run, '/internal/production-auth-acceptance/challenge-observation', { token, purpose });
+  if (!observed.response.ok || observed.body?.delivered !== true) throw new Error('acceptance_delivery_not_ready');
   const path = purpose === 'verification' ? '/api/auth/email/verify' : '/api/auth/password/reset/complete';
-  const body = purpose === 'verification'
-    ? { token }
-    : { token, password: typeof form.get('password') === 'string' ? String(form.get('password')) : '' };
-  const first = await candidateJson(env, run, path, body);
-  if (!first.response.ok) throw new Error('candidate_email_completion_rejected');
+  if (purpose === 'verification' && observed.body.flow === 'expired_resend_fixture') {
+    if (observed.body.expired !== true) {
+      const age = await candidateJson(env, run, '/internal/production-auth-acceptance/age-resend-fixture', { token });
+      if (age.response.status !== 202 || age.body?.state !== 'expired_resend_fixture_aged') {
+        throw new Error('candidate_expired_fixture_aging_rejected');
+      }
+    }
+    const expired = observed.body.expired === true
+      ? observed
+      : await candidateJson(env, run, '/internal/production-auth-acceptance/challenge-observation', { token, purpose });
+    if (!expired.response.ok || expired.body?.delivered !== true || expired.body?.expired !== true
+      || expired.body?.superseded !== false || expired.body?.consumed !== false) {
+      throw new Error('acceptance_expired_fixture_state_invalid');
+    }
+    const attemptedAt = new Date().toISOString();
+    const rejected = await candidateJson(env, run, path, { token, password: randomToken(32) });
+    requireAcceptanceRejection({ status: rejected.response.status, body: rejected.body }, 400, ['verification_token_invalid']);
+    const rejectedAt = new Date().toISOString();
+    await recordAuditEvidence(env, run.id, 'auth.acceptance.expired_verification_rejected', run.resend_fixture_user_id!, {
+      attemptedAt,
+      rejectedAt,
+      responseStatus: rejected.response.status,
+      errorCode: rejected.body?.error,
+      ageMode: 'controlled_25h_fixture',
+    });
+    return new Response('<!doctype html><title>Lythaus</title><p>Expired verification link rejected. Return to the Keeper and request a fresh resend.</p>', {
+      headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' },
+    });
+  }
+  const password = requirePasswordInput(form.get('password'), 'creation');
+  if (password !== form.get('passwordConfirmation')) throw new Error('invalid_password');
+  const body = { token, password };
+  if (observed.body.consumed !== true) {
+    const first = await candidateJson(env, run, path, body);
+    if (!first.response.ok) throw new Error('candidate_email_completion_rejected');
+  }
   const replay = await candidateJson(env, run, path, body);
-  if (replay.response.ok) throw new Error('candidate_email_replay_not_rejected');
-  await markEmailCompletion(env, run, purpose, token);
+  requireAcceptanceRejection({ status: replay.response.status, body: replay.body }, 400,
+    [purpose === 'verification' ? 'verification_token_invalid' : 'reset_token_invalid']);
+  const completed = await candidateJson(env, run, '/internal/production-auth-acceptance/challenge-observation', { token, purpose });
+  if (!completed.response.ok || completed.body?.consumed !== true || completed.body.flow !== observed.body.flow
+    || (completed.body.flow === 'resend' && completed.body.legacyRecovered !== true)) throw new Error('acceptance_challenge_state_invalid');
+  if (completed.body.flow === 'resend') {
+    const login = await candidateJson(env, run, '/api/auth/email', { mode: 'login', email: await runEmail(env, run, 'resend'), password });
+    const access = typeof login.body?.accessToken === 'string' ? login.body.accessToken : '';
+    if (!login.response.ok || !access) throw new Error('candidate_legacy_login_rejected');
+    await requireCandidateIdentity(env, run, access, run.resend_fixture_user_id);
+    const logout = await candidateJson(env, run, '/api/auth/logout', {}, { headers: { authorization: `Bearer ${access}` } });
+    if (!logout.response.ok) throw new Error('candidate_legacy_logout_rejected');
+  }
+  await markEmailCompletion(env, run, String(completed.body.flow));
   return new Response('<!doctype html><title>Lythaus</title><p>Completed. Return to the Keeper acceptance screen.</p>', { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } });
 }
 
+async function requireCandidateIdentity(env: Env, run: RunRow, access: string, expectedId: string | null): Promise<string> {
+  const response = await candidateFetch(env, run, '/api/auth/userinfo', { method: 'GET', headers: { authorization: `Bearer ${access}` } });
+  const body = await response.json().catch(() => null) as { id?: unknown } | null;
+  if (!response.ok || !expectedId || body?.id !== expectedId) throw new Error('candidate_session_identity_mismatch');
+  return expectedId;
+}
+
 async function initialSessionProof(request: Request, env: Env, id: string): Promise<Response> {
-  await requireKeeper(request, env);
+  await accessSubject(request, env);
   const body = await readJson(request);
-  const password = typeof body.password === 'string' ? body.password : '';
-  if (password.length < 15 || password.length > 128) throw new Error('invalid_password');
+  const password = requirePasswordInput(body.password, 'login');
   const run = await loadRun(env, id);
   const email = await runEmail(env, run, 'primary');
   const login = await candidateJson(env, run, '/api/auth/email', { mode: 'login', email, password });
   const accessToken = typeof login.body?.accessToken === 'string' ? login.body.accessToken : '';
   const refreshToken = typeof login.body?.refreshToken === 'string' ? login.body.refreshToken : '';
   if (!login.response.ok || !accessToken || !refreshToken) throw new Error('candidate_initial_login_rejected');
+  await requireCandidateIdentity(env, run, accessToken, run.primary_user_id);
   await recordEvent(env, id, 'login_completed');
   const refreshed = await candidateJson(env, run, '/api/auth/refresh', { refreshToken });
   const refreshedToken = typeof refreshed.body?.refreshToken === 'string' ? refreshed.body.refreshToken : '';
@@ -591,41 +712,91 @@ async function initialSessionProof(request: Request, env: Env, id: string): Prom
 }
 
 async function sessionProof(request: Request, env: Env, id: string): Promise<Response> {
-  await requireKeeper(request, env);
+  await accessSubject(request, env);
   const body = await readJson(request);
-  const oldPassword = typeof body.oldPassword === 'string' ? body.oldPassword : '';
-  const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
-  if (oldPassword.length < 15 || newPassword.length < 15 || newPassword.length > 128) throw new Error('invalid_password');
+  const oldPassword = requirePasswordInput(body.oldPassword, 'login');
+  const newPassword = requirePasswordInput(body.newPassword, 'creation');
+  const secondaryPassword = requirePasswordInput(body.secondaryPassword, 'login');
   const run = await loadRun(env, id);
+  const prerequisites = ['initial_verification_completed', 'initial_verification_replay_rejected', 'login_completed', 'refresh_completed',
+    'resend_verification_completed', 'resend_verification_replay_rejected', 'password_reset_completed', 'password_reset_replay_rejected'];
+  const ready = await query<{ count: string }>(env.DB_ADMIN_FRESH,
+    `SELECT count(DISTINCT event_type)::text AS count FROM system.production_auth_acceptance_events
+     WHERE run_id=$1 AND event_type=ANY($2::text[])`, [id, prerequisites]);
+  if (Number(ready.rows[0]?.count) !== prerequisites.length) throw new Error('acceptance_steps_incomplete');
   if (!run.pre_reset_refresh_ciphertext || !run.pre_reset_refresh_encryption_key_version) throw new Error('candidate_initial_session_proof_required');
+  if (!run.primary_user_id || !run.resend_fixture_user_id || run.primary_user_id === run.resend_fixture_user_id) {
+    throw new Error('acceptance_account_switch_fixtures_invalid');
+  }
+
+  const primaryEmail = await runEmail(env, run, 'primary');
+  const secondaryEmail = await runEmail(env, run, 'resend');
+  const primaryLogin = await candidateJson(env, run, '/api/auth/email', { mode: 'login', email: primaryEmail, password: newPassword });
+  const primaryAccess = typeof primaryLogin.body?.accessToken === 'string' ? primaryLogin.body.accessToken : '';
+  if (!primaryLogin.response.ok || !primaryAccess) throw new Error('candidate_primary_switch_login_rejected');
+  const primaryLoginAt = new Date().toISOString();
+  const primarySubject = await requireCandidateIdentity(env, run, primaryAccess, run.primary_user_id);
+  await recordEvent(env, id, 'password_reset_new_password_accepted');
+
+  const secondaryLogin = await candidateJson(env, run, '/api/auth/email', { mode: 'login', email: secondaryEmail, password: secondaryPassword });
+  const secondaryAccess = typeof secondaryLogin.body?.accessToken === 'string' ? secondaryLogin.body.accessToken : '';
+  if (!secondaryLogin.response.ok || !secondaryAccess) throw new Error('candidate_secondary_switch_login_rejected');
+  const secondaryLoginAt = new Date().toISOString();
+  const secondarySubject = await requireCandidateIdentity(env, run, secondaryAccess, run.resend_fixture_user_id);
+  if (primarySubject === secondarySubject) throw new Error('candidate_account_switch_subjects_not_distinct');
+
+  await requireCandidateIdentity(env, run, primaryAccess, run.primary_user_id);
+  const primaryAfterSecondaryLoginAt = new Date().toISOString();
+  const secondaryLogout = await candidateJson(env, run, '/api/auth/logout', {}, { headers: { authorization: `Bearer ${secondaryAccess}` } });
+  if (!secondaryLogout.response.ok) throw new Error('candidate_secondary_switch_logout_rejected');
+  const secondaryLogoutAt = new Date().toISOString();
+  const secondaryAfterLogout = await candidateFetch(env, run, '/api/auth/userinfo', { method: 'GET', headers: { authorization: `Bearer ${secondaryAccess}` } });
+  if (secondaryAfterLogout.status !== 401) throw new Error('candidate_secondary_switch_session_not_revoked');
+  const secondaryRejectedAt = new Date().toISOString();
+  await requireCandidateIdentity(env, run, primaryAccess, run.primary_user_id);
+  const primaryAfterSecondaryLogoutAt = new Date().toISOString();
+
   const preResetRefresh = await decryptField({
     ciphertext: run.pre_reset_refresh_ciphertext,
     encryptionKeyVersion: run.pre_reset_refresh_encryption_key_version,
   }, requiredSecret(env, 'AUTH_ACCEPTANCE_STATE_ENCRYPTION_KEY_V1'));
   const revokedRefresh = await candidateJson(env, run, '/api/auth/refresh', { refreshToken: preResetRefresh });
-  if (revokedRefresh.response.ok) throw new Error('candidate_pre_reset_refresh_accepted');
+  requireAcceptanceRejection({ status: revokedRefresh.response.status, body: revokedRefresh.body }, 401, ['refresh_token_invalid', 'refresh_token_reuse']);
+  await requireCandidateIdentity(env, run, primaryAccess, run.primary_user_id);
   await recordEvent(env, id, 'password_reset_sessions_revoked');
-  await query(env.DB_ADMIN_FRESH,
-    `UPDATE system.production_auth_acceptance_runs
-        SET pre_reset_refresh_ciphertext = NULL,
-            pre_reset_refresh_encryption_key_version = NULL,
-            pre_reset_refresh_captured_at = NULL
-      WHERE id = $1`, [id]);
   const email = await runEmail(env, run, 'primary');
   const oldLogin = await candidateJson(env, run, '/api/auth/email', { mode: 'login', email, password: oldPassword });
-  if (oldLogin.response.ok) throw new Error('candidate_old_password_accepted');
+  requireAcceptanceRejection({ status: oldLogin.response.status, body: oldLogin.body }, 401, ['invalid_credentials']);
   await recordEvent(env, id, 'password_reset_old_password_rejected');
-  const login = await candidateJson(env, run, '/api/auth/email', { mode: 'login', email, password: newPassword });
-  const accessToken = typeof login.body?.accessToken === 'string' ? login.body.accessToken : '';
-  if (!login.response.ok || !accessToken) throw new Error('candidate_new_password_login_rejected');
-  await recordEvent(env, id, 'password_reset_new_password_accepted');
-  const logout = await candidateJson(env, run, '/api/auth/logout', {}, { headers: { authorization: `Bearer ${accessToken}` } });
-  if (!logout.response.ok) throw new Error('candidate_logout_rejected');
+  const primaryLogout = await candidateJson(env, run, '/api/auth/logout', {}, { headers: { authorization: `Bearer ${primaryAccess}` } });
+  if (!primaryLogout.response.ok) throw new Error('candidate_primary_switch_logout_rejected');
+  const primaryLogoutAt = new Date().toISOString();
+  const primaryAfterLogout = await candidateFetch(env, run, '/api/auth/userinfo', { method: 'GET', headers: { authorization: `Bearer ${primaryAccess}` } });
+  if (primaryAfterLogout.status !== 401) throw new Error('candidate_primary_switch_session_not_revoked');
+  const primaryRejectedAt = new Date().toISOString();
+  await recordAuditEvidence(env, id, 'auth.acceptance.account_switch_verified', run.primary_user_id, {
+    primaryLoginAt,
+    secondaryLoginAt,
+    primaryAfterSecondaryLoginAt,
+    secondaryLogoutAt,
+    secondaryRejectedAt,
+    primaryAfterSecondaryLogoutAt,
+    primaryLogoutAt,
+    primaryRejectedAt,
+    distinctSubjects: true,
+    primarySessionRetainedAfterSecondaryLogin: true,
+    primarySessionRetainedAfterSecondaryLogout: true,
+    secondarySessionRevoked: true,
+    primarySessionRevoked: true,
+  });
   await recordEvent(env, id, 'logout_completed');
   await query(env.DB_ADMIN_FRESH,
     `UPDATE system.production_auth_acceptance_runs
         SET status = 'completed',
-            completed_at = now()
+            completed_at = now(),
+            pre_reset_refresh_ciphertext = NULL,
+            pre_reset_refresh_encryption_key_version = NULL,
+            pre_reset_refresh_captured_at = NULL
       WHERE id = $1
         AND status IN ('pending', 'in_progress')`,
     [id],
@@ -659,7 +830,7 @@ async function lifecycleSubscription(env: Env): Promise<{ source: string; domain
   const accountId = requiredSecret(env, 'CLOUDFLARE_ACCOUNT_ID');
   const token = requiredSecret(env, 'CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN');
   const call = async (path: string): Promise<unknown[]> => {
-    const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}${path}`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000) });
+    const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}${path}`, { headers: { authorization: `Bearer ${token}` }, redirect: 'manual', signal: AbortSignal.timeout(15_000) });
     const body = await response.json().catch(() => null) as { success?: boolean; result?: unknown } | null;
     if (!response.ok || body?.success !== true || !Array.isArray(body.result)) throw new Error('cloudflare_lifecycle_observation_unavailable');
     return body.result;
@@ -676,7 +847,7 @@ async function lifecycleSubscription(env: Env): Promise<{ source: string; domain
   const subscription = matches[0] as { enabled?: boolean; events?: unknown[] } | undefined;
   const events = Array.isArray(subscription?.events) ? subscription!.events.filter((event): event is string => typeof event === 'string').sort() : [];
   if (matches.length !== 1 || subscription?.enabled !== true || JSON.stringify(events) !== JSON.stringify([...REQUIRED_EVENTS].sort())) throw new Error('cloudflare_lifecycle_subscription_drift');
-  return { source: 'cloudflare_email_sending_queue_subscription_observation', domain: 'mail.lythaus.co', status: 'enabled', events, observedAt: new Date().toISOString() };
+  return { source: 'cloudflare_email_sending_queue_subscription_observation', domain: 'mail.lythaus.co', status: 'enabled', events: events.map(event => event.replace(/^message\./, '')), observedAt: new Date().toISOString() };
 }
 
 async function observer(request: Request, env: Env): Promise<Response> {
@@ -684,41 +855,52 @@ async function observer(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const runId = strictUuid(request.headers.get('x-lythaus-acceptance-run-id'), 'acceptance_run_id_invalid');
   const run = await loadRun(env, runId, false);
+  if (Date.parse(asIso(run.expires_at)!) <= Date.now()) throw new Error('acceptance_run_expired');
   if (url.searchParams.get('releaseSha') !== run.release_sha || url.searchParams.get('candidateWorker') !== run.candidate_worker || url.searchParams.get('candidateVersion') !== run.candidate_version) throw new Error('acceptance_observer_binding_mismatch');
   const candidate = { workerName: run.candidate_worker, workerVersionId: run.candidate_version, sourceReleaseSha: await candidateSourceSha(env, run), uploadedAt: asIso(run.candidate_uploaded_at), stagedAt: asIso(run.candidate_staged_at) };
   const dependencies = await candidateDependencies(env, run);
+  if (!dependencies) {
+    return json({ formatVersion: 'lythaus-real-email-acceptance-v3', source: 'runtime_observation', status: 'BLOCKED', reason: 'candidate_dependencies_missing', releaseSha: run.release_sha, acceptanceRunId: run.id, candidate }, { status: 428 });
+  }
   const events = await query<{ event_type: string; occurred_at: string | Date }>(env.DB_ADMIN_FRESH, `SELECT event_type, occurred_at FROM system.production_auth_acceptance_events WHERE run_id = $1`, [run.id]);
   const at = new Map(events.rows.map((event) => [event.event_type, asIso(event.occurred_at)!]));
   const required = ['account_created', 'turnstile_verified', 'initial_verification_requested', 'initial_verification_completed', 'initial_verification_replay_rejected', 'resend_fixture_created', 'resend_requested', 'resend_verification_completed', 'resend_verification_replay_rejected', 'password_reset_requested', 'password_reset_completed', 'password_reset_replay_rejected', 'password_reset_sessions_revoked', 'password_reset_old_password_rejected', 'password_reset_new_password_accepted', 'login_completed', 'refresh_completed', 'logout_completed'];
   if (required.some((event) => !at.has(event))) {
-    return json({ formatVersion: 'lythaus-real-email-acceptance-v2', source: 'runtime_observation', status: 'HUMAN_ACCEPTANCE_REQUIRED', reason: 'keeper_flow_incomplete', releaseSha: run.release_sha, acceptanceRunId: run.id, candidate, ...(dependencies ? { candidateDependencies: dependencies } : {}) }, { status: 428 });
+    return json({ formatVersion: 'lythaus-real-email-acceptance-v3', source: 'runtime_observation', status: 'HUMAN_ACCEPTANCE_REQUIRED', reason: 'keeper_flow_incomplete', releaseSha: run.release_sha, acceptanceRunId: run.id, candidate, candidateDependencies: dependencies }, { status: 428 });
   }
   const challenges = [run.initial_verification_challenge_id, run.resend_previous_challenge_id, run.resend_verification_challenge_id, run.password_reset_challenge_id];
-  if (challenges.some((challenge) => !challenge)) return json({ formatVersion: 'lythaus-real-email-acceptance-v2', source: 'runtime_observation', status: 'HUMAN_ACCEPTANCE_REQUIRED', reason: 'candidate_challenge_pending', releaseSha: run.release_sha, acceptanceRunId: run.id, candidate, ...(dependencies ? { candidateDependencies: dependencies } : {}) }, { status: 428 });
-  const outboxes = await query<{ flow: 'initial' | 'resend' | 'reset'; purpose: 'verification' | 'password_reset'; created_at: string | Date; provider: string | null; provider_message_digest: string | null; outbox_digest: string; accepted_at: string | Date | null; delivered_at: string | Date | null; state: string }>(env.DB_ADMIN_FRESH,
+  if (challenges.some((challenge) => !challenge)) return json({ formatVersion: 'lythaus-real-email-acceptance-v3', source: 'runtime_observation', status: 'HUMAN_ACCEPTANCE_REQUIRED', reason: 'candidate_challenge_pending', releaseSha: run.release_sha, acceptanceRunId: run.id, candidate, candidateDependencies: dependencies }, { status: 428 });
+  const expiredAudit = await auditEvidence(env, run.id, 'auth.acceptance.expired_verification_rejected', run.resend_fixture_user_id);
+  const cooldownAudit = await auditEvidence(env, run.id, 'auth.acceptance.resend_cooldown_observed', run.resend_fixture_user_id);
+  const accountSwitchAudit = await auditEvidence(env, run.id, 'auth.acceptance.account_switch_verified', run.primary_user_id);
+  if (!expiredAudit) return json({ formatVersion: 'lythaus-real-email-acceptance-v3', source: 'runtime_observation', status: 'HUMAN_ACCEPTANCE_REQUIRED', reason: 'expired_verification_required', releaseSha: run.release_sha, acceptanceRunId: run.id, candidate, candidateDependencies: dependencies }, { status: 428 });
+  if (!cooldownAudit) return json({ formatVersion: 'lythaus-real-email-acceptance-v3', source: 'runtime_observation', status: 'HUMAN_ACCEPTANCE_REQUIRED', reason: 'resend_cooldown_required', releaseSha: run.release_sha, acceptanceRunId: run.id, candidate, candidateDependencies: dependencies }, { status: 428 });
+  if (!accountSwitchAudit) return json({ formatVersion: 'lythaus-real-email-acceptance-v3', source: 'runtime_observation', status: 'HUMAN_ACCEPTANCE_REQUIRED', reason: 'account_switch_required', releaseSha: run.release_sha, acceptanceRunId: run.id, candidate, candidateDependencies: dependencies }, { status: 428 });
+  const outboxes = await query<{ flow: 'initial' | 'previous' | 'resend' | 'reset'; purpose: 'verification' | 'password_reset'; created_at: string | Date; provider: string | null; provider_message_digest: string | null; outbox_digest: string; accepted_at: string | Date | null; delivered_at: string | Date | null; state: string }>(env.DB_ADMIN_FRESH,
     `SELECT CASE
               WHEN challenge_id = $2::uuid THEN 'initial'
-              WHEN challenge_id = $3::uuid THEN 'resend'
-              WHEN challenge_id = $4::uuid THEN 'reset'
+              WHEN challenge_id = $3::uuid THEN 'previous'
+              WHEN challenge_id = $4::uuid THEN 'resend'
+              WHEN challenge_id = $5::uuid THEN 'reset'
             END AS flow,
             purpose, created_at, provider,
-            encode(digest(provider_message_id, 'sha256'), 'hex') AS provider_message_digest,
-            encode(digest(id::text, 'sha256'), 'hex') AS outbox_digest,
+            encode(sha256(convert_to(provider_message_id, 'UTF8')), 'hex') AS provider_message_digest,
+            encode(sha256(convert_to(id::text, 'UTF8')), 'hex') AS outbox_digest,
             accepted_at, delivered_at, state
        FROM system.transactional_email_outbox
       WHERE acceptance_run_id = $1
-        AND correlation_id = $1
-        AND challenge_id = ANY($5::uuid[])`,
-    [run.id, run.initial_verification_challenge_id!, run.resend_verification_challenge_id!, run.password_reset_challenge_id!, [run.initial_verification_challenge_id!, run.resend_verification_challenge_id!, run.password_reset_challenge_id!]],
+        AND correlation_id = $1::text
+        AND challenge_id = ANY($6::uuid[])`,
+    [run.id, run.initial_verification_challenge_id!, run.resend_previous_challenge_id!, run.resend_verification_challenge_id!, run.password_reset_challenge_id!, [run.initial_verification_challenge_id!, run.resend_previous_challenge_id!, run.resend_verification_challenge_id!, run.password_reset_challenge_id!]],
   );
   const outboxByFlow = new Map(outboxes.rows.map((row) => [row.flow, row]));
-  const verificationTokens = await query<{ flow: 'initial' | 'previous' | 'resend'; created_at: string | Date; consumed_at: string | Date | null; superseded_at: string | Date | null }>(env.DB_ADMIN_FRESH,
+  const verificationTokens = await query<{ flow: 'initial' | 'previous' | 'resend'; created_at: string | Date; expires_at: string | Date; consumed_at: string | Date | null; superseded_at: string | Date | null }>(env.DB_ADMIN_FRESH,
     `SELECT CASE
               WHEN id = $1::uuid THEN 'initial'
               WHEN id = $2::uuid THEN 'previous'
               WHEN id = $3::uuid THEN 'resend'
             END AS flow,
-            created_at, consumed_at, superseded_at
+            created_at, expires_at, consumed_at, superseded_at
        FROM identity.email_verification_tokens
       WHERE id = ANY($4::uuid[])`,
     [run.initial_verification_challenge_id!, run.resend_previous_challenge_id!, run.resend_verification_challenge_id!, [run.initial_verification_challenge_id!, run.resend_previous_challenge_id!, run.resend_verification_challenge_id!]],
@@ -728,37 +910,95 @@ async function observer(request: Request, env: Env): Promise<Response> {
        FROM identity.password_reset_tokens WHERE id = $1::uuid`, [run.password_reset_challenge_id!]);
   const tokenByFlow = new Map([...verificationTokens.rows, ...resets.rows].map((row) => [row.flow, row]));
   const primary = await query<{ created_at: string | Date; is_production_acceptance: boolean }>(env.DB_ADMIN_FRESH, `SELECT created_at, is_production_acceptance FROM identity.users WHERE id = $1`, [run.primary_user_id]);
-  const buildFlow = async (flow: 'initial' | 'resend' | 'reset', challengeId: string, requestedAt: string, verifiedAt: string, replayAt: string) => {
+  const mailboxProviders = await observeMailboxProviders(await runEmail(env, run, 'primary'), await runEmail(env, run, 'resend'));
+  const buildFlow = async (flow: 'initial' | 'resend' | 'reset', challengeId: string, verifiedAt: string, replayAt: string, mailboxProvider: string) => {
     const token = tokenByFlow.get(flow);
     const outbox = outboxByFlow.get(flow);
     if (!token || !outbox || outbox.state !== 'delivered' || outbox.provider !== 'cloudflare-email' || !outbox.provider_message_digest || !outbox.accepted_at || !outbox.delivered_at || !token.consumed_at) throw new Error('acceptance_delivery_not_ready');
+    const requestedAt = asIso(outbox.created_at);
+    if (!requestedAt) throw new Error('acceptance_outbox_timestamp_missing');
     const safeChallenge = await opaqueUuid(env, challengeId);
     const safeMessage = opaqueReferenceFromDigest(outbox.provider_message_digest);
-    return { requestedAt, challenge: { id: safeChallenge, createdAt: asIso(token.created_at), ...(token.superseded_at ? { supersededAt: asIso(token.superseded_at) } : {}) }, outbox: { id: opaqueUuidFromDigest(outbox.outbox_digest), purpose: outbox.purpose, challengeId: safeChallenge, createdAt: asIso(outbox.created_at), provider: 'cloudflare-email', providerMessageId: safeMessage, acceptedAt: asIso(outbox.accepted_at), lifecycle: { eventType: 'message.delivered', providerMessageId: safeMessage, occurredAt: asIso(outbox.delivered_at), observedAt: new Date().toISOString() } }, verification: { challengeId: safeChallenge, completedAt: verifiedAt, consumedAt: asIso(token.consumed_at) }, replay: { attemptedAt: replayAt, rejectedAt: replayAt } };
+    if (Date.parse(verifiedAt) < new Date(token.consumed_at).getTime()) throw new Error('acceptance_completion_observation_before_consumption');
+    return {
+      requestedAt,
+      challenge: { id: safeChallenge, createdAt: asIso(token.created_at), ...(token.superseded_at ? { supersededAt: asIso(token.superseded_at) } : {}) },
+      outbox: {
+        id: opaqueUuidFromDigest(outbox.outbox_digest), purpose: outbox.purpose, challengeId: safeChallenge,
+        createdAt: asIso(outbox.created_at), provider: 'cloudflare-email', providerMessageId: safeMessage,
+        acceptedAt: asIso(outbox.accepted_at),
+        lifecycle: { source: 'cloudflare_email_sending_lifecycle', eventType: 'message.delivered', providerMessageId: safeMessage, occurredAt: asIso(outbox.delivered_at), observedAt: new Date().toISOString() },
+      },
+      mailboxReceipt: { source: 'protected_human_mailbox_link_completion', provider: mailboxProvider, observedAt: verifiedAt },
+      verification: { challengeId: safeChallenge, completedAt: asIso(token.consumed_at), consumedAt: asIso(token.consumed_at) },
+      replay: { attemptedAt: replayAt, rejectedAt: replayAt },
+    };
   };
-  const initial = await buildFlow('initial', run.initial_verification_challenge_id!, at.get('initial_verification_requested')!, at.get('initial_verification_completed')!, at.get('initial_verification_replay_rejected')!);
-  const resend = await buildFlow('resend', run.resend_verification_challenge_id!, at.get('resend_requested')!, at.get('resend_verification_completed')!, at.get('resend_verification_replay_rejected')!);
-  const reset = await buildFlow('reset', run.password_reset_challenge_id!, at.get('password_reset_requested')!, at.get('password_reset_completed')!, at.get('password_reset_replay_rejected')!);
+  const initial = await buildFlow('initial', run.initial_verification_challenge_id!, at.get('initial_verification_completed')!, at.get('initial_verification_replay_rejected')!, mailboxProviders.initial);
+  const resend = await buildFlow('resend', run.resend_verification_challenge_id!, at.get('resend_verification_completed')!, at.get('resend_verification_replay_rejected')!, mailboxProviders.resend);
+  const reset = await buildFlow('reset', run.password_reset_challenge_id!, at.get('password_reset_completed')!, at.get('password_reset_replay_rejected')!, mailboxProviders.initial);
   const previous = tokenByFlow.get('previous');
-  if (!previous?.superseded_at || !primary.rows[0]?.is_production_acceptance || !primary.rows[0]?.created_at) throw new Error('acceptance_observer_state_invalid');
+  const previousOutbox = outboxByFlow.get('previous');
+  if (!previous || previous.flow !== 'previous' || !previous.superseded_at || !previousOutbox || previousOutbox.state !== 'delivered' || previousOutbox.provider !== 'cloudflare-email'
+    || !previousOutbox.provider_message_digest || !previousOutbox.accepted_at || !previousOutbox.delivered_at
+    || !primary.rows[0]?.is_production_acceptance || !primary.rows[0]?.created_at) throw new Error('acceptance_observer_state_invalid');
+  const expiredMetadata = expiredAudit.metadata;
+  const expiredVerification = {
+    source: 'candidate_auth_email_verification_endpoint',
+    challengeId: await opaqueUuid(env, run.resend_previous_challenge_id!),
+    createdAt: asIso(previous.created_at),
+    expiresAt: asIso(previous.expires_at),
+    supersededAt: asIso(previous.superseded_at),
+    provider: 'cloudflare-email',
+    providerMessageId: opaqueReferenceFromDigest(previousOutbox.provider_message_digest),
+    acceptedAt: asIso(previousOutbox.accepted_at),
+    deliveredAt: asIso(previousOutbox.delivered_at),
+    mailboxReceipt: { source: 'protected_human_expired_link_open', provider: mailboxProviders.resend, observedAt: expiredMetadata.attemptedAt },
+    attemptedAt: expiredMetadata.attemptedAt,
+    rejectedAt: expiredMetadata.rejectedAt,
+    responseStatus: expiredMetadata.responseStatus,
+    errorCode: expiredMetadata.errorCode,
+    ageMode: expiredMetadata.ageMode,
+  };
+  const cooldown = {
+    source: 'candidate_api_resend_cooldown_observation',
+    requestedAt: asIso(cooldownAudit.created_at),
+    retryAfterSeconds: Number(cooldownAudit.metadata.retryAfterSeconds),
+    responseStatus: Number(cooldownAudit.metadata.responseStatus),
+    outboxDelta: Number(cooldownAudit.metadata.outboxDelta),
+  };
+  const accountSwitch = {
+    source: 'candidate_api_session_identity_observation',
+    completedAt: asIso(accountSwitchAudit.created_at),
+    primaryAccountRef: await opaqueUuid(env, run.primary_user_id!),
+    secondaryAccountRef: await opaqueUuid(env, run.resend_fixture_user_id!),
+    ...accountSwitchAudit.metadata,
+  };
+  const summaryChallengeRows = await query<{ challenge_id: string }>(env.DB_ADMIN_FRESH,
+    `SELECT DISTINCT challenge_id::text AS challenge_id
+       FROM system.transactional_email_outbox
+      WHERE acceptance_run_id = $1 AND correlation_id = $1::text AND challenge_id IS NOT NULL
+        AND purpose = ANY($2::text[]) AND created_at >= $3::timestamptz AND created_at <= now()`,
+    [run.id, ['verification', 'password_reset'], asIso(run.candidate_staged_at)!]);
+  const summaryChallengeIds = summaryChallengeRows.rows.map((row) => row.challenge_id);
   const summaryRows = await query<{ purpose: string; state: string; provider: string; provider_error_category: string | null; row_count: string; provider_message_id_count: string; distinct_provider_message_id_count: string; accepted_count: string; delivered_count: string }>(env.DB_ADMIN_FRESH,
     `SELECT purpose, state, provider, provider_error_category, count(*)::text AS row_count,
             count(provider_message_id)::text AS provider_message_id_count, count(DISTINCT provider_message_id)::text AS distinct_provider_message_id_count,
             count(*) FILTER (WHERE accepted_at IS NOT NULL)::text AS accepted_count, count(*) FILTER (WHERE delivered_at IS NOT NULL)::text AS delivered_count
        FROM system.transactional_email_outbox
       WHERE correlation_id = $1 AND challenge_id = ANY($2::uuid[]) AND created_at >= $3::timestamptz AND created_at <= now()
-        AND provider = 'cloudflare-email' AND state = 'delivered'
-      GROUP BY purpose, state, provider, provider_error_category`, [run.id, [run.initial_verification_challenge_id!, run.resend_verification_challenge_id!, run.password_reset_challenge_id!], asIso(run.candidate_staged_at)!]);
+      GROUP BY purpose, state, provider, provider_error_category`, [run.id, summaryChallengeIds, asIso(run.candidate_staged_at)!]);
   const lifecycle = await lifecycleSubscription(env);
   const evidence = {
-    formatVersion: 'lythaus-real-email-acceptance-v2', source: 'runtime_observation', status: 'PASSED', releaseSha: run.release_sha, acceptanceRunId: run.id, candidate, lifecycleSubscription: lifecycle,
-    ...(dependencies ? { candidateDependencies: dependencies } : {}),
+    formatVersion: 'lythaus-real-email-acceptance-v3', source: 'runtime_observation', status: 'PASSED', releaseSha: run.release_sha, acceptanceRunId: run.id, candidate, candidateDependencies: dependencies, lifecycleSubscription: lifecycle, mailboxProviders,
     outboxSummary: { source: 'read_only_database_query', lifecycleSource: 'authenticated_lifecycle_handler', capturedAt: new Date().toISOString(), rows: summaryRows.rows.map((row) => ({ purpose: row.purpose, state: row.state, provider: row.provider, providerErrorCategory: row.provider_error_category, rowCount: Number(row.row_count), providerMessageIdCount: Number(row.provider_message_id_count), distinctProviderMessageIdCount: Number(row.distinct_provider_message_id_count), acceptedCount: Number(row.accepted_count), deliveredCount: Number(row.delivered_count) })) },
     acceptanceAccount: { class: 'production_acceptance', createdAt: asIso(primary.rows[0].created_at), metricIsolation: 'excluded' },
     turnstile: { status: 'verified', observedAt: asIso(run.turnstile_verified_at), hostname: run.turnstile_hostname, action: run.turnstile_action },
     initialVerification: initial,
-    resendVerification: { ...resend, fixtureCreatedAt: at.get('resend_fixture_created'), previousChallenge: { id: await opaqueUuid(env, run.resend_previous_challenge_id!), createdAt: asIso(previous.created_at), supersededAt: asIso(previous.superseded_at) } },
-    passwordReset: { ...reset, reset: { completedAt: at.get('password_reset_completed'), consumedAt: asIso(tokenByFlow.get('reset')?.consumed_at), replayAttemptedAt: at.get('password_reset_replay_rejected'), replayRejectedAt: at.get('password_reset_replay_rejected'), sessionsRevokedAt: at.get('password_reset_sessions_revoked'), oldPasswordRejectedAt: at.get('password_reset_old_password_rejected'), newPasswordAcceptedAt: at.get('password_reset_new_password_accepted') } },
+    resendVerification: { ...resend, fixtureCreatedAt: at.get('resend_fixture_created'), previousChallenge: { id: await opaqueUuid(env, run.resend_previous_challenge_id!), createdAt: asIso(previous.created_at), expiresAt: asIso(previous.expires_at), supersededAt: asIso(previous.superseded_at) }, cooldown },
+    expiredVerification,
+    accountSwitch,
+    passwordReset: { ...reset, reset: { completedAt: asIso(tokenByFlow.get('reset')?.consumed_at), consumedAt: asIso(tokenByFlow.get('reset')?.consumed_at), replayAttemptedAt: at.get('password_reset_replay_rejected'), replayRejectedAt: at.get('password_reset_replay_rejected'), sessionsRevokedAt: at.get('password_reset_sessions_revoked'), oldPasswordRejectedAt: at.get('password_reset_old_password_rejected'), newPasswordAcceptedAt: at.get('password_reset_new_password_accepted') } },
     login: { completedAt: at.get('login_completed') }, refresh: { completedAt: at.get('refresh_completed') }, logout: { completedAt: at.get('logout_completed') },
   };
   return json(evidence);
@@ -779,15 +1019,10 @@ export default {
     const base = '/api/admin/production-auth-acceptance';
     try {
       if (request.method === 'GET' && url.pathname === `${base}/email`) {
-        const context = url.searchParams.get('context') ?? '';
-        const purpose = url.searchParams.get('purpose') ?? '';
-        const token = url.searchParams.get('token') ?? '';
-        await runForEmailContext(env, context);
-        if (!['verification', 'password_reset'].includes(purpose) || token.length < 32) throw new Error('acceptance_email_link_invalid');
-        return linkPage(context, purpose, token);
+        return acceptanceEmailLanding();
       }
-      if (request.method === 'POST' && url.pathname === `${base}/email/complete`) return completeEmail(request, env);
-      if (request.method === 'POST' && url.pathname === `${base}/runs`) return createRun(request, env);
+      if (request.method === 'POST' && url.pathname === `${base}/email/complete`) return await completeEmail(request, env);
+      if (request.method === 'POST' && url.pathname === `${base}/runs`) return await createRun(request, env);
       if (request.method === 'GET' && url.pathname === `${base}/turnstile`) {
         await requireKeeper(request, env);
         const siteKey = env.AUTH_ACCEPTANCE_TURNSTILE_SITE_KEY;
@@ -795,13 +1030,13 @@ export default {
         return json({ siteKey });
       }
       const match = new RegExp(`^${base}/runs/([0-9a-f-]{36})(?:/(register|resend|reset|initial-session|session-proof))?$`, 'i').exec(url.pathname);
-      if (match && request.method === 'GET' && !match[2]) return runSummary(request, env, strictUuid(match[1], 'acceptance_run_id_invalid'));
-      if (match && request.method === 'POST' && match[2] === 'register') return startRegistration(request, env, strictUuid(match[1], 'acceptance_run_id_invalid'));
-      if (match && request.method === 'POST' && match[2] === 'resend') return prepareResend(request, env, strictUuid(match[1], 'acceptance_run_id_invalid'));
-      if (match && request.method === 'POST' && match[2] === 'reset') return requestReset(request, env, strictUuid(match[1], 'acceptance_run_id_invalid'));
-      if (match && request.method === 'POST' && match[2] === 'initial-session') return initialSessionProof(request, env, strictUuid(match[1], 'acceptance_run_id_invalid'));
-      if (match && request.method === 'POST' && match[2] === 'session-proof') return sessionProof(request, env, strictUuid(match[1], 'acceptance_run_id_invalid'));
-      if (request.method === 'GET' && url.pathname === `${base}/observer`) return observer(request, env);
+      if (match && request.method === 'GET' && !match[2]) return await runSummary(request, env, strictUuid(match[1], 'acceptance_run_id_invalid'));
+      if (match && request.method === 'POST' && match[2] === 'register') return await startRegistration(request, env, strictUuid(match[1], 'acceptance_run_id_invalid'));
+      if (match && request.method === 'POST' && match[2] === 'resend') return await prepareResend(request, env, strictUuid(match[1], 'acceptance_run_id_invalid'));
+      if (match && request.method === 'POST' && match[2] === 'reset') return await requestReset(request, env, strictUuid(match[1], 'acceptance_run_id_invalid'));
+      if (match && request.method === 'POST' && match[2] === 'initial-session') return await initialSessionProof(request, env, strictUuid(match[1], 'acceptance_run_id_invalid'));
+      if (match && request.method === 'POST' && match[2] === 'session-proof') return await sessionProof(request, env, strictUuid(match[1], 'acceptance_run_id_invalid'));
+      if (request.method === 'GET' && url.pathname === `${base}/observer`) return await observer(request, env);
       return json({ error: { code: 'not_found' } }, { status: 404 });
     } catch (error) {
       return failure(error);

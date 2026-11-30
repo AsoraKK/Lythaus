@@ -1,21 +1,24 @@
 import { NavLink } from 'react-router-dom';
-
-const links = [
-  { to: '/', label: 'Home', end: true },
-  { to: '/flags', label: 'Flags' },
-  { to: '/appeals', label: 'Appeals' },
-  { to: '/users', label: 'Users' },
-  { to: '/waitlist', label: 'Waitlist' },
-  { to: '/audit', label: 'Audit' },
-  { to: '/preview', label: 'Preview' },
-  { to: '/production-auth-acceptance', label: 'Auth acceptance' }
-];
+import { supportFeedbackEnabled } from '../support-feedback-config.js';
 
 function Nav() {
+  const links = [
+    { to: '/', label: 'Overview', end: true },
+    { to: '/flags', label: 'Flags' },
+    { to: '/appeals', label: 'Appeals' },
+    { to: '/authenticity', label: 'Authenticity beta' },
+    { to: '/accounts', label: 'Accounts' },
+    { to: '/waitlist', label: 'Waitlist' },
+    { to: '/audit', label: 'Audit' },
+    { to: '/production-auth-acceptance', label: 'Auth acceptance' }
+  ];
+  if (supportFeedbackEnabled()) links.splice(5, 0, { to: '/support', label: 'Support' });
+
   return (
     <header className="nav">
       <div className="brand">
-        <span className="brand-mark">Lythaus</span>
+        <img className="brand-logo brand-logo--dark" src="/brand/lythaus-v1/lythaus-wordmark-white.5ba0451347e2.svg" alt="Lythaus" width="115" height="32" />
+        <img className="brand-logo brand-logo--light" src="/brand/lythaus-v1/lythaus-wordmark-black.e450176663e0.svg" alt="Lythaus" width="115" height="32" />
         <span className="brand-sub">Control Panel</span>
       </div>
       <nav className="nav-links">

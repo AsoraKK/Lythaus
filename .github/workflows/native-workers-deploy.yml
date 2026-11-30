@@ -68,6 +68,26 @@ on:
         required: false
         default: false
         type: boolean
+      owner_testing_deployment:
+        description: Deploy an AUTH_CRITICAL_RELEASE for owner-led app testing only; acceptance remains pending
+        required: false
+        default: false
+        type: boolean
+      owner_testing_recovery_exception:
+        description: Request the protected independent-recovery exception for this canonical owner-testing release only
+        required: false
+        default: false
+        type: boolean
+      owner_testing_subject_diagnostic:
+        description: Canonical owner-testing mode that retains exact-candidate acceptance while enabling the temporary Admin diagnostic
+        required: false
+        default: false
+        type: boolean
+      enable_subject_diagnostic:
+        description: Enable the repeatable read-only Admin identity diagnostic for up to three hours
+        required: false
+        default: false
+        type: boolean
       ci_run_id:
         description: Successful CI run ID for the exact release SHA
         required: true
@@ -163,25 +183,28 @@ on:
         value: ${{ jobs.deploy.outputs.public_worker_status }}
       admin_worker_status:
         description: Admin Worker candidate or reuse status
-        value: ${{ jobs.deploy.outputs.admin_worker_status }}
+        value: ${{ inputs.owner_testing_subject_diagnostic == true && jobs.activate.outputs.admin_worker_status || jobs.deploy.outputs.admin_worker_status }}
       jobs_worker_status:
         description: Jobs Worker candidate or reuse status
         value: ${{ jobs.deploy.outputs.jobs_worker_status }}
       coordinator_worker_status:
         description: Coordinator Worker candidate or reuse status
-        value: ${{ jobs.deploy.outputs.coordinator_worker_status }}
+        value: ${{ inputs.owner_testing_subject_diagnostic == true && jobs.activate.outputs.coordinator_worker_status || jobs.deploy.outputs.coordinator_worker_status }}
       rollback_artifacts_proven:
         description: Exact predeployment Worker and route snapshots were captured for rollback
-        value: ${{ jobs.deploy.outputs.rollback_artifacts_proven }}
+        value: ${{ inputs.owner_testing_subject_diagnostic == true && jobs.activate.outputs.rollback_artifacts_proven || jobs.deploy.outputs.rollback_artifacts_proven }}
       rollback_state:
         description: Rollback outcome for changed components
-        value: ${{ jobs.deploy.outputs.rollback_state }}
+        value: ${{ inputs.owner_testing_subject_diagnostic == true && jobs.activate.outputs.rollback_state || jobs.deploy.outputs.rollback_state }}
       release_class:
         description: Deterministically computed release class
         value: ${{ jobs.deploy.outputs.release_class }}
       changed_components_json:
         description: Components that receive new candidates
         value: ${{ jobs.deploy.outputs.changed_components_json }}
+      rollback_components_json:
+        description: Components actually changed by this release, excluding owner-test-deferred components
+        value: ${{ jobs.deploy.outputs.rollback_components_json }}
       reused_components_json:
         description: Components that reuse known-good production versions
         value: ${{ jobs.deploy.outputs.reused_components_json }}
@@ -190,16 +213,16 @@ on:
         value: ${{ jobs.deploy.outputs.acceptance_evidence_path }}
       activation_state:
         description: Explicit activation state
-        value: ${{ jobs.deploy.outputs.activation_state }}
+        value: ${{ inputs.owner_testing_subject_diagnostic == true && jobs.activate.outputs.activation_state || jobs.deploy.outputs.activation_state }}
       release_state:
         description: Explicit five-gate release state
-        value: ${{ jobs.deploy.outputs.release_state }}
+        value: ${{ inputs.owner_testing_subject_diagnostic == true && jobs.activate.outputs.release_state || jobs.deploy.outputs.release_state }}
       release_state_history_json:
         description: Sanitized five-gate state history
-        value: ${{ jobs.deploy.outputs.release_state_history_json }}
+        value: ${{ inputs.owner_testing_subject_diagnostic == true && jobs.activate.outputs.release_state_history_json || jobs.deploy.outputs.release_state_history_json }}
       failure_domain_evidence_json:
         description: Sanitized failure-domain evidence
-        value: ${{ jobs.deploy.outputs.failure_domain_evidence_json }}
+        value: ${{ inputs.owner_testing_subject_diagnostic == true && jobs.activate.outputs.failure_domain_evidence_json || jobs.deploy.outputs.failure_domain_evidence_json }}
 
 permissions:
   contents: read
@@ -212,7 +235,11 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     environment: production
-    timeout-minutes: 35
+    timeout-minutes: ${{ inputs.owner_testing_subject_diagnostic == true && 105 || 35 }}
+    env:
+      OWNER_TESTING_DEPLOYMENT: ${{ inputs.owner_testing_deployment }}
+      OWNER_TESTING_SUBJECT_DIAGNOSTIC: ${{ inputs.owner_testing_subject_diagnostic }}
+      AUTHENTICITY_BETA_RELEASE_RECEIPT_PRESENT: ${{ vars.AUTHENTICITY_BETA_RELEASE_RECEIPT_SHA256 != '' }}
     outputs:
       public_worker_version: ${{ steps.release_metadata.outputs.public_worker_version }}
       admin_worker_version: ${{ steps.release_metadata.outputs.admin_worker_version }}
@@ -233,6 +260,7 @@ jobs:
       rollback_state: ${{ steps.release_metadata.outputs.rollback_state }}
       release_class: ${{ steps.release_metadata.outputs.release_class }}
       changed_components_json: ${{ steps.release_metadata.outputs.changed_components_json }}
+      rollback_components_json: ${{ steps.release_metadata.outputs.rollback_components_json }}
       reused_components_json: ${{ steps.release_metadata.outputs.reused_components_json }}
       acceptance_evidence_path: ${{ steps.release_metadata.outputs.acceptance_evidence_path }}
       activation_state: ${{ steps.release_metadata.outputs.activation_state }}
@@ -251,6 +279,7 @@ jobs:
       admin_worker_status: ${{ steps.release_metadata.outputs.admin_worker_status }}
       jobs_worker_status: ${{ steps.release_metadata.outputs.jobs_worker_status }}
       coordinator_worker_status: ${{ steps.release_metadata.outputs.coordinator_worker_status }}
+      activation_handoff_json: ${{ steps.activation_handoff.outputs.handoff_json }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -277,6 +306,23 @@ jobs:
             echo "Refusing deployment: checked-out main is not current origin/main." >&2
             exit 1
           fi
+      - name: Require canonical owner diagnostic mode to be exact and bounded
+        if: inputs.owner_testing_subject_diagnostic == true
+        env:
+          OWNER_TESTING_DEPLOYMENT: ${{ inputs.owner_testing_deployment }}
+          OWNER_TESTING_RECOVERY_EXCEPTION: ${{ inputs.owner_testing_recovery_exception }}
+          ENABLE_SUBJECT_DIAGNOSTIC: ${{ inputs.enable_subject_diagnostic }}
+          FORCE_AUTH_CRITICAL: ${{ inputs.force_auth_critical }}
+          EXISTING_ACCEPTANCE_RUN_ID: ${{ inputs.acceptance_run_id }}
+        run: |
+          set -euo pipefail
+          test "$OWNER_TESTING_DEPLOYMENT" = true
+          test "$OWNER_TESTING_RECOVERY_EXCEPTION" = true
+          test "$ENABLE_SUBJECT_DIAGNOSTIC" = true
+          test "$FORCE_AUTH_CRITICAL" = true
+          test -z "$EXISTING_ACCEPTANCE_RUN_ID"
+      - name: Restrict owner testing to authentication deployment
+        run: node scripts/ci/verify-owner-testing-auth-scope.mjs
       - name: SOURCE - Require exact successful CI and security evidence
         if: inputs.source_evidence_verified != true
         env:
@@ -294,6 +340,8 @@ jobs:
           RELEASE_SHA: ${{ inputs.release_sha }}
           PREVIOUS_PRODUCTION_SHA: ${{ inputs.previous_production_sha }}
           FORCE_AUTH_CRITICAL: ${{ inputs.force_auth_critical }}
+          AUTHENTICITY_BETA_RELEASE_RECEIPT: ${{ secrets.AUTHENTICITY_BETA_RELEASE_RECEIPT }}
+          AUTHENTICITY_BETA_RELEASE_RECEIPT_SHA256: ${{ vars.AUTHENTICITY_BETA_RELEASE_RECEIPT_SHA256 }}
         shell: bash
         run: |
           # shellcheck disable=SC2129
@@ -308,6 +356,44 @@ jobs:
             --base-sha "$PREVIOUS_PRODUCTION_SHA" \
             --output "$RUNNER_TEMP/production-cutover/release-plan.json"
           jq -e --arg sha "$RELEASE_SHA" '.releaseSha == $sha and (.releaseClass == "STANDARD_RELEASE" or .releaseClass == "AUTH_CRITICAL_RELEASE")' "$RUNNER_TEMP/production-cutover/release-plan.json" >/dev/null
+      - name: Require exact-candidate acceptance for the subject diagnostic
+        if: inputs.enable_subject_diagnostic == true
+        env:
+          RELEASE_CLASS: ${{ steps.release_plan.outputs.release_class }}
+          CHANGED_COMPONENTS_JSON: ${{ steps.release_plan.outputs.changed_components_json }}
+          OWNER_TESTING_DEPLOYMENT: ${{ inputs.owner_testing_deployment }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RELEASE_CLASS" = AUTH_CRITICAL_RELEASE
+          if [[ "$OWNER_TESTING_SUBJECT_DIAGNOSTIC" == true ]]; then
+            test "${{ inputs.owner_testing_recovery_exception }}" = true
+            test "${{ inputs.force_auth_critical }}" = true
+            test -z "${{ inputs.acceptance_run_id }}"
+            jq -e 'type == "array" and (sort == ["admin", "coordinator"])' <<< "$CHANGED_COMPONENTS_JSON" >/dev/null
+          else
+            test "$OWNER_TESTING_DEPLOYMENT" != true
+            jq -e 'type == "array" and index("admin") != null' <<< "$CHANGED_COMPONENTS_JSON" >/dev/null
+          fi
+      - name: Require owner diagnostic acceptance coordinator candidate
+        if: inputs.owner_testing_subject_diagnostic == true
+        env:
+          RELEASE_CLASS: ${{ steps.release_plan.outputs.release_class }}
+          CHANGED_COMPONENTS_JSON: ${{ steps.release_plan.outputs.changed_components_json }}
+          OWNER_TESTING_DEPLOYMENT: ${{ inputs.owner_testing_deployment }}
+          OWNER_TESTING_RECOVERY_EXCEPTION: ${{ inputs.owner_testing_recovery_exception }}
+          ENABLE_SUBJECT_DIAGNOSTIC: ${{ inputs.enable_subject_diagnostic }}
+          FORCE_AUTH_CRITICAL: ${{ inputs.force_auth_critical }}
+          ACCEPTANCE_RUN_ID: ${{ inputs.acceptance_run_id }}
+        run: |
+          set -euo pipefail
+          test "$OWNER_TESTING_DEPLOYMENT" = true
+          test "$OWNER_TESTING_RECOVERY_EXCEPTION" = true
+          test "$ENABLE_SUBJECT_DIAGNOSTIC" = true
+          test "$FORCE_AUTH_CRITICAL" = true
+          test "$RELEASE_CLASS" = AUTH_CRITICAL_RELEASE
+          test -z "$ACCEPTANCE_RUN_ID"
+          jq -e 'type == "array" and (sort == ["admin", "coordinator"])' <<< "$CHANGED_COMPONENTS_JSON" >/dev/null
       - name: Require no manual release-class downgrade
         env:
           RELEASE_CLASS: ${{ steps.release_plan.outputs.release_class }}
@@ -337,6 +423,12 @@ jobs:
           echo 'RELEASE_FAILURE_CODE=release_dependency_install_failed' >> "$GITHUB_ENV"
           echo 'RELEASE_FAILURE_MESSAGE=exact release dependency installation failed' >> "$GITHUB_ENV"
           npm ci --ignore-scripts
+      - name: Stage the privately approved human for the read-only Admin diagnostic
+        if: inputs.enable_subject_diagnostic == true && inputs.acceptance_run_id == '' && contains(steps.release_plan.outputs.changed_components_json, '"admin"')
+        env:
+          EXPECTED_DIAGNOSTIC_HUMAN_EMAIL: ${{ secrets.LYTHAUS_NEW_CORE_OWNER_EMAIL }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: node --experimental-strip-types scripts/ci/prepare-subject-diagnostic-policy.mjs --stage-human
       - name: Validate committed production configuration
         env:
           CLOUDFLARE_ACCOUNT_ID: e5b7ae46e04698f507b7e4b3d4ef1af0
@@ -362,6 +454,7 @@ jobs:
         env:
           RELEASE_SHA: ${{ inputs.release_sha }}
           RELEASE_CLASS: ${{ steps.release_plan.outputs.release_class }}
+          OWNER_TESTING_DEPLOYMENT: ${{ inputs.owner_testing_deployment }}
         run: |
           # shellcheck disable=SC2129
           echo 'RELEASE_FAILURE_GATE=INFRASTRUCTURE' >> "$GITHUB_ENV"
@@ -393,8 +486,12 @@ jobs:
           echo 'RELEASE_FAILURE_CODE=provider_configuration_validation_failed' >> "$GITHUB_ENV"
           echo 'RELEASE_FAILURE_MESSAGE=production Turnstile provider configuration validation failed' >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/production-cutover"
-          node scripts/cloudflare/waitlist-turnstile.mjs ensure
-      - name: Materialize approved post-0016 deployment identity
+          if [[ "$OWNER_TESTING_DEPLOYMENT" == true ]]; then
+            node scripts/ci/prepare-owner-testing-turnstile.mjs ensure
+          else
+            node scripts/cloudflare/waitlist-turnstile.mjs ensure
+          fi
+      - name: Materialize approved post-0021 deployment identity
         env:
           PRODUCT_INTEGRITY_DATABASE_SCHEMA_FINGERPRINT: ${{ vars.PRODUCT_INTEGRITY_DATABASE_SCHEMA_FINGERPRINT }}
           PRODUCT_INTEGRITY_DATABASE_RELATION_COUNT: ${{ vars.PRODUCT_INTEGRITY_DATABASE_RELATION_COUNT }}
@@ -403,14 +500,36 @@ jobs:
           PRODUCT_INTEGRITY_ACCESS_JWKS_URL: ${{ vars.PRODUCT_INTEGRITY_ACCESS_JWKS_URL }}
           PRODUCT_INTEGRITY_EXTERNAL_BACKUP_HEALTHCHECK_URL: ${{ vars.PRODUCT_INTEGRITY_EXTERNAL_BACKUP_HEALTHCHECK_URL }}
           MATERIALIZE_PRODUCT_INTEGRITY_DEPLOY_CONFIGS: 'true'
+          OWNER_TESTING_DEPLOYMENT: ${{ inputs.owner_testing_deployment }}
           CLOUDFLARE_ACCOUNT_ID: e5b7ae46e04698f507b7e4b3d4ef1af0
           CLOUDFLARE_ENVIRONMENT: production
         run: |
           # shellcheck disable=SC2129
           echo 'RELEASE_FAILURE_GATE=INFRASTRUCTURE' >> "$GITHUB_ENV"
           echo 'RELEASE_FAILURE_CODE=deployment_identity_materialization_failed' >> "$GITHUB_ENV"
-          echo 'RELEASE_FAILURE_MESSAGE=approved post-0016 deployment identity materialization failed' >> "$GITHUB_ENV"
+          echo 'RELEASE_FAILURE_MESSAGE=approved post-0021 deployment identity materialization failed' >> "$GITHUB_ENV"
           node scripts/ci/validate-product-integrity-deploy-identity.mjs
+      - name: Prepare approved authenticity runtime
+        if: inputs.owner_testing_deployment != true && inputs.acceptance_run_id == '' && vars.AUTHENTICITY_BETA_RELEASE_RECEIPT_SHA256 != '' && contains(steps.release_plan.outputs.changed_components_json, '"jobs"')
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          AUTHENTICITY_BETA_RELEASE_RECEIPT: ${{ secrets.AUTHENTICITY_BETA_RELEASE_RECEIPT }}
+          AUTHENTICITY_BETA_RELEASE_RECEIPT_SHA256: ${{ vars.AUTHENTICITY_BETA_RELEASE_RECEIPT_SHA256 }}
+          MATERIALIZE_AUTHENTICITY_BETA: 'true'
+          AUTHENTICITY_BETA_DISPATCH_SECRET: ${{ secrets.AUTHENTICITY_BETA_DISPATCH_SECRET }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/ci/materialize-authenticity-beta-runtime.mjs
+          node scripts/ci/configure-authenticity-beta-runtime.mjs disable > "$RUNNER_TEMP/production-cutover/authenticity-beta-predeployment-disable.json"
+          runtime_secrets_file="$RUNNER_TEMP/production-cutover/authenticity-runtime-secrets.json"
+          trap 'rm -f "$runtime_secrets_file"' EXIT
+          node scripts/ci/configure-authenticity-beta-runtime.mjs dispatch-secret "$runtime_secrets_file"
+          npm ci --ignore-scripts --prefix apps/lythaus-authenticity-runtime
+          npx --yes wrangler@4.123.0 deploy --config apps/lythaus-authenticity-runtime/wrangler.release.jsonc --tag "$RELEASE_SHA" --secrets-file "$runtime_secrets_file"
+          npx --yes wrangler@4.123.0 deployments status --name lythaus-authenticity-runtime --json > "$RUNNER_TEMP/production-cutover/authenticity-beta-runtime-deployment.json"
       - name: Refresh generated Worker types after deployment identity materialization
         run: |
           npx --yes wrangler@4.123.0 types apps/lythaus-public-api/src/worker-configuration.d.ts --config apps/lythaus-public-api/wrangler.jsonc
@@ -441,6 +560,8 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          OWNER_TESTING_DEPLOYMENT: ${{ inputs.owner_testing_deployment }}
+          OWNER_TESTING_SUBJECT_DIAGNOSTIC: ${{ inputs.owner_testing_subject_diagnostic }}
         run: |
           # shellcheck disable=SC2129
           echo 'RELEASE_FAILURE_GATE=INFRASTRUCTURE' >> "$GITHUB_ENV"
@@ -480,33 +601,41 @@ jobs:
           node scripts/ci/resolve-production-version-state.mjs "$RUNNER_TEMP/production-cutover/public-before.json" PUBLIC "$RUNNER_TEMP/production-cutover/public-before-versions.json"
           node scripts/ci/resolve-production-version-state.mjs "$RUNNER_TEMP/production-cutover/admin-before.json" ADMIN "$RUNNER_TEMP/production-cutover/admin-before-versions.json"
           node scripts/ci/resolve-production-version-state.mjs "$RUNNER_TEMP/production-cutover/jobs-before.json" JOBS "$RUNNER_TEMP/production-cutover/jobs-before-versions.json"
-          CLOUDFLARE_WORKER_PARENT_EVIDENCE_PATH="$RUNNER_TEMP/production-cutover/coordinator-parent-before.json" \
-          CLOUDFLARE_WORKER_PARENT_STATE_PATH="$RUNNER_TEMP/production-cutover/coordinator-parent-state-before.json" \
-          node scripts/ci/ensure-cloudflare-worker-parent.mjs --check-only
-          if jq -e '.status == "VERIFIED" and .deployment.exists == true' "$RUNNER_TEMP/production-cutover/coordinator-parent-state-before.json" >/dev/null; then
-            npx --yes wrangler@4.123.0 deployments status --name lythaus-auth-acceptance-coordinator-development --json > "$RUNNER_TEMP/production-cutover/coordinator-before.json"
-            npx --yes wrangler@4.123.0 versions list --name lythaus-auth-acceptance-coordinator-development --json > "$RUNNER_TEMP/production-cutover/coordinator-before-versions.json"
-            node scripts/ci/resolve-worker-version-state.mjs rollback "$RUNNER_TEMP/production-cutover/coordinator-before.json" unused COORDINATOR
-            if jq -e --argjson changed "${CHANGED_COMPONENTS_JSON:-[]}" '$changed | index("coordinator") == null' <<< '{}' >/dev/null; then
-              enrich_worker_versions coordinator lythaus-auth-acceptance-coordinator-development
-              node scripts/ci/resolve-production-version-state.mjs "$RUNNER_TEMP/production-cutover/coordinator-before.json" COORDINATOR "$RUNNER_TEMP/production-cutover/coordinator-before-versions.json"
-            fi
-            echo 'COORDINATOR_PREVIOUS_DEPLOYMENT_EXISTS=true' >> "$GITHUB_ENV"
-          elif jq -e '.status == "ABSENT" or (.status == "VERIFIED" and .deployment.exists == false)' "$RUNNER_TEMP/production-cutover/coordinator-parent-state-before.json" >/dev/null; then
-            jq -n --slurpfile parent "$RUNNER_TEMP/production-cutover/coordinator-parent-state-before.json" '{versions: [], parent: $parent[0]}' > "$RUNNER_TEMP/production-cutover/coordinator-before.json"
-            if jq -e --argjson changed "${CHANGED_COMPONENTS_JSON:-[]}" '$changed | index("coordinator") == null' <<< '{}' >/dev/null; then
-              echo 'Coordinator has no reusable production deployment; refusing a release that declares it unchanged.' >&2
+          if [[ "$OWNER_TESTING_DEPLOYMENT" == true && "$OWNER_TESTING_SUBJECT_DIAGNOSTIC" != true ]]; then
+            printf '{"status":"NOT_INSPECTED_OWNER_TEST","reason":"component deployment deferred"}\n' > "$RUNNER_TEMP/production-cutover/coordinator-parent-before.json"
+            printf '{"status":"NOT_INSPECTED_OWNER_TEST","reason":"component deployment deferred"}\n' > "$RUNNER_TEMP/production-cutover/coordinator-parent-state-before.json"
+            printf '{"status":"NOT_INSPECTED_OWNER_TEST","reason":"component deployment deferred"}\n' > "$RUNNER_TEMP/production-cutover/coordinator-before.json"
+            printf '{"status":"NOT_INSPECTED_OWNER_TEST","reason":"component deployment deferred"}\n' > "$RUNNER_TEMP/production-cutover/coordinator-before-versions.json"
+          else
+            CLOUDFLARE_WORKER_PARENT_EVIDENCE_PATH="$RUNNER_TEMP/production-cutover/coordinator-parent-before.json" \
+            CLOUDFLARE_WORKER_PARENT_STATE_PATH="$RUNNER_TEMP/production-cutover/coordinator-parent-state-before.json" \
+            node scripts/ci/ensure-cloudflare-worker-parent.mjs --check-only
+            if jq -e '.status == "VERIFIED" and .deployment.exists == true' "$RUNNER_TEMP/production-cutover/coordinator-parent-state-before.json" >/dev/null; then
+              npx --yes wrangler@4.123.0 deployments status --name lythaus-auth-acceptance-coordinator-development --json > "$RUNNER_TEMP/production-cutover/coordinator-before.json"
+              npx --yes wrangler@4.123.0 versions list --name lythaus-auth-acceptance-coordinator-development --json > "$RUNNER_TEMP/production-cutover/coordinator-before-versions.json"
+              node scripts/ci/resolve-worker-version-state.mjs rollback "$RUNNER_TEMP/production-cutover/coordinator-before.json" unused COORDINATOR
+              if jq -e --argjson changed "${CHANGED_COMPONENTS_JSON:-[]}" '$changed | index("coordinator") == null' <<< '{}' >/dev/null; then
+                enrich_worker_versions coordinator lythaus-auth-acceptance-coordinator-development
+                node scripts/ci/resolve-production-version-state.mjs "$RUNNER_TEMP/production-cutover/coordinator-before.json" COORDINATOR "$RUNNER_TEMP/production-cutover/coordinator-before-versions.json"
+              fi
+              echo 'COORDINATOR_PREVIOUS_DEPLOYMENT_EXISTS=true' >> "$GITHUB_ENV"
+            elif jq -e '.status == "ABSENT" or (.status == "VERIFIED" and .deployment.exists == false)' "$RUNNER_TEMP/production-cutover/coordinator-parent-state-before.json" >/dev/null; then
+              jq -n --slurpfile parent "$RUNNER_TEMP/production-cutover/coordinator-parent-state-before.json" '{versions: [], parent: $parent[0]}' > "$RUNNER_TEMP/production-cutover/coordinator-before.json"
+              if jq -e --argjson changed "${CHANGED_COMPONENTS_JSON:-[]}" '$changed | index("coordinator") == null' <<< '{}' >/dev/null; then
+                echo 'Coordinator has no reusable production deployment; refusing a release that declares it unchanged.' >&2
+                exit 1
+              fi
+              echo 'COORDINATOR_PREVIOUS_DEPLOYMENT_EXISTS=false' >> "$GITHUB_ENV"
+            else
+              echo 'Coordinator parent state was ambiguous; refusing to continue.' >&2
               exit 1
             fi
-            echo 'COORDINATOR_PREVIOUS_DEPLOYMENT_EXISTS=false' >> "$GITHUB_ENV"
-          else
-            echo 'Coordinator parent state was ambiguous; refusing to continue.' >&2
-            exit 1
           fi
       - name: Capture predeployment same-origin admin API route
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ZONE_ID: 7bc572c8b7cd3c00be9c655176c29382
+          OWNER_TESTING_SUBJECT_DIAGNOSTIC: ${{ inputs.owner_testing_subject_diagnostic }}
         run: |
           # shellcheck disable=SC2129
           echo 'RELEASE_FAILURE_GATE=INFRASTRUCTURE' >> "$GITHUB_ENV"
@@ -515,12 +644,18 @@ jobs:
           node scripts/ci/manage-cloudflare-worker-route.mjs snapshot \
             "$RUNNER_TEMP/production-cutover/admin-api-route-before.json" \
             'admin.lythaus.co/api/admin/*'
-          node scripts/ci/manage-cloudflare-worker-route.mjs snapshot \
-            "$RUNNER_TEMP/production-cutover/coordinator-route-before.json" \
-            'admin.lythaus.co/api/admin/production-auth-acceptance/*'
+          if [[ "${{ inputs.owner_testing_deployment }}" == true && "$OWNER_TESTING_SUBJECT_DIAGNOSTIC" != true ]]; then
+            printf '{"status":"NOT_TOUCHED_OWNER_TEST"}\n' > "$RUNNER_TEMP/production-cutover/coordinator-route-before.json"
+          else
+            node scripts/ci/manage-cloudflare-worker-route.mjs snapshot \
+              "$RUNNER_TEMP/production-cutover/coordinator-route-before.json" \
+              'admin.lythaus.co/api/admin/production-auth-acceptance/*'
+          fi
       - name: Preserve exact acceptance rollback snapshot across human windows
         env:
           RELEASE_SHA: ${{ inputs.release_sha }}
+          OWNER_TESTING_DEPLOYMENT: ${{ inputs.owner_testing_deployment }}
+          OWNER_TESTING_SUBJECT_DIAGNOSTIC: ${{ inputs.owner_testing_subject_diagnostic }}
           EXISTING_ACCEPTANCE_RUN_ID: ${{ inputs.acceptance_run_id }}
           DATABASE_READINESS_TOKEN: ${{ secrets.DATABASE_READINESS_TOKEN }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
@@ -569,6 +704,8 @@ jobs:
             node scripts/ci/prepare-acceptance-rollback-snapshot.mjs from-run \
               --run "$run_summary" --output "$snapshot"
           else
+            defer_coordinator_args=()
+            if [[ "$OWNER_TESTING_DEPLOYMENT" == true && "$OWNER_TESTING_SUBJECT_DIAGNOSTIC" != true ]]; then defer_coordinator_args+=(--defer-coordinator); fi
             node scripts/ci/prepare-acceptance-rollback-snapshot.mjs capture \
               --public "$RUNNER_TEMP/production-cutover/public-before.json" \
               --admin "$RUNNER_TEMP/production-cutover/admin-before.json" \
@@ -576,7 +713,7 @@ jobs:
               --coordinator "$RUNNER_TEMP/production-cutover/coordinator-before.json" \
               --admin-route "$RUNNER_TEMP/production-cutover/admin-api-route-before.json" \
               --coordinator-route "$RUNNER_TEMP/production-cutover/coordinator-route-before.json" \
-              --output "$snapshot"
+              --output "$snapshot" "${defer_coordinator_args[@]}"
           fi
           for component in public admin jobs coordinator; do
             rollback_file="$RUNNER_TEMP/production-cutover/${component}-acceptance-rollback.json"
@@ -588,6 +725,12 @@ jobs:
             fi
             jq -c --arg component "$component" '{versions: .workers[$component].versions | map({version_id: .versionId, percentage: .percentage})}' "$snapshot" > "$RUNNER_TEMP/production-cutover/${component}-before.json"
           done
+          if [[ "$OWNER_TESTING_SUBJECT_DIAGNOSTIC" == true ]]; then
+            jq -e '.workers.coordinator.versions | length > 0' "$snapshot" >/dev/null || {
+              echo 'The protected approval split requires an existing positive Coordinator rollback target.' >&2
+              exit 1
+            }
+          fi
           jq -c '{route: .routes.adminApi}' "$snapshot" > "$RUNNER_TEMP/production-cutover/admin-api-route-before.json"
           jq -c '{route: .routes.coordinator}' "$snapshot" > "$RUNNER_TEMP/production-cutover/coordinator-route-before.json"
           echo 'ROLLBACK_ARTIFACTS_PROVEN=true' >> "$GITHUB_ENV"
@@ -680,10 +823,20 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           PLANETSCALE_SCHEMA_READ_DATABASE_URL: ${{ secrets.PLANETSCALE_SCHEMA_READ_DATABASE_URL }}
+          PLANETSCALE_API_TOKEN: ${{ inputs.enable_subject_diagnostic == true && secrets.PLANETSCALE_API_TOKEN || '' }}
+          PSCALE_ROLE_IDENTIFIERS: ${{ inputs.enable_subject_diagnostic == true && secrets.PSCALE_ROLE_IDENTIFIERS || '' }}
+          PSCALE_BRANCH_NAME: main
+          PRODUCT_INTEGRITY_ACCESS_TEAM_DOMAIN: ${{ inputs.enable_subject_diagnostic == true && vars.PRODUCT_INTEGRITY_ACCESS_TEAM_DOMAIN || '' }}
+          EXPECTED_ADMIN_API_AUDIENCE_SNAPSHOT: cee241b59a461d2c0199404312504688a92949276b74b1a2364464bf8554810c
           DATABASE_READINESS_TOKEN: ${{ secrets.DATABASE_READINESS_TOKEN }}
-          AUTH_ACCEPTANCE_EMAIL_BASE: ${{ contains(steps.release_plan.outputs.changed_components_json, '"coordinator"') && secrets.CODEX_TEST_EMAIL || '' }}
-          CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN: ${{ contains(steps.release_plan.outputs.changed_components_json, '"coordinator"') && secrets.CLOUDFLARE_API_TOKEN || '' }}
+          AUTH_ACCEPTANCE_EMAIL_BASE: ${{ (inputs.owner_testing_deployment != true || inputs.owner_testing_subject_diagnostic == true) && contains(steps.release_plan.outputs.changed_components_json, '"coordinator"') && secrets.CODEX_TEST_EMAIL || '' }}
+          AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE: ${{ (inputs.owner_testing_deployment != true || inputs.owner_testing_subject_diagnostic == true) && contains(steps.release_plan.outputs.changed_components_json, '"coordinator"') && secrets.CODEX_TEST_SECONDARY_EMAIL || '' }}
+          CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN: ${{ (inputs.owner_testing_deployment != true || inputs.owner_testing_subject_diagnostic == true) && contains(steps.release_plan.outputs.changed_components_json, '"coordinator"') && secrets.CLOUDFLARE_API_TOKEN || '' }}
+          AUTHENTICITY_BETA_DISPATCH_SECRET: ${{ secrets.AUTHENTICITY_BETA_DISPATCH_SECRET }}
           RELEASE_SHA: ${{ inputs.release_sha }}
+          OWNER_TESTING_DEPLOYMENT: ${{ inputs.owner_testing_deployment }}
+          OWNER_TESTING_SUBJECT_DIAGNOSTIC: ${{ inputs.owner_testing_subject_diagnostic }}
+          ENABLE_SUBJECT_DIAGNOSTIC: ${{ inputs.enable_subject_diagnostic }}
         run: |
           # shellcheck disable=SC2129
           set -euo pipefail
@@ -695,11 +848,16 @@ jobs:
           component_changed() {
             jq -e --arg component "$1" --argjson components "$CHANGED_COMPONENTS_JSON" '$components | index($component) != null' <<< '{}' >/dev/null
           }
+          coordinator_managed() {
+            component_changed coordinator && { [[ "${OWNER_TESTING_DEPLOYMENT:-false}" != true ]] || [[ "${OWNER_TESTING_SUBJECT_DIAGNOSTIC:-false}" == true ]]; }
+          }
           test -n "$DATABASE_READINESS_TOKEN"
-          if component_changed coordinator; then test -n "$AUTH_ACCEPTANCE_EMAIL_BASE"; fi
-          if component_changed coordinator; then test -n "$CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN"; fi
+          if coordinator_managed; then test -n "$AUTH_ACCEPTANCE_EMAIL_BASE"; fi
+          if coordinator_managed; then test -n "$AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE"; fi
+          if coordinator_managed; then test -n "$CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN"; fi
           umask 077
           base_secrets_file="$RUNNER_TEMP/production-cutover/base-secrets.json"
+          admin_secrets_file="$base_secrets_file"
           public_secrets_file="$RUNNER_TEMP/production-cutover/public-secrets.json"
           jobs_secrets_file="$RUNNER_TEMP/production-cutover/jobs-secrets.json"
           coordinator_secrets_file="$RUNNER_TEMP/production-cutover/coordinator-secrets.json"
@@ -714,8 +872,16 @@ jobs:
           coordinator_response_file="$RUNNER_TEMP/production-cutover/coordinator-request.json"
           scoped_key_evidence="$RUNNER_TEMP/production-cutover/scoped-key-lifecycle.json"
           scoped_binding_evidence="$RUNNER_TEMP/production-cutover/scoped-worker-secret-bindings.json"
+          diagnostic_policy_module='apps/lythaus-admin-api/src/solo-recovery/diagnostic-policy.generated.ts'
+          diagnostic_policy_backup="$RUNNER_TEMP/production-cutover/diagnostic-policy.generated.original.ts"
+          diagnostic_policy_output="$RUNNER_TEMP/production-cutover/subject-diagnostic-policy.json"
           if component_changed public; then test -s "$turnstile_secret_file"; fi
-          trap 'rm -f "$base_secrets_file" "$public_secrets_file" "$jobs_secrets_file" "$coordinator_secrets_file" "$turnstile_secret_file" "$public_secret_inventory" "$admin_secret_inventory" "$jobs_secret_inventory" "$coordinator_secret_inventory" "$coordinator_secret_list_error" "$coordinator_secret_command_output" "$coordinator_response_file"' EXIT
+          cleanup_candidate_upload() {
+            rm -f "$RUNNER_TEMP/admin-diagnostic-human.json" "$RUNNER_TEMP/admin-diagnostic-candidate.json"
+            if [[ -f "$diagnostic_policy_backup" ]]; then cp "$diagnostic_policy_backup" "$diagnostic_policy_module" || true; fi
+            rm -f "$base_secrets_file" "$public_secrets_file" "$jobs_secrets_file" "$coordinator_secrets_file" "$turnstile_secret_file" "$public_secret_inventory" "$admin_secret_inventory" "$jobs_secret_inventory" "$coordinator_secret_inventory" "$coordinator_secret_list_error" "$coordinator_secret_command_output" "$coordinator_response_file" "$diagnostic_policy_backup" "$diagnostic_policy_output"
+          }
+          trap cleanup_candidate_upload EXIT
           jq -n \
             --arg readiness_token "$DATABASE_READINESS_TOKEN" \
             --arg cloudflare_account_id "$CLOUDFLARE_ACCOUNT_ID" \
@@ -751,10 +917,10 @@ jobs:
             echo 'Coordinator secret inventory remained unavailable after parent bootstrap.' >&2
             return 1
           }
-          if component_changed public || component_changed jobs || component_changed coordinator; then
+          if component_changed public || component_changed jobs || coordinator_managed; then
             npx --yes wrangler@4.123.0 secret list --name lythaus-public-api-development --format json > "$public_secret_inventory"
             npx --yes wrangler@4.123.0 secret list --name lythaus-jobs-development --format json > "$jobs_secret_inventory"
-            if component_changed coordinator; then
+            if coordinator_managed; then
               CLOUDFLARE_WORKER_PARENT_EVIDENCE_PATH="$RUNNER_TEMP/production-cutover/coordinator-parent-after.json" \
               CLOUDFLARE_WORKER_PARENT_STATE_PATH="$RUNNER_TEMP/production-cutover/coordinator-parent-state-after.json" \
               node scripts/ci/ensure-cloudflare-worker-parent.mjs
@@ -772,7 +938,8 @@ jobs:
             COORDINATOR_SECRETS_FILE="$coordinator_secrets_file" \
             SCOPED_KEY_LIFECYCLE_EVIDENCE_PATH="$scoped_key_evidence" \
             AUTH_ACCEPTANCE_EMAIL_BASE="$AUTH_ACCEPTANCE_EMAIL_BASE" \
-            SKIP_ACCEPTANCE_COORDINATOR="$(if component_changed coordinator; then echo false; else echo true; fi)" \
+            AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE="$AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE" \
+            SKIP_ACCEPTANCE_COORDINATOR="$(if coordinator_managed; then echo false; else echo true; fi)" \
             PLANETSCALE_SCHEMA_READ_DATABASE_URL="$PLANETSCALE_SCHEMA_READ_DATABASE_URL" \
             node scripts/ci/prepare-scoped-worker-secrets.mjs
           else
@@ -788,20 +955,42 @@ jobs:
             npx --yes wrangler@4.123.0 versions upload --config "$config" --tag "$RELEASE_SHA" --message "Lythaus candidate $RELEASE_SHA" --secrets-file "$secrets_file" 2>&1 | tee "$output"
             node scripts/ci/resolve-worker-version-state.mjs upload "$output" "$RELEASE_SHA" "$prefix"
           }
+          if [[ "${AUTHENTICITY_BETA_RUNTIME_PREPARED:-false}" == true ]]; then
+            node scripts/ci/configure-authenticity-beta-runtime.mjs dispatch-secret "$jobs_secrets_file"
+          fi
           if component_changed public; then upload_candidate apps/lythaus-public-api/wrangler.jsonc PUBLIC "$RUNNER_TEMP/production-cutover/public-upload.log" "$public_secrets_file"; fi
-          if component_changed admin; then upload_candidate apps/lythaus-admin-api/wrangler.jsonc ADMIN "$RUNNER_TEMP/production-cutover/admin-upload.log" "$base_secrets_file"; fi
+          if [[ "$ENABLE_SUBJECT_DIAGNOSTIC" == true ]]; then
+            component_changed admin || { echo 'Subject diagnostic requires an Admin Worker candidate.' >&2; exit 1; }
+            [[ "$OWNER_TESTING_DEPLOYMENT" != true || "$OWNER_TESTING_SUBJECT_DIAGNOSTIC" == true ]] || { echo 'Owner testing requires the explicit same-run authenticated diagnostic mode.' >&2; exit 1; }
+            cp "$diagnostic_policy_module" "$diagnostic_policy_backup"
+            SUBJECT_DIAGNOSTIC_POLICY_MODULE_PATH="$diagnostic_policy_module" \
+            SUBJECT_DIAGNOSTIC_POLICY_OUTPUT_PATH="$diagnostic_policy_output" \
+            RUNNER_TEMP="$RUNNER_TEMP" \
+            node --experimental-strip-types scripts/ci/prepare-subject-diagnostic-policy.mjs
+            admin_secrets_file="$RUNNER_TEMP/admin-diagnostic-candidate.json"
+            jq -es 'if length == 2 and (.[1] | keys) == ["ADMIN_SUBJECT_DIAGNOSTIC_HUMAN_PIN"] then .[0] + .[1] else error("invalid diagnostic binding") end' \
+              "$base_secrets_file" "$RUNNER_TEMP/admin-diagnostic-human.json" > "$admin_secrets_file"
+            diagnostic_expiry_epoch="$(jq -er '.expiresAt' "$diagnostic_policy_output")"
+            diagnostic_expiry="$(date -u -d "@$diagnostic_expiry_epoch" +%Y-%m-%dT%H:%M:%S.000Z)"
+            diagnostic_not_before="$(jq -er '.notBefore' "$diagnostic_policy_output")"
+            {
+              echo "SUBJECT_DIAGNOSTIC_EXPIRES_AT=$diagnostic_expiry"
+              echo "SUBJECT_DIAGNOSTIC_NOT_BEFORE=$diagnostic_not_before"
+            } >> "$GITHUB_ENV"
+          fi
+          if component_changed admin; then upload_candidate apps/lythaus-admin-api/wrangler.jsonc ADMIN "$RUNNER_TEMP/production-cutover/admin-upload.log" "$admin_secrets_file"; fi
           if component_changed jobs; then upload_candidate apps/lythaus-jobs/wrangler.jsonc JOBS "$RUNNER_TEMP/production-cutover/jobs-upload.log" "$jobs_secrets_file"; fi
-          if component_changed coordinator; then upload_candidate apps/lythaus-auth-acceptance-coordinator/wrangler.jsonc COORDINATOR "$RUNNER_TEMP/production-cutover/coordinator-upload.log" "$coordinator_secrets_file"; fi
+          if coordinator_managed; then upload_candidate apps/lythaus-auth-acceptance-coordinator/wrangler.jsonc COORDINATOR "$RUNNER_TEMP/production-cutover/coordinator-upload.log" "$coordinator_secrets_file"; fi
           npx --yes wrangler@4.123.0 secret list --name lythaus-public-api-development --format json > "$public_secret_inventory"
           npx --yes wrangler@4.123.0 secret list --name lythaus-admin-api-development --format json > "$admin_secret_inventory"
           npx --yes wrangler@4.123.0 secret list --name lythaus-jobs-development --format json > "$jobs_secret_inventory"
-          if component_changed coordinator; then list_coordinator_secrets "$coordinator_secret_inventory"; fi
-          if component_changed public || component_changed admin || component_changed jobs || component_changed coordinator; then
+          if coordinator_managed; then list_coordinator_secrets "$coordinator_secret_inventory"; fi
+          if component_changed public || component_changed admin || component_changed jobs || coordinator_managed; then
             ADMIN_SECRET_INVENTORY_FILE="$admin_secret_inventory" \
             PUBLIC_SECRET_INVENTORY_FILE="$public_secret_inventory" \
             JOBS_SECRET_INVENTORY_FILE="$jobs_secret_inventory" \
             COORDINATOR_SECRET_INVENTORY_FILE="$coordinator_secret_inventory" \
-            SKIP_ACCEPTANCE_COORDINATOR="$(if component_changed coordinator; then echo false; else echo true; fi)" \
+            SKIP_ACCEPTANCE_COORDINATOR="$(if coordinator_managed; then echo false; else echo true; fi)" \
             SCOPED_WORKER_SECRET_BINDING_EVIDENCE_PATH="$scoped_binding_evidence" \
             node scripts/ci/verify-scoped-worker-secret-bindings.mjs
           fi
@@ -809,6 +998,8 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           RELEASE_SHA: ${{ inputs.release_sha }}
+          OWNER_TESTING_DEPLOYMENT: ${{ inputs.owner_testing_deployment }}
+          OWNER_TESTING_SUBJECT_DIAGNOSTIC: ${{ inputs.owner_testing_subject_diagnostic }}
         run: |
           # shellcheck disable=SC2129
           set -euo pipefail
@@ -874,12 +1065,21 @@ jobs:
           if component_changed public; then resolve_candidate public lythaus-public-api-development PUBLIC; else reuse_production PUBLIC; fi
           if component_changed admin; then resolve_candidate admin lythaus-admin-api-development ADMIN; else reuse_production ADMIN; fi
           if component_changed jobs; then resolve_candidate jobs lythaus-jobs-development JOBS; else reuse_production JOBS; fi
-          if component_changed coordinator; then resolve_candidate coordinator lythaus-auth-acceptance-coordinator-development COORDINATOR; else reuse_production COORDINATOR; fi
+          if [[ "$OWNER_TESTING_DEPLOYMENT" == true && "$OWNER_TESTING_SUBJECT_DIAGNOSTIC" != true ]]; then
+            {
+              echo 'COORDINATOR_WORKER_VERSION_ID='
+              echo 'COORDINATOR_WORKER_PROVENANCE=OWNER_TEST_DEPLOYMENT_DEFERRED'
+              echo 'COORDINATOR_WORKER_STATUS=DEFERRED_OWNER_TEST'
+              echo 'COORDINATOR_WORKER_SOURCE_SHA='
+            } >> "$GITHUB_ENV"
+          elif component_changed coordinator; then resolve_candidate coordinator lythaus-auth-acceptance-coordinator-development COORDINATOR; else reuse_production COORDINATOR; fi
       - name: Stage candidate Worker versions at zero traffic (CANDIDATE gate; changed components only)
         if: inputs.acceptance_run_id == ''
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: e5b7ae46e04698f507b7e4b3d4ef1af0
+          OWNER_TESTING_DEPLOYMENT: ${{ inputs.owner_testing_deployment }}
+          OWNER_TESTING_SUBJECT_DIAGNOSTIC: ${{ inputs.owner_testing_subject_diagnostic }}
         run: |
           # shellcheck disable=SC2129
           set -euo pipefail
@@ -900,6 +1100,7 @@ jobs:
             echo "ADMIN_WORKER_STAGED=true" >> "$GITHUB_ENV"
             npx --yes wrangler@4.123.0 versions deploy $ADMIN_ROLLBACK_SPECS "${ADMIN_WORKER_VERSION_ID}@0" \
               --name lythaus-admin-api-development --yes --message "Stage reviewed Lythaus admin candidate at zero traffic"
+            node scripts/ci/wait-for-owner-testing-admin-zero-traffic.mjs
           fi
           # Queue consumers do not accept a per-request Worker-version override.
           # The exact Jobs candidate must therefore be active before any real
@@ -909,7 +1110,7 @@ jobs:
               --name lythaus-jobs-development --yes --message "Activate exact Jobs lifecycle consumer for changed candidate"
             echo "JOBS_WORKER_DEPLOYED=true" >> "$GITHUB_ENV"
           fi
-          if component_changed coordinator; then
+          if component_changed coordinator && [[ "$OWNER_TESTING_DEPLOYMENT" != true || "$OWNER_TESTING_SUBJECT_DIAGNOSTIC" == true ]]; then
             npx --yes wrangler@4.123.0 versions deploy "${COORDINATOR_WORKER_VERSION_ID}@100" \
               --name lythaus-auth-acceptance-coordinator-development --yes --message "Activate protected exact-SHA acceptance coordinator candidate"
             echo "COORDINATOR_WORKER_DEPLOYED=true" >> "$GITHUB_ENV"
@@ -917,7 +1118,7 @@ jobs:
             npx --yes wrangler@4.123.0 triggers deploy --config apps/lythaus-auth-acceptance-coordinator/wrangler.jsonc \
               --name lythaus-auth-acceptance-coordinator-development
           fi
-          if component_changed public || component_changed coordinator || [[ "$RELEASE_CLASS" = AUTH_CRITICAL_RELEASE ]]; then
+          if component_changed public || (component_changed coordinator && [[ "$OWNER_TESTING_DEPLOYMENT" != true || "$OWNER_TESTING_SUBJECT_DIAGNOSTIC" == true ]]) || [[ "$RELEASE_CLASS" = AUTH_CRITICAL_RELEASE ]]; then
             candidate_staged_at="$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)"
             echo "ADR003_CANDIDATE_STAGED_AT=$candidate_staged_at" >> "$GITHUB_ENV"
           fi
@@ -992,13 +1193,15 @@ jobs:
           RELEASE_SHA: ${{ inputs.release_sha }}
           DATABASE_READINESS_TOKEN: ${{ secrets.DATABASE_READINESS_TOKEN }}
           EXPECTED_DATABASE_SCHEMA_FINGERPRINT: ${{ vars.PRODUCT_INTEGRITY_DATABASE_SCHEMA_FINGERPRINT }}
-          EXPECTED_DATABASE_SCHEMA_VERSION: 0016_transactional_email_envelope_boundary.sql
+          EXPECTED_DATABASE_SCHEMA_VERSION: 0021_media_quarantine_cleanup.sql
           EXPECTED_DATABASE_RELATION_COUNT: ${{ vars.PRODUCT_INTEGRITY_DATABASE_RELATION_COUNT }}
           EXPECTED_DATABASE_TARGET: main
           EXPECTED_DATABASE_ROLE_CLASS: login_non_superuser
           REQUIRE_BUDGET_MIGRATION: 'true'
           HYPERDRIVE_VERIFIED_MAIN: 'true'
           AUTHENTICATED_ACCEPTANCE_PROVEN: 'false'
+          OWNER_TESTING_DEPLOYMENT: ${{ inputs.owner_testing_deployment }}
+          OWNER_TESTING_CANDIDATE: ${{ inputs.owner_testing_deployment && contains(steps.release_plan.outputs.changed_components_json, '"public"') }}
           PRODUCTION_WORKER_SCOPE: lythaus-public-api-development
           PRODUCTION_PUBLIC_API_BASE_URL: ${{ vars.PRODUCTION_PUBLIC_API_BASE_URL }}
           PRODUCTION_WORKER_EVIDENCE_PATH: ${{ runner.temp }}/production-cutover/public-candidate-probe.json
@@ -1009,6 +1212,8 @@ jobs:
           echo 'RELEASE_FAILURE_MESSAGE=Public candidate readiness or runtime probe failed' >> "$GITHUB_ENV"
           export PRODUCTION_WORKER_VERSION_ID="$PUBLIC_WORKER_VERSION_ID"
           export EXPECTED_WORKER_SOURCE_SHA="$PUBLIC_WORKER_SOURCE_SHA"
+          export PRODUCTION_WORKER_PREVIOUS_DEPLOYMENT_PATH="$RUNNER_TEMP/production-cutover/public-before.json"
+          export PRODUCTION_WORKER_PREVIOUS_VERSIONS_PATH="$RUNNER_TEMP/production-cutover/public-before-versions.json"
           node scripts/ci/probe-production-workers.mjs
       - name: Probe admin candidate without production traffic (CANDIDATE gate)
         if: contains(steps.release_plan.outputs.changed_components_json, '"admin"')
@@ -1016,15 +1221,19 @@ jobs:
           RELEASE_SHA: ${{ inputs.release_sha }}
           DATABASE_READINESS_TOKEN: ${{ secrets.DATABASE_READINESS_TOKEN }}
           EXPECTED_DATABASE_SCHEMA_FINGERPRINT: ${{ vars.PRODUCT_INTEGRITY_DATABASE_SCHEMA_FINGERPRINT }}
-          EXPECTED_DATABASE_SCHEMA_VERSION: 0016_transactional_email_envelope_boundary.sql
+          EXPECTED_DATABASE_SCHEMA_VERSION: 0021_media_quarantine_cleanup.sql
           EXPECTED_DATABASE_RELATION_COUNT: ${{ vars.PRODUCT_INTEGRITY_DATABASE_RELATION_COUNT }}
           EXPECTED_DATABASE_TARGET: main
           EXPECTED_DATABASE_ROLE_CLASS: login_non_superuser
           REQUIRE_BUDGET_MIGRATION: 'true'
           HYPERDRIVE_VERIFIED_MAIN: 'true'
           AUTHENTICATED_ACCEPTANCE_PROVEN: 'false'
+          OWNER_TESTING_DEPLOYMENT: ${{ inputs.owner_testing_deployment }}
+          OWNER_TESTING_CANDIDATE: ${{ inputs.owner_testing_deployment && contains(steps.release_plan.outputs.changed_components_json, '"admin"') }}
           PRODUCTION_WORKER_SCOPE: lythaus-admin-api-development
           PRODUCTION_ADMIN_API_BASE_URL: ${{ vars.PRODUCTION_ADMIN_API_BASE_URL }}
+          PRODUCTION_WORKER_PREVIOUS_PUBLIC_DEPLOYMENT_PATH: ${{ runner.temp }}/production-cutover/public-before.json
+          PRODUCTION_WORKER_PREVIOUS_PUBLIC_VERSIONS_PATH: ${{ runner.temp }}/production-cutover/public-before-versions.json
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           PRODUCTION_WORKER_EVIDENCE_PATH: ${{ runner.temp }}/production-cutover/admin-candidate-probe.json
@@ -1035,6 +1244,8 @@ jobs:
           echo 'RELEASE_FAILURE_MESSAGE=Admin candidate readiness or runtime probe failed' >> "$GITHUB_ENV"
           export PRODUCTION_WORKER_VERSION_ID="$ADMIN_WORKER_VERSION_ID"
           export EXPECTED_WORKER_SOURCE_SHA="$ADMIN_WORKER_SOURCE_SHA"
+          export PRODUCTION_WORKER_PREVIOUS_DEPLOYMENT_PATH="$RUNNER_TEMP/production-cutover/admin-before.json"
+          export PRODUCTION_WORKER_PREVIOUS_VERSIONS_PATH="$RUNNER_TEMP/production-cutover/admin-before-versions.json"
           node scripts/ci/probe-production-workers.mjs
       - name: Probe jobs candidate without production traffic (CANDIDATE gate)
         if: contains(steps.release_plan.outputs.changed_components_json, '"jobs"')
@@ -1042,13 +1253,15 @@ jobs:
           RELEASE_SHA: ${{ inputs.release_sha }}
           DATABASE_READINESS_TOKEN: ${{ secrets.DATABASE_READINESS_TOKEN }}
           EXPECTED_DATABASE_SCHEMA_FINGERPRINT: ${{ vars.PRODUCT_INTEGRITY_DATABASE_SCHEMA_FINGERPRINT }}
-          EXPECTED_DATABASE_SCHEMA_VERSION: 0016_transactional_email_envelope_boundary.sql
+          EXPECTED_DATABASE_SCHEMA_VERSION: 0021_media_quarantine_cleanup.sql
           EXPECTED_DATABASE_RELATION_COUNT: ${{ vars.PRODUCT_INTEGRITY_DATABASE_RELATION_COUNT }}
           EXPECTED_DATABASE_TARGET: main
           EXPECTED_DATABASE_ROLE_CLASS: login_non_superuser
           REQUIRE_BUDGET_MIGRATION: 'true'
           HYPERDRIVE_VERIFIED_MAIN: 'true'
           AUTHENTICATED_ACCEPTANCE_PROVEN: 'false'
+          OWNER_TESTING_DEPLOYMENT: ${{ inputs.owner_testing_deployment }}
+          OWNER_TESTING_CANDIDATE: ${{ inputs.owner_testing_deployment && contains(steps.release_plan.outputs.changed_components_json, '"jobs"') }}
           PRODUCTION_WORKER_SCOPE: lythaus-jobs-development
           PRODUCTION_JOBS_API_BASE_URL: ${{ vars.PRODUCTION_JOBS_API_BASE_URL }}
           PRODUCTION_WORKER_EVIDENCE_PATH: ${{ runner.temp }}/production-cutover/jobs-candidate-probe.json
@@ -1081,11 +1294,33 @@ jobs:
           echo 'RELEASE_FAILURE_CODE=standard_acceptance_state_transition_failed' >> "$GITHUB_ENV"
           echo 'RELEASE_FAILURE_MESSAGE=standard release acceptance state transition failed' >> "$GITHUB_ENV"
           node scripts/ci/transition-release-state.mjs PRODUCT_ACCEPTANCE_NOT_REQUIRED
+      - name: PRODUCT_ACCEPTANCE - Keep owner authentication pending
+        if: steps.release_plan.outputs.release_class == 'AUTH_CRITICAL_RELEASE' && inputs.owner_testing_deployment == true && inputs.owner_testing_subject_diagnostic != true
+        env:
+          RELEASE_CLASS: ${{ steps.release_plan.outputs.release_class }}
+          ACCEPTANCE_RUN_ID: ${{ inputs.acceptance_run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RELEASE_CLASS" = AUTH_CRITICAL_RELEASE
+          test -z "$ACCEPTANCE_RUN_ID"
+          {
+            echo 'AUTHENTICATED_ACCEPTANCE_PROVEN=false'
+            echo 'AUTH_ACCEPTANCE_STATUS=OWNER_TEST_PENDING'
+          } >> "$GITHUB_ENV"
+          node scripts/ci/transition-release-state.mjs OWNER_TEST_ACCEPTANCE_PENDING
+          {
+            echo '## Owner authentication test'
+            echo
+            echo 'The exact reviewed release may proceed through production smoke for owner-led testing. No Keeper run or authentication evidence is created; authentication certification remains pending and the canonical manifest must be NO-GO.'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Validate or create the exact-candidate Keeper acceptance run (PRODUCT_ACCEPTANCE gate)
-        if: steps.release_plan.outputs.release_class == 'AUTH_CRITICAL_RELEASE'
+        if: steps.release_plan.outputs.release_class == 'AUTH_CRITICAL_RELEASE' && (inputs.owner_testing_deployment != true || inputs.owner_testing_subject_diagnostic == true)
         env:
           RELEASE_SHA: ${{ inputs.release_sha }}
           EXISTING_ACCEPTANCE_RUN_ID: ${{ inputs.acceptance_run_id }}
+          ENABLE_SUBJECT_DIAGNOSTIC: ${{ inputs.enable_subject_diagnostic }}
+          OWNER_TESTING_SUBJECT_DIAGNOSTIC: ${{ inputs.owner_testing_subject_diagnostic }}
           DATABASE_READINESS_TOKEN: ${{ secrets.DATABASE_READINESS_TOKEN }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
@@ -1119,6 +1354,18 @@ jobs:
             --arg jobs_version "$JOBS_WORKER_VERSION_ID" --arg jobs_source "$JOBS_WORKER_SOURCE_SHA" --arg jobs_status "$JOBS_WORKER_STATUS" --arg jobs_provenance "$JOBS_WORKER_PROVENANCE" \
             --arg coordinator_version "$COORDINATOR_WORKER_VERSION_ID" --arg coordinator_source "$COORDINATOR_WORKER_SOURCE_SHA" --arg coordinator_status "$COORDINATOR_WORKER_STATUS" --arg coordinator_provenance "$COORDINATOR_WORKER_PROVENANCE" \
             '{public:{workerName:"lythaus-public-api-development",versionId:$public_version,sourceSha:$public_source,status:$public_status,provenance:$public_provenance},admin:{workerName:"lythaus-admin-api-development",versionId:$admin_version,sourceSha:$admin_source,status:$admin_status,provenance:$admin_provenance},jobs:{workerName:"lythaus-jobs-development",versionId:$jobs_version,sourceSha:$jobs_source,status:$jobs_status,provenance:$jobs_provenance},coordinator:{workerName:"lythaus-auth-acceptance-coordinator-development",versionId:$coordinator_version,sourceSha:$coordinator_source,status:$coordinator_status,provenance:$coordinator_provenance}}')"
+          diagnostic_expiry=''
+          if [[ "$ENABLE_SUBJECT_DIAGNOSTIC" == true && -z "$EXISTING_ACCEPTANCE_RUN_ID" ]]; then
+            diagnostic_expiry="${SUBJECT_DIAGNOSTIC_EXPIRES_AT:-}"
+            [[ "$diagnostic_expiry" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.000Z$ ]] || {
+              echo 'The Admin candidate expiry is missing or invalid.' >&2
+              exit 1
+            }
+            candidate_dependencies="$(jq -c --arg expires_at "$diagnostic_expiry" '. + {subjectDiagnosticExpiresAt:$expires_at}' <<<"$candidate_dependencies")"
+          elif [[ "$ENABLE_SUBJECT_DIAGNOSTIC" != true && -n "${SUBJECT_DIAGNOSTIC_EXPIRES_AT:-}" ]]; then
+            echo 'Diagnostic expiry exists although diagnostic mode was not requested.' >&2
+            exit 1
+          fi
           candidate_source_sha="$PUBLIC_WORKER_SOURCE_SHA"
           uploaded_at=''
           staged_at=''
@@ -1168,6 +1415,19 @@ jobs:
             candidate_source_sha="$(jq -r '.candidate.sourceReleaseSha // empty' <<<"$run_json")"
             [[ "$candidate_source_sha" =~ ^[0-9a-f]{40}$ ]] || candidate_source_sha="$PUBLIC_WORKER_SOURCE_SHA"
             run_dependencies="$(jq -c '.candidateDependencies // empty' <<<"$run_json")"
+            if [[ "$ENABLE_SUBJECT_DIAGNOSTIC" == true ]]; then
+              existing_diagnostic_expiry="$(jq -r '.subjectDiagnosticExpiresAt // empty' <<<"${run_dependencies:-{}}")"
+              [[ -n "$existing_diagnostic_expiry" ]] || {
+                echo 'Existing acceptance run lacks the diagnostic expiry bound to its candidate; refusing to resume.' >&2
+                exit 1
+              }
+              diagnostic_expiry="$(date -u -d "$existing_diagnostic_expiry" +%Y-%m-%dT%H:%M:%S.000Z)"
+              candidate_dependencies="$(jq -c --arg expires_at "$diagnostic_expiry" '. + {subjectDiagnosticExpiresAt:$expires_at}' <<<"$candidate_dependencies")"
+              echo "SUBJECT_DIAGNOSTIC_EXPIRES_AT=$diagnostic_expiry" >> "$GITHUB_ENV"
+            elif [[ -n "$run_dependencies" ]] && [[ -n "$(jq -r '.subjectDiagnosticExpiresAt // empty' <<<"$run_dependencies")" ]]; then
+              echo 'Acceptance run includes a diagnostic policy but this release did not request it.' >&2
+              exit 1
+            fi
             run_rollback_snapshot="$(jq -c '.rollbackSnapshot // empty' <<<"$run_json")"
             test -n "$run_rollback_snapshot" || {
               echo 'Existing acceptance run lacks exact rollback snapshot provenance; refusing to resume it.' >&2
@@ -1178,6 +1438,10 @@ jobs:
               exit 1
             }
             if [[ -z "$run_dependencies" ]]; then
+              if [[ "$ENABLE_SUBJECT_DIAGNOSTIC" == true ]]; then
+                echo 'Existing acceptance run lacks exact candidate dependency provenance; refusing diagnostic resume.' >&2
+                exit 1
+              fi
               echo 'Existing acceptance run lacks exact candidate dependency provenance; creating a fresh run.' >&2
             else
               test "$(jq -S -c '.' <<<"$run_dependencies")" = "$(jq -S -c '.' <<<"$candidate_dependencies")" || {
@@ -1200,6 +1464,14 @@ jobs:
             fi
             test -n "$uploaded_at" && test -n "$staged_at"
             test -n "$candidate_source_sha"
+            if [[ "$ENABLE_SUBJECT_DIAGNOSTIC" == true ]]; then
+              diagnostic_expiry_epoch="$(date -u -d "$diagnostic_expiry" +%s)"
+              now_epoch="$(date -u +%s)"
+              (( diagnostic_expiry_epoch - now_epoch >= 6000 )) || {
+                echo 'The diagnostic window cannot cover Keeper acceptance and the resumed release; upload a fresh candidate.' >&2
+                exit 1
+              }
+            fi
             rollback_snapshot="$(cat "$ACCEPTANCE_ROLLBACK_SNAPSHOT_PATH")"
             payload="$(jq -n --arg releaseSha "$RELEASE_SHA" --arg candidateSourceSha "$candidate_source_sha" --arg candidateWorker lythaus-public-api-development --arg candidateVersion "$PUBLIC_WORKER_VERSION_ID" --arg candidateUploadedAt "$uploaded_at" --arg candidateStagedAt "$staged_at" --argjson candidateDependencies "$candidate_dependencies" --argjson rollbackSnapshot "$rollback_snapshot" '{releaseSha:$releaseSha,candidateSourceSha:$candidateSourceSha,candidateWorker:$candidateWorker,candidateVersion:$candidateVersion,candidateUploadedAt:$candidateUploadedAt,candidateStagedAt:$candidateStagedAt,candidateDependencies:$candidateDependencies,rollbackSnapshot:$rollbackSnapshot}')"
             run_json="$(coordinator_request POST "$base/runs" "$payload")"
@@ -1217,17 +1489,22 @@ jobs:
             echo "ADR003_CANDIDATE_STAGED_AT=$staged_at"
             echo "AUTH_ACCEPTANCE_KEEPER_URL=$keeper_url"
             echo "AUTH_ACCEPTANCE_DEPENDENCIES_JSON=$candidate_dependencies"
+            echo "SUBJECT_DIAGNOSTIC_EXPIRES_AT=$diagnostic_expiry"
           } >> "$GITHUB_ENV"
           {
             echo '## Production authentication acceptance'
             echo
             echo "Exact candidate: \`$PUBLIC_WORKER_VERSION_ID\` from source \`$candidate_source_sha\`, certified for release \`$RELEASE_SHA\`."
             echo "Keeper URL (Cloudflare Access required): $keeper_url"
-            echo "Complete real Turnstile and mailbox actions there, then re-dispatch this same exact SHA with \`acceptance_run_id\`."
+            if [[ "$OWNER_TESTING_SUBJECT_DIAGNOSTIC" == true ]]; then
+              echo 'Complete the real Turnstile and mailbox actions before this Keeper run expires. The workflow waits in this same first-attempt release run; it does not require or permit a second release dispatch for the owner exception.'
+            else
+              echo "Complete real Turnstile and mailbox actions there, then re-dispatch this same exact SHA with \`acceptance_run_id\`."
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
       - name: PRODUCT_ACCEPTANCE - Collect generated candidate auth acceptance evidence
         id: auth_acceptance_observation
-        if: steps.release_plan.outputs.release_class == 'AUTH_CRITICAL_RELEASE'
+        if: steps.release_plan.outputs.release_class == 'AUTH_CRITICAL_RELEASE' && (inputs.owner_testing_deployment != true || inputs.owner_testing_subject_diagnostic == true)
         continue-on-error: true
         env:
           RELEASE_SHA: ${{ inputs.release_sha }}
@@ -1239,6 +1516,10 @@ jobs:
           DATABASE_READINESS_TOKEN: ${{ secrets.DATABASE_READINESS_TOKEN }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          CLOUDFLARE_API_TOKEN: ${{ inputs.owner_testing_subject_diagnostic == true && secrets.CLOUDFLARE_API_TOKEN || '' }}
+          CLOUDFLARE_ACCOUNT_ID: e5b7ae46e04698f507b7e4b3d4ef1af0
+          OWNER_TESTING_SUBJECT_DIAGNOSTIC: ${{ inputs.owner_testing_subject_diagnostic }}
+          AUTH_ACCEPTANCE_EXPIRES_AT: ${{ env.AUTH_ACCEPTANCE_EXPIRES_AT }}
         run: |
           # shellcheck disable=SC2129
           echo 'RELEASE_FAILURE_GATE=PRODUCT_ACCEPTANCE' >> "$GITHUB_ENV"
@@ -1250,9 +1531,13 @@ jobs:
           export ADR003_CANDIDATE_UPLOADED_AT="$ADR003_CANDIDATE_UPLOADED_AT"
           export ADR003_CANDIDATE_STAGED_AT="$ADR003_CANDIDATE_STAGED_AT"
           export ADR003_CANDIDATE_DEPENDENCIES_JSON="$AUTH_ACCEPTANCE_DEPENDENCIES_JSON"
-          node scripts/ci/collect-auth-acceptance-evidence.mjs
+          if [[ "$OWNER_TESTING_SUBJECT_DIAGNOSTIC" == true ]]; then
+            node scripts/ci/wait-for-auth-acceptance-evidence.mjs
+          else
+            node scripts/ci/collect-auth-acceptance-evidence.mjs
+          fi
       - name: PRODUCT_ACCEPTANCE - Run authenticated acceptance against public candidate
-        if: steps.release_plan.outputs.release_class == 'AUTH_CRITICAL_RELEASE' && steps.auth_acceptance_observation.outcome == 'success'
+        if: steps.release_plan.outputs.release_class == 'AUTH_CRITICAL_RELEASE' && (inputs.owner_testing_deployment != true || inputs.owner_testing_subject_diagnostic == true) && steps.auth_acceptance_observation.outcome == 'success'
         env:
           RELEASE_SHA: ${{ inputs.release_sha }}
           ADR003_API_BASE_URL: ${{ vars.PRODUCTION_PUBLIC_API_BASE_URL }}
@@ -1270,7 +1555,7 @@ jobs:
           DATABASE_READINESS_TOKEN: ${{ secrets.DATABASE_READINESS_TOKEN }}
           EXPECTED_DATABASE_RELATION_COUNT: ${{ vars.PRODUCT_INTEGRITY_DATABASE_RELATION_COUNT }}
           EXPECTED_DATABASE_SCHEMA_FINGERPRINT: ${{ vars.PRODUCT_INTEGRITY_DATABASE_SCHEMA_FINGERPRINT }}
-          EXPECTED_DATABASE_SCHEMA_VERSION: 0016_transactional_email_envelope_boundary.sql
+          EXPECTED_DATABASE_SCHEMA_VERSION: 0021_media_quarantine_cleanup.sql
           EXPECTED_DATABASE_BUDGET_LEDGER_APPLIED: 'true'
           HYPERDRIVE_VERIFIED_MAIN: 'true'
           ADR003_TEST_EMAIL: ${{ secrets.CODEX_TEST_EMAIL }}
@@ -1301,7 +1586,7 @@ jobs:
         if: ${{ failure() && steps.auth_acceptance_observation.outcome != 'failure' }}
         run: echo 'PRIOR_GATE_FAILURE=true' >> "$GITHUB_ENV"
       - name: PRODUCT_ACCEPTANCE - Require generated candidate auth acceptance
-        if: always() && steps.release_plan.outputs.release_class == 'AUTH_CRITICAL_RELEASE'
+        if: always() && steps.release_plan.outputs.release_class == 'AUTH_CRITICAL_RELEASE' && (inputs.owner_testing_deployment != true || inputs.owner_testing_subject_diagnostic == true)
         env:
           OBSERVER_OUTCOME: ${{ steps.auth_acceptance_observation.outcome }}
         run: |
@@ -1352,6 +1637,7 @@ jobs:
             echo "DATABASE_IDENTITY_VERIFIED=true"
             echo "BUDGET_ENFORCEMENT_VERIFIED=true"
             echo "AUTHENTICATED_ACCEPTANCE_PROVEN=true"
+            echo "AUTH_ACCEPTANCE_STATUS=PASSED"
             echo "PLANETSCALE_GRANTS_VERIFIED=true"
           } >> "$GITHUB_ENV"
           node scripts/ci/transition-release-state.mjs PRODUCT_ACCEPTANCE_PASSED
@@ -1378,20 +1664,147 @@ jobs:
             echo 'BUDGET_ENFORCEMENT_VERIFIED=true'
             echo 'PLANETSCALE_GRANTS_VERIFIED=true'
           } >> "$GITHUB_ENV"
+      - name: Restore acceptance-only Coordinator before activation approval
+        id: restore_acceptance_coordinator
+        if: inputs.owner_testing_subject_diagnostic == true
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ZONE_ID: 7bc572c8b7cd3c00be9c655176c29382
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/production-cutover/activation-approval-boundary"
+          mkdir -p "$work"
+          npx --yes wrangler@4.123.0 deployments status --name lythaus-public-api-development --json > "$work/public.json"
+          npx --yes wrangler@4.123.0 deployments status --name lythaus-admin-api-development --json > "$work/admin.json"
+          npx --yes wrangler@4.123.0 deployments status --name lythaus-jobs-development --json > "$work/jobs.json"
+          npx --yes wrangler@4.123.0 deployments status --name lythaus-auth-acceptance-coordinator-development --json > "$work/coordinator.json"
+          node scripts/ci/manage-cloudflare-worker-route.mjs snapshot "$work/admin-route.json" 'admin.lythaus.co/api/admin/*'
+          node scripts/ci/manage-cloudflare-worker-route.mjs snapshot "$work/coordinator-route.json" 'admin.lythaus.co/api/admin/production-auth-acceptance/*'
+          node scripts/ci/prepare-acceptance-rollback-snapshot.mjs capture \
+            --public "$work/public.json" --admin "$work/admin.json" --jobs "$work/jobs.json" --coordinator "$work/coordinator.json" \
+            --admin-route "$work/admin-route.json" --coordinator-route "$work/coordinator-route.json" --output "$work/current-before-cleanup.json"
+          ROLLBACK_ATTEMPTED_COMPONENTS_JSON='["coordinator"]' \
+          ROLLBACK_CANDIDATE_VERSIONS_JSON="$(jq -cn --arg id "$COORDINATOR_WORKER_VERSION_ID" '{coordinator:$id}')" \
+          ROLLBACK_ATTEMPTED_ROUTES_JSON='["coordinator"]' \
+          ROLLBACK_CANDIDATE_ROUTE_TARGETS_JSON='{"coordinator":{"pattern":"admin.lythaus.co/api/admin/production-auth-acceptance/*","script":"lythaus-auth-acceptance-coordinator-development"}}' \
+            node scripts/ci/assert-owner-testing-rollback-safe.mjs \
+              --expected "$ACCEPTANCE_ROLLBACK_SNAPSHOT_PATH" --current "$work/current-before-cleanup.json"
+          node scripts/ci/manage-cloudflare-worker-route.mjs restore \
+            "$RUNNER_TEMP/production-cutover/coordinator-route-before.json" \
+            'admin.lythaus.co/api/admin/production-auth-acceptance/*'
+          npx --yes wrangler@4.123.0 versions deploy $COORDINATOR_ROLLBACK_SPECS \
+            --name lythaus-auth-acceptance-coordinator-development --yes \
+            --message 'Restore exact pre-acceptance Coordinator before owner activation approval'
+          npx --yes wrangler@4.123.0 deployments status --name lythaus-public-api-development --json > "$work/public-after.json"
+          npx --yes wrangler@4.123.0 deployments status --name lythaus-admin-api-development --json > "$work/admin-after.json"
+          npx --yes wrangler@4.123.0 deployments status --name lythaus-jobs-development --json > "$work/jobs-after.json"
+          npx --yes wrangler@4.123.0 deployments status --name lythaus-auth-acceptance-coordinator-development --json > "$work/coordinator-after.json"
+          node scripts/ci/manage-cloudflare-worker-route.mjs snapshot "$work/admin-route-after.json" 'admin.lythaus.co/api/admin/*'
+          node scripts/ci/manage-cloudflare-worker-route.mjs snapshot "$work/coordinator-route-after.json" 'admin.lythaus.co/api/admin/production-auth-acceptance/*'
+          node scripts/ci/prepare-acceptance-rollback-snapshot.mjs capture \
+            --public "$work/public-after.json" --admin "$work/admin-after.json" --jobs "$work/jobs-after.json" --coordinator "$work/coordinator-after.json" \
+            --admin-route "$work/admin-route-after.json" --coordinator-route "$work/coordinator-route-after.json" --output "$work/current-after-cleanup.json"
+          node --input-type=module - "$ACCEPTANCE_ROLLBACK_SNAPSHOT_PATH" "$work/current-after-cleanup.json" <<'NODE'
+          import fs from 'node:fs';
+          import { assertRollbackStateMatchesBaseline } from './scripts/release/owner-testing-activation-handoff.mjs';
+          assertRollbackStateMatchesBaseline(JSON.parse(fs.readFileSync(process.argv[2], 'utf8')), JSON.parse(fs.readFileSync(process.argv[3], 'utf8')));
+          NODE
+          echo 'Acceptance-only Coordinator and route restored to the exact predeployment snapshot before the second production approval.'
+      - name: Create exact same-run activation handoff
+        id: activation_handoff
+        if: inputs.owner_testing_subject_diagnostic == true
+        env:
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_CLASS: ${{ env.RELEASE_CLASS }}
+          OWNER_TESTING_DEPLOYMENT: ${{ inputs.owner_testing_deployment }}
+          OWNER_TESTING_RECOVERY_EXCEPTION: ${{ inputs.owner_testing_recovery_exception }}
+          OWNER_TESTING_SUBJECT_DIAGNOSTIC: ${{ inputs.owner_testing_subject_diagnostic }}
+          CHANGED_COMPONENTS_JSON: ${{ env.CHANGED_COMPONENTS_JSON }}
+          PUBLIC_WORKER_VERSION_ID: ${{ env.PUBLIC_WORKER_VERSION_ID }}
+          ADMIN_WORKER_VERSION_ID: ${{ env.ADMIN_WORKER_VERSION_ID }}
+          JOBS_WORKER_VERSION_ID: ${{ env.JOBS_WORKER_VERSION_ID }}
+          COORDINATOR_WORKER_VERSION_ID: ${{ env.COORDINATOR_WORKER_VERSION_ID }}
+          PUBLIC_WORKER_SOURCE_SHA: ${{ env.PUBLIC_WORKER_SOURCE_SHA }}
+          ADMIN_WORKER_SOURCE_SHA: ${{ env.ADMIN_WORKER_SOURCE_SHA }}
+          JOBS_WORKER_SOURCE_SHA: ${{ env.JOBS_WORKER_SOURCE_SHA }}
+          COORDINATOR_WORKER_SOURCE_SHA: ${{ env.COORDINATOR_WORKER_SOURCE_SHA }}
+          PUBLIC_WORKER_STATUS: ${{ env.PUBLIC_WORKER_STATUS }}
+          ADMIN_WORKER_STATUS: ${{ env.ADMIN_WORKER_STATUS }}
+          JOBS_WORKER_STATUS: ${{ env.JOBS_WORKER_STATUS }}
+          COORDINATOR_WORKER_STATUS: ${{ env.COORDINATOR_WORKER_STATUS }}
+          PUBLIC_WORKER_PROVENANCE: ${{ env.PUBLIC_WORKER_PROVENANCE }}
+          ADMIN_WORKER_PROVENANCE: ${{ env.ADMIN_WORKER_PROVENANCE }}
+          JOBS_WORKER_PROVENANCE: ${{ env.JOBS_WORKER_PROVENANCE }}
+          COORDINATOR_WORKER_PROVENANCE: ${{ env.COORDINATOR_WORKER_PROVENANCE }}
+          AUTH_ACCEPTANCE_STATUS: ${{ env.AUTH_ACCEPTANCE_STATUS }}
+          AUTH_ACCEPTANCE_RUN_ID: ${{ env.AUTH_ACCEPTANCE_RUN_ID }}
+          AUTH_ACCEPTANCE_EXPIRES_AT: ${{ env.AUTH_ACCEPTANCE_EXPIRES_AT }}
+          AUTH_ACCEPTANCE_DEPENDENCIES_JSON: ${{ env.AUTH_ACCEPTANCE_DEPENDENCIES_JSON }}
+          SUBJECT_DIAGNOSTIC_NOT_BEFORE: ${{ env.SUBJECT_DIAGNOSTIC_NOT_BEFORE }}
+          SUBJECT_DIAGNOSTIC_EXPIRES_AT: ${{ env.SUBJECT_DIAGNOSTIC_EXPIRES_AT }}
+          ACCEPTANCE_ROLLBACK_SNAPSHOT_PATH: ${{ env.ACCEPTANCE_ROLLBACK_SNAPSHOT_PATH }}
+          HYPERDRIVE_VERIFIED_MAIN: ${{ env.HYPERDRIVE_VERIFIED_MAIN }}
+          DATABASE_IDENTITY_VERIFIED: ${{ env.DATABASE_IDENTITY_VERIFIED }}
+          BUDGET_ENFORCEMENT_VERIFIED: ${{ env.BUDGET_ENFORCEMENT_VERIFIED }}
+          PLANETSCALE_GRANTS_VERIFIED: ${{ env.PLANETSCALE_GRANTS_VERIFIED }}
+          RELEASE_STATE_HISTORY_JSON: ${{ env.RELEASE_STATE_HISTORY_JSON }}
+        run: node scripts/ci/create-owner-testing-activation-handoff.mjs
       - name: ACTIVATION - Validate final production gates before activation
+        if: inputs.owner_testing_subject_diagnostic != true
         env:
           RELEASE_SHA: ${{ inputs.release_sha }}
           RELEASE_CLASS: ${{ steps.release_plan.outputs.release_class }}
+          OWNER_TESTING_DEPLOYMENT: ${{ inputs.owner_testing_deployment }}
+          OWNER_TESTING_SUBJECT_DIAGNOSTIC: ${{ inputs.owner_testing_subject_diagnostic }}
+          AUTH_ACCEPTANCE_STATUS: ${{ inputs.owner_testing_deployment == true && inputs.owner_testing_subject_diagnostic != true && 'OWNER_TEST_PENDING' || env.AUTH_ACCEPTANCE_STATUS || '' }}
+          AUTH_ACCEPTANCE_RUN_ID: ${{ env.AUTH_ACCEPTANCE_RUN_ID || '' }}
+          AUTH_ACCEPTANCE_EXPIRES_AT: ${{ env.AUTH_ACCEPTANCE_EXPIRES_AT || '' }}
+          AUTH_ACCEPTANCE_DEPENDENCIES_JSON: ${{ env.AUTH_ACCEPTANCE_DEPENDENCIES_JSON || '' }}
+          SUBJECT_DIAGNOSTIC_EXPIRES_AT: ${{ env.SUBJECT_DIAGNOSTIC_EXPIRES_AT || '' }}
+          ADMIN_WORKER_VERSION_ID: ${{ env.ADMIN_WORKER_VERSION_ID || '' }}
+          ADMIN_WORKER_SOURCE_SHA: ${{ env.ADMIN_WORKER_SOURCE_SHA || '' }}
+          COORDINATOR_WORKER_VERSION_ID: ${{ env.COORDINATOR_WORKER_VERSION_ID || '' }}
+          COORDINATOR_WORKER_SOURCE_SHA: ${{ env.COORDINATOR_WORKER_SOURCE_SHA || '' }}
         run: |
           # shellcheck disable=SC2129
           echo 'RELEASE_FAILURE_GATE=ACTIVATION' >> "$GITHUB_ENV"
           echo 'RELEASE_FAILURE_CODE=activation_safety_gate_failed' >> "$GITHUB_ENV"
           echo 'RELEASE_FAILURE_MESSAGE=final production safety gates failed before activation' >> "$GITHUB_ENV"
           npm run validate:production-gates:final
+      - name: ACTIVATION - Reverify fresh recovery and bounded owner exception before activation
+        if: inputs.owner_testing_subject_diagnostic != true
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          OWNER_TESTING_DEPLOYMENT: ${{ inputs.owner_testing_deployment }}
+          OWNER_TESTING_RECOVERY_EXCEPTION: ${{ inputs.owner_testing_recovery_exception }}
+          PLANETSCALE_OWNER_RECOVERY_EXCEPTION_JSON: ${{ vars.PLANETSCALE_OWNER_RECOVERY_EXCEPTION_JSON }}
+          PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
+          PLANETSCALE_PRODUCTION_BACKUP_ID: ${{ vars.PLANETSCALE_PRODUCTION_BACKUP_ID }}
+          RECOVERY_READINESS_REPORT_FILE: ${{ runner.temp }}/production-cutover/recovery-readiness-before-activation.json
+        run: |
+          {
+            echo 'RELEASE_FAILURE_GATE=ACTIVATION'
+            echo 'RELEASE_FAILURE_CODE=recovery_readiness_failed'
+            echo 'RELEASE_FAILURE_MESSAGE=protected recovery or owner exception failed before activation'
+          } >> "$GITHUB_ENV"
+          node scripts/ci/verify-production-recovery-readiness.mjs
       - name: Activate exact candidate Worker versions (ACTIVATION gate; changed components only)
+        if: inputs.owner_testing_subject_diagnostic != true
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          OWNER_TESTING_DEPLOYMENT: ${{ inputs.owner_testing_deployment }}
+          OWNER_TESTING_SUBJECT_DIAGNOSTIC: ${{ inputs.owner_testing_subject_diagnostic }}
+          ENABLE_SUBJECT_DIAGNOSTIC: ${{ inputs.enable_subject_diagnostic }}
+          SUBJECT_DIAGNOSTIC_EXPIRES_AT: ${{ env.SUBJECT_DIAGNOSTIC_EXPIRES_AT }}
+          AUTH_ACCEPTANCE_DEPENDENCIES_JSON: ${{ env.AUTH_ACCEPTANCE_DEPENDENCIES_JSON }}
+          ADMIN_WORKER_VERSION_ID: ${{ env.ADMIN_WORKER_VERSION_ID }}
+          ADMIN_WORKER_SOURCE_SHA: ${{ env.ADMIN_WORKER_SOURCE_SHA }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
         run: |
           # shellcheck disable=SC2129
           echo 'RELEASE_FAILURE_GATE=ACTIVATION' >> "$GITHUB_ENV"
@@ -1400,6 +1813,9 @@ jobs:
           component_changed() {
             jq -e --arg component "$1" --argjson components "$CHANGED_COMPONENTS_JSON" '$components | index($component) != null' <<< '{}' >/dev/null
           }
+          if component_changed admin; then
+            node scripts/ci/verify-subject-diagnostic-expiry.mjs
+          fi
           if component_changed public; then
             npx --yes wrangler@4.123.0 versions deploy "${PUBLIC_WORKER_VERSION_ID}@100" --name lythaus-public-api-development --yes --message "Activate reviewed Lythaus public release ${{ inputs.release_sha }}"
             echo "PUBLIC_WORKER_DEPLOYED=true" >> "$GITHUB_ENV"
@@ -1415,10 +1831,11 @@ jobs:
             echo "JOBS_WORKER_DEPLOYED=true" >> "$GITHUB_ENV"
           fi
           if component_changed jobs; then echo "JOBS_WORKER_STATUS=ACTIVATED" >> "$GITHUB_ENV"; fi
-          if component_changed coordinator; then echo "COORDINATOR_WORKER_STATUS=ACTIVATED" >> "$GITHUB_ENV"; fi
+          if component_changed coordinator && [[ "$OWNER_TESTING_DEPLOYMENT" != true || "$OWNER_TESTING_SUBJECT_DIAGNOSTIC" == true ]]; then echo "COORDINATOR_WORKER_STATUS=ACTIVATED" >> "$GITHUB_ENV"; fi
           echo "ACTIVATION_STATE=ACTIVATED" >> "$GITHUB_ENV"
           node scripts/ci/transition-release-state.mjs ACTIVATED
       - name: Publish and verify same-origin admin API route (ACTIVATION gate; changed components only)
+        if: inputs.owner_testing_subject_diagnostic != true
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -1444,8 +1861,11 @@ jobs:
           fi
       - name: ACTIVATION - Export candidate, reuse, and activation metadata
         id: validate_release_metadata
+        if: inputs.owner_testing_subject_diagnostic != true
         env:
           RELEASE_SHA: ${{ inputs.release_sha }}
+          OWNER_TESTING_DEPLOYMENT: ${{ inputs.owner_testing_deployment }}
+          OWNER_TESTING_SUBJECT_DIAGNOSTIC: ${{ inputs.owner_testing_subject_diagnostic }}
         run: |
           # shellcheck disable=SC2129
           set -euo pipefail
@@ -1457,14 +1877,22 @@ jobs:
           component_changed() {
             jq -e --arg component "$1" --argjson components "$CHANGED_COMPONENTS_JSON" '$components | index($component) != null' <<< '{}' >/dev/null
           }
+          coordinator_managed() {
+            component_changed coordinator && { [[ "$OWNER_TESTING_DEPLOYMENT" != true ]] || [[ "$OWNER_TESTING_SUBJECT_DIAGNOSTIC" == true ]]; }
+          }
           test -n "${PUBLIC_WORKER_VERSION_ID:-}"
           test -n "${ADMIN_WORKER_VERSION_ID:-}"
           test -n "${JOBS_WORKER_VERSION_ID:-}"
-          test -n "${COORDINATOR_WORKER_VERSION_ID:-}"
+          if [[ "$OWNER_TESTING_DEPLOYMENT" != true || "$OWNER_TESTING_SUBJECT_DIAGNOSTIC" == true ]]; then test -n "${COORDINATOR_WORKER_VERSION_ID:-}"; fi
           check_worker_provenance() {
             local component="$1"; local prefix="$2"
             local source_var="${prefix}_WORKER_SOURCE_SHA"; local provenance_var="${prefix}_WORKER_PROVENANCE"; local status_var="${prefix}_WORKER_STATUS"
             local source="${!source_var:-}"; local provenance="${!provenance_var:-}"; local status="${!status_var:-}"
+            if [[ "$component" == coordinator && "$OWNER_TESTING_DEPLOYMENT" == true && "$OWNER_TESTING_SUBJECT_DIAGNOSTIC" != true ]]; then
+              test "$provenance" = OWNER_TEST_DEPLOYMENT_DEFERRED
+              test "$status" = DEFERRED_OWNER_TEST
+              return 0
+            fi
             test -n "$source"
             if component_changed "$component"; then
               test "$source" = "$RELEASE_SHA"
@@ -1488,31 +1916,31 @@ jobs:
           test -s "$RUNNER_TEMP/production-cutover/coordinator-parent-state-before.json"
           test -s "$RUNNER_TEMP/production-cutover/admin-api-route-before.json"
           test -s "$RUNNER_TEMP/production-cutover/coordinator-route-before.json"
-          if component_changed coordinator && [[ -z "${{ inputs.acceptance_run_id }}" ]]; then
+          if component_changed coordinator && [[ "$OWNER_TESTING_DEPLOYMENT" != true || "$OWNER_TESTING_SUBJECT_DIAGNOSTIC" == true ]] && [[ -z "${{ inputs.acceptance_run_id }}" ]]; then
             test -s "$RUNNER_TEMP/production-cutover/coordinator-parent-after.json"
           fi
           lifecycle_evidence="$RUNNER_TEMP/production-cutover/email-lifecycle-infrastructure.json"
           scoped_key_evidence="$RUNNER_TEMP/production-cutover/scoped-key-lifecycle.json"
           scoped_binding_evidence="$RUNNER_TEMP/production-cutover/scoped-worker-secret-bindings.json"
-          if component_changed public || component_changed jobs || component_changed coordinator; then
+          if component_changed public || component_changed jobs || coordinator_managed; then
             test -s "$scoped_key_evidence"
-            jq -e --argjson changed "$CHANGED_COMPONENTS_JSON" '
+            jq -e --argjson changed "$CHANGED_COMPONENTS_JSON" --arg owner "$OWNER_TESTING_DEPLOYMENT" --arg diag "$OWNER_TESTING_SUBJECT_DIAGNOSTIC" '
               .status == "VERIFIED"
               and .transactionalEmail.compatibilityProbeRequired == true
               and (.transactionalEmail.action == "bootstrap" or .transactionalEmail.action == "preserve")
-              and ((.acceptanceState.action == "bootstrap" or .acceptanceState.action == "preserve") or ((($changed | index("coordinator")) == null) and .acceptanceState.action == "reuse_not_touched"))
+              and (($diag == "true" and .acceptanceState.action == "preserve") or ($diag != "true" and ((.acceptanceState.action == "bootstrap" or .acceptanceState.action == "preserve") or (((($changed | index("coordinator")) == null) or $owner == "true") and .acceptanceState.action == "reuse_not_touched"))))
               and .secretValuesIncluded == false
             ' "$scoped_key_evidence" >/dev/null
           fi
-          if component_changed public || component_changed admin || component_changed jobs || component_changed coordinator; then
+          if component_changed public || component_changed admin || component_changed jobs || coordinator_managed; then
             test -s "$scoped_binding_evidence"
-            jq -e --argjson changed "$CHANGED_COMPONENTS_JSON" '
+            jq -e --argjson changed "$CHANGED_COMPONENTS_JSON" --arg owner "$OWNER_TESTING_DEPLOYMENT" --arg diag "$OWNER_TESTING_SUBJECT_DIAGNOSTIC" '
               .status == "VERIFIED"
               and .source == "cloudflare_secret_binding_names"
               and (.publicApi.requiredBindingsPresent | index("TRANSACTIONAL_EMAIL_ENCRYPTION_KEY_V1"))
               and .jobs.requiredBindingsPresent == ["TRANSACTIONAL_EMAIL_ENCRYPTION_KEY_V1"]
               and (.jobs.forbiddenProductBindingsAbsent | sort) == ["PII_ENCRYPTION_KEY_V1", "PII_HMAC_KEY_V1"]
-              and ((($changed | index("coordinator")) != null and .acceptanceCoordinator.requiredBindingsPresent == ["AUTH_ACCEPTANCE_STATE_ENCRYPTION_KEY_V1"]) or (($changed | index("coordinator")) == null and .acceptanceCoordinator.requiredBindingsPresent == []))
+              and (((($changed | index("coordinator")) != null and ($owner != "true" or $diag == "true")) and .acceptanceCoordinator.requiredBindingsPresent == ["AUTH_ACCEPTANCE_STATE_ENCRYPTION_KEY_V1"]) or (((($changed | index("coordinator")) == null) or ($owner == "true" and $diag != "true")) and .acceptanceCoordinator.requiredBindingsPresent == []))
               and (.acceptanceCoordinator.forbiddenProductBindingsAbsent | sort) == ["ACCESS_SUBJECT_HMAC_KEY", "PII_ENCRYPTION_KEY_V1", "PII_HMAC_KEY_V1"]
               and .secretValuesIncluded == false
             ' "$scoped_binding_evidence" >/dev/null
@@ -1528,6 +1956,7 @@ jobs:
                 queue: "lythaus-email-lifecycle-dev",
                 max_batch_size: 25,
                 max_batch_timeout: 5,
+                max_concurrency: 1,
                 max_retries: 10,
                 dead_letter_queue: "lythaus-email-lifecycle-dlq-dev"
               }
@@ -1538,12 +1967,19 @@ jobs:
             echo "public_worker_version=$PUBLIC_WORKER_VERSION_ID"
             echo "admin_worker_version=$ADMIN_WORKER_VERSION_ID"
             echo "jobs_worker_version=$JOBS_WORKER_VERSION_ID"
-            echo "coordinator_worker_version=$COORDINATOR_WORKER_VERSION_ID"
+            echo "coordinator_worker_version=${COORDINATOR_WORKER_VERSION_ID:-}"
             echo "hyperdrive_verified_main=${HYPERDRIVE_VERIFIED_MAIN:-false}"
             echo "database_identity_verified=${DATABASE_IDENTITY_VERIFIED:-false}"
             echo "budget_enforcement_verified=${BUDGET_ENFORCEMENT_VERIFIED:-false}"
             echo "authenticated_acceptance_proven=${AUTHENTICATED_ACCEPTANCE_PROVEN:-false}"
-            if [[ "$RELEASE_CLASS" = "AUTH_CRITICAL_RELEASE" ]]; then
+            if [[ "$OWNER_TESTING_DEPLOYMENT" == true && "$OWNER_TESTING_SUBJECT_DIAGNOSTIC" != true ]]; then
+              echo 'authenticated_acceptance_status=OWNER_TEST_PENDING'
+              echo 'acceptance_run_id='
+              echo 'acceptance_expires_at='
+              echo 'acceptance_keeper_url='
+              echo 'acceptance_dependencies_json='
+              echo 'acceptance_evidence_path='
+            elif [[ "$RELEASE_CLASS" = "AUTH_CRITICAL_RELEASE" ]]; then
               echo "authenticated_acceptance_status=$(jq -r '.status' "$RUNNER_TEMP/production-cutover/auth-acceptance-observation.json")"
               echo "acceptance_run_id=${AUTH_ACCEPTANCE_RUN_ID:-}"
               echo "acceptance_expires_at=${AUTH_ACCEPTANCE_EXPIRES_AT:-}"
@@ -1560,6 +1996,12 @@ jobs:
             fi
             echo "release_class=$RELEASE_CLASS"
             echo "changed_components_json=$CHANGED_COMPONENTS_JSON"
+            if [[ "$OWNER_TESTING_DEPLOYMENT" == true && "$OWNER_TESTING_SUBJECT_DIAGNOSTIC" != true ]]; then
+              rollback_components="$(jq -c 'map(select(. != "coordinator"))' <<< "$CHANGED_COMPONENTS_JSON")"
+              echo "rollback_components_json=$rollback_components"
+            else
+              echo "rollback_components_json=$CHANGED_COMPONENTS_JSON"
+            fi
             echo "reused_components_json=$REUSED_COMPONENTS_JSON"
             echo "activation_state=${ACTIVATION_STATE:-ACTIVATED}"
             echo "release_state=${RELEASE_STATE:-ACTIVATED}"
@@ -1581,6 +2023,22 @@ jobs:
             echo "worker_source_sha=$RELEASE_SHA"
             echo "rollback_artifacts_proven=true"
           } >> "$GITHUB_OUTPUT"
+      - name: Activate approved private authenticity cohort
+        if: inputs.owner_testing_deployment != true && vars.AUTHENTICITY_BETA_RELEASE_RECEIPT_SHA256 != '' && contains(steps.release_plan.outputs.changed_components_json, '"jobs"')
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          AUTHENTICITY_BETA_RELEASE_RECEIPT: ${{ secrets.AUTHENTICITY_BETA_RELEASE_RECEIPT }}
+          AUTHENTICITY_BETA_RELEASE_RECEIPT_SHA256: ${{ vars.AUTHENTICITY_BETA_RELEASE_RECEIPT_SHA256 }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/ci/configure-authenticity-beta-runtime.mjs activate > "$RUNNER_TEMP/production-cutover/authenticity-beta-activation.json"
+      - name: Disable authenticity after ambiguous or failed activation
+        if: ${{ always() && (failure() || cancelled()) && env.AUTHENTICITY_BETA_ACTIVATION_ATTEMPTED == 'true' }}
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/ci/configure-authenticity-beta-runtime.mjs disable > "$RUNNER_TEMP/production-cutover/authenticity-beta-rollback-disable.json"
       - name: Classify release failure domain
         id: failure_domain
         if: ${{ always() && (failure() || cancelled()) }}
@@ -1601,10 +2059,42 @@ jobs:
             echo 'No complete rollback snapshot was proven; production was left untouched.' >&2
             exit 0
           fi
-          if [[ "${AUTH_ACCEPTANCE_PENDING:-false}" == "true" ]]; then
+          if [[ "${AUTH_ACCEPTANCE_PENDING:-false}" == "true" && "${OWNER_TESTING_SUBJECT_DIAGNOSTIC:-false}" != "true" ]]; then
             echo 'HUMAN_ACCEPTANCE_REQUIRED: preserving exact candidate Jobs/coordinator state for resume.'
             echo 'ROLLBACK_STATE=PRESERVED_FOR_ACCEPTANCE' >> "$GITHUB_ENV"
             exit 0
+          fi
+          if [[ "${OWNER_TESTING_SUBJECT_DIAGNOSTIC:-false}" == "true" ]]; then
+            drift_dir="$RUNNER_TEMP/production-cutover/rollback-drift-check"
+            mkdir -p "$drift_dir"
+            npx --yes wrangler@4.123.0 deployments status --name lythaus-public-api-development --json > "$drift_dir/public.json" || rollback_failed=1
+            npx --yes wrangler@4.123.0 deployments status --name lythaus-admin-api-development --json > "$drift_dir/admin.json" || rollback_failed=1
+            npx --yes wrangler@4.123.0 deployments status --name lythaus-jobs-development --json > "$drift_dir/jobs.json" || rollback_failed=1
+            npx --yes wrangler@4.123.0 deployments status --name lythaus-auth-acceptance-coordinator-development --json > "$drift_dir/coordinator.json" || rollback_failed=1
+            node scripts/ci/manage-cloudflare-worker-route.mjs snapshot "$drift_dir/admin-route.json" 'admin.lythaus.co/api/admin/*' || rollback_failed=1
+            node scripts/ci/manage-cloudflare-worker-route.mjs snapshot "$drift_dir/coordinator-route.json" 'admin.lythaus.co/api/admin/production-auth-acceptance/*' || rollback_failed=1
+            if [[ "$rollback_failed" -ne 0 ]] || ! node scripts/ci/prepare-acceptance-rollback-snapshot.mjs capture \
+              --public "$drift_dir/public.json" --admin "$drift_dir/admin.json" --jobs "$drift_dir/jobs.json" --coordinator "$drift_dir/coordinator.json" \
+              --admin-route "$drift_dir/admin-route.json" --coordinator-route "$drift_dir/coordinator-route.json" --output "$drift_dir/current.json"; then
+              echo 'ROLLBACK_STATE=BLOCKED_EXTERNAL_DRIFT' >> "$GITHUB_ENV"
+              echo 'Could not obtain an unambiguous current-state snapshot; no Cloudflare rollback mutation was attempted.' >&2
+              exit 0
+            fi
+            attempted_components='[]'
+            attempted_routes='[]'
+            if [[ "${COORDINATOR_WORKER_DEPLOYED:-false}" == true ]]; then attempted_components='["coordinator"]'; fi
+            if [[ "${COORDINATOR_ROUTE_TRIGGER_ATTEMPTED:-false}" == true ]]; then attempted_routes='["coordinator"]'; fi
+            export ROLLBACK_ATTEMPTED_COMPONENTS_JSON="$attempted_components"
+            export ROLLBACK_ATTEMPTED_ROUTES_JSON="$attempted_routes"
+            ROLLBACK_CANDIDATE_VERSIONS_JSON="$(jq -cn --arg id "${COORDINATOR_WORKER_VERSION_ID:-}" '{coordinator:$id}')"
+            export ROLLBACK_CANDIDATE_VERSIONS_JSON
+            export ROLLBACK_CANDIDATE_ROUTE_TARGETS_JSON='{"coordinator":{"pattern":"admin.lythaus.co/api/admin/production-auth-acceptance/*","script":"lythaus-auth-acceptance-coordinator-development"}}'
+            if ! node scripts/ci/assert-owner-testing-rollback-safe.mjs \
+              --expected "$ACCEPTANCE_ROLLBACK_SNAPSHOT_PATH" --current "$drift_dir/current.json"; then
+              echo 'ROLLBACK_STATE=BLOCKED_EXTERNAL_DRIFT' >> "$GITHUB_ENV"
+              echo 'Live Worker or route state drifted outside this run; rollback was blocked to avoid overwriting it.' >&2
+              exit 0
+            fi
           fi
           if [[ "${ADMIN_ROUTE_TRIGGER_ATTEMPTED:-false}" == "true" ]]; then
             node scripts/ci/manage-cloudflare-worker-route.mjs restore \
@@ -1647,16 +2137,22 @@ jobs:
         if: always()
         env:
           RELEASE_SHA: ${{ inputs.release_sha }}
+          OWNER_TESTING_DEPLOYMENT: ${{ inputs.owner_testing_deployment }}
+          OWNER_TESTING_SUBJECT_DIAGNOSTIC: ${{ inputs.owner_testing_subject_diagnostic }}
         shell: bash
         run: |
           set -u
           release_class="${RELEASE_CLASS:-AUTH_CRITICAL_RELEASE}"
           acceptance_status="NOT_REQUIRED"
           if [[ "$release_class" == 'AUTH_CRITICAL_RELEASE' ]]; then
-            acceptance_status='BLOCKED'
-            observation="$RUNNER_TEMP/production-cutover/auth-acceptance-observation.json"
-            if [[ -s "$observation" ]]; then
-              acceptance_status="$(jq -r '.status // "BLOCKED"' "$observation" 2>/dev/null || printf 'BLOCKED')"
+            if [[ "$OWNER_TESTING_DEPLOYMENT" == true && "$OWNER_TESTING_SUBJECT_DIAGNOSTIC" != true ]]; then
+              acceptance_status='OWNER_TEST_PENDING'
+            else
+              acceptance_status='BLOCKED'
+              observation="$RUNNER_TEMP/production-cutover/auth-acceptance-observation.json"
+              if [[ -s "$observation" ]]; then
+                acceptance_status="$(jq -r '.status // "BLOCKED"' "$observation" 2>/dev/null || printf 'BLOCKED')"
+              fi
             fi
           fi
           {
@@ -1673,13 +2169,19 @@ jobs:
             echo "acceptance_expires_at=${AUTH_ACCEPTANCE_EXPIRES_AT:-}"
             echo "acceptance_keeper_url=${AUTH_ACCEPTANCE_KEEPER_URL:-}"
             echo "acceptance_dependencies_json=${AUTH_ACCEPTANCE_DEPENDENCIES_JSON:-}"
-            if [[ "$release_class" == 'AUTH_CRITICAL_RELEASE' ]]; then
+            if [[ "$release_class" == 'AUTH_CRITICAL_RELEASE' && ("$OWNER_TESTING_DEPLOYMENT" != true || "$OWNER_TESTING_SUBJECT_DIAGNOSTIC" == true) ]]; then
               echo "acceptance_evidence_path=$RUNNER_TEMP/production-cutover/auth-acceptance-observation.json"
             else
               echo 'acceptance_evidence_path='
             fi
             echo "release_class=$release_class"
             echo "changed_components_json=${CHANGED_COMPONENTS_JSON:-[]}"
+            if [[ "$OWNER_TESTING_DEPLOYMENT" == true && "$OWNER_TESTING_SUBJECT_DIAGNOSTIC" != true ]]; then
+              rollback_components="$(jq -c 'map(select(. != "coordinator"))' <<<"${CHANGED_COMPONENTS_JSON:-[]}")"
+              echo "rollback_components_json=$rollback_components"
+            else
+              echo "rollback_components_json=${CHANGED_COMPONENTS_JSON:-[]}"
+            fi
             echo "reused_components_json=${REUSED_COMPONENTS_JSON:-[]}"
             echo "activation_state=${ACTIVATION_STATE:-${RELEASE_STATE:-BLOCKED}}"
             echo "release_state=${RELEASE_STATE:-BLOCKED}"
@@ -1705,7 +2207,11 @@ jobs:
       - name: Remove ephemeral production secret files
         if: always()
         shell: bash
-        run: rm -f "$RUNNER_TEMP/production-cutover/base-secrets.json" "$RUNNER_TEMP/production-cutover/public-secrets.json" "$RUNNER_TEMP/production-cutover/jobs-secrets.json" "$RUNNER_TEMP/production-cutover/coordinator-secrets.json" "$RUNNER_TEMP/production-cutover/worker-secrets.json" "$RUNNER_TEMP/production-cutover/turnstile-secret.json"
+        run: >-
+          rm -f "$RUNNER_TEMP/production-cutover/base-secrets.json" "$RUNNER_TEMP/production-cutover/public-secrets.json"
+          "$RUNNER_TEMP/production-cutover/jobs-secrets.json" "$RUNNER_TEMP/production-cutover/coordinator-secrets.json"
+          "$RUNNER_TEMP/production-cutover/worker-secrets.json" "$RUNNER_TEMP/production-cutover/turnstile-secret.json"
+          "$RUNNER_TEMP/admin-diagnostic-human.json" "$RUNNER_TEMP/admin-diagnostic-candidate.json"
       - name: Upload sanitized production cutover evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -1713,3 +2219,13 @@ jobs:
           name: production-cutover-${{ inputs.release_sha }}
           path: ${{ runner.temp }}/production-cutover
           if-no-files-found: ignore
+
+  activate:
+    name: Owner-approved candidate activation
+    if: ${{ inputs.owner_testing_subject_diagnostic == true && needs.deploy.result == 'success' }}
+    needs: [deploy]
+    uses: ./.github/workflows/native-workers-owner-testing-activate.yml
+    with:
+      release_sha: ${{ inputs.release_sha }}
+      activation_handoff_json: ${{ needs.deploy.outputs.activation_handoff_json }}
+    secrets: inherit

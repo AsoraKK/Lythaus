@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import pg from 'pg';
+import { assertOwnerTestingScopedKeys } from './verify-owner-testing-auth-scope.mjs';
 
 const { Client } = pg;
 
@@ -104,6 +105,7 @@ export function buildScopedSecretPayloads({
   coordinatorManaged = true,
   lifecycleReadToken = '',
   acceptanceEmailBase = '',
+  acceptanceSecondaryEmailBase = '',
   transactionalEmailKey = '',
   acceptanceStateKey = '',
 }) {
@@ -119,7 +121,9 @@ export function buildScopedSecretPayloads({
   if (coordinatorManaged) {
     if (!lifecycleReadToken) throw new Error('CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN is required');
     if (!acceptanceEmailBase) throw new Error('AUTH_ACCEPTANCE_EMAIL_BASE is required');
+    if (!acceptanceSecondaryEmailBase) throw new Error('AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE is required');
     coordinatorSecrets.AUTH_ACCEPTANCE_EMAIL_BASE = acceptanceEmailBase;
+    coordinatorSecrets.AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE = acceptanceSecondaryEmailBase;
     coordinatorSecrets.CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN = lifecycleReadToken;
   }
   if (transactionalEmailKey) {
@@ -141,6 +145,11 @@ async function main() {
     ? secretNames(readJson(requiredEnvironment('COORDINATOR_SECRET_INVENTORY_FILE')))
     : new Set();
   const lifecycle = classifyScopedKeyBindings({ publicNames, jobsNames, coordinatorNames, coordinatorManaged });
+  assertOwnerTestingScopedKeys(
+    lifecycle,
+    process.env.OWNER_TESTING_DEPLOYMENT === 'true',
+    process.env.OWNER_TESTING_SUBJECT_DIAGNOSTIC === 'true',
+  );
   const requiresBootstrap = lifecycle.transactionalEmail.action === 'bootstrap' || lifecycle.acceptanceState.action === 'bootstrap';
   const counts = requiresBootstrap ? await readBootstrapLedgerCounts() : undefined;
   if (counts) assertBootstrapLedgerPreconditions(counts, lifecycle);
@@ -153,6 +162,7 @@ async function main() {
     coordinatorManaged,
     lifecycleReadToken: coordinatorManaged ? requiredEnvironment('CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN') : '',
     acceptanceEmailBase: coordinatorManaged ? requiredEnvironment('AUTH_ACCEPTANCE_EMAIL_BASE') : '',
+    acceptanceSecondaryEmailBase: coordinatorManaged ? requiredEnvironment('AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE') : '',
     transactionalEmailKey: lifecycle.transactionalEmail.action === 'bootstrap' ? randomBytes(32).toString('base64') : '',
     acceptanceStateKey: lifecycle.acceptanceState.action === 'bootstrap' ? randomBytes(32).toString('base64') : '',
   });

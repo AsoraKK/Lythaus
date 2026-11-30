@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import fs from 'node:fs';
 import test from 'node:test';
+import { requireLocalContentFixtureTarget } from '../ci/acceptance-content-target.mjs';
 
-const workflow = readFileSync('.github/workflows/production-release.yml', 'utf8');
+const workflow = readFileSync('.github/workflows/production-release.yml', 'utf8').replace(/\r\n/g, '\n');
 const webWorkflow = readFileSync('.github/workflows/deploy-alpha-web.yml', 'utf8');
 const workersWorkflow = readFileSync('.github/workflows/native-workers-deploy.yml', 'utf8').replace(/\r\n/g, '\n');
 const adr003Workflow = readFileSync('.github/workflows/native-adr003-acceptance.yml', 'utf8');
@@ -129,7 +130,7 @@ test('every production deployment entrypoint remains bound to exact CI and secur
 });
 
 test('refreshes generated Worker types after deployment identity materialization', () => {
-  const materialize = workersWorkflow.indexOf('- name: Materialize approved post-0016 deployment identity');
+  const materialize = workersWorkflow.indexOf('- name: Materialize approved post-0021 deployment identity');
   const refresh = workersWorkflow.indexOf('- name: Refresh generated Worker types after deployment identity materialization');
   const validate = workersWorkflow.indexOf('- name: Validate provisioned native Worker configuration');
   assert.ok(materialize >= 0, 'deployment identity materialization must remain explicit');
@@ -285,10 +286,11 @@ test('STANDARD_RELEASE bypasses human acceptance and reuses an unchanged Coordin
     assert.match(section, /if:[^\n]*steps\.release_plan\.outputs\.release_class == 'AUTH_CRITICAL_RELEASE'/);
   }
   assert.match(workersWorkflow, /- name: PRODUCT_ACCEPTANCE - Mark standard acceptance not required\n\s+if: steps\.release_plan\.outputs\.release_class == 'STANDARD_RELEASE'/);
-  assert.match(workersWorkflow, /if component_changed coordinator; then upload_candidate/);
-  assert.match(workersWorkflow, /if component_changed coordinator; then list_coordinator_secrets/);
-  assert.match(workersWorkflow, /if component_changed coordinator; then echo "COORDINATOR_WORKER_STATUS=ACTIVATED"/);
-  assert.match(workersWorkflow, /SKIP_ACCEPTANCE_COORDINATOR="\$\(if component_changed coordinator; then echo false; else echo true; fi\)"/);
+  assert.match(workersWorkflow, /coordinator_managed\(\)[\s\S]*component_changed coordinator[\s\S]*OWNER_TESTING_DEPLOYMENT/);
+  assert.match(workersWorkflow, /if coordinator_managed; then upload_candidate/);
+  assert.match(workersWorkflow, /if coordinator_managed; then list_coordinator_secrets/);
+  assert.match(workersWorkflow, /if component_changed coordinator && \[\[ "\$OWNER_TESTING_DEPLOYMENT" != true \|\| "\$OWNER_TESTING_SUBJECT_DIAGNOSTIC" == true \]\]; then echo "COORDINATOR_WORKER_STATUS=ACTIVATED"/);
+  assert.match(workersWorkflow, /SKIP_ACCEPTANCE_COORDINATOR="\$\(if coordinator_managed; then echo false; else echo true; fi\)"/);
   assert.match(workersWorkflow, /Reverify scoped secret evidence for acceptance resume/);
   assert.match(workersWorkflow, /write-scoped-worker-secret-evidence\.mjs/);
   assert.match(workersWorkflow, /acceptance rollback snapshot/i);
@@ -346,6 +348,63 @@ test('canonical manifest retains the exact deterministic release plan provenance
 test('the canonical v2 manifest has no competing push-triggered manifest workflow', () => {
   assert.equal(fs.existsSync('.github/workflows/release-manifest.yml'), false);
   assert.match(workflow, /build-release-manifest\.mjs/);
+});
+
+test('ordinary owner testing remains uncertified while diagnostic owner testing requires exact-candidate acceptance', () => {
+  const workerDispatchInputs = workersWorkflow.slice(workersWorkflow.indexOf('on:'), workersWorkflow.indexOf('workflow_call:'));
+  const keeper = workersWorkflow.slice(
+    workersWorkflow.indexOf('- name: Validate or create the exact-candidate Keeper acceptance run'),
+    workersWorkflow.indexOf('- name: PRODUCT_ACCEPTANCE - Collect generated candidate auth acceptance evidence'),
+  );
+  const coordinatorActivation = workersWorkflow.slice(
+    workersWorkflow.indexOf('- name: Stage candidate Worker versions at zero traffic'),
+    workersWorkflow.indexOf('- name: Prove staged Public and Jobs transactional-email key compatibility'),
+  );
+  const rollbackSnapshotStep = workersWorkflow.slice(
+    workersWorkflow.indexOf('- name: Preserve exact acceptance rollback snapshot across human windows'),
+    workersWorkflow.indexOf('\n      - name:', workersWorkflow.indexOf('- name: Preserve exact acceptance rollback snapshot across human windows') + 1),
+  );
+  const ownerAssertion = workflow.slice(workflow.indexOf('- name: Assert owner testing remains uncertified'));
+
+  assert.doesNotMatch(workerDispatchInputs, /owner_testing_deployment/);
+  assert.match(workflow, /release_mode:[\s\S]*type: choice[\s\S]*- owner_testing/);
+  assert.match(workflow, /RELEASE_CLASS: \$\{\{ steps\.release_plan\.outputs\.release_class \}\}/);
+  assert.match(workflow, /test "\$RELEASE_CLASS" = AUTH_CRITICAL_RELEASE/);
+  assert.match(workflow, /test -z "\$ACCEPTANCE_RUN_ID"/);
+  assert.match(workflow, /test "\$CONFIRM_PRODUCTION" = true/);
+  assert.match(workflow, /Require authorized independent acceptance mailboxes for critical releases[\s\S]*inputs\.release_mode != 'owner_testing'/);
+  const ownerDiagnosticAcceptanceCondition = /if: steps\.release_plan\.outputs\.release_class == 'AUTH_CRITICAL_RELEASE' && \(inputs\.owner_testing_deployment != true \|\| inputs\.owner_testing_subject_diagnostic == true\)/;
+  assert.match(keeper, ownerDiagnosticAcceptanceCondition);
+  const collectAcceptance = workersWorkflow.slice(
+    workersWorkflow.indexOf('- name: PRODUCT_ACCEPTANCE - Collect generated candidate auth acceptance evidence'),
+    workersWorkflow.indexOf('\n      - name:', workersWorkflow.indexOf('- name: PRODUCT_ACCEPTANCE - Collect generated candidate auth acceptance evidence') + 1),
+  );
+  const requireAcceptance = workersWorkflow.slice(
+    workersWorkflow.indexOf('- name: PRODUCT_ACCEPTANCE - Require generated candidate auth acceptance'),
+    workersWorkflow.indexOf('\n      - name:', workersWorkflow.indexOf('- name: PRODUCT_ACCEPTANCE - Require generated candidate auth acceptance') + 1),
+  );
+  const keepOwnerPending = workersWorkflow.slice(
+    workersWorkflow.indexOf('- name: PRODUCT_ACCEPTANCE - Keep owner authentication pending'),
+    workersWorkflow.indexOf('\n      - name:', workersWorkflow.indexOf('- name: PRODUCT_ACCEPTANCE - Keep owner authentication pending') + 1),
+  );
+  assert.match(collectAcceptance, ownerDiagnosticAcceptanceCondition);
+  assert.match(requireAcceptance, /inputs\.owner_testing_deployment != true \|\| inputs\.owner_testing_subject_diagnostic == true/);
+  assert.match(keepOwnerPending, /inputs\.owner_testing_deployment == true && inputs\.owner_testing_subject_diagnostic != true/);
+  assert.match(keepOwnerPending, /AUTH_ACCEPTANCE_STATUS=OWNER_TEST_PENDING/);
+  assert.match(coordinatorActivation, /component_changed coordinator && \[\[ "\$OWNER_TESTING_DEPLOYMENT" != true \|\| "\$OWNER_TESTING_SUBJECT_DIAGNOSTIC" == true \]\]/);
+  assert.match(workersWorkflow, /inputs\.owner_testing_deployment != true \|\| inputs\.owner_testing_subject_diagnostic == true/);
+  assert.match(rollbackSnapshotStep, /OWNER_TESTING_DEPLOYMENT: \$\{\{ inputs\.owner_testing_deployment \}\}/);
+  assert.match(coordinatorActivation, /component_changed public/);
+  assert.match(coordinatorActivation, /component_changed admin/);
+  assert.match(workersWorkflow, /NOT_INSPECTED_OWNER_TEST/);
+  assert.match(workersWorkflow, /NOT_TOUCHED_OWNER_TEST/);
+  assert.match(workersWorkflow, /--defer-coordinator/);
+  assert.match(workersWorkflow, /rollback_components_json=\$rollback_components/);
+  assert.match(workersWorkflow, /rollback_components="\$\(jq -c 'map\(select\(\. != "coordinator"\)\)'/);
+  assert.match(workflow, /CHANGED_COMPONENTS_JSON: \$\{\{ needs\.workers\.outputs\.rollback_components_json \|\| needs\.preflight\.outputs\.changed_components_json \}\}/);
+  assert.match(ownerAssertion, /\.authAcceptance\.status == "OWNER_TEST_PENDING"/);
+  assert.match(ownerAssertion, /\.authAcceptance\.acceptanceRunId == null/);
+  assert.match(ownerAssertion, /\.status == "NO-GO"/);
 });
 
 test('failed or paused Worker releases still export exact candidate metadata', () => {
@@ -439,9 +498,12 @@ test('candidate ADR-003 acceptance consumes the exact proven readiness artifact'
 test('candidate readiness does not confuse pre-acceptance state with structural readiness', () => {
   const workerProbe = readFileSync('scripts/ci/probe-production-workers.mjs', 'utf8');
   assert.match(workerProbe, /typeof report\.readyForAuthentication !== 'boolean'/);
+  assert.match(workerProbe, /ownerTestingCandidate && report\.readyForAuthentication !== false/);
   assert.match(workerProbe, /authenticatedAcceptanceProven && report\.readyForAuthentication !== true/);
   assert.match(workerProbe, /typeof body\.readyForAuthentication !== 'boolean'/);
+  assert.match(workerProbe, /ownerTestingCandidate && body\.readyForAuthentication !== false/);
   assert.match(workerProbe, /authenticatedAcceptanceProven && body\.readyForAuthentication !== true/);
+  assert.match(workerProbe, /skipReadinessExpectation: knownPreviousServingVersion/);
   assert.match(adr003Harness, /worker\.readyForAuthentication === true/);
 });
 
@@ -516,7 +578,13 @@ test('coordinator parent bootstrap is ordered before inventory and activation', 
   assert.ok(coordinatorActivation > candidateUpload);
   assert.ok(keeperAcceptance > coordinatorActivation);
   assert.ok(productionActivation > keeperAcceptance);
-  assert.doesNotMatch(workersWorkflow, /wrangler@4\.123\.0 deploy(?:\s|['"])/);
+  const disabledRuntime = workersWorkflow.slice(workersWorkflow.indexOf('- name: Prepare approved authenticity runtime'), workersWorkflow.indexOf('- name: Refresh generated Worker types after deployment identity materialization'));
+  assert.match(disabledRuntime, /vars\.AUTHENTICITY_BETA_RELEASE_RECEIPT_SHA256 != ''/);
+  assert.match(disabledRuntime, /materialize-authenticity-beta-runtime\.mjs/);
+  assert.match(disabledRuntime, /configure-authenticity-beta-runtime\.mjs disable/);
+  assert.match(disabledRuntime, /--secrets-file "\$runtime_secrets_file"/);
+  assert.match(disabledRuntime, /deploy --config apps\/lythaus-authenticity-runtime\/wrangler\.release\.jsonc/);
+  assert.doesNotMatch(workersWorkflow.replace(disabledRuntime, ''), /wrangler@4\.123\.0 deploy(?:\s|['"])/);
   assert.match(coordinatorParentHelper, /COORDINATOR_PARENT_EXISTED_BEFORE/);
   assert.match(coordinatorParentHelper, /COORDINATOR_PARENT_CREATED/);
   assert.match(workersWorkflow, /COORDINATOR_PREVIOUS_DEPLOYMENT_EXISTS/);
@@ -533,6 +601,8 @@ test('coordinator parent bootstrap is ordered before inventory and activation', 
   assert.match(rollback, /versions deploy \$COORDINATOR_ROLLBACK_SPECS/);
   assert.match(workersWorkflow, /Capture predeployment Worker state[\s\S]*coordinator-before-versions\.json/);
   assert.match(workersWorkflow, /Resolve changed candidates and reused production versions \(CANDIDATE gate\)/);
+  assert.ok(workersWorkflow.indexOf('- name: Activate approved private authenticity cohort') > workersWorkflow.indexOf('- name: ACTIVATION - Export candidate, reuse, and activation metadata'));
+  assert.match(workersWorkflow, /AUTHENTICITY_BETA_ACTIVATION_ATTEMPTED == 'true'/);
 });
 
 test('release rollback capture preserves serving traffic beside staged candidates', () => {
@@ -577,11 +647,11 @@ test('Admin-only Worker changes prepare and verify the Admin candidate secret bo
     workersWorkflow.indexOf('- name: Upload immutable public Worker candidate'),
     workersWorkflow.indexOf('- name: Resolve changed candidates and reused production versions'),
   );
-  assert.match(uploadSegment, /if component_changed public \|\| component_changed admin \|\| component_changed jobs \|\| component_changed coordinator/);
+  assert.match(uploadSegment, /if component_changed public \|\| component_changed admin \|\| component_changed jobs \|\| coordinator_managed/);
   assert.match(uploadSegment, /if component_changed admin; then upload_candidate apps\/lythaus-admin-api\/wrangler\.jsonc/);
   assert.match(uploadSegment, /verify-scoped-worker-secret-bindings\.mjs/);
-  assert.match(workersWorkflow, /if component_changed public \|\| component_changed jobs \|\| component_changed coordinator; then\n\s+test -s "\$scoped_key_evidence"/);
-  assert.match(workersWorkflow, /if component_changed public \|\| component_changed admin \|\| component_changed jobs \|\| component_changed coordinator; then\n\s+test -s "\$scoped_binding_evidence"/);
+  assert.match(workersWorkflow, /if component_changed public \|\| component_changed jobs \|\| coordinator_managed; then\n\s+test -s "\$scoped_key_evidence"/);
+  assert.match(workersWorkflow, /if component_changed public \|\| component_changed admin \|\| component_changed jobs \|\| coordinator_managed; then\n\s+test -s "\$scoped_binding_evidence"/);
   assert.match(workersWorkflow, /inputs\.acceptance_run_id != ''.*contains\(steps\.release_plan\.outputs\.changed_components_json, '\"admin\"'\)/s);
 });
 
@@ -629,6 +699,16 @@ test('candidate probes pin the production database role contract and name mismat
   assert.match(readFileSync('scripts/ci/probe-production-workers.mjs', 'utf8'), /structural identity probe failed: \$\{mismatches\.join\('\,'\)\}/);
 });
 
+test('Public candidate probe supplies captured deployment and source provenance for bounded recovery', () => {
+  const start = workersWorkflow.indexOf('- name: Probe public candidate');
+  const end = workersWorkflow.indexOf('\n      - name:', start + 1);
+  const publicProbe = workersWorkflow.slice(start, end === -1 ? undefined : end);
+  assert.match(publicProbe, /export PRODUCTION_WORKER_VERSION_ID="\$PUBLIC_WORKER_VERSION_ID"/);
+  assert.match(publicProbe, /export PRODUCTION_WORKER_PREVIOUS_DEPLOYMENT_PATH="\$RUNNER_TEMP\/production-cutover\/public-before\.json"/);
+  assert.match(publicProbe, /export PRODUCTION_WORKER_PREVIOUS_VERSIONS_PATH="\$RUNNER_TEMP\/production-cutover\/public-before-versions\.json"/);
+  assert.match(publicProbe, /node scripts\/ci\/probe-production-workers\.mjs/);
+});
+
 test('admin candidate probe authenticates the Access-protected API route', () => {
   const probe = readFileSync('scripts/ci/probe-production-workers.mjs', 'utf8');
   assert.match(probe, /CF-Access-Client-Id/);
@@ -639,6 +719,8 @@ test('admin candidate probe authenticates the Access-protected API route', () =>
   assert.match(adminProbe, /CF_ACCESS_CLIENT_ID: \$\{\{ secrets\.CF_ACCESS_CLIENT_ID \}\}/);
   assert.match(adminProbe, /CF_ACCESS_CLIENT_SECRET: \$\{\{ secrets\.CF_ACCESS_CLIENT_SECRET \}\}/);
   assert.match(adminProbe, /export PRODUCTION_WORKER_VERSION_ID="\$ADMIN_WORKER_VERSION_ID"/);
+  assert.match(adminProbe, /export PRODUCTION_WORKER_PREVIOUS_DEPLOYMENT_PATH="\$RUNNER_TEMP\/production-cutover\/admin-before\.json"/);
+  assert.match(adminProbe, /export PRODUCTION_WORKER_PREVIOUS_VERSIONS_PATH="\$RUNNER_TEMP\/production-cutover\/admin-before-versions\.json"/);
   assert.match(adminProbe, /node scripts\/ci\/probe-production-workers\.mjs/);
 });
 
@@ -652,4 +734,16 @@ test('production smoke authenticates the Access-protected admin API health check
 test('Pages deployment verification uses the supported inventory page size', () => {
   assert.match(pagesVerifier, /\/deployments\?per_page=25/);
   assert.doesNotMatch(pagesVerifier, /\/deployments\?per_page=100/);
+});
+
+test('ADR content write acceptance is blocked on promoted production targets', () => {
+  for (const base of ['https://api.lythaus.co/api', 'https://lythaus-public-api-development.workers.dev/api']) {
+    assert.throws(() => requireLocalContentFixtureTarget(base), /disposable_local_target/);
+  }
+  for (const id of ['A11', 'A12', 'A13']) {
+    const start = adr003Harness.indexOf("await runCase('" + id + "'");
+    assert.ok(start > 0);
+    assert.match(adr003Harness.slice(start, adr003Harness.indexOf('\n}));', start)),
+      /requireLocalContentFixtureTarget\(apiBase\)/);
+  }
 });

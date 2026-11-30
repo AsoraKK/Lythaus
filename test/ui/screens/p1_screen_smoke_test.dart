@@ -66,10 +66,12 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(
-      find.text('Discover calm, trustworthy updates tailored to you.'),
-      findsOneWidget,
-    );
+    expect(find.text('Public posts, newest first.'), findsOneWidget);
+    expect(find.text('Body for Discover One'), findsOneWidget);
+    expect(find.text('Body for Discover Two'), findsOneWidget);
+    expect(find.text('author 1'), findsOneWidget);
+    expect(find.text('author 2'), findsOneWidget);
+    expect(find.text('Authorship: Under review'), findsNWidgets(2));
     expect(find.text('Discover One'), findsOneWidget);
     expect(find.text('Discover Two'), findsOneWidget);
   });
@@ -105,7 +107,10 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Pinned Story'), findsOneWidget);
-    expect(find.text('News'), findsWidgets);
-    expect(find.byIcon(Icons.workspace_premium_outlined), findsOneWidget);
+    expect(find.text('Body for Pinned Story'), findsOneWidget);
+    expect(find.text('author n1'), findsOneWidget);
+    expect(find.text('Authorship: Under review'), findsOneWidget);
+    expect(find.text('Authorship: Under review'), findsWidgets);
+    expect(find.byIcon(Icons.push_pin_outlined), findsOneWidget);
   });
 }

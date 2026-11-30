@@ -5,11 +5,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { nativeWorkerEnvironmentFailures } from '../native-worker-config-policy.mjs';
 
 const LIFECYCLE_QUEUE = 'lythaus-email-lifecycle-dev';
 const LIFECYCLE_DLQ = 'lythaus-email-lifecycle-dlq-dev';
 const SENDING_DOMAIN = 'mail.lythaus.co';
 const SUBSCRIPTION_NAME = 'lythaus-email-lifecycle-mail-lythaus-co';
+let verifyExisting = process.env.OWNER_TESTING_DEPLOYMENT === 'true';
 const REQUIRED_EVENTS = [
   'message.delivered',
   'message.deferred',
@@ -22,6 +24,7 @@ const CONSUMER = {
   queue: LIFECYCLE_QUEUE,
   max_batch_size: 25,
   max_batch_timeout: 5,
+  max_concurrency: 1,
   max_retries: 10,
   dead_letter_queue: LIFECYCLE_DLQ,
 };
@@ -69,13 +72,62 @@ function isExactSubscription(subscription, lifecycleQueueId, zoneId) {
     && sourceDomain(subscription.source) === SENDING_DOMAIN;
 }
 
-export function assertConsumerDeclaration() {
-  const config = fs.readFileSync('apps/lythaus-jobs/wrangler.jsonc', 'utf8');
-  const required = `\\{ \\\"queue\\\": \\\"${CONSUMER.queue}\\\", \\\"max_batch_size\\\": ${CONSUMER.max_batch_size}, \\\"max_batch_timeout\\\": ${CONSUMER.max_batch_timeout}, \\\"max_retries\\\": ${CONSUMER.max_retries}, \\\"dead_letter_queue\\\": \\\"${CONSUMER.dead_letter_queue}\\\" \\}`;
-  if (!new RegExp(required).test(config)) throw new Error('email_lifecycle_consumer_configuration_drift');
+export function assertConsumerDeclaration(config = JSON.parse(
+  fs.readFileSync('apps/lythaus-jobs/wrangler.jsonc', 'utf8').replace(/^\s*\/\/.*$/gm, '').replace(/,\s*([}\]])/g, '$1'),
+)) {
+  const consumers = config.queues?.consumers;
+  const matching = Array.isArray(consumers) ? consumers.filter(consumer => consumer.queue === LIFECYCLE_QUEUE) : [];
+  if (nativeWorkerEnvironmentFailures(config).length !== 0 || matching.length !== 1
+    || Object.entries(CONSUMER).some(([key, value]) => matching[0][key] !== value)) {
+    throw new Error('email_lifecycle_consumer_configuration_drift');
+  }
+}
+
+export function promptDispatchRequested(publicConfig, jobsConfig) {
+  const publishing = publicConfig.vars?.TRANSACTIONAL_EMAIL_DISPATCH_ENABLED === 'true';
+  const consuming = jobsConfig.vars?.TRANSACTIONAL_EMAIL_DISPATCH_ENABLED === 'true';
+  if (publishing !== consuming) throw new Error('email_dispatch_activation_flags_mismatch');
+  if (!publishing) return false;
+  const bindings = publicConfig.queues?.producers?.filter(producer => producer.binding === 'TRANSACTIONAL_EMAIL_DISPATCH_QUEUE') ?? [];
+  if (bindings.length !== 1 || bindings[0].queue !== LIFECYCLE_QUEUE) throw new Error('email_dispatch_producer_binding_drift');
+  return true;
+}
+
+export function resolvePromptDispatchWorker(consumer) {
+  const expected = 'lythaus-jobs-development';
+  if (!consumer || consumer.type !== 'worker') return null;
+  const present = field => Object.hasOwn(consumer, field);
+  if (['service', 'worker'].some(present)) return null;
+  if (present('script_name')) {
+    return consumer.script_name === expected && (!present('script') || consumer.script === expected) ? expected : null;
+  }
+  if (!present('script') || consumer.script !== expected
+    || ['environment', 'environment_name', 'namespace'].some(present)) return null;
+  return expected;
+}
+
+export function assertPromptDispatchConsumer(queue) {
+  if (queueName(queue) !== LIFECYCLE_QUEUE || queue.settings?.delivery_paused !== false
+    || queue.settings?.delivery_delay !== 0) throw new Error('email_dispatch_live_delivery_not_verified');
+  const consumers = queue.consumers;
+  if (queue.consumers_total_count !== 1 || !Array.isArray(consumers) || consumers.length !== 1) {
+    throw new Error('email_dispatch_live_consumer_not_verified');
+  }
+  const consumer = consumers[0];
+  const worker = resolvePromptDispatchWorker(consumer);
+  if (worker === null
+    || consumer.dead_letter_queue !== LIFECYCLE_DLQ || consumer.settings?.batch_size !== CONSUMER.max_batch_size
+    || consumer.settings?.max_wait_time_ms !== CONSUMER.max_batch_timeout * 1000
+    || consumer.settings?.max_retries !== CONSUMER.max_retries) throw new Error('email_dispatch_live_consumer_drift');
+  if (consumer.settings?.max_concurrency !== CONSUMER.max_concurrency) {
+    throw new Error('email_dispatch_live_consumer_concurrency_not_verified');
+  }
+  return { status: 'VERIFIED', source: 'existing_queue_list_response', queue: LIFECYCLE_QUEUE,
+    deliveryPaused: false, deliveryDelaySeconds: 0, worker, ...CONSUMER };
 }
 
 async function cloudflare(pathname, init = {}) {
+  if (verifyExisting && (init.method ?? 'GET') !== 'GET') throw new Error('owner_testing_prohibits_email_lifecycle_mutation');
   const token = required('CLOUDFLARE_API_TOKEN');
   const response = await fetch(`https://api.cloudflare.com/client/v4${pathname}`, {
     ...init,
@@ -104,6 +156,7 @@ async function queues(accountId) {
 async function ensureQueue(accountId, name) {
   let matches = (await queues(accountId)).filter((queue) => queueName(queue) === name);
   if (matches.length === 0) {
+    if (verifyExisting) throw new Error(`owner_testing_requires_existing_queue_${name}`);
     await cloudflare(`/accounts/${accountId}/queues`, {
       method: 'POST',
       body: JSON.stringify({ queue_name: name }),
@@ -121,6 +174,7 @@ async function subscriptions(accountId) {
 }
 
 function createSubscription(queueNameValue, zoneId) {
+  if (verifyExisting) throw new Error('owner_testing_requires_existing_email_lifecycle_subscription');
   const command = process.platform === 'win32' ? 'npx.cmd' : 'npx';
   const result = spawnSync(command, [
     '--yes', 'wrangler@4.123.0', 'queues', 'subscription', 'create', queueNameValue,
@@ -145,6 +199,7 @@ async function ensureSubscription(accountId, lifecycleQueue, zoneId) {
   const subscription = matching[0];
   if (!isExactSubscription(subscription, lifecycleQueueId, zoneId)) throw new Error('cloudflare_email_lifecycle_subscription_source_or_domain_drift');
   if (!expectedEvents(subscription) || subscription.enabled !== true || subscription.name !== SUBSCRIPTION_NAME) {
+    if (verifyExisting) throw new Error('owner_testing_email_lifecycle_subscription_drift');
     await cloudflare(`/accounts/${accountId}/event_subscriptions/subscriptions/${encodeURIComponent(subscription.id)}`, {
       method: 'PATCH',
       body: JSON.stringify({
@@ -168,11 +223,17 @@ async function main() {
   const zoneId = required('CLOUDFLARE_ZONE_ID');
   const outputPath = required('CLOUDFLARE_EMAIL_LIFECYCLE_OUTPUT');
   assertConsumerDeclaration();
+  const configs = ['apps/lythaus-public-api/wrangler.jsonc', 'apps/lythaus-jobs/wrangler.jsonc']
+    .map(file => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\s*\/\/.*$/gm, '').replace(/,\s*([}\]])/g, '$1')));
+  const promptDispatch = promptDispatchRequested(...configs);
+  verifyExisting ||= promptDispatch;
   const lifecycleQueue = await ensureQueue(accountId, LIFECYCLE_QUEUE);
+  const promptDispatchConsumer = promptDispatch ? assertPromptDispatchConsumer(lifecycleQueue) : { status: 'NOT_REQUESTED' };
   const deadLetterQueue = await ensureQueue(accountId, LIFECYCLE_DLQ);
   const subscription = await ensureSubscription(accountId, lifecycleQueue, zoneId);
   const evidence = {
     status: 'VERIFIED',
+    infrastructureMode: verifyExisting ? 'verify_existing' : 'ensure',
     observedAt: new Date().toISOString(),
     queues: {
       lifecycle: { name: LIFECYCLE_QUEUE, idHash: hashIdentifier(queueId(lifecycleQueue)) },
@@ -187,6 +248,7 @@ async function main() {
       events: normalEvents(subscription.events),
     },
     consumer: CONSUMER,
+    promptDispatchConsumer,
   };
   fs.mkdirSync(path.dirname(outputPath), { recursive: true });
   fs.writeFileSync(outputPath, `${JSON.stringify(evidence, null, 2)}\n`, 'utf8');

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lythaus/ui/components/feed_card.dart';
 
 import 'package:lythaus/state/models/feed_models.dart';
 import 'package:lythaus/state/providers/feed_providers.dart';
@@ -33,6 +34,16 @@ void main() {
     isCustom: true,
   );
 
+  const newsFeedModel = FeedModel(
+    id: 'fm-n',
+    name: 'News Feed',
+    type: FeedType.news,
+    contentFilters: ContentFilters(allowedTypes: {ContentType.text}),
+    sorting: SortingRule.newest,
+    refinements: FeedRefinements(),
+    subscriptionLevelRequired: 0,
+  );
+
   final items = List.generate(
     5,
     (i) => FeedItem(
@@ -43,7 +54,25 @@ void main() {
       contentType: ContentType.text,
       title: 'Title $i',
       body: 'Body $i',
+      tags: const ['routine-topic'],
       publishedAt: DateTime(2024, 1, i + 1),
+    ),
+  );
+
+  final newsItems = List.generate(
+    5,
+    (i) => FeedItem(
+      id: 'news-$i',
+      feedId: newsFeedModel.id,
+      author: 'reporter-$i',
+      authorId: i == 0 ? 'current-user' : 'reporter-$i',
+      sourceName: 'Fixture newsroom',
+      sourceUrl: 'https://example.invalid/news/$i',
+      contentType: ContentType.text,
+      title: 'News headline $i',
+      body: 'News body $i',
+      publishedAt: DateTime(2024, 1, i + 1),
+      isNews: true,
     ),
   );
 
@@ -78,19 +107,52 @@ void main() {
       );
       await tester.pump();
 
-      expect(
-        find.text('Discover calm, trustworthy updates tailored to you.'),
-        findsOneWidget,
-      );
+      expect(find.text('Public posts, newest first.'), findsOneWidget);
+      expect(find.text('Body 0'), findsOneWidget);
+      expect(find.text('author-0'), findsOneWidget);
+      expect(find.text('Authorship: Under review'), findsWidgets);
+      expect(find.byTooltip('Post actions'), findsWidgets);
       expect(find.text('Title 0'), findsOneWidget);
+      expect(find.text('routine-topic'), findsNothing);
     });
 
     testWidgets('renders empty state when there are no items', (tester) async {
       await tester.pumpWidget(wrap(const DiscoverFeed(feed: feed, items: [])));
       await tester.pump();
 
-      expect(find.text('No posts yet'), findsOneWidget);
-      expect(find.text('Check back soon for new updates.'), findsOneWidget);
+      expect(find.text('No public posts yet'), findsOneWidget);
+      expect(
+        find.text(
+          'Discover shows public posts. Check again later for new posts.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('empty owner feed explains private posts and supports refresh', (
+      tester,
+    ) async {
+      var refreshed = false;
+      await tester.pumpWidget(
+        wrap(
+          DiscoverFeed(
+            feed: feed,
+            items: const [],
+            currentUserId: 'current-user',
+            onRefresh: () async => refreshed = true,
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(
+        find.text(
+          'Only public posts appear in Discover. Your private and pending posts are in Profile.',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Check for posts'));
+      expect(refreshed, isTrue);
+      expect(find.byType(FeedCard), findsNothing);
     });
 
     testWidgets('triggers onLoadMore near scroll end', (tester) async {
@@ -171,8 +233,8 @@ void main() {
       await tester.pumpWidget(
         wrap(
           NewsFeed(
-            feed: feed,
-            items: items,
+            feed: newsFeedModel,
+            items: newsItems,
             currentUserId: 'current-user',
             onEditItem: (_) async {},
           ),
@@ -184,11 +246,18 @@ void main() {
         find.text('Editorial coverage from earned, revocable contributors.'),
         findsOneWidget,
       );
-      expect(find.text('Title 0'), findsOneWidget);
+      expect(find.text('News headline 0'), findsOneWidget);
+      expect(find.text('News body 0'), findsOneWidget);
+      expect(find.text('reporter-0'), findsOneWidget);
+      expect(find.byTooltip('Post actions'), findsWidgets);
+      expect(find.text('Authorship: Under review'), findsWidgets);
+      expect(find.byTooltip('Post actions'), findsWidgets);
     });
 
     testWidgets('renders empty state when there are no items', (tester) async {
-      await tester.pumpWidget(wrap(const NewsFeed(feed: feed, items: [])));
+      await tester.pumpWidget(
+        wrap(const NewsFeed(feed: newsFeedModel, items: [])),
+      );
       await tester.pump();
 
       expect(find.text('No news yet'), findsOneWidget);
@@ -200,8 +269,8 @@ void main() {
       await tester.pumpWidget(
         wrap(
           NewsFeed(
-            feed: feed,
-            items: items,
+            feed: newsFeedModel,
+            items: newsItems,
             hasMore: true,
             onLoadMore: () => loadMoreCalled = true,
           ),
@@ -220,10 +289,14 @@ void main() {
     });
 
     testWidgets('renders without onLoadMore or hasMore', (tester) async {
-      await tester.pumpWidget(wrap(NewsFeed(feed: feed, items: items)));
+      await tester.pumpWidget(
+        wrap(NewsFeed(feed: newsFeedModel, items: newsItems)),
+      );
       await tester.pump();
 
-      expect(find.text('Title 0'), findsOneWidget);
+      expect(find.text('News headline 0'), findsOneWidget);
+      expect(find.text('News body 0'), findsOneWidget);
+      expect(find.text('Authorship: Under review'), findsWidgets);
     });
   });
 
@@ -245,7 +318,12 @@ void main() {
       expect(find.text('+flutter'), findsOneWidget);
       expect(find.text('+dart'), findsOneWidget);
       expect(find.text('-spam'), findsOneWidget);
+      expect(find.text('Body 0'), findsOneWidget);
+      expect(find.text('author-0'), findsOneWidget);
+      expect(find.text('Authorship: Under review'), findsWidgets);
+      expect(find.byTooltip('Post actions'), findsWidgets);
       expect(find.text('Title 0'), findsOneWidget);
+      expect(find.text('routine-topic'), findsNothing);
     });
 
     testWidgets('renders empty state when there are no items', (tester) async {

@@ -28,7 +28,7 @@ void main() {
       // TODO
     });
 
-    // Submit a comment or one-level reply
+    // Submit a comment or linked reply
     //
     // A submission is recorded as under review; it is not immediately published to public comment listings.
     //
@@ -39,9 +39,9 @@ void main() {
 
     // List publicly visible comments
     //
-    // Only allowed comments are returned. Anonymous callers may read public posts; authenticated callers additionally receive relationship filtering.
+    // Only allowed comments with currently eligible posts and ancestors are returned. Anonymous callers may read public posts; members receive relationship filtering. The conversations view pages top-level comments, newest by default. A conversationId pages its replies chronologically, preserving immediate parentId links at every level while visual depth stays capped at one. Deleted allowed ancestors remain tombstones; hidden or blocked ancestors withhold their descendants. Cursors bind the post, sort, view, conversation and microsecond snapshot. Refresh starts a new root snapshot; refresh=true with a reply tail cursor explicitly checks for newer replies. Most relevant is unavailable until trusted comment usefulness signals are validated.
     //
-    //Future<CommentPage> postsCommentsList(String postId, { String cursor, int limit }) async
+    //Future<CommentPage> postsCommentsList(String postId, { String cursor, int limit, String view, String sort, String conversationId, String targetId, bool refresh, String revalidateIds, bool revalidationOnly }) async
     test('test postsCommentsList', () async {
       // TODO
     });
@@ -69,6 +69,15 @@ void main() {
       // TODO
     });
 
+    // Read the author's own allowed or pending post
+    //
+    // Known-ID author-bound read. Public post/feed filters are unchanged; guests and other users never receive pending bodies.
+    //
+    //Future<PostsOwnerView200Response> postsOwnerView(String postId) async
+    test('test postsOwnerView', () async {
+      // TODO
+    });
+
     // Replace editable post fields and return the post to review
     //
     //Future<PostRevisionResponse> postsReplace(String id, String idempotencyKey, UpdatePostRequest updatePostRequest) async
@@ -82,6 +91,15 @@ void main() {
     //
     //Future<PostRevisionResponse> postsUpdate(String id, UpdatePostRequest updatePostRequest) async
     test('test postsUpdate', () async {
+      // TODO
+    });
+
+    // List my own published and pending posts
+    //
+    // Returns a private cursor-paginated timeline for the active author. Deleted, blocked, unsupported generated, or other users' posts are never returned.
+    //
+    //Future<OwnerTimelinePage> usersMePostsList({ int limit, String cursor }) async
+    test('test usersMePostsList', () async {
       // TODO
     });
 

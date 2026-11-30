@@ -1,0 +1,64 @@
+name: WP004B Judge Calibration
+
+on:
+  workflow_dispatch:
+    inputs:
+      structured_output_mode:
+        description: Structured-output mode for the bounded Judge run
+        required: false
+        default: JSON_OBJECT
+        type: choice
+        options:
+          - JSON_OBJECT
+          - JSON_SCHEMA
+
+permissions:
+  contents: read
+
+jobs:
+  judge_calibration:
+    name: Bounded GPT-OSS Judge calibration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit
+      - name: Run three-case Judge calibration
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npm run authenticity:wp004b-live-calibration -- --allow-network --structured-output-mode "${{ inputs.structured_output_mode }}" --output .artifacts/wp004b-live-calibration.json --journal .artifacts/wp004b-call-accounting.json
+      - name: Finalize sanitized budget accounting
+        if: always()
+        run: node --experimental-strip-types scripts/authenticity/wp004b-budget-finalizer.mjs --journal .artifacts/wp004b-call-accounting.json --output .artifacts/wp004b-budget-finalizer.json
+      - name: Stage sanitized calibration artifacts
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          target="wp004b-sanitized-artifacts"
+          mkdir -p "$target"
+          if [[ -s .artifacts/wp004b-live-calibration.json ]]; then
+            cp -- .artifacts/wp004b-live-calibration.json "$target/final-result.json"
+          fi
+          if [[ -s .artifacts/wp004b-call-accounting.json ]]; then
+            cp -- .artifacts/wp004b-call-accounting.json "$target/call-accounting.json"
+          fi
+          if [[ -s .artifacts/wp004b-budget-finalizer.json ]]; then
+            cp -- .artifacts/wp004b-budget-finalizer.json "$target/budget-finalizer.json"
+          fi
+          test -s "$target/budget-finalizer.json"
+      - name: Upload sanitized calibration result
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: wp004b-live-calibration-result
+          path: wp004b-sanitized-artifacts
+          if-no-files-found: error
+          retention-days: 7

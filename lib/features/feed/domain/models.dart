@@ -2,6 +2,8 @@
 
 library feed_models;
 
+import 'package:lythaus/features/profile/domain/public_author_label.dart';
+
 /// LYTHAUS FEED DOMAIN MODELS
 ///
 /// 🎯 Purpose: Core domain models for social media feed features
@@ -14,6 +16,10 @@ class Post {
   final String authorId;
   final String authorUsername;
   final String text;
+  final String? title;
+  final String? viewerReaction;
+  final bool isPublication;
+  final String? backingPostId;
   final DateTime createdAt;
   final DateTime? updatedAt;
   final int likeCount;
@@ -33,12 +39,18 @@ class Post {
   final bool verifiedContextBadgeEligible;
   final bool featuredEligible;
   final PostAuthorship authorship;
+  final String? moderationState;
+  final String? declaredCreationMode;
 
   const Post({
     required this.id,
     required this.authorId,
     required this.authorUsername,
     required this.text,
+    this.title,
+    this.viewerReaction,
+    this.isPublication = false,
+    this.backingPostId,
     required this.createdAt,
     this.updatedAt,
     this.likeCount = 0,
@@ -58,6 +70,8 @@ class Post {
     this.verifiedContextBadgeEligible = false,
     this.featuredEligible = false,
     this.authorship = const PostAuthorship.underReview(),
+    this.moderationState,
+    this.declaredCreationMode,
   });
 
   factory Post.fromJson(Map<String, dynamic> json) {
@@ -69,11 +83,14 @@ class Post {
     final sourceJson = json['source'];
     final authorId =
         json['authorId']?.toString() ?? author?['id']?.toString() ?? '';
-    final username =
-        json['authorUsername'] as String? ??
-        author?['username'] as String? ??
-        author?['displayName'] as String? ??
-        authorId;
+    final username = publicAuthorLabel(
+      json['authorDisplayName'] as String? ??
+          author?['displayName'] as String? ??
+          json['authorUsername'] as String? ??
+          author?['username'] as String?,
+      handle: json['authorHandle'] as String? ?? author?['handle'] as String?,
+      authorId: authorId,
+    );
     final createdAtValue = json['createdAt'] ?? json['publishedAt'];
 
     String normalizeTrustStatus(Object? value) {
@@ -94,6 +111,17 @@ class Post {
       authorId: authorId,
       authorUsername: username,
       text: textValue,
+      title: json['title'] is String ? (json['title'] as String).trim() : null,
+      viewerReaction:
+          const [
+            'like',
+            'insightful',
+            'support',
+          ].contains(json['viewerReaction'])
+          ? json['viewerReaction'] as String
+          : null,
+      isPublication: json.containsKey('post_id'),
+      backingPostId: json['post_id'] as String?,
       createdAt:
           DateTime.tryParse(createdAtValue?.toString() ?? '') ??
           DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
@@ -137,6 +165,21 @@ class Post {
       verifiedContextBadgeEligible:
           json['verifiedContextBadgeEligible'] as bool? ?? false,
       featuredEligible: json['featuredEligible'] as bool? ?? false,
+      moderationState:
+          json['moderationState'] as String? ??
+          (json['authorship'] is Map &&
+                  (json['authorship'] as Map)['reviewState'] == 'pending'
+              ? 'under_review'
+              : null),
+      declaredCreationMode:
+          json['declaredCreationMode'] as String? ??
+          (json['authorship'] is Map
+              ? switch ((json['authorship'] as Map)['declaredAuthorship']) {
+                  'human' => 'human',
+                  'assisted' => 'ai_assisted',
+                  _ => null,
+                }
+              : null),
       authorship: PostAuthorship.fromJson(
         json['authorship'] is Map<String, dynamic>
             ? json['authorship'] as Map<String, dynamic>
@@ -154,6 +197,9 @@ class Post {
       'id': id,
       'authorId': authorId,
       'authorUsername': authorUsername,
+      if (title != null) 'title': title,
+      if (viewerReaction != null) 'viewerReaction': viewerReaction,
+      if (isPublication) 'post_id': backingPostId,
       'text': text,
       'createdAt': createdAt.toIso8601String(),
       if (updatedAt != null) 'updatedAt': updatedAt!.toIso8601String(),
@@ -174,11 +220,14 @@ class Post {
       'verifiedContextBadgeEligible': verifiedContextBadgeEligible,
       'featuredEligible': featuredEligible,
       'authorship': authorship.toJson(),
+      if (moderationState != null) 'moderationState': moderationState,
+      if (declaredCreationMode != null)
+        'declaredCreationMode': declaredCreationMode,
     };
   }
 
   static String _extractText(Map<String, dynamic> json) {
-    return (json['text'] ?? json['content'] ?? json['body'] ?? '') as String;
+    return (json['body'] ?? json['text'] ?? json['content'] ?? '') as String;
   }
 
   static PostMetadata? _extractMetadata(Map<String, dynamic> json) {
@@ -410,6 +459,9 @@ class Comment {
   final int likeCount;
   final int dislikeCount;
   final String? parentCommentId; // For threaded replies
+  final String? declaredCreationMode;
+  final String? moderationState;
+  final bool deleted;
 
   const Comment({
     required this.id,
@@ -421,19 +473,34 @@ class Comment {
     this.likeCount = 0,
     this.dislikeCount = 0,
     this.parentCommentId,
+    this.declaredCreationMode,
+    this.moderationState,
+    this.deleted = false,
   });
 
   factory Comment.fromJson(Map<String, dynamic> json) {
     return Comment(
-      id: json['id'] as String,
-      postId: json['postId'] as String,
-      authorId: json['authorId'] as String,
-      authorUsername: json['authorUsername'] as String,
-      text: json['text'] as String,
-      createdAt: DateTime.parse(json['createdAt'] as String),
+      id: (json['id'] ?? json['commentId']) as String,
+      postId: json['postId'] as String? ?? '',
+      authorId: json['authorId'] as String? ?? '',
+      authorUsername: publicAuthorLabel(
+        json['authorDisplayName'] as String? ??
+            json['authorUsername'] as String?,
+        handle: json['authorHandle'] as String?,
+        authorId: json['authorId'] as String?,
+      ),
+      text: json['deleted'] == true
+          ? '[deleted]'
+          : (json['body'] ?? json['text']) as String? ?? '',
+      createdAt:
+          DateTime.tryParse(json['createdAt'] as String? ?? '') ??
+          DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
       likeCount: json['likeCount'] as int? ?? 0,
       dislikeCount: json['dislikeCount'] as int? ?? 0,
-      parentCommentId: json['parentCommentId'] as String?,
+      parentCommentId: (json['parentId'] ?? json['parentCommentId']) as String?,
+      declaredCreationMode: json['declaredCreationMode'] as String?,
+      moderationState: json['moderationState'] as String?,
+      deleted: json['deleted'] == true,
     );
   }
 
@@ -448,6 +515,10 @@ class Comment {
       'likeCount': likeCount,
       'dislikeCount': dislikeCount,
       if (parentCommentId != null) 'parentCommentId': parentCommentId,
+      if (declaredCreationMode != null)
+        'declaredCreationMode': declaredCreationMode,
+      if (moderationState != null) 'moderationState': moderationState,
+      'deleted': deleted,
     };
   }
 }

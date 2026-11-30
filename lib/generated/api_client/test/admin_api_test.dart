@@ -7,11 +7,47 @@ void main() {
   final instance = LythausApiClient().getAdminApi();
 
   group(AdminApi, () {
+    // Check owner account-support access
+    //
+    // Requires verified Cloudflare Access and an active owner membership joined to an active owner account. Returns no account records. Every lookup and history request checks authorization independently.
+    //
+    //Future<AccountSupportAccess> adminAccountSupportAccess() async
+    test('test adminAccountSupportAccess', () async {
+      // TODO
+    });
+
+    // Read partial recorded account history
+    //
+    // Owner-only, audited read with an allowed Origin and a reason code. Unions recorded account, activity and target-user audit events. Returns safe event codes and timestamps, excluding metadata and private content. Identity account events have no recorded correlation IDs. Missing storage, query or audit evidence returns unavailable rather than an empty success. Filters and pagination are in a bounded JSON body; URL parameters are rejected. This operation changes only the support audit, not account state.
+    //
+    //Future<AccountSupportHistoryResponse> adminAccountSupportHistory(String userId, AccountSupportHistoryRequest accountSupportHistoryRequest) async
+    test('test adminAccountSupportHistory', () async {
+      // TODO
+    });
+
+    // Read minimum account state by exact email
+    //
+    // Owner-only read, using an exact trimmed and case-normalized email. Email is accepted only in a bounded JSON body, never a URL parameter. Requires an allowed Origin and a reason code. An audit must commit before disclosure. Ambiguous matches disclose no account state. Passwords, tokens, reset links, email values and private content are excluded. This operation changes only the support audit, not account state.
+    //
+    //Future<AccountSupportLookupResponse> adminAccountSupportLookup(AccountSupportLookupRequest accountSupportLookupRequest) async
+    test('test adminAccountSupportLookup', () async {
+      // TODO
+    });
+
+    // Read bounded owner-only consenting-cohort activity metrics
+    //
+    // Verified Access, current active owner membership, existing rate limit and committed audit are mandatory. Completed UTC days only; cohorts must have continuous consent throughout each window. Nonconsenting and pre-cutover populations are not reconstructed. Quiet requires observed prior-30-day activity and no recent-30-day activity with complete 60-day coverage. No raw dates or identities; no unmatched contributor ratios. Disabled, zero-cohort, stale, capped and missing coverage states do not become measured zero.
+    //
+    //Future<ActivitySummary> adminActivityMeasurement() async
+    test('test adminActivityMeasurement', () async {
+      // TODO
+    });
+
     // Record a trained editorial appeal adjudication
     //
     // This never auto-resolves an appeal. The shared governance policy evaluates the independently assigned reviewer quorum and then requires one trained adjudicator for standard risk or two for high risk. The outcome is applied only when the returned status is resolved.
     //
-    //Future<AppealAdjudicationResponse> adminAppealsAdjudicate(String appealId, AppealAdjudicationRequest appealAdjudicationRequest) async
+    //Future<AppealAdjudicationResponse> adminAppealsAdjudicate(String origin, String appealId, AppealAdjudicationRequest appealAdjudicationRequest) async
     test('test adminAppealsAdjudicate', () async {
       // TODO
     });
@@ -32,9 +68,52 @@ void main() {
       // TODO
     });
 
+    // Resume bounded unfinished work
+    //
+    // Private, non-enforcing beta. Responses are no-store. Polling never starts inference.
+    //
+    //Future<BetaActionResponse> adminAuthenticityBetaRetry(String caseId, BetaFeedback betaFeedback) async
+    test('test adminAuthenticityBetaRetry', () async {
+      // TODO
+    });
+
+    // Record a versioned non-enforcing review
+    //
+    // Private, non-enforcing beta. Responses are no-store. Polling never starts inference.
+    //
+    //Future<BetaActionResponse> adminAuthenticityBetaReview(String caseId, BetaFeedback betaFeedback) async
+    test('test adminAuthenticityBetaReview', () async {
+      // TODO
+    });
+
+    // Read frozen evidence for safe triage
+    //
+    // Active conflict-free moderation staff only. No ballots or live tally. Restricted material requires a separately approved specialist route and is refused by this endpoint.
+    //
+    //Future<CommunityAppealTriageEvidence> adminCommunityAppealsEvidence(String appealId) async
+    test('test adminCommunityAppealsEvidence', () async {
+      // TODO
+    });
+
+    // List appeals awaiting safe triage or accountable follow-up
+    //
+    //Future<CommunityAppealTriageQueue> adminCommunityAppealsQueue() async
+    test('test adminCommunityAppealsQueue', () async {
+      // TODO
+    });
+
+    // Freeze a safe review packet or restrict a submitted appeal
+    //
+    // Active conflict-free moderation staff provide a safe text rendition and rule context. The review clock starts here. Requires approved rules and the active feature flag. This operation cannot alter a community outcome or reopen a triaged packet.
+    //
+    //Future<CommunityAppealTriageResponse> adminCommunityAppealsTriage(String appealId, CommunityAppealTriageRequest communityAppealTriageRequest) async
+    test('test adminCommunityAppealsTriage', () async {
+      // TODO
+    });
+
     // Publish an editorial News Board entry
     //
-    //Future<EditorialPublicationResponse> adminEditorialPublicationsCreate(EditorialPublicationCreate editorialPublicationCreate) async
+    //Future<EditorialPublicationResponse> adminEditorialPublicationsCreate(String origin, EditorialPublicationCreate editorialPublicationCreate) async
     test('test adminEditorialPublicationsCreate', () async {
       // TODO
     });
@@ -57,14 +136,14 @@ void main() {
 
     // Clear a legal hold
     //
-    //Future<LegalHoldResponse> adminLegalHoldsClear(String holdId) async
+    //Future<LegalHoldResponse> adminLegalHoldsClear(String origin, String holdId, { BuiltMap<String, JsonObject> requestBody }) async
     test('test adminLegalHoldsClear', () async {
       // TODO
     });
 
     // Place a legal hold
     //
-    //Future<LegalHoldResponse> adminLegalHoldsCreate(LegalHoldCreate legalHoldCreate) async
+    //Future<LegalHoldResponse> adminLegalHoldsCreate(String origin, LegalHoldCreate legalHoldCreate) async
     test('test adminLegalHoldsCreate', () async {
       // TODO
     });
@@ -76,7 +155,18 @@ void main() {
       // TODO
     });
 
+    // Reopen a resolved moderation case for review
+    //
+    // Reopens only a currently resolved case when both the expected state and its exact composite revision match. The transition appends an audit event and puts current content under review; posts are excluded from public feeds until a subsequent moderation decision restores eligibility. Profile re-review remains unavailable under the canonical admin grants.
+    //
+    //Future<ModerationRereviewResponse> adminModerationCaseRereview(String origin, String caseId, ModerationRereviewRequest moderationRereviewRequest) async
+    test('test adminModerationCaseRereview', () async {
+      // TODO
+    });
+
     // List moderation cases
+    //
+    // Each resolved item includes a `revision` token containing its exact `resolvedAt` timestamp, `sourceEventId`, and latest `decisionId`. Use that token with the re-review operation to compare-and-set the case back into review. Each item also includes reviewCycleId, null until the first re-review; copy its current value to expectedReviewCycleId on decisions.
     //
     //Future<AdminItems> adminModerationCasesList() async
     test('test adminModerationCasesList', () async {
@@ -85,8 +175,26 @@ void main() {
 
     // Apply a moderation decision
     //
-    //Future<ModerationDecisionResponse> adminModerationDecision(String caseId, ModerationDecisionRequest moderationDecisionRequest) async
+    //Future<ModerationDecisionResponse> adminModerationDecision(String origin, String caseId, ModerationDecisionRequest moderationDecisionRequest) async
     test('test adminModerationDecision', () async {
+      // TODO
+    });
+
+    // Record a scoped contextual contribution review
+    //
+    // Requires a verified Cloudflare Access JWT, active owner, administrator, or moderator membership authorised for this review, and an allowed Origin. The handler binds the reviewer to the current comment, thread and parent revisions. Actor identity and rules version come from server context. evidenceReference is a caller-supplied bounded opaque string stored as supplied; the API does not validate its target or sensitivity. Do not include raw content or secrets; this value is omitted from the response. The request cannot submit points. The route remains unavailable until its separate configuration and collection gates are enabled.
+    //
+    //Future<MonthlyContextReviewResponse> adminMonthlyContextReview(String commentId, MonthlyContextReviewRequest monthlyContextReviewRequest) async
+    test('test adminMonthlyContextReview', () async {
+      // TODO
+    });
+
+    // Read bounded owner-only community aggregates
+    //
+    // Verified Access, current active owner membership and account, existing rate limits and a committed audit are required. No user identities or content are returned. UTC half-open calendar windows compare matching elapsed prior periods only. Current retained visibility and deletion state apply to both windows. Table populations above the bounded snapshot cap are unavailable, not partial totals. Empty post cohorts have no ratio. No provider polling, billing estimate or payment inference is enabled.
+    //
+    //Future<AdminOverview> adminOverview({ String period }) async
+    test('test adminOverview', () async {
       // TODO
     });
 
@@ -101,14 +209,14 @@ void main() {
     //
     // Compatibility method for the idempotent qualification update. Reviewer training remains separate from reputation level.
     //
-    //Future<ReviewerQualificationResponse> adminReviewerQualificationCreate(String reviewerId, ReviewerQualificationUpdateRequest reviewerQualificationUpdateRequest) async
+    //Future<ReviewerQualificationResponse> adminReviewerQualificationCreate(String origin, String reviewerId, ReviewerQualificationUpdateRequest reviewerQualificationUpdateRequest) async
     test('test adminReviewerQualificationCreate', () async {
       // TODO
     });
 
     // Idempotently set reviewer qualification state
     //
-    //Future<ReviewerQualificationResponse> adminReviewerQualificationUpdate(String reviewerId, ReviewerQualificationUpdateRequest reviewerQualificationUpdateRequest) async
+    //Future<ReviewerQualificationResponse> adminReviewerQualificationUpdate(String origin, String reviewerId, ReviewerQualificationUpdateRequest reviewerQualificationUpdateRequest) async
     test('test adminReviewerQualificationUpdate', () async {
       // TODO
     });
@@ -164,14 +272,14 @@ void main() {
 
     // Update account status
     //
-    //Future<AccountStatusResponse> adminUsersStatusUpdate(String userId, AccountStatusUpdate accountStatusUpdate) async
+    //Future<AccountStatusResponse> adminUsersStatusUpdate(String origin, String userId, AccountStatusUpdate accountStatusUpdate) async
     test('test adminUsersStatusUpdate', () async {
       // TODO
     });
 
     // Update subscription tier
     //
-    //Future<AccountTierResponse> adminUsersTierUpdate(String userId, AccountTierUpdate accountTierUpdate) async
+    //Future<AccountTierResponse> adminUsersTierUpdate(String origin, String userId, AccountTierUpdate accountTierUpdate) async
     test('test adminUsersTierUpdate', () async {
       // TODO
     });
@@ -224,6 +332,54 @@ void main() {
       // TODO
     });
 
+    // Read audited diagnostics and review history
+    //
+    // Private, non-enforcing beta. Responses are no-store. Polling never starts inference.
+    //
+    //Future<BetaAdminCase> getAdminAuthenticityBetaCase(String caseId) async
+    test('test getAdminAuthenticityBetaCase', () async {
+      // TODO
+    });
+
+    // Read the audited private display derivative
+    //
+    // Private, non-enforcing beta. Responses are no-store. Polling never starts inference.
+    //
+    //Future<Uint8List> getAdminAuthenticityBetaImage(String caseId) async
+    test('test getAdminAuthenticityBetaImage', () async {
+      // TODO
+    });
+
+    // Read private alpha diagnostics
+    //
+    //Future<AlphaAdminCase> getAdminAuthenticityPrivateAlphaCase(String caseId) async
+    test('test getAdminAuthenticityPrivateAlphaCase', () async {
+      // TODO
+    });
+
+    // Read a quarantined private alpha image
+    //
+    //Future getAdminAuthenticityPrivateAlphaImage(String caseId) async
+    test('test getAdminAuthenticityPrivateAlphaImage', () async {
+      // TODO
+    });
+
+    // List private beta review cases
+    //
+    // Private, non-enforcing beta. Responses are no-store. Polling never starts inference.
+    //
+    //Future<BetaCaseList> listAdminAuthenticityBetaCases() async
+    test('test listAdminAuthenticityBetaCases', () async {
+      // TODO
+    });
+
+    // List private alpha cases for authorized administrators
+    //
+    //Future<AlphaAdminCaseList> listAdminAuthenticityPrivateAlphaCases() async
+    test('test listAdminAuthenticityPrivateAlphaCases', () async {
+      // TODO
+    });
+
     // List admin audit events
     //
     //Future<AdminItems> productIntegrityAdminAuditList() async
@@ -235,6 +391,29 @@ void main() {
     //
     //Future<AdminItems> productIntegrityAdminUsersSearch(String q) async
     test('test productIntegrityAdminUsersSearch', () async {
+      // TODO
+    });
+
+    // Request one bounded explanation of eligible persisted evidence
+    //
+    // Privileged, audited request. Requires supported successful SAFE evidence and selective escalation, an unconsumed adviser attempt, a current lease/admission budget and unexpired case. Uses the existing outbox. Does not rerun SAFE or Safety, change the deterministic finding, or publish content.
+    //
+    //Future<BetaActionResponse> requestAdminAuthenticityBetaAdvice(String caseId, BetaFeedback betaFeedback) async
+    test('test requestAdminAuthenticityBetaAdvice', () async {
+      // TODO
+    });
+
+    // Request one bounded private alpha explanation
+    //
+    //Future<AlphaAction> requestAdminAuthenticityPrivateAlphaAdvice(String caseId, AlphaFeedback alphaFeedback) async
+    test('test requestAdminAuthenticityPrivateAlphaAdvice', () async {
+      // TODO
+    });
+
+    // Record an administrator private alpha review
+    //
+    //Future<AlphaAction> reviewAdminAuthenticityPrivateAlphaCase(String caseId, AlphaFeedback alphaFeedback) async
+    test('test reviewAdminAuthenticityPrivateAlphaCase', () async {
       // TODO
     });
 

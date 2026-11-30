@@ -12,10 +12,12 @@ class PrivacyDeleteSection extends StatelessWidget {
     super.key,
     required this.onDelete,
     required this.isProcessing,
+    this.statusLabel,
   });
 
-  final VoidCallback onDelete;
+  final VoidCallback? onDelete;
   final bool isProcessing;
+  final String? statusLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -25,7 +27,7 @@ class PrivacyDeleteSection extends StatelessWidget {
 
     return LythCard(
       backgroundColor: colors.errorContainer,
-      borderColor: colors.error.withValues(alpha: 0.3),
+      borderColor: colors.error,
       padding: EdgeInsets.all(spacing.xl),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -34,11 +36,13 @@ class PrivacyDeleteSection extends StatelessWidget {
             children: [
               Icon(Icons.delete_forever_outlined, color: colors.error),
               SizedBox(width: spacing.md),
-              Text(
-                'Delete your account',
-                style: textTheme.titleLarge?.copyWith(
-                  color: colors.onErrorContainer,
-                  fontWeight: FontWeight.w600,
+              Expanded(
+                child: Text(
+                  'Delete your account',
+                  style: textTheme.titleLarge?.copyWith(
+                    color: colors.onErrorContainer,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ],
@@ -51,6 +55,10 @@ class PrivacyDeleteSection extends StatelessWidget {
             ),
           ),
           SizedBox(height: spacing.lg),
+          if (statusLabel != null && statusLabel!.isNotEmpty) ...[
+            Text(statusLabel!),
+            SizedBox(height: spacing.md),
+          ],
           SizedBox(
             width: double.infinity,
             child: LythButton.destructive(

@@ -1,7 +1,11 @@
 import 'package:lythaus/state/models/feed_models.dart';
 import 'package:lythaus/ui/components/feed_card.dart';
+import 'package:lythaus/ui/components/trust_strip_row.dart';
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 
 void main() {
   testWidgets('shows pinned icon, label, and author when feed item is pinned', (
@@ -11,6 +15,7 @@ void main() {
       id: 'feed-1',
       feedId: 'home',
       author: 'Alice',
+      authorId: 'author-alice',
       contentType: ContentType.image,
       title: 'Pinned update',
       body: 'Details about the pinned post',
@@ -23,7 +28,9 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: FeedCard(item: feedItem, onTap: () {}),
+          body: SingleChildScrollView(
+            child: FeedCard(item: feedItem, onTap: () {}),
+          ),
         ),
       ),
     );
@@ -31,9 +38,103 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byIcon(Icons.push_pin_outlined), findsOneWidget);
-    expect(find.text('Image'), findsOneWidget);
+    expect(find.text('Image'), findsNothing);
     expect(find.text('Alice'), findsOneWidget);
+    expect(find.byTooltip('View Alice profile'), findsOneWidget);
   });
+
+  testWidgets('author link opens profile without opening the post card', (
+    tester,
+  ) async {
+    var postOpened = false;
+    final item = FeedItem(
+      id: 'post-1',
+      feedId: 'discover',
+      author: 'Alice',
+      authorId: 'author-alice',
+      contentType: ContentType.text,
+      title: 'Update',
+      body: 'A public update',
+      publishedAt: DateTime.utc(2025, 1, 1),
+      tags: const [],
+    );
+    final router = GoRouter(
+      initialLocation: '/feed',
+      routes: [
+        GoRoute(
+          path: '/feed',
+          builder: (context, state) => Scaffold(
+            body: FeedCard(item: item, onTap: () => postOpened = true),
+          ),
+        ),
+        GoRoute(
+          name: 'profile',
+          path: '/user/:userId',
+          builder: (context, state) =>
+              Scaffold(body: Text('profile:${state.pathParameters['userId']}')),
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+
+    await tester.pumpWidget(MaterialApp.router(routerConfig: router));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('View Alice profile'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('profile:author-alice'), findsOneWidget);
+    expect(postOpened, isFalse);
+
+    router.pop();
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('View Alice profile'), findsOneWidget);
+    await tester.tap(find.byTooltip('View Alice profile'));
+    await tester.pumpAndSettle();
+    expect(find.text('profile:author-alice'), findsOneWidget);
+  });
+
+  testWidgets(
+    'raw author ids render a humane label and keep profile navigation',
+    (tester) async {
+      const authorId = '01a044e4-3860-7f76-b819-5be99e0000f6';
+      final item = FeedItem(
+        id: 'post-uuid-label',
+        feedId: 'discover',
+        author: authorId,
+        authorId: authorId,
+        contentType: ContentType.text,
+        title: 'Update',
+        body: 'A public update',
+        publishedAt: DateTime.utc(2025, 1, 1),
+      );
+      final router = GoRouter(
+        initialLocation: '/feed',
+        routes: [
+          GoRoute(
+            path: '/feed',
+            builder: (context, state) => Scaffold(body: FeedCard(item: item)),
+          ),
+          GoRoute(
+            name: 'profile',
+            path: '/user/:userId',
+            builder: (context, state) => Scaffold(
+              body: Text('profile:${state.pathParameters['userId']}'),
+            ),
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(MaterialApp.router(routerConfig: router));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Lythaus member'), findsOneWidget);
+      expect(find.textContaining(authorId), findsNothing);
+      await tester.tap(find.byTooltip('View Lythaus member profile'));
+      await tester.pumpAndSettle();
+      expect(find.text('profile:$authorId'), findsOneWidget);
+    },
+  );
 
   testWidgets(
     'hides source text when requested and shows video preview badge',
@@ -54,7 +155,9 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: FeedCard(item: feedItem, onTap: () {}, showSource: false),
+            body: SingleChildScrollView(
+              child: FeedCard(item: feedItem, onTap: () {}, showSource: false),
+            ),
           ),
         ),
       );
@@ -62,12 +165,12 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Preview'), findsOneWidget);
-      expect(find.text('Bob'), findsNothing);
-      expect(find.text('Video'), findsOneWidget);
+      expect(find.text('Bob'), findsOneWidget);
+      expect(find.text('Video'), findsNothing);
     },
   );
 
-  testWidgets('renders text content label and tags without media', (
+  testWidgets('keeps text content prominent without repeated metadata boxes', (
     tester,
   ) async {
     final feedItem = FeedItem(
@@ -92,12 +195,77 @@ void main() {
 
     await tester.pumpAndSettle();
 
-    expect(find.text('Text'), findsOneWidget);
-    expect(find.text('update'), findsOneWidget);
+    expect(find.text('Short text body'), findsOneWidget);
+    expect(find.text('Authorship: Under review'), findsOneWidget);
+    expect(find.text('Text'), findsNothing);
+    expect(find.text('update'), findsNothing);
+    expect(find.text('Plain update'), findsOneWidget);
     expect(find.byType(Image), findsNothing);
   });
 
-  testWidgets('renders mixed content label', (tester) async {
+  testWidgets('trust status labels are not exposed as checkbox controls', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    try {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: TrustStripRow(
+              summary: const FeedTrustSummary(
+                trustStatus: 'no_extra_signals',
+                timeline: FeedTrustTimeline(),
+              ),
+              onTap: () {},
+            ),
+          ),
+        ),
+      );
+
+      final status = tester.getSemantics(find.text('No extra signals'));
+      expect(
+        status.getSemanticsData().flagsCollection.isChecked,
+        ui.CheckedState.none,
+      );
+    } finally {
+      semantics.dispose();
+    }
+  });
+
+  testWidgets('internal source labels never replace real post text', (
+    tester,
+  ) async {
+    const internalId = '01922222-3333-7444-8555-666666666666';
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: FeedCard(
+            item: FeedItem(
+              id: 'synthetic-source',
+              feedId: 'discover',
+              author: internalId,
+              authorId: internalId,
+              sourceName: internalId,
+              contentType: ContentType.text,
+              title: 'Update',
+              body: 'ADR-003 acceptance fixture: $internalId',
+              publishedAt: DateTime.utc(2026, 10, 15),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Lythaus member'), findsOneWidget);
+    expect(find.text('Source: $internalId'), findsNothing);
+    expect(find.text(internalId), findsNothing);
+    expect(
+      find.text('ADR-003 acceptance fixture: $internalId'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('omits redundant mixed content label', (tester) async {
     final feedItem = FeedItem(
       id: 'feed-4',
       feedId: 'mixed',
@@ -120,7 +288,7 @@ void main() {
 
     await tester.pumpAndSettle();
 
-    expect(find.text('Mixed'), findsOneWidget);
+    expect(find.text('Mixed'), findsNothing);
   });
 
   testWidgets('shows source metadata label and link indicator for news item', (
@@ -149,8 +317,10 @@ void main() {
 
     await tester.pumpAndSettle();
 
-    expect(find.text('Reuters'), findsOneWidget);
-    expect(find.text('Reporter Name'), findsNothing);
-    expect(find.byIcon(Icons.link), findsOneWidget);
+    expect(find.text('News headline'), findsOneWidget);
+    expect(find.text('Reporter Name'), findsOneWidget);
+    await tester.tap(find.byTooltip('Post actions'));
+    await tester.pumpAndSettle();
+    expect(find.text('Source: Reuters'), findsOneWidget);
   });
 }

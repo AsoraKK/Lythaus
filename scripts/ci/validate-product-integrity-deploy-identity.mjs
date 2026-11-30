@@ -1,5 +1,6 @@
 import fs from 'node:fs';
-import { approvedPost0016Expectation } from './product-integrity-schema-contract.mjs';
+import { approvedReleaseExpectation, REQUIRED_RELEASE_SCHEMA_VERSION } from './product-integrity-schema-contract.mjs';
+import { authenticatedAcceptanceFlagForRelease } from './release-readiness-mode.mjs';
 
 const configPaths = [
   'apps/lythaus-public-api/wrangler.jsonc',
@@ -7,13 +8,17 @@ const configPaths = [
   'apps/lythaus-jobs/wrangler.jsonc',
   'apps/lythaus-auth-acceptance-coordinator/wrangler.jsonc',
 ];
-const requiredVersion = '0016_transactional_email_envelope_boundary.sql';
-const post0016Expectation = approvedPost0016Expectation();
-const expectedFingerprint = post0016Expectation.fingerprint;
-const expectedRelationCount = String(post0016Expectation.relationCount);
+const requiredVersion = REQUIRED_RELEASE_SCHEMA_VERSION;
+const releaseVersionNumber = requiredVersion.slice(0, 4);
+const releaseLabel = `post-${releaseVersionNumber}`;
+const releaseExpectation = approvedReleaseExpectation();
+const expectedFingerprint = releaseExpectation.fingerprint;
+const expectedRelationCount = String(releaseExpectation.relationCount);
 const materialize = process.env.MATERIALIZE_PRODUCT_INTEGRITY_DEPLOY_CONFIGS === 'true';
-const fingerprintPlaceholder = 'REPLACE_WITH_POST_0016_SCHEMA_FINGERPRINT';
-const relationCountPlaceholder = 'REPLACE_WITH_POST_0016_RELATION_COUNT';
+const ownerTestingDeployment = process.env.OWNER_TESTING_DEPLOYMENT === 'true';
+const authenticatedAcceptanceFlag = authenticatedAcceptanceFlagForRelease(ownerTestingDeployment);
+const fingerprintPlaceholder = `REPLACE_WITH_POST_${releaseVersionNumber}_SCHEMA_FINGERPRINT`;
+const relationCountPlaceholder = `REPLACE_WITH_POST_${releaseVersionNumber}_RELATION_COUNT`;
 const accessTeamDomain = process.env.PRODUCT_INTEGRITY_ACCESS_TEAM_DOMAIN ?? '';
 const accessAudiences = (process.env.PRODUCT_INTEGRITY_ACCESS_AUDIENCES ?? '')
   .split(',').map((value) => value.trim()).filter(Boolean);
@@ -36,10 +41,10 @@ if (accessAudiences.length !== 2 || new Set(accessAudiences).size !== 2
 for (const configPath of configPaths) {
   const committedSource = fs.readFileSync(configPath, 'utf8');
   if (productionValue(committedSource, 'EXPECTED_DATABASE_SCHEMA_FINGERPRINT') !== fingerprintPlaceholder) {
-    throw new Error(`${configPath} must retain the post-0016 fingerprint placeholder until release materialization`);
+    throw new Error(`${configPath} must retain the ${releaseLabel} fingerprint placeholder until release materialization`);
   }
   if (productionValue(committedSource, 'EXPECTED_DATABASE_RELATION_COUNT') !== relationCountPlaceholder) {
-    throw new Error(`${configPath} must retain the post-0016 relation-count placeholder until release materialization`);
+    throw new Error(`${configPath} must retain the ${releaseLabel} relation-count placeholder until release materialization`);
   }
   if (productionValue(committedSource, 'AUTHENTICATED_ACCEPTANCE_PROVEN') !== 'false') {
     throw new Error(`${configPath} must remain fail-closed before production materialization`);
@@ -47,7 +52,7 @@ for (const configPath of configPaths) {
   let source = committedSource
     .replace(`"${fingerprintPlaceholder}"`, `"${expectedFingerprint}"`)
     .replace(`"${relationCountPlaceholder}"`, `"${expectedRelationCount}"`)
-    .replace('"AUTHENTICATED_ACCEPTANCE_PROVEN": "false"', '"AUTHENTICATED_ACCEPTANCE_PROVEN": "true"');
+    .replace('"AUTHENTICATED_ACCEPTANCE_PROVEN": "false"', `"AUTHENTICATED_ACCEPTANCE_PROVEN": "${authenticatedAcceptanceFlag}"`);
   if (configPath.includes('admin-api') || configPath.includes('auth-acceptance-coordinator')) {
     source = source
       .replace('"REPLACE_WITH_ACCESS_TEAM_DOMAIN"', JSON.stringify(accessTeamDomain))
@@ -64,7 +69,9 @@ for (const configPath of configPaths) {
   if (productionValue(source, 'EXPECTED_DATABASE_RELATION_COUNT') !== expectedRelationCount) throw new Error(`${configPath} relation-count materialization failed`);
   if (version !== requiredVersion) throw new Error(`${configPath} must require ${requiredVersion}`);
   if (budgetLedger !== 'true') throw new Error(`${configPath} must require the budget ledger`);
-  if (productionValue(source, 'AUTHENTICATED_ACCEPTANCE_PROVEN') !== 'true') throw new Error(`${configPath} acceptance materialization failed`);
+  if (productionValue(source, 'AUTHENTICATED_ACCEPTANCE_PROVEN') !== authenticatedAcceptanceFlag) {
+    throw new Error(`${configPath} acceptance materialization failed for the selected deployment mode`);
+  }
   if (/REPLACE_WITH_/.test(source.slice(0, source.indexOf('"env"')))) throw new Error(`${configPath} has an unresolved production placeholder`);
   if (materialize) fs.writeFileSync(configPath, source, 'utf8');
 }
@@ -77,4 +84,4 @@ if (process.env.GITHUB_ENV) {
   );
 }
 
-console.log(`${materialize ? 'Materialized' : 'Validated'} canonical post-0016 deployment identity across ${configPaths.length} Worker configs.`);
+console.log(`${materialize ? 'Materialized' : 'Validated'} canonical ${releaseLabel} deployment identity across ${configPaths.length} Worker configs.`);

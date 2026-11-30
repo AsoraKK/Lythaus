@@ -45,24 +45,18 @@ test('homepage public copy matches the living internet pitch and stays launch sa
   assert.doesNotMatch(visibleCopy, /lime|neon green|purple gradient|PlanetScale|Hyperdrive|Cloudflare|C2PA|stylometric|policy engine|appeal threshold|moderation weight/i);
   for (const phrase of [
     'For the living internet.',
-    'Lythaus is a human-first social platform for public-interest conversation',
-    '01 / THE PROBLEM',
-    '02 / HUMAN FIRST',
-    '03 / THE PLATFORM',
-    '04 / AUTHORSHIP',
-    '05 / DISCOVERY',
-    '06 / REPUTATION',
-    'Contribution over attention.',
-    '07 / ACCOUNTABILITY',
-    '08 / PUBLIC INTEREST',
-    '09 / EDITORIAL',
-    '10 / WHY LYTHAUS',
+    'Human ideas. Conversations worth having.',
+    'We’re building a social platform',
+    'Share your perspective.',
+    'Find conversations worth joining.',
+    'Build reputation through contribution.',
+    'Understand how trust works.',
     'Human-authored',
     'AI-assisted',
     'AI-generated',
-    'Not permitted for public publication.',
+    'not permitted for public publication.',
     'Under review',
-    'Join the private beta',
+    'Join the waitlist',
   ]) assert.match(homepage, new RegExp(phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.doesNotMatch(homepage, /The human internet is worth protecting\./);
   assert.doesNotMatch(homepage, /Not permitted as public content\. Blocked from public publication\./);
@@ -70,35 +64,23 @@ test('homepage public copy matches the living internet pitch and stays launch sa
   const retiredUserFacingNames = [String.fromCharCode(65, 115, 111, 114, 97), String.fromCharCode(65, 122, 117, 114, 101)];
   assert.doesNotMatch(visibleCopy, new RegExp(retiredUserFacingNames.join('|'), 'i'));
   assert.equal((homepage.match(/For the living internet\./g) ?? []).length, 2);
-  assert.match(styles, /--accent: #f2c98d/i);
+  assert.match(styles, /--accent: var\(--ds-accent\)/);
 });
 
-test('homepage story sections use the approved narrative labels and anchors', () => {
-  for (const label of [
-    '01 / THE PROBLEM',
-    '02 / HUMAN FIRST',
-    '03 / THE PLATFORM',
-    '04 / AUTHORSHIP',
-    '05 / DISCOVERY',
-    '06 / REPUTATION',
-    '07 / ACCOUNTABILITY',
-    '08 / PUBLIC INTEREST',
-    '09 / EDITORIAL',
-    '10 / WHY LYTHAUS',
-  ]) assert.match(homepage, new RegExp(label));
+test('homepage story sections keep their descriptive headings and anchors without decorative category labels', () => {
   for (const anchor of ['problem', 'human-first', 'platform', 'authorship', 'discovery', 'reputation', 'accountability', 'public-interest', 'editorial', 'why-lythaus', 'waitlist']) {
     assert.match(homepage, new RegExp(`id="${anchor}"`));
   }
-  assert.match(homepage, /class="pitch-section-meta">01 \/ THE PROBLEM<\/div>/);
-  assert.equal((homepage.match(/class="pitch-section /g) ?? []).length, 10);
+  assert.doesNotMatch(homepage, /class="(?:pitch-section-meta|home-eyebrow)"/);
+  assert.equal((homepage.match(/class="pitch-section /g) ?? []).length, 4);
   assert.doesNotMatch(homepage, /story-section|story-section--tint/);
 });
 
 test('homepage story content is direct and withholds the product preview until the product is ready', () => {
   assert.match(homepage, /class="pitch-intro"/);
-  assert.match(homepage, /class="pitch-section pitch-problem"/);
-  assert.match(homepage, /Your feed should not be a black box\./);
-  assert.match(homepage, /Credibility should be earned, not purchased\./);
+  assert.match(homepage, /class="pitch-section pitch-platform"/);
+  assert.match(homepage, /Discovery:<\/strong> explore eligible public posts, newest first\./);
+  assert.match(homepage, /Paid membership does not buy reputation/);
   assert.doesNotMatch(homepage, /Experience Lythaus|Preview how Lythaus works|pitch-preview-shell|data-preview/);
   assert.doesNotMatch(homepage, /href="https?:\/\/app\.lythaus\.co/);
 });
@@ -129,13 +111,14 @@ test('shared layout provides an accessible mobile navigation fallback', () => {
 });
 
 test('homepage hero has a single named heading and decorative vector lighting', () => {
+  assert.match(homepage, /<div class="pitch-lede">\s*<p>For the living internet\.<\/p>\s*<p>We’re building a social platform/);
   assert.equal((wordmark.match(/<h1\b/g) ?? []).length, 1);
   assert.match(wordmark, /aria-label="Lythaus"/);
   assert.match(wordmark, /<svg[^>]*aria-hidden="true"[^>]*focusable="false"/);
   assert.match(homepage, /<OpeningWordmark \/>/);
   assert.doesNotMatch(wordmark + openingScript, /pitch-letter|letter-index|letter-delay/);
   assert.doesNotMatch(homePitchStyles + openingStyles, /pitchSweep|pitch-presence|pitch-beam/);
-  assert.ok(homepage.includes('Lythaus is a human-first social platform for public-interest conversation, built around clear authorship, accountable participation and feeds you can understand and control.'));
+  assert.ok(homepage.includes('We’re building a social platform where people share original perspectives, discover thoughtful discussion, and earn recognition through meaningful contributions.'));
   assert.doesNotMatch(homepage, /hero-card--signal|label-card|signal-mark/);
 });
 
@@ -152,7 +135,7 @@ test('opening uses progressive enhancement without a new animation dependency', 
 
 test('homepage uses restrained authorship rows and natural copy wrapping', () => {
   assert.match(homepage, /<dl class="pitch-authorship-list">/);
-  for (const label of ['Human-authored', 'AI-assisted', 'AI-generated', 'Under review']) {
+  for (const label of ['Human-authored', 'AI-assisted', 'Under review']) {
     assert.match(homepage, new RegExp(`<dt>${label}<\\/dt>`));
   }
   assert.match(homePitchStyles, /\.pitch-authorship-list/);
@@ -170,18 +153,17 @@ test('homepage navigation has stable cross-browser hit areas', () => {
 
 test('secondary story sections use tighter pacing without flattening the primary chapters', () => {
   assert.match(homepage, /pitch-reputation pitch-section--compact/);
-  assert.match(homepage, /pitch-platform pitch-section--compact" id="accountability/);
-  assert.match(homepage, /pitch-ai pitch-section--compact" id="editorial/);
   assert.match(homePitchCompactStyles, /\.pitch-section--compact \{[\s\S]*padding: clamp\(68px, 7vw, 104px\) 0/);
   assert.match(homePitchCompactStyles, /\.pitch-section--compact h2/);
   assert.match(homePitchCompactStyles, /@media \(max-width: 700px\)/);
 });
 
 test('shared layout declares Lythaus browser and home-screen assets', () => {
-  assert.match(layout, /<link rel="icon" href="\/favicon\.ico" sizes="any" \/>/);
-  assert.match(layout, /<link rel="icon" type="image\/png" href="\/favicon\.png" sizes="64x64" \/>/);
+  assert.match(layout, /<link rel="icon" type="image\/svg\+xml" href="\/icons\/lythaus-four-colour\/favicon\.843c17f8b307\.svg" \/>/);
+  assert.match(layout, /<link rel="icon" type="image\/png" href="\/icons\/lythaus-four-colour\/favicon-96x96\.de330b9cd99a\.png" sizes="96x96" \/>/);
+  assert.match(layout, /<link rel="icon" type="image\/x-icon" href="\/icons\/lythaus-four-colour\/favicon\.b3b17204ae17\.ico" sizes="any" \/>/);
   assert.match(layout, /<link rel="manifest" href="\/site\.webmanifest" \/>/);
-  assert.match(layout, /<link rel="apple-touch-icon" type="image\/png" href="\/apple-touch-icon\.png" sizes="180x180" \/>/);
+  assert.match(layout, /<link rel="apple-touch-icon" type="image\/png" href="\/icons\/lythaus-four-colour\/apple-touch-icon\.9a0cab560dae\.png" sizes="180x180" \/>/);
   assert.ok(fs.existsSync(path.join(root, 'public/favicon.ico')));
   assert.ok(fs.existsSync(path.join(root, 'public/favicon.png')));
   assert.ok(fs.existsSync(path.join(root, 'public/apple-touch-icon.png')));
@@ -192,12 +174,13 @@ test('shared layout declares Lythaus browser and home-screen assets', () => {
   assert.equal(appManifest.start_url, '/');
   assert.equal(appManifest.scope, '/');
   assert.equal(appManifest.display, 'standalone');
-  assert.equal(appManifest.theme_color, '#070706');
-  assert.equal(appManifest.background_color, '#070706');
+  assert.equal(appManifest.theme_color, '#242321');
+  assert.equal(appManifest.background_color, '#242321');
   assert.deepEqual(appManifest.icons, [
-    { src: '/icons/lythaus-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
-    { src: '/icons/lythaus-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
-    { src: '/icons/lythaus-512-maskable.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+    { src: '/icons/lythaus-four-colour/pwa-icon-192x192.3966427cb29f.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+    { src: '/icons/lythaus-four-colour/pwa-icon-512x512.7f0c22467699.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+    { src: '/icons/lythaus-four-colour/pwa-maskable-192x192.7105ec6fa742.png', sizes: '192x192', type: 'image/png', purpose: 'maskable' },
+    { src: '/icons/lythaus-four-colour/pwa-maskable-512x512.f4fd2eb0b66a.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
   ]);
   for (const [file, size] of [
     ['public/icons/lythaus-192.png', 192],

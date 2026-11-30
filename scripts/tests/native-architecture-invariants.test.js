@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import './native-worker-config.test.mjs';
+import { REQUIRED_RELEASE_SCHEMA_VERSION } from '../ci/product-integrity-schema-contract.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const retiredBrand = ['as', 'ora'].join('');
@@ -13,6 +15,22 @@ const configs = [
   'apps/lythaus-admin-api/wrangler.jsonc',
   'apps/lythaus-jobs/wrangler.jsonc',
 ];
+const schemaVersionWorkflows = [
+  '.github/workflows/native-adr003-acceptance.yml',
+  '.github/workflows/native-budget-acceptance.yml',
+  '.github/workflows/native-worker-readiness-diagnostic.yml',
+  '.github/workflows/native-workers-deploy.yml',
+];
+
+test('native readiness workflows require the exact manifest release schema version', () => {
+  for (const relative of schemaVersionWorkflows) {
+    const source = fs.readFileSync(path.join(root, relative), 'utf8');
+    const versions = [...source.matchAll(/EXPECTED_DATABASE_SCHEMA_VERSION:\s*([^\s]+)/g)]
+      .map(([, value]) => value.replace(/^['"]|['"]$/g, ''));
+    assert.ok(versions.length > 0, `${relative} must configure its schema version`);
+    assert.deepEqual([...new Set(versions)], [REQUIRED_RELEASE_SCHEMA_VERSION], `${relative} must require the current manifest version`);
+  }
+});
 
 test('native Workers disable production workers.dev and preview URLs', () => {
   for (const relative of configs) {
@@ -50,9 +68,12 @@ test('native public and admin APIs enforce configured hostnames', () => {
 
 test('public API dispatch awaits rejection-prone async handlers', () => {
   const source = fs.readFileSync(path.join(root, 'apps/lythaus-public-api/src/index.ts'), 'utf8');
-  for (const handler of ['emailAuth', 'verifyEmail', 'requestPasswordReset']) {
+  for (const handler of ['verifyEmail', 'authIntake']) {
     assert.match(source, new RegExp(`return await ${handler}\\(`));
   }
+  assert.match(source, /const action = \(\) => reset \? requestPasswordReset\(request, env\) : emailAuth\(request, env\)/);
+  assert.match(source, /const result = await idempotentAuthIntake\(/);
+  assert.match(source, /return await authIntake\(request, env, true\)/);
   for (const handler of ['createPost', 'createUploadSession']) {
     assert.match(source, new RegExp(`return await idempotentMutation[\\s\\S]*${handler}\\(`));
   }
@@ -65,7 +86,10 @@ test('email registration retries recover accounts waiting for verification or le
   assert.match(source, /await queueTransactionalEmail\(client, \{/);
   assert.match(source, /registrationPlan === 'attach_email_credential'/);
   assert.match(source, /FROM identity\.contact_emails c JOIN identity\.users u/);
-  assert.match(source, /status = 'active'.*status = 'relink_required'/);
+  const recovery = fs.readFileSync(path.join(root, 'apps/lythaus-public-api/src/auth-recovery-policy.ts'), 'utf8');
+  assert.match(recovery, /\['active', 'relink_required'\]/);
+  assert.match(recovery, /protected_identity/);
+  assert.match(source, /establishVerifiedCredential\(client, account, passwordHash\)/);
   assert.match(source, /registrationPlan === 'neutral_existing_account'/);
 });
 
@@ -104,7 +128,8 @@ test('native auth outbox and scanner-safe verification contracts are explicit', 
   assert.match(jobs, /cf\.email\.sending\.message\.delivered/);
   assert.match(jobs, /Recipient, subject/);
   assert.match(jobsIndex, /EMAIL_LIFECYCLE_QUEUE/);
-  assert.match(jobsIndex, /email_lifecycle_event_invalid/);
+  assert.match(jobsIndex, /await processEmailLifecycleQueue\(batch, env\)/);
+  assert.match(jobs, /email_lifecycle_event_invalid/);
   assert.match(jobsConfig, /lythaus-email-lifecycle-dev/);
   assert.match(jobsConfig, /lythaus-email-lifecycle-dlq-dev/);
   assert.match(jobs, /provider_accepted_only/);
@@ -192,18 +217,24 @@ test('launch schema and media boundary are explicit', () => {
   assert.match(launch, /CREATE TABLE social\.profiles/);
   assert.match(launch, /CREATE TABLE content\.content_declarations/);
   assert.match(launch, /CREATE TABLE system\.feature_flags/);
-  assert.match(media, /createPresignedPutUrl/);
+  assert.match(media, /async function uploadSessionBytes/);
+  assert.match(media, /readBoundedRequestBody\(request, Math\.min\(Number\(session\.expected_bytes\), MAX_IMAGE_BYTES\)\)/);
+  assert.match(media, /onlyIf: \{ etagDoesNotMatch: '\*' \}/);
+  assert.match(media, /const uploadBytes = url\.pathname\.match/);
+  assert.match(media, /uploadSessionBytes\(request, env, user, uploadBytes\[1\]\)/);
+  assert.doesNotMatch(media, /createPresignedPutUrl/);
   assert.match(media, /uploadSessionId/);
   assert.doesNotMatch(media, /arrayBuffer\(\).*MEDIA_QUARANTINE\.put/s);
 });
 
-test('native media buckets are isolated by Wrangler environment', () => {
+test('native media buckets retain promoted production identities without hosted development aliases', () => {
   for (const relative of ['apps/lythaus-public-api/wrangler.jsonc', 'apps/lythaus-jobs/wrangler.jsonc']) {
-    const source = fs.readFileSync(path.join(root, relative), 'utf8');
-    const production = source.slice(0, source.indexOf('"env"'));
-    const development = source.slice(source.indexOf('"development"'));
-    assert.match(production, /MEDIA_(?:QUARANTINE|APPROVED)_BUCKET[^\n]*lythaus-media-(?:quarantine|approved)-dev/);
-    assert.match(development, /MEDIA_(?:QUARANTINE|APPROVED)_BUCKET[^\n]*lythaus-media-(?:quarantine|approved)-dev/);
+    const config = JSON.parse(fs.readFileSync(path.join(root, relative), 'utf8'));
+    assert.deepEqual(config.env, {});
+    for (const [binding, bucket] of [['MEDIA_QUARANTINE', 'lythaus-media-quarantine-dev'], ['MEDIA_APPROVED', 'lythaus-media-approved-dev']]) {
+      assert.equal(config.vars[`${binding}_BUCKET`], bucket);
+      assert.equal(config.r2_buckets.find((item) => item.binding === binding).bucket_name, bucket);
+    }
   }
 });
 
@@ -446,16 +477,16 @@ test('production migrations remain explicit while Worker deployment verifies rea
   assert.match(verifier, /searchParams\.delete\('sslrootcert'\)/);
   assert.match(verifier, /ssl: \{ rejectUnauthorized: true \}/);
   assert.match(verifier, /REQUIRE_PRODUCT_INTEGRITY_MIGRATION/);
-  assert.match(verifier, /0016_transactional_email_envelope_boundary\.sql/);
-  assert.match(verifier, /production post-0016 schema fingerprint mismatch/);
-  assert.match(verifier, /production post-0016 relation count/);
+  assert.match(verifier, /REQUIRED_RELEASE_SCHEMA_VERSION/);
+  assert.match(verifier, /production \$\{releaseLabel\} schema fingerprint mismatch/);
+  assert.match(verifier, /production \$\{releaseLabel\} relation count/);
   assert.match(verifier, /to_regclass\('marketing\.waitlist_signups'\)/);
   assert.match(verifier, /system\.rate_limit_windows/);
   const deployIdentity = fs.readFileSync(path.join(root, 'scripts/ci/validate-product-integrity-deploy-identity.mjs'), 'utf8');
   assert.match(workflow, /MATERIALIZE_PRODUCT_INTEGRITY_DEPLOY_CONFIGS: 'true'/);
   assert.match(workflow, /node scripts\/ci\/validate-product-integrity-deploy-identity\.mjs[\s\S]*validate:native-workers:provisioned/);
-  assert.match(deployIdentity, /REPLACE_WITH_POST_0016_SCHEMA_FINGERPRINT/);
-  assert.match(deployIdentity, /REPLACE_WITH_POST_0016_RELATION_COUNT/);
+  assert.match(deployIdentity, /REPLACE_WITH_POST_\$\{releaseVersionNumber\}_SCHEMA_FINGERPRINT/);
+  assert.match(deployIdentity, /REPLACE_WITH_POST_\$\{releaseVersionNumber\}_RELATION_COUNT/);
   assert.match(deployIdentity, /fs\.writeFileSync\(configPath, source/);
   assert.match(workflow, /Capture predeployment Worker state/);
   assert.match(workflow, /Roll back partial Worker deployment on failure/);

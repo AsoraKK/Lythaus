@@ -1,5 +1,14 @@
 components:
   parameters:
+    adminMutationOrigin:
+      name: Origin
+      in: header
+      required: true
+      description: Must equal the request URL origin and an approved configured admin origin. Browsers supply their actual origin; approved direct clients must provide it.
+      schema:
+        type: string
+        format: uri
+        default: https://admin.lythaus.co
     cursor:
       name: cursor
       in: query
@@ -43,6 +52,18 @@ components:
         type: string
         pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$'
   responses:
+    AdminMutationForbidden:
+      description: Admin authorization or configured same-origin request admission failed.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    AdminMutationUnsupportedMediaType:
+      description: Content-Type must be application/json, including a request without a body.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
     BadRequest:
       description: The request could not be validated or a domain invariant prevented it.
       content:
@@ -307,6 +328,13 @@ components:
         id: { type: string, format: uuid }
         authorId: { type: string, format: uuid }
         parentId: { type: string, format: uuid, nullable: true }
+        conversationId: { type: string, format: uuid, description: Canonical top-level comment for this conversation. }
+        replyCount:
+          type: integer
+          minimum: 0
+          description: Visible non-deleted descendant replies for a root conversation at the page snapshot. Includes nested replies; excludes hidden and pending contributions. Reply rows report zero.
+        replyToAuthorId: { type: string, format: uuid, nullable: true }
+        replyToDeleted: { type: boolean }
         body: { type: string, nullable: true }
         depth: { type: integer, enum: [0, 1] }
         declaredCreationMode: { $ref: '#/components/schemas/DeclaredCreationMode' }
@@ -320,6 +348,21 @@ components:
         - type: object
           required: [items]
           properties:
+            refreshCursor: { type: string, nullable: true, description: Reply tail cursor for an explicit check for new replies. }
+            revalidatedItems:
+              type: array
+              description: Authoritative current rows for the requested cached root/reply IDs. Missing IDs are unavailable; tombstones have no body. Canonical roots include their current visible reply count. Only the signed-in author's eligible pending body may be returned privately.
+              items: { $ref: '#/components/schemas/Comment' }
+            capabilities:
+              type: object
+              properties:
+                conversations: { type: boolean }
+                nestedReplies: { type: boolean }
+                sorts:
+                  type: array
+                  items: { type: string, enum: [newest, oldest] }
+                mostRelevantAvailable: { type: boolean, enum: [false] }
+                mostRelevantUnavailableReason: { type: string }
             items:
               type: array
               items: { $ref: '#/components/schemas/Comment' }
@@ -356,7 +399,11 @@ components:
       additionalProperties: false
       minProperties: 1
       properties:
-        displayName: { type: string, minLength: 1, maxLength: 160 }
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 160
+          description: Optional public display name. Saved edits remain private during publication review. Names are normalized and screened by the Lythaus profile-name policy.
         bio: { type: string, maxLength: 2000 }
         trustPassportVisibility: { type: string, enum: [public_expanded, public_minimal, private] }
         accountabilityName:
@@ -365,12 +412,46 @@ components:
           maxLength: 160
           nullable: true
           description: Private encrypted accountability name. It is never returned by profile or activity APIs.
+        presentationPreferences:
+          allOf:
+            - $ref: '#/components/schemas/ProductIntegrityPresentationPreferencesUpdate'
+          description: Private account presentation choices. Send this field alone; it does not change profile publication or Passport visibility. Requires the approved preference schema. Conflicts return 409; unavailable storage returns 503.
+    ProductIntegrityPresentationPreferencesUpdate:
+      type: object
+      additionalProperties: false
+      required: [leftHandedMode, horizontalSwipeEnabled, expectedVersion]
+      properties:
+        leftHandedMode: { type: boolean }
+        horizontalSwipeEnabled: { type: boolean }
+        expectedVersion: { type: integer, minimum: 1, maximum: 2147483646 }
+    ProductIntegrityPresentationPreferences:
+      type: object
+      nullable: true
+      additionalProperties: false
+      required: [leftHandedMode, horizontalSwipeEnabled, version]
+      properties:
+        leftHandedMode: { type: boolean }
+        horizontalSwipeEnabled: { type: boolean }
+        version: { type: integer, minimum: 1 }
     ProductIntegrityPrivateProfileUser:
       type: object
-      required: [id, displayName, reputationLevel, trustPassportVisibility, subscriptionTier, accountabilityIdentityDeclared]
+      required: [id, displayName, reputationLevel, trustPassportVisibility, subscriptionTier, accountabilityIdentityDeclared, moderationState, publicVisibility]
       properties:
         id: { type: string, format: uuid }
         displayName: { type: string }
+        moderationState:
+          type: string
+          enum: [under_review, allowed, blocked]
+          description: Current publication review state of the saved owner profile. Only returned by the private owner endpoint.
+        publicVisibility:
+          type: boolean
+          description: Owner visibility preference. A true value does not publish an under-review or blocked profile.
+        presentationPreferences:
+          type: object
+          allOf:
+            - $ref: '#/components/schemas/ProductIntegrityPresentationPreferences'
+          nullable: true
+          description: Private account preferences, absent or null when schema storage is unavailable. Never returned by the public profile endpoint.
         handle: { type: string, nullable: true }
         avatarUrl: { type: string, nullable: true }
         bio: { type: string, nullable: true }
@@ -392,6 +473,37 @@ components:
       required: [user]
       properties:
         user: { $ref: '#/components/schemas/ProductIntegrityPrivateProfileUser' }
+    ProductIntegrityPublicProfileUser:
+      type: object
+      additionalProperties: false
+      required: [id, displayName, trustPassportVisibility, journalistVerified, badges]
+      properties:
+        id: { type: string, format: uuid }
+        displayName: { type: string }
+        handle: { type: string, nullable: true }
+        avatarUrl: { type: string, nullable: true }
+        bio: { type: string, nullable: true }
+        trustPassportVisibility:
+          type: string
+          enum: [public_expanded, public_minimal, private]
+          description: Persisted Passport visibility preference. Private suppresses the public reputation summary.
+        reputation:
+          type: object
+          additionalProperties: false
+          required: [level, label]
+          properties:
+            level: { type: integer, minimum: 0, maximum: 5 }
+            label: { type: string }
+          description: Present for public Passport visibility. Never contains enforcement status or evidence.
+        journalistVerified: { type: boolean }
+        badges:
+          type: array
+          items: { type: object, additionalProperties: true }
+    ProductIntegrityPublicProfileResponse:
+      type: object
+      required: [user]
+      properties:
+        user: { $ref: '#/components/schemas/ProductIntegrityPublicProfileUser' }
 
     ReactionRequest:
       type: object
@@ -448,15 +560,48 @@ components:
         checksumSha256: { type: string, pattern: '^[0-9A-Fa-f]{64}$' }
     MediaUploadSessionCreated:
       type: object
-      required: [uploadSessionId, objectKey, putUrl, expiresAt, contentType, maxBytes, checksumSha256]
+      required: [uploadSessionId, uploadUrl, expiresAt, contentType, maxBytes, checksumSha256]
       properties:
         uploadSessionId: { type: string, format: uuid }
-        objectKey: { type: string }
-        putUrl: { type: string, format: uri }
+        uploadUrl: { type: string, format: uri, description: Authenticated Worker route bound to this upload session. }
         expiresAt: { type: string, format: date-time }
         contentType: { type: string, enum: [image/jpeg, image/png, image/webp, image/avif] }
         maxBytes: { type: integer, maximum: 10485760 }
         checksumSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+    MediaUploadStatus:
+      type: object
+      additionalProperties: false
+      required: [uploadSessionId, status, expiresAt, processingComplete, safety, authenticity, publication, private]
+      properties:
+        uploadSessionId: { type: string, format: uuid }
+        status: { type: string, enum: [pending, queued, review, rejected, expired, cancelled] }
+        expiresAt: { type: string, format: date-time }
+        processingComplete: { type: boolean, description: Integrity processing only; never a safety or authenticity decision. }
+        safety:
+          type: object
+          additionalProperties: false
+          required: [status]
+          properties:
+            status: { type: string, enum: [not_run] }
+        authenticity:
+          type: object
+          additionalProperties: false
+          required: [status]
+          properties:
+            status: { type: string, enum: [not_run] }
+        publication:
+          type: object
+          additionalProperties: false
+          required: [allowed]
+          properties:
+            allowed: { type: boolean, enum: [false] }
+        private: { type: boolean, enum: [true] }
+    MediaUploadBytesResponse:
+      type: object
+      required: [uploadSessionId, status]
+      properties:
+        uploadSessionId: { type: string, format: uuid }
+        status: { type: string, enum: [stored] }
     MediaUploadFinaliseResponse:
       type: object
       required: [uploadSessionId, status, eventId]
@@ -534,7 +679,17 @@ components:
         reviewReliability: { type: number }
     ReputationPublicV2:
       type: object
-      required: [userId, level, reputationLevel, levelName, reputationStatus, reputationBand, policyVersion]
+      additionalProperties: false
+      description: Public reputation output contains only the approved categorical level and its label. Enforcement status, scoring pillars, policy metadata, blockers, and evaluation timestamps are owner-only.
+      required: [userId, level, levelName]
+      properties:
+        userId: { type: string, format: uuid }
+        level: { type: integer, minimum: 0, maximum: 5 }
+        levelName: { type: string }
+    ReputationPrivateV2:
+      type: object
+      additionalProperties: false
+      required: [userId, level, reputationLevel, levelName, reputationStatus, reputationBand, policyVersion, pillars, promotionBlockers, evaluatedAt]
       properties:
         userId: { type: string, format: uuid }
         level: { type: integer, minimum: 0, maximum: 5 }
@@ -543,17 +698,11 @@ components:
         reputationStatus: { type: string, enum: [active, restricted, suspended, under_investigation] }
         reputationBand: { type: string, enum: [new, accountable, trusted, established] }
         policyVersion: { type: string, example: reputation-v2.0.0 }
-    ReputationPrivateV2:
-      allOf:
-        - $ref: '#/components/schemas/ReputationPublicV2'
-        - type: object
-          required: [pillars, promotionBlockers, evaluatedAt]
-          properties:
-            pillars: { $ref: '#/components/schemas/ReputationPillars' }
-            promotionBlockers:
-              type: array
-              items: { type: string }
-            evaluatedAt: { type: string, format: date-time, nullable: true }
+        pillars: { $ref: '#/components/schemas/ReputationPillars' }
+        promotionBlockers:
+          type: array
+          items: { type: string }
+        evaluatedAt: { type: string, format: date-time, nullable: true }
     ReputationLedgerEvent:
       type: object
       required: [id, eventType, impact, status, policyVersion, effectiveAt, createdAt]
@@ -616,18 +765,19 @@ components:
       type: object
       additionalProperties: false
       required: [caseId, statement]
-      description: The caller may appeal a resolved case for their post or comment, or an account case where the case content ID is the caller's user ID.
+      description: The caller owns the challenged content. Activated monthly-policy appeals freeze a blocked or queued current post/comment decision and await safe triage. Historical policy retains its original resolved-case and account-case rules.
       properties:
         caseId: { type: string, format: uuid }
         statement: { type: string, minLength: 1, maxLength: 2000 }
     AppealCreateResponse:
       type: object
-      required: [appealId, state, riskClass, policyVersion]
+      required: [appealId, state, policyVersion]
       properties:
         appealId: { type: string, format: uuid }
-        state: { type: string, enum: [open] }
+        state: { type: string, enum: [submitted, triaged, open, closing, extended, resolved_allow, resolved_retain, unresolved, restricted_review, withdrawn] }
         riskClass: { type: string, enum: [standard, high] }
         policyVersion: { type: string, example: appeals-v1.0.0 }
+        created: { type: boolean }
     AppealOutcome:
       type: object
       required: [status, completedReviewers, totalWeight, overturnWeight, upholdWeight, winningShare, requiredAdjudicators, policyVersion]
@@ -664,14 +814,25 @@ components:
       type: object
       required: [appeal]
       properties:
-        appeal: { $ref: '#/components/schemas/AppealDetail' }
+        appeal:
+          oneOf:
+            - $ref: '#/components/schemas/AppealDetail'
+            - $ref: './community-appeals.yaml#/components/schemas/CommunityAppealDetail'
     GovernanceAppealVoteRequest:
+      oneOf:
+        - $ref: '#/components/schemas/LegacyAppealVoteRequest'
+        - $ref: './community-appeals.yaml#/components/schemas/CommunityBallotRequest'
+    LegacyAppealVoteRequest:
       type: object
       additionalProperties: false
       required: [decision]
       properties:
         decision: { type: string, enum: [overturn, uphold] }
     GovernanceAppealVoteResponse:
+      oneOf:
+        - $ref: '#/components/schemas/LegacyAppealVoteResponse'
+        - $ref: './community-appeals.yaml#/components/schemas/CommunityBallotResponse'
+    LegacyAppealVoteResponse:
       type: object
       required: [voteId, appealId, decision, locked]
       properties:
@@ -790,6 +951,7 @@ components:
         id: { type: string, format: uuid }
         notificationType: { type: string }
         entityId: { type: string, format: uuid, nullable: true }
+        deeplink: { type: string, nullable: true, description: Current first-party post/comment destination for a visible comment notification. }
         title: { type: string }
         readAt: { type: string, format: date-time, nullable: true }
         createdAt: { type: string, format: date-time }
@@ -1096,6 +1258,11 @@ components:
       properties:
         outcome: { type: string, enum: [allow, block, queue] }
         reasonCode: { type: string, pattern: '^[A-Z0-9_.:-]{2,80}$' }
+        expectedReviewCycleId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Required after re-review; copy reviewCycleId from the current case list or re-review response. An earlier cycle cannot issue a decision.
         publicLabel:
           type: string
           description: Public categorical label. AI-generated content cannot be allowed for publication.
@@ -1107,6 +1274,35 @@ components:
         caseId: { type: string, format: uuid }
         outcome: { type: string, enum: [allow, block, queue] }
         publicLabel: { type: string, nullable: true }
+    ModerationCaseRevision:
+      type: object
+      additionalProperties: false
+      required: [resolvedAt, sourceEventId, decisionId]
+      properties:
+        resolvedAt:
+          type: string
+          pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$'
+          description: Opaque exact UTC revision component. Preserve all six fractional digits, including trailing zeroes.
+        sourceEventId: { type: string, format: uuid }
+        decisionId: { type: string, format: uuid }
+    ModerationRereviewRequest:
+      type: object
+      additionalProperties: false
+      required: [expectedCaseState, expectedRevision, reasonCode]
+      properties:
+        expectedCaseState: { type: string, enum: [resolved] }
+        expectedRevision: { $ref: '#/components/schemas/ModerationCaseRevision' }
+        reasonCode: { type: string, pattern: '^[A-Z0-9_.:-]{2,80}$' }
+    ModerationRereviewResponse:
+      type: object
+      additionalProperties: false
+      required: [caseId, state, moderationState, revision, reviewCycleId]
+      properties:
+        caseId: { type: string, format: uuid }
+        state: { type: string, enum: [open] }
+        moderationState: { type: string, enum: [under_review] }
+        revision: { type: object, nullable: true }
+        reviewCycleId: { type: string, format: uuid }
     AccountStatusUpdate:
       type: object
       additionalProperties: false
@@ -1137,12 +1333,20 @@ components:
     EmailVerificationRequest:
       type: object
       additionalProperties: false
-      required: [token]
+      required: [token, password]
       properties:
         token:
           type: string
           minLength: 32
+          maxLength: 256
+          writeOnly: true
           description: Single-use opaque email-verification token.
+        password:
+          type: string
+          minLength: 15
+          maxLength: 128
+          writeOnly: true
+          description: Mailbox owner chooses the usable credential here, preventing activation of an attacker-chosen pre-registration password. Unicode code points are preserved, not normalized.
     EmailVerificationResponse:
       type: object
       description: Private verification result. The response contains no user or email identifier.
@@ -1204,6 +1408,12 @@ paths:
       tags: [Admin]
       security:
         - cloudflareAccess: []
+      description: >
+        Each resolved item includes a `revision` token containing its exact
+        `resolvedAt` timestamp, `sourceEventId`, and latest `decisionId`. Use
+        that token with the re-review operation to compare-and-set the case
+        back into review. Each item also includes reviewCycleId, null until the
+        first re-review; copy its current value to expectedReviewCycleId on decisions.
       responses:
         '200':
           description: Recent moderation cases.
@@ -1614,10 +1824,14 @@ paths:
           $ref: '#/components/responses/Unauthorized'
     post:
       operationId: adminLegalHoldsCreate
+      servers:
+        - url: https://admin.lythaus.co/api
       summary: Place a legal hold
       tags: [Admin]
       security:
         - cloudflareAccess: []
+      parameters:
+        - $ref: '#/components/parameters/adminMutationOrigin'
       requestBody:
         required: true
         content:
@@ -1635,9 +1849,13 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AdminMutationForbidden'
+        '415':
+          $ref: '#/components/responses/AdminMutationUnsupportedMediaType'
   /admin/privacy/legal-holds/{holdId}/clear:
     servers:
-      - url: https://admin-api.lythaus.co/api
+      - url: https://admin.lythaus.co/api
     post:
       operationId: adminLegalHoldsClear
       summary: Clear a legal hold
@@ -1645,10 +1863,20 @@ paths:
       security:
         - cloudflareAccess: []
       parameters:
+        - $ref: '#/components/parameters/adminMutationOrigin'
         - name: holdId
           in: path
           required: true
           schema: { type: string, format: uuid }
+      requestBody:
+        required: false
+        description: Optional JSON object; clearing uses holdId and does not require a body. The JSON Content-Type header is required even when the body is absent.
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+            example: {}
       responses:
         '200':
           description: Legal hold cleared.
@@ -1658,17 +1886,23 @@ paths:
                 $ref: '#/components/schemas/LegalHoldResponse'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AdminMutationForbidden'
+        '415':
+          $ref: '#/components/responses/AdminMutationUnsupportedMediaType'
         '404':
           $ref: '#/components/responses/NotFound'
   /admin/editorial/publications:
     servers:
-      - url: https://admin-api.lythaus.co/api
+      - url: https://admin.lythaus.co/api
     post:
       operationId: adminEditorialPublicationsCreate
       summary: Publish an editorial News Board entry
       tags: [Admin]
       security:
         - cloudflareAccess: []
+      parameters:
+        - $ref: '#/components/parameters/adminMutationOrigin'
       requestBody:
         required: true
         content:
@@ -1686,9 +1920,13 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AdminMutationForbidden'
+        '415':
+          $ref: '#/components/responses/AdminMutationUnsupportedMediaType'
   /admin/moderation/cases/{caseId}/decision:
     servers:
-      - url: https://admin-api.lythaus.co/api
+      - url: https://admin.lythaus.co/api
     post:
       operationId: adminModerationDecision
       summary: Apply a moderation decision
@@ -1696,6 +1934,7 @@ paths:
       security:
         - cloudflareAccess: []
       parameters:
+        - $ref: '#/components/parameters/adminMutationOrigin'
         - name: caseId
           in: path
           required: true
@@ -1717,9 +1956,64 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AdminMutationForbidden'
+        '415':
+          $ref: '#/components/responses/AdminMutationUnsupportedMediaType'
+  /admin/moderation/cases/{caseId}/rereview:
+    servers:
+      - url: https://admin.lythaus.co/api
+    post:
+      operationId: adminModerationCaseRereview
+      summary: Reopen a resolved moderation case for review
+      description: >
+        Reopens only a currently resolved case when both the expected state
+        and its exact composite revision match. The transition appends an audit
+        event and puts current content under review; posts are excluded from
+        public feeds until a subsequent moderation decision restores eligibility.
+        Profile re-review remains unavailable under the canonical admin grants.
+      tags: [Admin]
+      security:
+        - cloudflareAccess: []
+      parameters:
+        - $ref: '#/components/parameters/adminMutationOrigin'
+        - name: caseId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModerationRereviewRequest'
+      responses:
+        '200':
+          description: The case is open and its current content is under review.
+          headers:
+            Cache-Control:
+              schema: { type: string, enum: ['private, no-store'] }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModerationRereviewResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AdminMutationForbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/AdminMutationUnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/SafetyLimited'
   /admin/appeals/{appealId}/adjudications:
     servers:
-      - url: https://admin-api.lythaus.co/api
+      - url: https://admin.lythaus.co/api
         description: Cloudflare Access-protected admin Worker
     post:
       operationId: adminAppealsAdjudicate
@@ -1733,6 +2027,7 @@ paths:
       security:
         - cloudflareAccess: []
       parameters:
+        - $ref: '#/components/parameters/adminMutationOrigin'
         - name: appealId
           in: path
           required: true
@@ -1773,6 +2068,12 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AdminMutationForbidden'
+        '415':
+          $ref: '#/components/responses/AdminMutationUnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/SafetyLimited'
   /admin/appeals/pending-adjudication:
     servers:
       - url: https://admin-api.lythaus.co/api
@@ -1794,9 +2095,11 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/SafetyLimited'
   /admin/reviewers/{reviewerId}/qualification:
     servers:
-      - url: https://admin-api.lythaus.co/api
+      - url: https://admin.lythaus.co/api
     post:
       operationId: adminReviewerQualificationCreate
       summary: Set reviewer qualification state
@@ -1805,6 +2108,7 @@ paths:
       security:
         - cloudflareAccess: []
       parameters:
+        - $ref: '#/components/parameters/adminMutationOrigin'
         - name: reviewerId
           in: path
           required: true
@@ -1827,7 +2131,9 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          $ref: '#/components/responses/AdminMutationForbidden'
+        '415':
+          $ref: '#/components/responses/AdminMutationUnsupportedMediaType'
     put:
       operationId: adminReviewerQualificationUpdate
       summary: Idempotently set reviewer qualification state
@@ -1835,6 +2141,7 @@ paths:
       security:
         - cloudflareAccess: []
       parameters:
+        - $ref: '#/components/parameters/adminMutationOrigin'
         - name: reviewerId
           in: path
           required: true
@@ -1857,10 +2164,12 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          $ref: '#/components/responses/AdminMutationForbidden'
+        '415':
+          $ref: '#/components/responses/AdminMutationUnsupportedMediaType'
   /admin/users/{userId}/status:
     servers:
-      - url: https://admin-api.lythaus.co/api
+      - url: https://admin.lythaus.co/api
     post:
       operationId: adminUsersStatusUpdate
       summary: Update account status
@@ -1868,6 +2177,7 @@ paths:
       security:
         - cloudflareAccess: []
       parameters:
+        - $ref: '#/components/parameters/adminMutationOrigin'
         - name: userId
           in: path
           required: true
@@ -1889,9 +2199,13 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AdminMutationForbidden'
+        '415':
+          $ref: '#/components/responses/AdminMutationUnsupportedMediaType'
   /admin/users/{userId}/tier:
     servers:
-      - url: https://admin-api.lythaus.co/api
+      - url: https://admin.lythaus.co/api
     post:
       operationId: adminUsersTierUpdate
       summary: Update subscription tier
@@ -1899,6 +2213,7 @@ paths:
       security:
         - cloudflareAccess: []
       parameters:
+        - $ref: '#/components/parameters/adminMutationOrigin'
         - name: userId
           in: path
           required: true
@@ -1920,6 +2235,10 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AdminMutationForbidden'
+        '415':
+          $ref: '#/components/responses/AdminMutationUnsupportedMediaType'
 
   /reputation/me:
     get:
@@ -2124,7 +2443,7 @@ paths:
     post:
       operationId: appealsCreate
       summary: Submit an appeal
-      description: The case determines standard or high risk; the service assigns independent trained reviewers.
+      description: Dispatches by the activated policy. Monthly-policy cases await safe evidence triage before timed equal-vote community review. Historical cases retain their labelled assignment policy. Unapproved community configuration returns 503.
       tags: [Appeals]
       security:
         - bearerAuth: []
@@ -2174,7 +2493,8 @@ paths:
   /appeals/{id}:
     get:
       operationId: appealsGet
-      summary: Get an appeal visible to its appellant or assigned reviewer
+      summary: Get a private appeal under its recorded policy
+      description: Monthly-policy peers receive only safe evidence and their own ballot. Restricted cases are visible only to their appellant without an evidence preview. Live totals and voter identities are never returned. Historical assigned-reviewer access is preserved.
       tags: [Appeals]
       security:
         - bearerAuth: []
@@ -2197,8 +2517,8 @@ paths:
   /appeals/{appealId}/vote:
     post:
       operationId: appealsVote
-      summary: Submit one immutable reviewer vote
-      description: Only an independently assigned trained reviewer may vote. A vote is locked and cannot be changed.
+      summary: Record a ballot under the case policy
+      description: Monthly-policy ballots have weight one for every eligible email-verified member and use an expected revision; configured changes stop at the server deadline. Historical cases accept the original immutable assigned-reviewer vote. No live totals or other voter identities are returned.
       tags: [Appeals]
       security:
         - bearerAuth: []
@@ -3008,8 +3328,8 @@ paths:
   /feed/discover:
     get:
       operationId: feedDiscover
-      summary: List the public discovery feed
-      description: Anonymous callers receive the public page. Authenticated callers additionally receive block and mute filtering.
+      summary: List the public discovery feed or search a tag
+      description: Anonymous callers receive the public page. Authenticated callers additionally receive block and mute filtering. Supplying tag requests exact hashtag search in chronological order; tag search currently returns unavailable until a migration-backed exact-token index passes representative-scale validation.
       tags: [Feed]
       security:
         - {}
@@ -3017,6 +3337,14 @@ paths:
       parameters:
         - $ref: '#/components/parameters/cursor'
         - $ref: '#/components/parameters/limit'
+        - name: tag
+          in: query
+          required: false
+          description: Exact hashtag token, with an optional leading #. Search results stay in chronological order.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 65
       responses:
         '200':
           description: Public discovery page containing only allowed, disclosed content.
@@ -3026,6 +3354,19 @@ paths:
                 $ref: '#/components/schemas/DiscoveryFeedPage'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '429':
+          description: Tag searches are rate limited per source address.
+          headers:
+            Retry-After:
+              schema: { type: integer, minimum: 1 }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+        '503':
+          description: Tag search is unavailable until a migration-backed exact-token index is approved and validated at representative scale.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
 
   /feed/news:
     get:
@@ -3261,7 +3602,16 @@ paths:
     get:
       operationId: postsCommentsList
       summary: List publicly visible comments
-      description: Only allowed comments are returned. Anonymous callers may read public posts; authenticated callers additionally receive relationship filtering.
+      description: |
+        Only allowed comments with currently eligible posts and ancestors are returned.
+        Anonymous callers may read public posts; members receive relationship filtering.
+        The conversations view pages top-level comments, newest by default. A conversationId
+        pages its replies chronologically, preserving immediate parentId links at every level
+        while visual depth stays capped at one. Deleted allowed ancestors remain tombstones;
+        hidden or blocked ancestors withhold their descendants. Cursors bind the post, sort,
+        view, conversation and microsecond snapshot. Refresh starts a new root snapshot;
+        refresh=true with a reply tail cursor explicitly checks for newer replies.
+        Most relevant is unavailable until trusted comment usefulness signals are validated.
       tags: [Posts]
       security:
         - {}
@@ -3273,6 +3623,33 @@ paths:
           schema: { type: string, format: uuid }
         - $ref: '#/components/parameters/cursor'
         - $ref: '#/components/parameters/limit100'
+        - name: view
+          in: query
+          schema: { type: string, enum: [conversations] }
+          description: Omit for the legacy flat chronological list.
+        - name: sort
+          in: query
+          schema: { type: string, enum: [newest, oldest, most_relevant] }
+          description: Sort top-level conversations. Replies remain chronological. Most relevant returns 503.
+        - name: conversationId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: targetId
+          in: query
+          schema: { type: string, format: uuid }
+          description: Resolve one exact visible comment and its canonical conversation; cannot be combined with a cursor.
+        - name: refresh
+          in: query
+          schema: { type: boolean }
+          description: Start a fresh reply snapshot after the supplied tail cursor. Requires conversationId.
+        - name: revalidateIds
+          in: query
+          schema: { type: string, maxLength: 3699 }
+          description: Comma-separated cached root/reply UUIDs, at most 100 per request. Requires conversationId. Include the canonical root ID to revalidate its current body/tombstone and visible reply count independently of the tail cursor.
+        - name: revalidationOnly
+          in: query
+          schema: { type: boolean }
+          description: Return only revalidation data without fetching a new reply page. Requires conversationId and revalidateIds; cannot be combined with a cursor or targetId.
       responses:
         '200':
           description: Publicly visible comments.
@@ -3282,9 +3659,20 @@ paths:
                 $ref: '#/components/schemas/CommentPage'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '404':
+          description: The parent post or requested conversation is unavailable. Missing and inaccessible parents share this response.
+        '503':
+          description: The requested relevance sort is unavailable.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: { type: string, enum: [comment_sort_unavailable] }
     post:
       operationId: postsCommentsCreate
-      summary: Submit a comment or one-level reply
+      summary: Submit a comment or linked reply
       description: A submission is recorded as under review; it is not immediately published to public comment listings.
       tags: [Posts]
       security:
@@ -3587,7 +3975,7 @@ paths:
     post:
       operationId: mediaUploadsCreate
       summary: Create a quarantined media upload session
-      description: Creates a signed private upload session; the uploaded object remains quarantined until finalisation and review.
+      description: Creates a private upload session and returns an authenticated Worker route. The response includes no object key or reusable R2 signature.
       tags: [Media]
       security:
         - bearerAuth: []
@@ -3625,11 +4013,102 @@ paths:
               schema:
                 $ref: '#/components/schemas/SafetyLimitError'
 
+  /media/uploads/{uploadSessionId}:
+    get:
+      operationId: mediaUploadsGetStatus
+      summary: Read private upload processing status
+      description: Owner-only, no-store status. Completed integrity processing remains private review; safety and authenticity have not run and publication is not allowed.
+      tags: [Media]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: uploadSessionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Private processing status; never a publication grant.
+          headers:
+            Cache-Control:
+              schema: { type: string, example: 'private, no-store' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MediaUploadStatus'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Uploads disabled, session absent or session unavailable to this owner.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /media/uploads/{uploadSessionId}/bytes:
+    put:
+      operationId: mediaUploadsPutBytes
+      summary: Upload bytes to a private session
+      description: Rechecks the active owner and pending session, bounds the body before R2, and verifies exact size, SHA-256 and MIME before storing bytes in quarantine.
+      tags: [Media]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: uploadSessionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          image/jpeg:
+            schema: { type: string, format: binary }
+          image/png:
+            schema: { type: string, format: binary }
+          image/webp:
+            schema: { type: string, format: binary }
+          image/avif:
+            schema: { type: string, format: binary }
+      responses:
+        '201':
+          description: Verified bytes were stored in private quarantine.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MediaUploadBytesResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Media uploads are disabled for this deployment.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: The upload session is missing, terminal, expired or no longer active for this account.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '413':
+          description: The request body exceeds the reserved size or 10 MiB engineering cap.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '415':
+          description: Request MIME does not match the session MIME.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+
   /media/uploads/{uploadSessionId}/finalise:
     post:
       operationId: mediaUploadsFinalise
       summary: Finalise a quarantined media upload
-      description: Verifies the uploaded object size and SHA-256 checksum, then queues private media review.
+      description: Verifies the uploaded object size and SHA-256 checksum, then queues private media review. A repeated finalisation of an already queued or processed session returns its original private queued receipt when the canonical event remains available. This receipt does not certify safety, authenticity or publication eligibility.
       tags: [Media]
       security:
         - bearerAuth: []
@@ -3717,7 +4196,7 @@ paths:
     post:
       operationId: authEmailVerifyPost
       summary: Verify an email address with a JSON token
-      description: Consumes a single-use email-verification token and returns only a private verification state.
+      description: An intentional POST atomically consumes mailbox proof and establishes the mailbox owner's chosen credential on the existing user ID. GET/HEAD never mutates. Password policy is checked before token consumption; omitted password returns password_setup_required without consuming the link. No automatic session or bearer redirect is issued.
       tags: [Auth]
       security: []
       requestBody:

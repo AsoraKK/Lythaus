@@ -37,6 +37,7 @@ GRANT SELECT, INSERT ON moderation.appeal_review_votes TO lythaus_runtime;
 GRANT SELECT, INSERT ON privacy.requests TO lythaus_runtime;
 GRANT SELECT ON privacy.export_manifests, privacy.retention_rules TO lythaus_runtime;
 GRANT SELECT, INSERT ON system.outbox_events TO lythaus_runtime;
+GRANT INSERT (id, action, reason_code, correlation_id, metadata) ON system.audit_events TO lythaus_runtime;
 GRANT SELECT, INSERT, UPDATE ON system.transactional_email_outbox TO lythaus_runtime;
 GRANT SELECT, INSERT, UPDATE ON system.production_auth_acceptance_runs, system.production_auth_acceptance_events TO lythaus_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON system.idempotency_keys TO lythaus_runtime;
@@ -51,6 +52,8 @@ GRANT EXECUTE ON FUNCTION privacy.set_retention_rule(uuid, uuid, text, interval,
 GRANT USAGE ON SCHEMA identity, content, moderation, trust, editorial, system TO lythaus_admin;
 GRANT SELECT, UPDATE ON identity.users TO lythaus_admin;
 GRANT SELECT ON identity.handles, identity.admin_memberships, identity.user_entitlements TO lythaus_admin;
+-- Auth summary joins verification state only; email and password material remain unreadable.
+GRANT SELECT (user_id, verified_at) ON identity.contact_emails, identity.email_credentials TO lythaus_admin;
 GRANT INSERT, UPDATE ON identity.user_entitlements TO lythaus_admin;
 GRANT SELECT, INSERT, UPDATE ON identity.auth_sessions, identity.refresh_token_families, identity.account_events TO lythaus_admin;
 GRANT SELECT, INSERT, UPDATE ON content.posts, content.comments, content.content_declarations, moderation.content_flags, moderation.cases, moderation.decisions, moderation.detector_runs, moderation.appeals, moderation.appeal_votes, moderation.enforcement_events, trust.provenance_events, trust.human_contribution_events, trust.reputation_events, trust.source_citations, trust.accountability_signals, editorial.memberships, editorial.membership_events, editorial.applications, editorial.portfolio_items, editorial.peer_reviews, editorial.publications TO lythaus_admin;
@@ -59,11 +62,14 @@ GRANT SELECT ON moderation.appeal_review_votes TO lythaus_admin;
 GRANT SELECT, INSERT ON moderation.appeal_adjudications, moderation.appeal_outcome_effects TO lythaus_admin;
 GRANT SELECT, INSERT ON trust.user_activity_events TO lythaus_admin;
 GRANT SELECT, INSERT ON system.audit_events, system.outbox_events TO lythaus_admin;
+GRANT SELECT ON system.cost_budget_reservations TO lythaus_admin;
+GRANT UPDATE (status, actual_cost_usd, measurement, billing_state, updated_at) ON system.cost_budget_reservations TO lythaus_admin;
+GRANT SELECT, INSERT ON system.cost_usage_events TO lythaus_admin;
 GRANT SELECT, INSERT, UPDATE ON system.rate_limit_windows TO lythaus_admin;
 GRANT SELECT, INSERT, UPDATE ON system.production_auth_acceptance_runs, system.production_auth_acceptance_events TO lythaus_admin;
 GRANT SELECT (id, user_id, created_at, expires_at, consumed_at, superseded_at) ON identity.email_verification_tokens, identity.password_reset_tokens TO lythaus_admin;
 GRANT SELECT (id, user_id, purpose, challenge_id, state, provider, provider_message_id, provider_error_category,
-              accepted_at, delivered_at, created_at, acceptance_run_id)
+              accepted_at, delivered_at, created_at, acceptance_run_id, correlation_id)
   ON system.transactional_email_outbox TO lythaus_admin;
 GRANT USAGE ON SCHEMA marketing TO lythaus_admin;
 GRANT SELECT (id, email_ciphertext, encryption_key_version, status, source, created_at, retention_hold)
@@ -76,6 +82,8 @@ GRANT USAGE ON SCHEMA identity, content, moderation, feed, social, trust, media,
 GRANT SELECT ON identity.users, identity.email_credentials, identity.contact_emails, identity.admin_memberships TO lythaus_jobs;
 GRANT SELECT, INSERT, UPDATE ON content.posts, content.comments, content.content_declarations, moderation.cases, moderation.decisions, moderation.detector_runs, moderation.appeals, moderation.enforcement_events, feed.author_outbox, feed.discovery_candidates, feed.user_inbox, feed.feed_events, feed.topic_memberships, feed.regional_memberships, feed.notifications, media.upload_sessions, media.objects, media.storage_ledger, media.variants, media.moderation_results, media.deletion_events, system.outbox_events, system.consumer_inbox TO lythaus_jobs;
 GRANT SELECT, UPDATE ON system.transactional_email_outbox TO lythaus_jobs;
+GRANT SELECT (id, user_id, expires_at, consumed_at, superseded_at)
+  ON identity.email_verification_tokens, identity.password_reset_tokens TO lythaus_jobs;
 GRANT DELETE ON feed.author_outbox, feed.discovery_candidates, feed.user_inbox, feed.feed_events, feed.notifications, media.storage_ledger, system.consumer_inbox TO lythaus_jobs;
 GRANT SELECT, DELETE ON feed.notification_preferences, feed.notification_devices TO lythaus_jobs;
 GRANT SELECT, DELETE ON trust.accountability_signals TO lythaus_jobs;
@@ -116,6 +124,26 @@ GRANT SELECT (id, purge_after, retention_hold), DELETE ON marketing.waitlist_sig
 GRANT EXECUTE ON FUNCTION privacy.reconcile_subject_data_locations(uuid) TO lythaus_privacy;
 
 GRANT USAGE, CREATE ON SCHEMA identity, content, social, feed, moderation, privacy, trust, media, editorial, marketing, system TO lythaus_migrations;
+GRANT SELECT, INSERT, UPDATE ON moderation.authenticity_beta, moderation.authenticity_beta_steps TO lythaus_runtime, lythaus_jobs, lythaus_admin, lythaus_privacy;
+GRANT SELECT, INSERT, DELETE ON moderation.authenticity_beta_feedback TO lythaus_runtime, lythaus_jobs, lythaus_admin, lythaus_privacy;
+-- Private alpha keeps text/image cases and component attempts separate from the
+-- historical image-only beta tables. Runtime never deletes rows; privacy purge
+-- owns deletion after the approved retention decision.
+GRANT SELECT, INSERT, UPDATE ON moderation.authenticity_alpha, moderation.authenticity_alpha_steps TO lythaus_runtime, lythaus_jobs, lythaus_admin;
+GRANT SELECT, INSERT, DELETE ON moderation.authenticity_alpha_feedback TO lythaus_runtime, lythaus_jobs, lythaus_admin;
+GRANT SELECT, DELETE ON moderation.authenticity_alpha, moderation.authenticity_alpha_steps, moderation.authenticity_alpha_feedback TO lythaus_privacy;
+GRANT EXECUTE ON FUNCTION privacy.record_alpha_location(uuid,uuid) TO lythaus_runtime;
+GRANT EXECUTE ON FUNCTION privacy.remove_alpha_location(uuid,uuid) TO lythaus_runtime, lythaus_jobs, lythaus_privacy;
+GRANT EXECUTE ON FUNCTION privacy.alpha_subject_has_hold(uuid) TO lythaus_runtime, lythaus_jobs, lythaus_privacy;
+GRANT UPDATE (status, observed_bytes, finalised_at) ON media.upload_sessions TO lythaus_runtime;
+GRANT UPDATE (state, deleted_at) ON media.objects TO lythaus_runtime;
+GRANT UPDATE (state, resolved_at) ON moderation.cases TO lythaus_runtime;
+GRANT UPDATE (bytes_reserved, bytes_approved, object_count, last_reconciled_at) ON media.storage_ledger TO lythaus_runtime;
+GRANT SELECT, INSERT ON media.ownership TO lythaus_runtime;
+GRANT SELECT (content_type, content_id, provider), UPDATE (signal) ON moderation.detector_runs TO lythaus_runtime;
+GRANT INSERT, UPDATE ON system.cost_budget_periods TO lythaus_runtime, lythaus_jobs;
+GRANT USAGE ON SCHEMA privacy TO lythaus_jobs;
+GRANT EXECUTE ON FUNCTION privacy.beta_subject_has_hold(uuid), privacy.record_beta_location(uuid,uuid), privacy.remove_beta_location(uuid,uuid) TO lythaus_runtime, lythaus_jobs;
 
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA identity, content, social, feed, moderation, privacy, trust, media, editorial, marketing, system TO lythaus_migrations;
 

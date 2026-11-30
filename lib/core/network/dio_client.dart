@@ -18,6 +18,7 @@ import 'package:lythaus/core/security/device_integrity.dart';
 import 'package:lythaus/core/security/security_overrides.dart';
 import 'package:lythaus/core/security/security_telemetry.dart';
 import 'package:lythaus/core/error/error_codes.dart';
+import 'package:lythaus/core/network/pending_authenticated_operations.dart';
 import 'package:lythaus/core/network/dio_client_adapter_stub.dart'
     if (dart.library.io) 'dio_client_adapter_io.dart'
     if (dart.library.html) 'dio_client_adapter_web.dart';
@@ -41,29 +42,35 @@ final secureDioProvider = Provider<Dio>((ref) {
   dio.options.headers.addAll({
     'Content-Type': 'application/json',
     'Accept': 'application/json',
-    'User-Agent': 'Lythaus-Flutter/${_getAppVersion()}',
+    if (!kIsWeb) 'User-Agent': 'Lythaus-Flutter/${_getAppVersion()}',
   });
+
+  dio.interceptors.add(CanonicalApiPathInterceptor());
+  dio.interceptors.add(
+    PendingAuthenticatedOperationInterceptor(
+      ref.read(pendingAuthenticatedOperationsProvider),
+    ),
+  );
 
   // Add device integrity interceptor
   dio.interceptors.add(_DeviceIntegrityInterceptor(ref));
   dio.interceptors.add(IdempotencyRetryInterceptor(dio));
 
-  // Add logging in debug mode
-  if (kDebugMode) {
-    dio.interceptors.add(
-      LogInterceptor(
-        requestBody: true,
-        responseBody: true,
-        requestHeader: false,
-        responseHeader: false,
-        error: true,
-        logPrint: (object) => debugPrint('🌐 HTTP: $object'),
-      ),
-    );
-  }
-
   return dio;
 });
+
+class CanonicalApiPathInterceptor extends Interceptor {
+  @override
+  void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
+    final basePath = Uri.parse(
+      options.baseUrl,
+    ).path.replaceFirst(RegExp(r'/$'), '');
+    if (basePath == '/api' && options.path.startsWith('/api/')) {
+      options.path = options.path.substring(4);
+    }
+    handler.next(options);
+  }
+}
 
 /// Retries a transient transport failure once when the operation carries a
 /// valid idempotency key. Reusing the original request options preserves that
@@ -72,6 +79,8 @@ class IdempotencyRetryInterceptor extends Interceptor {
   IdempotencyRetryInterceptor(this._dio, {this.maxRetries = 1});
 
   static const _retryCountExtraKey = 'lythaus.idempotency_retry_count';
+  static const disableAutomaticRetryExtraKey =
+      'lythaus.disable_idempotency_retry';
   static final _idempotencyKeyPattern = RegExp(
     r'^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$',
   );
@@ -98,7 +107,8 @@ class IdempotencyRetryInterceptor extends Interceptor {
   }
 
   bool _shouldRetry(DioException error, RequestOptions options) {
-    if (_retryCount(options) >= maxRetries ||
+    if (options.extra[disableAutomaticRetryExtraKey] == true ||
+        _retryCount(options) >= maxRetries ||
         !_hasValidIdempotencyKey(options)) {
       return false;
     }

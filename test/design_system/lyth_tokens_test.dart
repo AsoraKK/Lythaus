@@ -115,9 +115,9 @@ void main() {
 
   // ── LythColorSchemes ───────────────────────────────────────────────────────
   group('LythColorSchemes', () {
-    test('light() produces a light-brightness ColorScheme', () {
+    test('legacy light() resolves to the approved dark ColorScheme', () {
       final scheme = LythColorSchemes.light();
-      expect(scheme.brightness, Brightness.light);
+      expect(scheme.brightness, Brightness.dark);
     });
 
     test('light() surface is non-pure-white (warm off-white)', () {
@@ -174,16 +174,25 @@ void main() {
       expect(scheme.error, isNot(scheme.surface));
     });
 
-    test('dark surface is distinct from light surface', () {
+    test('legacy light and dark surface share the approved charcoal', () {
       final light = LythColorSchemes.light();
       final dark = LythColorSchemes.dark();
-      expect(light.surface, isNot(dark.surface));
+      expect(light.surface, dark.surface);
     });
 
-    test('dark primary is the same warm ivory as light', () {
+    test('each appearance has an accessible amber action treatment', () {
       final light = LythColorSchemes.light();
       final dark = LythColorSchemes.dark();
-      expect(light.primary, equals(dark.primary));
+      for (final scheme in [light, dark]) {
+        expect(
+          LythColorSchemes.contrastRatio(scheme.primary, scheme.surface),
+          greaterThanOrEqualTo(4.5),
+        );
+        expect(
+          LythColorSchemes.contrastRatio(scheme.onPrimary, scheme.primary),
+          greaterThanOrEqualTo(4.5),
+        );
+      }
     });
   });
 }

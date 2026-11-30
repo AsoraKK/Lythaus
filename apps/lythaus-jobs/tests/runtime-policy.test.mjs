@@ -22,7 +22,45 @@ import {
   securityAuditRetentionPlan,
   waitlistRetentionCleanupPlan,
   workflowCreateFailurePlan,
+  requirePresentationPreferencesStorageState,
+  validatedPresentationPreferencesIdentity,
+  resetPresentationPreferences,
 } from '../src/runtime-policy.ts';
+
+test('presentation privacy accepts absent/ready storage and rejects incomplete or unknown state', () => {
+  for (const state of ['absent', 'ready']) assert.equal(requirePresentationPreferencesStorageState(state), state);
+  for (const state of ['incomplete', 'unknown', undefined, null, true]) {
+    assert.throws(() => requirePresentationPreferencesStorageState(state), /presentation_preferences_storage_incomplete/);
+  }
+  assert.equal(validatedPresentationPreferencesIdentity(undefined), null);
+  assert.deepEqual(validatedPresentationPreferencesIdentity({ id: 'synthetic',
+    presentation_preferences_storage_state: 'absent', presentation_preferences: null }),
+  { id: 'synthetic', presentation_preferences: null });
+  assert.throws(() => validatedPresentationPreferencesIdentity({ presentation_preferences_storage_state: 'incomplete' }),
+    /presentation_preferences_storage_incomplete/);
+});
+
+test('private export projection preserves stored biography text and null', () => {
+  for (const bio of ['Saved biography\nwith Unicode: Zoë 🌱', '', null]) {
+    const identity = validatedPresentationPreferencesIdentity({ id: 'synthetic', bio,
+      presentation_preferences_storage_state: 'absent', presentation_preferences: null });
+    assert.deepEqual(JSON.parse(JSON.stringify(identity)), { id: 'synthetic', bio, presentation_preferences: null });
+  }
+});
+
+test('presentation privacy reset skips only absent rows/storage and writes only validated ready storage', async () => {
+  for (const state of [undefined, 'absent', 'ready', 'incomplete']) {
+    const calls = [];
+    const client = { async query(sql, values) {
+      calls.push({ sql, values });
+      return { rows: state === undefined ? [] : [{ presentation_preferences_storage_state: state }] };
+    } };
+    if (state === 'incomplete') {
+      await assert.rejects(resetPresentationPreferences(client, 'synthetic'), /presentation_preferences_storage_incomplete/);
+    } else assert.equal(await resetPresentationPreferences(client, 'synthetic'), state === 'ready');
+    assert.equal(calls.length, state === 'ready' ? 2 : 1);
+  }
+});
 
 test('maps moderation outcomes into the exact reputation signals', () => {
   assert.equal(moderationReputationSignal('CONFIRMED_SPAM'), 'confirmed_spam');
@@ -237,6 +275,7 @@ test('routes every worker queue family and preserves a complete privacy data pas
     customFeeds: [{ id: 'feed-1', rules: [{ id: 'rule-1' }] }], submittedFlags: [{ id: 'flag-1' }],
     media: [{ id: 'media-1' }], provenance: [{ contentId: 'post-1' }], humanContribution: [{ contentId: 'post-1' }],
     reputationProfile: { userId: 'user-1' }, reputationEvents: [{ id: 'rep-1' }], accountabilitySignals: [{ id: 'signal-1' }],
+    monthlyReputationReports: { state: 'included', reasonCode: null, reports: [{ sourceMonth: '2026-08' }] },
     notificationPreferences: { emailEnabled: true }, notificationDevices: [{ id: 'device-1' }], activity: [{ id: 'activity-1' }],
     submittedAppeals: [{ id: 'appeal-1' }], reviewerQualification: { state: 'trained' }, appealAssignments: [{ id: 'assignment-1' }],
     appealVotes: [{ id: 'vote-1' }], appealAdjudications: [{ id: 'adjudication-1' }], appealOutcomes: [{ id: 'outcome-1' }],
@@ -247,6 +286,7 @@ test('routes every worker queue family and preserves a complete privacy data pas
   assert.deepEqual(passport.consentRecords, [{ id: 'consent-1', purpose: 'privacy', granted: true }]);
   assert.deepEqual(passport.entitlement, { subscriptionTier: 'black' });
   assert.deepEqual(passport.rewardRedemptions, [{ id: 'reward-1' }]);
+  assert.deepEqual(passport.reputation.monthlyReports, { state: 'included', reasonCode: null, reports: [{ sourceMonth: '2026-08' }] });
   assert.deepEqual(passport.accountEvents, [{ id: 'account-event-1', eventType: 'email_login' }]);
   assert.deepEqual(passport.customFeeds, [{ id: 'feed-1', rules: [{ id: 'rule-1' }] }]);
   assert.deepEqual(passport.submittedFlags, [{ id: 'flag-1' }]);
