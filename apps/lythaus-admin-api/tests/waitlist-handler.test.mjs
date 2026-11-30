@@ -3,7 +3,7 @@ import test, { mock } from 'node:test';
 
 const WAITLIST_ID = '01900000-0000-7000-8000-000000000001';
 const SECOND_WAITLIST_ID = '01900000-0000-7000-8000-000000000002';
-const state = { access: 'administrator', auditWrites: [], decryptions: [], queries: [], transactionCalls: 0, overflowSearch: false };
+const state = { access: 'administrator', auditWrites: [], decryptions: [], queries: [], transactionCalls: 0, overflowSearch: false, legacyStatus: true };
 
 function resetState() {
   state.access = 'administrator';
@@ -12,6 +12,7 @@ function resetState() {
   state.queries = [];
   state.transactionCalls = 0;
   state.overflowSearch = false;
+  state.legacyStatus = true;
 }
 
 function result(rows = [], rowCount = rows.length) {
@@ -30,7 +31,14 @@ mock.module('@lythaus/db', { cache: true, namedExports: {
   supportAuthentication: () => ({ member: async () => { throw new Error('not reached'); }, owner: async () => { throw new Error('not reached'); } }),
   enqueueTransactionalEmailIntent: async () => undefined,
   inspectDatabaseIdentity: async () => ({ readiness: 'pass', budgetLedgerApplied: true }), recordUserActivity: async () => undefined,
-  transaction: async (_binding, work) => { state.transactionCalls += 1; return work({ query: async () => result() }); },
+  transaction: async (_binding, work) => { state.transactionCalls += 1; return work({ query: async (sql, values = []) => {
+    state.queries.push({ sql, values });
+    if (sql.includes('FOR UPDATE') && sql.includes('FROM marketing.waitlist_signups')) {
+      return result([{ status: 'waiting', source: 'keeper', retention_hold: true, legacy_status: state.legacyStatus }]);
+    }
+    if (/INSERT INTO system.idempotency_keys|UPDATE system.idempotency_keys|UPDATE marketing.waitlist_signups|INSERT INTO system.audit_events|SELECT marketing.unsubscribe_waitlist_entry/.test(sql)) return result([], 1);
+    throw new Error(`unexpected_transaction_query:${sql}`);
+  } }); },
   query: async (_binding, sql, values = []) => {
     state.queries.push({ sql, values });
     if (sql.includes('identity.admin_memberships')) return state.access === 'nonmember'
@@ -42,7 +50,7 @@ mock.module('@lythaus/db', { cache: true, namedExports: {
     if (sql.includes('SELECT w.id, convert_from(w.email_ciphertext')) return values.length > 1
       ? result([row(SECOND_WAITLIST_ID, '2026-08-13T10:00:00.000Z', 'ciphertext-2')])
       : result([row(WAITLIST_ID, '2026-08-14T10:00:00.000Z', 'ciphertext-1'), row(SECOND_WAITLIST_ID, '2026-08-13T10:00:00.000Z', 'ciphertext-2')]);
-    if (sql.includes('count(id) FILTER')) return result([{ total_waiting: '2', last_7_days: '2' }], 1);
+    if (sql.includes('count(id) FILTER')) return result([{ total_waiting: '2', last_7_days: '2', legacy_status: state.legacyStatus }], 1);
     if (sql.includes("'marketing.waitlist_viewed'")) { state.auditWrites.push({ sql, values }); return result([], 1); }
     throw new Error(`unexpected_query:${sql}`);
   },
@@ -105,6 +113,7 @@ test('authorized waitlist handler decrypts, paginates, audits and returns only a
   assert.equal(first.headers.get('cache-control'), 'private, no-store');
   const firstBody = await first.json();
   assert.equal(firstBody.inviteFeatureEnabled, false);
+  assert.equal(firstBody.manualStatusEnabled, true);
   assert.deepEqual(firstBody.items, [{ id: WAITLIST_ID, email: 'first@example.com', status: 'waiting', source: 'lythaus.co', createdAt: '2026-08-14T10:00:00.000Z', retentionHold: false, inviteDeliveryState: 'not_invited' }]);
   assert.ok(firstBody.nextCursor);
   assert.equal(JSON.stringify(firstBody).includes('ciphertext'), false);
@@ -128,7 +137,9 @@ test('enabled invitation status query is opt-in and exposes the enabled capabili
   const enabled = { ...env(), WAITLIST_INVITE_SCHEMA_ENABLED: 'true' };
   const response = await worker.fetch(request(), enabled);
   assert.equal(response.status, 200);
-  assert.equal((await response.json()).inviteFeatureEnabled, true);
+  const body = await response.json();
+  assert.equal(body.inviteFeatureEnabled, true);
+  assert.equal(body.manualStatusEnabled, false);
   const listQuery = state.queries.find(entry => entry.sql.includes('SELECT w.id, convert_from(w.email_ciphertext'));
   assert.match(listQuery.sql, /marketing\.waitlist_invites/);
   assert.match(listQuery.sql, /system\.transactional_email_outbox/);
@@ -192,7 +203,44 @@ test('waitlist unsubscribe cannot bypass the retention-aware purge-request route
     headers: { origin: 'https://admin.lythaus.co', 'content-type': 'application/json' },
     body: JSON.stringify({ status: 'unsubscribed', reasonCode: 'RETENTION_REVIEW', confirmation: `UNSUBSCRIBE AND REQUEST PURGE ${WAITLIST_ID}` }),
   }), env());
-  assert.equal(response.status, 409);
-  assert.equal((await response.json()).error, 'waitlist_status_managed');
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error, 'invalid_waitlist_status');
   assert.equal(state.transactionCalls, 0);
+});
+
+test('manual status changes use the legacy schema only and never enqueue invitations', async () => {
+  for (const method of ['POST', 'PATCH']) {
+    for (const [flag, legacy, expected] of [[false, true, 200], [true, true, 409], [false, false, 409], [true, false, 409]]) {
+      resetState();
+      state.legacyStatus = legacy;
+      const path = `/api/admin/waitlist/${WAITLIST_ID}${method === 'POST' ? '/status' : ''}`;
+      const confirmation = method === 'POST' ? `UPDATE WAITLIST STATUS ${WAITLIST_ID} TO INVITED` : `UPDATE WAITLIST ${WAITLIST_ID}`;
+      const input = { status: 'invited', reasonCode: 'LEGACY_REVIEW', confirmation };
+      if (method === 'PATCH') input.source = 'keeper';
+      const response = await worker.fetch(request(path, {
+        method, headers: { origin: 'https://admin.lythaus.co', 'content-type': 'application/json' }, body: JSON.stringify(input),
+      }), { ...env(), WAITLIST_INVITE_SCHEMA_ENABLED: String(flag) });
+      assert.equal(response.status, expected, `${method} flag=${flag} legacy=${legacy}`);
+      const body = await response.json();
+      assert.equal(expected === 200 ? body.status : body.error, expected === 200 ? 'invited' : 'waitlist_status_managed');
+      assert.equal(state.queries.some(({ sql }) => sql.includes('UPDATE marketing.waitlist_signups')), expected === 200);
+      assert.equal(state.queries.some(({ sql }) => sql.includes('transactional_email_outbox')), false);
+    }
+  }
+});
+
+test('unsubscribe preserves the legacy hold or uses the installed invite-aware function, even while sends are paused', async () => {
+  for (const [legacy, flag] of [[true, false], [false, false], [false, true]]) {
+    resetState();
+    state.legacyStatus = legacy;
+    const response = await worker.fetch(request(`/api/admin/waitlist/${WAITLIST_ID}`, {
+      method: 'DELETE',
+      headers: { origin: 'https://admin.lythaus.co', 'content-type': 'application/json', 'idempotency-key': 'test-unsubscribe-key' },
+      body: JSON.stringify({ reasonCode: 'RETENTION_REVIEW', confirmation: `UNSUBSCRIBE AND REQUEST PURGE ${WAITLIST_ID}` }),
+    }), { ...env(), WAITLIST_INVITE_SCHEMA_ENABLED: String(flag) });
+    assert.equal(response.status, 202);
+    assert.equal((await response.json()).purgeBlockedByRetentionHold, true);
+    assert.equal(state.queries.some(({ sql }) => sql.startsWith('SELECT marketing.unsubscribe_waitlist_entry')), !legacy);
+    assert.equal(state.queries.some(({ sql }) => sql.includes('CASE WHEN retention_hold THEN purge_after')), legacy);
+  }
 });

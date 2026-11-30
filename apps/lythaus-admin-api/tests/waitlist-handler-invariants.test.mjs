@@ -41,12 +41,14 @@ test('admin waitlist decrypts only approved fields and audits before returning P
   assert.match(inviteHandler, /\['waiting', 'invited'\]\.includes\(row\.status\)/);
 });
 
-test('waitlist state cannot be edited manually; invite and unsubscribe retain restricted routes', () => {
+test('managed waitlist state refuses manual changes and legacy status updates remain PII-safe', () => {
   const statusHandler = worker.slice(worker.indexOf('async function updateWaitlistStatus'), worker.indexOf('async function updateWaitlistRetentionHold'));
   const retentionHandler = worker.slice(worker.indexOf('async function updateWaitlistRetentionHold'), worker.indexOf('async function searchUsers'));
   assert.match(statusHandler, /assertWaitlistAdminRole\(actor\.role\)/);
   assert.match(statusHandler, /waitlist_status_managed/);
-  assert.doesNotMatch(statusHandler, /UPDATE marketing\.waitlist_signups/);
+  assert.match(statusHandler, /WHERE id = \$1 FOR UPDATE/);
+  assert.match(statusHandler, /marketing\.waitlist_status_changed/);
+  assert.doesNotMatch(statusHandler, /transactional_email_outbox|dispatchKeeperEmail/);
   assert.match(worker, /inviteWaitlistContact\(/);
   assert.doesNotMatch(statusHandler, /email_ciphertext|email_lookup_hmac/);
   assert.match(retentionHandler, /retention_hold = \$2/);

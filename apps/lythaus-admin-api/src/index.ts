@@ -19,7 +19,7 @@ import { handleMonthlyContextReview } from './monthly-context-review.ts';
 import { appealOutcomeAuditPlan, assertActionableModerationCase, evaluateAppealFromRecords, parseAppealAdjudicationRequest, type AppealAdjudicationRecord, type AppealVoteRecord } from './runtime-policy.ts';
 import { reopenModerationCase } from './moderation-rereview-runtime.ts';
 import { assertExpectedModerationReviewCycle } from '../../../packages/db/src/moderation-review-cycle.ts';
-import { assertWaitlistAdminRole, parseWaitlistId, parseWaitlistRetentionHoldUpdate, requireWaitlistEncryptionKey, waitlistAuditMetadata, waitlistPageRequest, WAITLIST_SEARCH_MAX_CANDIDATES } from './waitlist-runtime-policy.ts';
+import { LEGACY_WAITLIST_STATUS_SQL, assertWaitlistAdminRole, assertWaitlistStatusTransition, parseWaitlistStatusUpdate, parseWaitlistId, parseWaitlistRetentionHoldUpdate, requireWaitlistEncryptionKey, waitlistAuditMetadata, waitlistPageRequest, WAITLIST_SEARCH_MAX_CANDIDATES } from './waitlist-runtime-policy.ts';
 import {
   createWaitlistEntry,
   deleteWaitlistEntry,
@@ -234,10 +234,11 @@ export async function listWaitlist(request: Request, env: Env, actor: AdminActor
         ORDER BY w.created_at DESC, w.id DESC
         LIMIT ${limitValue}`,
       values),
-    runQuery<{ total_waiting: string; last_7_days: string; last_24_hours: string }>(env.DB_ADMIN_FRESH,
+    runQuery<{ total_waiting: string; last_7_days: string; last_24_hours: string; legacy_status: boolean }>(env.DB_ADMIN_FRESH,
       `SELECT count(id) FILTER (WHERE status = 'waiting')::text AS total_waiting,
               count(id) FILTER (WHERE created_at >= now() - interval '7 days')::text AS last_7_days,
-              count(id) FILTER (WHERE created_at >= now() - interval '24 hours')::text AS last_24_hours
+              count(id) FILTER (WHERE created_at >= now() - interval '24 hours')::text AS last_24_hours,
+              (${LEGACY_WAITLIST_STATUS_SQL}) AS legacy_status
          FROM marketing.waitlist_signups`),
   ]);
   const decryptedCandidates = filters.query ? await Promise.all(records.rows.slice(0, WAITLIST_SEARCH_MAX_CANDIDATES).map(async row => ({
@@ -273,6 +274,7 @@ export async function listWaitlist(request: Request, env: Env, actor: AdminActor
   return json({
     items,
     inviteFeatureEnabled: env.WAITLIST_INVITE_SCHEMA_ENABLED === 'true',
+    manualStatusEnabled: env.WAITLIST_INVITE_SCHEMA_ENABLED !== 'true' && summaryResult.rows[0]?.legacy_status === true,
     nextCursor: hasMore && tail ? encodeCursor({ timestamp: tail.cursor_timestamp, id: tail.id }) : null,
     summary: {
       totalWaiting: Number(summaryResult.rows[0]?.total_waiting ?? 0),
@@ -284,9 +286,39 @@ export async function listWaitlist(request: Request, env: Env, actor: AdminActor
 
 async function updateWaitlistStatus(request: Request, env: Env, actor: AdminActor, rawId: string, correlation: string): Promise<Response> {
   assertWaitlistAdminRole(actor.role);
-  parseWaitlistId(rawId);
-  await readBoundedJson(request);
-  throw new Error('waitlist_status_managed');
+  const id = parseWaitlistId(rawId);
+  if (env.WAITLIST_INVITE_SCHEMA_ENABLED === 'true') throw new Error('waitlist_status_managed');
+  const input = rejectUnknownFields(await readBoundedJson(request), ['status', 'reasonCode', 'confirmation']);
+  const status = parseWaitlistStatusUpdate(input);
+  const reasonCode = parseReasonCode(input.reasonCode);
+  requireConfirmation(input.confirmation, `UPDATE WAITLIST STATUS ${id} TO ${status.toUpperCase()}`);
+  const result = await transaction(env.DB_ADMIN_FRESH, async (client) => {
+    const current = await client.query<{ status: string; legacy_status: boolean }>(
+      `SELECT status, (${LEGACY_WAITLIST_STATUS_SQL}) AS legacy_status FROM marketing.waitlist_signups WHERE id = $1 FOR UPDATE`, [id]);
+    if (current.rowCount !== 1) throw new Error('waitlist_not_found');
+    if (current.rows[0].legacy_status !== true) throw new Error('waitlist_status_managed');
+    const previousStatus = current.rows[0].status;
+    assertWaitlistStatusTransition(previousStatus, status);
+    if (previousStatus !== status) {
+      await client.query(
+        `UPDATE marketing.waitlist_signups
+            SET status = $2,
+                updated_at = now(),
+                invited_at = CASE WHEN $2 = 'invited' THEN COALESCE(invited_at, now()) ELSE invited_at END,
+                converted_at = CASE WHEN $2 = 'converted' THEN COALESCE(converted_at, now()) ELSE converted_at END,
+                purge_after = CASE WHEN $2 = 'converted'
+                  THEN LEAST(purge_after, now() + interval '30 days') ELSE purge_after END
+          WHERE id = $1`, [id, status]);
+    }
+    await client.query(
+      `INSERT INTO system.audit_events
+         (id, actor_id, action, target_type, target_id, reason_code, correlation_id, metadata)
+       VALUES ($1, $2, 'marketing.waitlist_status_changed', 'marketing.waitlist', $3,
+               $4, $5, $6::jsonb)`,
+      [uuidv7(), actor.userId, id, reasonCode, correlation, JSON.stringify({ status, changed: previousStatus !== status })]);
+    return { id, status };
+  });
+  return json(result, { headers: { 'x-correlation-id': correlation, 'cache-control': 'private, no-store' } });
 }
 
 async function updateWaitlistRetentionHold(request: Request, env: Env, actor: AdminActor, rawId: string, correlation: string): Promise<Response> {

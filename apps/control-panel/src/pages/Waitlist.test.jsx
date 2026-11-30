@@ -72,7 +72,40 @@ describe('Waitlist', () => {
     expect(await screen.findByText('person@example.com')).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('Invite sending is disabled');
     expect(screen.getByText('Invites disabled')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Update waitlist status for person@example.com')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Send invite' })).not.toBeInTheDocument();
+  });
+
+  it('updates status without sending email on the pre-invitation schema', async () => {
+    adminRequest.mockImplementation((path) => {
+      if (path === 'account-support/access') return ownerDenied();
+      if (path === 'waitlist') return Promise.resolve({ ...firstPage, inviteFeatureEnabled: false, manualStatusEnabled: true });
+      if (path.endsWith('/status')) return Promise.resolve({ id: firstPage.items[0].id, status: 'invited' });
+      if (path.endsWith('/retention-hold')) return Promise.resolve({ id: firstPage.items[0].id, retentionHold: true });
+      return Promise.reject(new Error('Unexpected test route'));
+    });
+    render(<Waitlist />);
+    await screen.findByText('person@example.com');
+    fireEvent.change(screen.getByLabelText('Update waitlist status for person@example.com'), { target: { value: 'invited' } });
+    expect(screen.getByRole('note')).toHaveTextContent('person@example.com');
+    expect(screen.getByText('Record the status change from waiting to invited without sending email.')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Waitlist reason code'), { target: { value: 'BETA_INVITE' } });
+    fireEvent.change(screen.getByLabelText('Waitlist confirmation'), { target: { value: `UPDATE WAITLIST STATUS ${waitlistId} TO INVITED` } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(screen.getByText('invited', { selector: 'span.waitlist-status' })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Place hold' }));
+    expect(screen.getByText('Place the retention hold for this contact.')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Waitlist reason code'), { target: { value: 'RETENTION_REVIEW' } });
+    fireEvent.change(screen.getByLabelText('Waitlist confirmation'), { target: { value: `PLACE RETENTION HOLD ${waitlistId}` } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Release hold' })).toBeInTheDocument());
+    expect(adminRequest.mock.calls.some(([path]) => path.endsWith('/invite'))).toBe(false);
+    expect(adminRequest).toHaveBeenCalledWith(`waitlist/${firstPage.items[0].id}/status`, {
+      method: 'POST', body: { status: 'invited', reasonCode: 'BETA_INVITE', confirmation: `UPDATE WAITLIST STATUS ${waitlistId} TO INVITED` }
+    });
+    expect(adminRequest).toHaveBeenCalledWith(`waitlist/${firstPage.items[0].id}/retention-hold`, {
+      method: 'POST', body: { active: true, reasonCode: 'RETENTION_REVIEW', confirmation: `PLACE RETENTION HOLD ${waitlistId}` }
+    });
   });
 
   it('shows a revoked invite state without offering a duplicate send action', async () => {
