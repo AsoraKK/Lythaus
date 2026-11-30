@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFile,writeFile} from 'node:fs/promises';
-import {harness,newPage,enterText,screenshot,evidence} from './content-journey-browser-runtime.mjs';
+import {harness,newPage,enterText,seedContentDraft,screenshot,evidence} from './content-journey-browser-runtime.mjs';
 const runtime=await harness();
 const previous=JSON.parse(await readFile(evidence+'/browser-results.json','utf8'));
 const only=process.env.QA_CASES?.split(',');
@@ -15,9 +15,9 @@ async function until(fn,message,timeout=20000) {
   }
 }
 async function open(p,name,ready) {await button(p,name).click();await content(p,ready).waitFor();}
-async function declare(p,name='Human-authored') {
-  await p.getByRole('checkbox',{name,exact:true}).click();
-  await until(()=>p.getByRole('checkbox',{name,exact:true}).getAttribute('aria-checked').then(v=>v==='true'),'Disclosure selection');
+async function expectInputText(input,text) {
+  await input.click();
+  await until(()=>input.inputValue().then(value=>value===text),'Saved text did not restore into the input');
 }
 async function activate(p) {
   await p.locator('flt-semantics-placeholder').waitFor({timeout:60000});
@@ -30,7 +30,7 @@ async function stats(p,caseId) {return p.evaluate(async id=>(await fetch('/api/f
 })).json(),caseId);}
 async function run(name,options,task) {
   if(only && !only.includes('recovery-'+name)) return;
-  const {page,context,result}=await newPage(runtime,options);
+  const {page,context,result}=await newPage(runtime,{...options,submissionMode:'legacy-contract'});
   result.name='recovery-'+name;
   try {
     assert.equal(await page.title(),'Lythaus content journey synthetic QA');
@@ -59,7 +59,8 @@ async function run(name,options,task) {
   }
 }
 async function newProfile(p,context,result,options,task) {
-  const restored=await newPage(runtime,{...options,caseId:result.caseId,storageState:await context.storageState()});
+  const restored=await newPage(runtime,{...options,submissionMode:'legacy-contract',
+    caseId:result.caseId,storageState:await context.storageState()});
   try {
     await task(restored.page,restored.result);
     result.writes.push(...restored.result.writes);
@@ -70,35 +71,36 @@ async function newProfile(p,context,result,options,task) {
 }
 try {
   await run('unsent-post-draft',{width:390,theme:'light'},async(p,context,r)=>{
+    const input=p.getByRole('textbox',{name:/Your post/});
+    const originalText='Earlier AI-assisted draft';
+    await seedContentDraft(p,'post-create:owner',{body:originalText,declaredCreationMode:'ai_assisted'});
     await open(p,'Open composer','Your post');
-    await enterText(p,p.getByRole('textbox',{name:/Your post/}),'Durable unsent post');
-    await declare(p,'AI-assisted');
+    await expectInputText(input,originalText);
+    await enterText(p,input,'Durable unsent post');
     await content(p,'Draft saved on this device.').waitFor();
     await reload(p);
     await open(p,'Open composer','Your post');
     await content(p,'Draft restored on this device.').waitFor();
-    assert.equal(await p.getByRole('checkbox',{name:'AI-assisted',exact:true}).getAttribute('aria-checked'),'true');
+    await expectInputText(input,'Durable unsent post');
     assert.equal((await stats(p,r.caseId)).requests.length,0);
     await screenshot(p,r,'unsent-post-restored');
     await button(p,'Post').click();
     await button(p,'Open composer').waitFor();
-    assert.equal(r.writes[0].body.body,'Durable unsent post');
-    assert.equal(r.writes[0].body.declaredCreationMode,'ai_assisted');
+    assert.deepEqual(r.writes[0].body,{body:'Durable unsent post',declaredCreationMode:'ai_assisted',geoScope:'none'});
     r.checks.push('Unsent text and explicit disclosure survive reload','Reload sends no content write','Restored draft submits canonical body');
   });
   await run('unsent-comment-new-context',{width:390,theme:'dark'},async(p,context,r)=>{
     await open(p,'Open comments','Synthetic owner comment');
     await enterText(p,p.getByRole('textbox',{name:/Write a/}),'Durable unsent comment');
-    await declare(p);
     await content(p,'Draft saved on this device.').waitFor();
     await newProfile(p,context,r,{width:390,theme:'dark'},async(q,qr)=>{
       await open(q,'Open comments','Synthetic owner comment');
       await content(q,'Draft restored on this device.').waitFor();
-      assert.equal(await q.getByRole('checkbox',{name:'Human-authored',exact:true}).getAttribute('aria-checked'),'true');
+      await expectInputText(q.getByRole('textbox',{name:/Write a/}),'Durable unsent comment');
       assert.equal((await stats(q,r.caseId)).requests.length,0);
       await button(q,/Send reply/).click();
       await content(q,'Durable unsent comment').waitFor();
-      assert.equal(qr.writes[0].body.body,'Durable unsent comment');
+      assert.deepEqual(qr.writes[0].body,{body:'Durable unsent comment',declaredCreationMode:'human'});
       await screenshot(q,r,'new-context-comment-draft');
     });
     r.checks.push('New browser context with the same device storage restores draft','No automatic write on restoration','Submitted text matches the saved draft');
@@ -108,10 +110,11 @@ try {
       const text='Lost '+kind+' create acknowledgement';
       await open(p,kind==='post'?'Open composer':'Open comments',kind==='post'?'Your post':'Synthetic owner comment');
       await enterText(p,p.getByRole('textbox',{name:kind==='post'?/Your post/:/Write a/}),text);
-      await declare(p);
       await button(p,kind==='post'?'Post':/Send reply/).click();
       await content(p,kind==='post'?'unconfirmed':'outcome is unknown').waitFor();
       const original=r.writes[0];
+      assert.deepEqual(original.body,{body:text,declaredCreationMode:'human',...(kind==='post'?{geoScope:'none'}:{})});
+      assert.ok(original.key);
       await newProfile(p,context,r,{width:390,theme:'light',scenario:'ack-loss'},async(q,qr)=>{
         await open(q,kind==='post'?'Open composer':'Open comments',kind==='post'?'Your post':'Synthetic owner comment');
         await button(q,kind==='post'?'Retry submission':'Retry same comment').waitFor();
@@ -122,7 +125,7 @@ try {
         const saved=await stats(q,r.caseId);
         assert.equal(saved[kind==='post'?'posts':'comments'].filter(item=>item.body===text).length,1);
         if(kind==='post') {
-          await button(q,'Open Discover').click();
+          await button(q,'Open submissions').click();
           await content(q,'Your submissions').click();
           await content(q,'Your submission 1').click();
           await content(q,text).waitFor();
@@ -139,9 +142,9 @@ try {
       await open(p,kind==='post'?'Open post':'Open comments',kind==='post'?'Synthetic published post':'Synthetic owner comment');
       await button(p,'Edit '+kind).click();
       await enterText(p,p.getByRole('textbox',{name:kind==='post'?/Your post/:/Your comment/}),text);
-      await declare(p);
       await button(p,'Submit edit').click();
       await content(p,text).waitFor();
+      assert.deepEqual(r.writes[0].body,{body:text,declaredCreationMode:'human'});
       await reload(p);
       await open(p,kind==='post'?'Open post':'Open comments',text);
       assert.equal(await button(p,'Edit '+kind).count(),1);
@@ -168,6 +171,8 @@ try {
       await button(p,'Delete '+kind).click();await button(p,'Delete').click();
       await content(p,'outcome is unknown').waitFor();
       const original=r.writes[0];
+      assert.equal(original.method,'DELETE');
+      assert.ok(original.key);
       await reload(p);
       await button(p,kind==='post'?'Open post':'Open comments').click();
       await button(p,kind==='post'?'Retry saved deletion':'Retry saved comment deletion').waitFor();
@@ -184,7 +189,7 @@ try {
   await run('logout-and-account-isolation',{width:390,theme:'light',scenario:'outcome-unknown'},async(p,context,r)=>{
     await open(p,'Open comments','Synthetic owner comment');
     await enterText(p,p.getByRole('textbox',{name:/Write a/}),'Retry private unresolved request');
-    await declare(p);await button(p,/Send reply/).click();
+    await button(p,/Send reply/).click();
     await button(p,'Retry same comment').waitFor();
     const original=r.writes[0];
     await p.evaluate(()=>globalThis.lythausSyntheticActor('guest'));
@@ -207,11 +212,17 @@ try {
       const originalText='Delayed '+kind+' from the earlier session';
       const currentText='Current session '+kind+' draft';
       const input=p.getByRole('textbox',{name:kind==='post'?/Your post/:/Write a/});
+      if(kind==='post') {
+        await seedContentDraft(p,'post-create:owner',{body:originalText,declaredCreationMode:'ai_assisted'});
+      }
       await open(p,kind==='post'?'Open composer':'Open comments',kind==='post'?'Your post':'Synthetic owner comment');
-      await enterText(p,input,originalText);await declare(p);
+      if(kind==='post') await expectInputText(input,originalText);
+      else await enterText(p,input,originalText);
       await button(p,kind==='post'?'Post':/Send reply/).click();
       await until(()=>r.writes.length===1,'Original request was not sent');
       const original=r.writes[0];
+      assert.equal(original.body.declaredCreationMode,kind==='post'?'ai_assisted':'human');
+      assert.ok(original.key);
       await p.evaluate(()=>globalThis.lythausSyntheticActor('guest'));
       await until(()=>input.inputValue().then(value=>value===''),'Logout did not clear the composer');
       await p.evaluate(()=>globalThis.lythausSyntheticActor('owner'));
@@ -226,9 +237,8 @@ try {
       assert.equal(await input.inputValue(),currentText);
       await reload(p);
       await open(p,kind==='post'?'Open composer':'Open comments',kind==='post'?'Your post':'Synthetic owner comment');
-      await input.click();
-      await until(()=>input.inputValue().then(value=>value===currentText),'Current-session draft did not restore into the active browser input');
-      await enterText(p,input,originalText);await declare(p);
+      await expectInputText(input,currentText);
+      await enterText(p,input,originalText);
       await button(p,kind==='post'?'Post':/Send reply/).click();
       if(kind==='post') await button(p,'Open composer').waitFor();
       else await content(p,originalText).waitFor();
@@ -239,10 +249,16 @@ try {
     });
   }
   await run('lost-edit-ack',{width:390,theme:'light',scenario:'ack-loss'},async(p,context,r)=>{
+    const originalText='Earlier AI-assisted edit';
+    await seedContentDraft(p,'post:owner:p1',{body:originalText,declaredCreationMode:'ai_assisted'});
     await open(p,'Open post','Synthetic published post');await button(p,'Edit post').click();
-    await enterText(p,p.getByRole('textbox',{name:/Your post/}),'Lost pending edit acknowledgement');
-    await declare(p,'AI-assisted');await button(p,'Submit edit').click();
+    const input=p.getByRole('textbox',{name:/Your post/});
+    await expectInputText(input,originalText);
+    await enterText(p,input,'Lost pending edit acknowledgement');
+    await button(p,'Submit edit').click();
     await button(p,'Retry same edit').waitFor();const original=r.writes[0];
+    assert.deepEqual(original.body,{body:'Lost pending edit acknowledgement',declaredCreationMode:'ai_assisted'});
+    assert.ok(original.key);
     await reload(p);await open(p,'Open post','Lost pending edit acknowledgement');
     await button(p,'Edit post').click();await button(p,'Retry same edit').waitFor();
     await button(p,'Retry same edit').click();await content(p,'Lost pending edit acknowledgement').waitFor();

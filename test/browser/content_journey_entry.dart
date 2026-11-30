@@ -18,6 +18,7 @@ import 'package:lythaus/features/feed/application/post_repository_impl.dart';
 import 'package:lythaus/features/feed/application/social_feed_providers.dart';
 import 'package:lythaus/features/feed/application/social_feed_service.dart';
 import 'package:lythaus/features/feed/application/feed_actions_service.dart';
+import 'package:lythaus/features/feed/presentation/content_submission_gate.dart';
 import 'package:lythaus/features/feed/presentation/create_post_screen.dart';
 import 'package:lythaus/features/feed/presentation/comment_thread_screen.dart';
 import 'package:lythaus/features/feed/presentation/post_detail_screen.dart';
@@ -45,6 +46,8 @@ final fixtureActorProvider = StateProvider<String>(
 );
 @JS('lythausSyntheticActor')
 external set fixtureSession(JSFunction value);
+@JS('lythausSyntheticSeedContentDraft')
+external set fixtureSeedContentDraft(JSFunction value);
 @JS('lythausSyntheticBack')
 external set fixtureBack(JSFunction value);
 
@@ -121,6 +124,9 @@ void main() {
                   ),
           );
         }),
+        // The legacy mutation contract can be exercised only in this test entry.
+        if (Uri.base.queryParameters['submissionMode'] == 'legacy-contract')
+          contentSubmissionPresentationEnabledProvider.overrideWithValue(true),
         canCreatePostProvider.overrideWith(
           (ref) => ref.watch(currentUserProvider) != null,
         ),
@@ -162,7 +168,11 @@ class FixtureApp extends ConsumerWidget {
   const FixtureApp({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    ref.watch(contentMutationRegistryProvider);
+    final registry = ref.watch(contentMutationRegistryProvider);
+    fixtureSeedContentDraft = ((JSString scope, JSString encodedDraft) {
+      final draft = jsonDecode(encodedDraft.toDart) as Map<String, dynamic>;
+      return registry.saveDraft(scope.toDart, draft).then((ok) => ok.toJS).toJS;
+    }).toJS;
     fixtureSession = ((JSString actor) {
       ref.read(fixtureActorProvider.notifier).state = actor.toDart;
     }).toJS;
@@ -201,6 +211,7 @@ class FixtureApp extends ConsumerWidget {
                 'Open comments': const CommentThreadScreen(postId: 'p1'),
                 'Open post': const PostDetailScreen(postId: 'p1'),
                 'Open Discover': const HomeFeedNavigator(),
+                'Open submissions': const Scaffold(body: OwnSubmissionsMenu()),
                 'Open profile tabs': const FixtureProfileTabs(),
               }.entries)
                 TextButton(

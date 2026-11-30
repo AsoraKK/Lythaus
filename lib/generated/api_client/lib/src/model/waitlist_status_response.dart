@@ -14,6 +14,7 @@ part 'waitlist_status_response.g.dart';
 /// Properties:
 /// * [id]
 /// * [status]
+/// * [source_] - The current source is returned by the edit endpoint.
 @BuiltValue()
 abstract class WaitlistStatusResponse implements Built<WaitlistStatusResponse, WaitlistStatusResponseBuilder> {
   @BuiltValueField(wireName: r'id')
@@ -22,6 +23,10 @@ abstract class WaitlistStatusResponse implements Built<WaitlistStatusResponse, W
   @BuiltValueField(wireName: r'status')
   WaitlistStatusResponseStatusEnum get status;
   // enum statusEnum {  waiting,  invited,  converted,  unsubscribed,  };
+
+  /// The current source is returned by the edit endpoint.
+  @BuiltValueField(wireName: r'source')
+  String? get source_;
 
   WaitlistStatusResponse._();
 
@@ -56,6 +61,13 @@ class _$WaitlistStatusResponseSerializer implements PrimitiveSerializer<Waitlist
       object.status,
       specifiedType: const FullType(WaitlistStatusResponseStatusEnum),
     );
+    if (object.source_ != null) {
+      yield r'source';
+      yield serializers.serialize(
+        object.source_,
+        specifiedType: const FullType(String),
+      );
+    }
   }
 
   @override
@@ -92,6 +104,13 @@ class _$WaitlistStatusResponseSerializer implements PrimitiveSerializer<Waitlist
             specifiedType: const FullType(WaitlistStatusResponseStatusEnum),
           ) as WaitlistStatusResponseStatusEnum;
           result.status = valueDes;
+          break;
+        case r'source':
+          final valueDes = serializers.deserialize(
+            value,
+            specifiedType: const FullType(String),
+          ) as String;
+          result.source_ = valueDes;
           break;
         default:
           unhandled.add(key);

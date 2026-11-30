@@ -13,7 +13,7 @@ import {
 const key=randomBytes(32).toString('base64');
 const base={ENVIRONMENT:'production',DB_JOBS_FRESH:{},TRANSACTIONAL_EMAIL_ENCRYPTION_KEY_V1:key,
   EMAIL_PROVIDER_MODE:'cloudflare',EMAIL_FROM:'no-reply@mail.lythaus.test',
-  EMAIL_VERIFICATION_BASE_URL:'https://lythaus.co/verify-email',EMAIL_PASSWORD_RESET_BASE_URL:'https://lythaus.co/reset-password'};
+  EMAIL_VERIFICATION_BASE_URL:'https://lythaus.co/verify-email',EMAIL_PASSWORD_RESET_BASE_URL:'https://lythaus.co/reset-password',EMAIL_INVITE_BASE_URL:'https://app.lythaus.co/invite'};
 const message={to:'fixture@example.invalid',subject:'Fixture',text:'Synthetic fixture only',html:'<p>Synthetic fixture</p>'};
 const reply=(rows=[],rowCount=rows.length)=>({rows,rowCount});
 async function row(overrides={}) {
@@ -26,6 +26,8 @@ function database(rows,{valid=true,dispatchState='provider_accepted',retryAfterS
   const remaining=[...rows];
   const run=async(sql,values=[])=>{
     calls.push({sql,values});
+    if(sql.includes("AS invites_present")&&sql.includes("AS delivery_lock_present"))
+      return reply([{invites_present:false,delivery_lock_present:false}]);
     if(sql.includes('WITH claimable')){
       assert.equal(values[0],1);
       const index=values.length===1?0:remaining.findIndex(row=>row.id===values[1]);
@@ -98,6 +100,15 @@ test('expired, superseded or missing challenges cancel without sending',async()=
   assert.match(cancelled.sql,/delivery_envelope_ciphertext=NULL/);
 });
 
+test('outbox email rendering includes only an explicitly configured Lythaus.co reply route',async()=>{
+  for (const [supportReplyToEmail, expected] of [[undefined,undefined],['kyle.kern@lythaus.co','kyle.kern@lythaus.co']]) {
+    const db=database([await row()]);let sent;
+    await relayTransactionalEmailOutbox({...base,...(supportReplyToEmail?{SUPPORT_REPLY_TO_EMAIL:supportReplyToEmail}:{}),EMAIL:{send:async value=>{sent=value;return {messageId:'synthetic-support-route'};}}},db);
+    assert.equal(sent.replyTo,expected);
+    assert.match(sent.text,/https:\/\/lythaus\.co\/contact/);
+  }
+});
+
 test('explicit transient failures retain the same envelope; unknown/permanent/exhausted failures scrub it',async()=>{
   for(const [error,attempt,state,terminal] of [
     [{code:'E_RATE_LIMIT_EXCEEDED'},1,'queued',false],
@@ -137,6 +148,23 @@ test('provider adapter distinguishes missing configuration, missing message IDs 
   assert.equal(emailProviderFailureCategory({response:{status:400},code:'recipient@example.invalid'}).code,undefined);
 });
 
+test('transactional email sender carries only an explicitly configured .co support reply address through both adapters',async t=>{
+  const cloudflare=[];
+  const cloudflareEnv={...base,EMAIL:{send:async input=>{cloudflare.push(input);return {messageId:'synthetic-cloudflare-message'};}}};
+  await sendTransactionalEmail(cloudflareEnv,{...message,replyTo:'kyle.kern@lythaus.co'});
+  assert.equal(cloudflare[0].replyTo,'kyle.kern@lythaus.co');
+  assert.equal(cloudflare[0].to,message.to);
+
+  const original=globalThis.fetch;
+  t.after(()=>{globalThis.fetch=original;});
+  let fallbackBody;
+  globalThis.fetch=async(_url,init)=>{fallbackBody=JSON.parse(init.body);return Response.json({messageId:'synthetic-fallback-message'});};
+  await sendTransactionalEmail({...base,EMAIL_PROVIDER_MODE:'fallback',EMAIL_PROVIDER_URL:'https://fixture.invalid/send',EMAIL_PROVIDER_TOKEN:'local-fixture'},
+    {...message,replyTo:'kyle.kern@lythaus.co'});
+  assert.equal(fallbackBody.replyTo,'kyle.kern@lythaus.co');
+  assert.equal(fallbackBody.to,message.to);
+});
+
 test('just-in-time leases never claim waiting batch rows and each sweep is bounded',async()=>{
   const rows=await Promise.all(Array.from({length:26},()=>row()));
   const db=database(rows);let sends=0;
@@ -157,6 +185,33 @@ test('fallback adapter never invents acceptance after a timeout or malformed res
   globalThis.fetch=async()=>{throw new Error('connection lost');};await assert.rejects(sendTransactionalEmail(env,message),/E_DELIVERY_ACCEPTANCE_UNKNOWN/);
   globalThis.fetch=async()=>Response.json({messageId:'synthetic-fallback'});
   assert.equal((await sendTransactionalEmail(env,message)).provider,'fallback-email');
+});
+
+test('fallback redirects terminate delivery while rate limits and outages still queue a retry', async t => {
+  const env = { ...base, EMAIL_PROVIDER_MODE: 'fallback', EMAIL_PROVIDER_URL: 'https://fixture.invalid/send',
+    EMAIL_PROVIDER_TOKEN: 'local-fixture' };
+  const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected provider request'));
+  for (const status of [301, 302, 303, 307, 308, 429, 503]) {
+    const providerCode = status === 503 ? 'E_INTERNAL_SERVER_ERROR' : 'E_RATE_LIMIT_EXCEEDED';
+    const response = Response.json({ code: providerCode }, { status });
+    fetch.mock.mockImplementationOnce(async () => response);
+    const db = database([await row()]);
+    await relayTransactionalEmailOutbox(env, db);
+
+    const request = fetch.mock.calls.at(-1).arguments;
+    assert.equal(request[0], env.EMAIL_PROVIDER_URL);
+    assert.equal(request[1].redirect, 'manual');
+    const result = db.calls.find(({ sql }) => sql.includes('SET state = $2')).values;
+    if (status < 400) {
+      assert.equal(response.bodyUsed, false);
+      assert.deepEqual(result.slice(1), ['failed', null, 'E_DELIVERY_ACCEPTANCE_UNKNOWN', 'unknown', true]);
+    } else {
+      assert.equal(result[1], 'queued');
+      assert.ok(Number.isFinite(result[2]));
+      assert.deepEqual(result.slice(3), [providerCode, 'transient', false]);
+    }
+  }
+  assert.equal(fetch.mock.callCount(), 7);
 });
 
 test('read-only delivery evidence validates its bounds and selects aggregates only',async()=>{
