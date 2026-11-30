@@ -12,12 +12,13 @@ part 'admin_waitlist_patch.g.dart';
 /// AdminWaitlistPatch
 ///
 /// Properties:
-/// * [status]
+/// * [status] - Available when manual status updates are enabled.
 /// * [source_]
 /// * [reasonCode]
 /// * [confirmation]
 @BuiltValue()
 abstract class AdminWaitlistPatch implements Built<AdminWaitlistPatch, AdminWaitlistPatchBuilder> {
+  /// Available when manual status updates are enabled.
   @BuiltValueField(wireName: r'status')
   AdminWaitlistPatchStatusEnum? get status;
   // enum statusEnum {  invited,  converted,  unsubscribed,  };
@@ -161,10 +162,13 @@ class _$AdminWaitlistPatchSerializer implements PrimitiveSerializer<AdminWaitlis
 
 class AdminWaitlistPatchStatusEnum extends EnumClass {
 
+  /// Available when manual status updates are enabled.
   @BuiltValueEnumConst(wireName: r'invited')
   static const AdminWaitlistPatchStatusEnum invited = _$adminWaitlistPatchStatusEnum_invited;
+  /// Available when manual status updates are enabled.
   @BuiltValueEnumConst(wireName: r'converted')
   static const AdminWaitlistPatchStatusEnum converted = _$adminWaitlistPatchStatusEnum_converted;
+  /// Available when manual status updates are enabled.
   @BuiltValueEnumConst(wireName: r'unsubscribed')
   static const AdminWaitlistPatchStatusEnum unsubscribed = _$adminWaitlistPatchStatusEnum_unsubscribed;
 

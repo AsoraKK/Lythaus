@@ -13,6 +13,7 @@ part 'email_verification_request.g.dart';
 /// Properties:
 /// * [token] - Single-use opaque email-verification token.
 /// * [password] - Mailbox owner chooses the usable credential here, preventing activation of an attacker-chosen pre-registration password. Unicode code points are preserved, not normalized.
+/// * [email] - Required for a waitlist invitation. Ordinary verification links accept token and password alone. If supplied, the address must match the challenge.
 @BuiltValue()
 abstract class EmailVerificationRequest implements Built<EmailVerificationRequest, EmailVerificationRequestBuilder> {
   /// Single-use opaque email-verification token.
@@ -22,6 +23,10 @@ abstract class EmailVerificationRequest implements Built<EmailVerificationReques
   /// Mailbox owner chooses the usable credential here, preventing activation of an attacker-chosen pre-registration password. Unicode code points are preserved, not normalized.
   @BuiltValueField(wireName: r'password')
   String get password;
+
+  /// Required for a waitlist invitation. Ordinary verification links accept token and password alone. If supplied, the address must match the challenge.
+  @BuiltValueField(wireName: r'email')
+  String? get email;
 
   EmailVerificationRequest._();
 
@@ -56,6 +61,13 @@ class _$EmailVerificationRequestSerializer implements PrimitiveSerializer<EmailV
       object.password,
       specifiedType: const FullType(String),
     );
+    if (object.email != null) {
+      yield r'email';
+      yield serializers.serialize(
+        object.email,
+        specifiedType: const FullType(String),
+      );
+    }
   }
 
   @override
@@ -92,6 +104,13 @@ class _$EmailVerificationRequestSerializer implements PrimitiveSerializer<EmailV
             specifiedType: const FullType(String),
           ) as String;
           result.password = valueDes;
+          break;
+        case r'email':
+          final valueDes = serializers.deserialize(
+            value,
+            specifiedType: const FullType(String),
+          ) as String;
+          result.email = valueDes;
           break;
         default:
           unhandled.add(key);

@@ -14,6 +14,69 @@ void main() {
     );
   }
 
+  for (final themeMode in [ThemeMode.light, ThemeMode.dark]) {
+    for (final variant in ['plain', 'outlined', 'filled']) {
+      testWidgets('$themeMode $variant icon keyboard focus has contrast', (
+        tester,
+      ) async {
+        void activate() {}
+        final button = switch (variant) {
+          'filled' => LythIconButton.filled(
+            icon: Icons.star,
+            onPressed: activate,
+          ),
+          'outlined' => LythIconButton.outlined(
+            icon: Icons.star,
+            onPressed: activate,
+          ),
+          _ => LythIconButton(icon: Icons.star, onPressed: activate),
+        };
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: LythausTheme.light(),
+            darkTheme: LythausTheme.dark(),
+            themeMode: themeMode,
+            home: Scaffold(body: Center(child: button)),
+          ),
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pumpAndSettle();
+        final control = find.byType(IconButton);
+        final theme = Theme.of(tester.element(control));
+        final material = tester.widget<Material>(
+          find.descendant(of: control, matching: find.byType(Material)),
+        );
+        final side = (material.shape! as OutlinedBorder).side;
+        final fill = Color.alphaBlend(
+          material.color ?? Colors.transparent,
+          theme.colorScheme.surface,
+        );
+        final ink = tester.widget<InkWell>(
+          find.descendant(of: control, matching: find.byType(InkWell)),
+        );
+        final focusedFill = Color.alphaBlend(
+          ink.overlayColor?.resolve({WidgetState.focused}) ??
+              Colors.transparent,
+          fill,
+        );
+        final glyph = IconTheme.of(
+          tester.element(find.byIcon(Icons.star)),
+        ).color!;
+        expect(side.width, 2);
+        for (final background in [fill, focusedFill]) {
+          expect(
+            LythColorSchemes.contrastRatio(side.color, background),
+            greaterThanOrEqualTo(3),
+          );
+          expect(
+            LythColorSchemes.contrastRatio(glyph, background),
+            greaterThanOrEqualTo(3),
+          );
+        }
+      });
+    }
+  }
+
   for (final outlined in [false, true]) {
     for (final enabled in [false, true]) {
       testWidgets('icon variant $outlined supports keyboard when $enabled', (

@@ -7,6 +7,7 @@ void main() {
   // TODO add properties to the builder and call build()
 
   group(AdminWaitlistPatch, () {
+    // Available when manual status updates are enabled.
     // String status
     test('to test the property `status`', () async {
       // TODO

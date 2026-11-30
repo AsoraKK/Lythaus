@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
-import { harness, newPage, enterText, screenshot, evidence } from './content-journey-browser-runtime.mjs';
+import { harness, newPage, enterText, seedContentDraft, screenshot, evidence } from './content-journey-browser-runtime.mjs';
 
 const runtime = await harness();
 const only = process.env.QA_CASES?.split(',');
@@ -19,10 +19,6 @@ async function until(fn, message, timeout = 15000) {
 async function open(page, name, ready) {
   await button(page, name).click();
   await content(page,ready, { exact: true }).waitFor();
-}
-async function declare(page, name = 'Human-authored') {
-  await page.getByRole('checkbox', { name, exact: true }).click();
-  await until(() => page.getByRole('checkbox', {name,exact:true}).getAttribute('aria-checked').then(x=>x==='true'), 'Declaration did not select');
 }
 function verifyBody(write, body, declaration = 'human', parentId) {
   assert.equal(write.body.body, body);
@@ -61,16 +57,42 @@ async function run(name, options, task) {
 
 try {
   for (const width of [390,1024]) for (const theme of ['light','dark']) {
-    await run('composer', {width,theme}, async (page,result) => {
+    await run('draft-only-edits-and-reply', {width,theme}, async (page,result) => {
+      await open(page, 'Open post', 'Synthetic published post');
+      await button(page, 'Edit post').click();
+      await enterText(page, page.getByRole('textbox', { name: /Your post/ }), 'Private draft of my post');
+      await content(page, 'Draft saved on this device.').waitFor();
+      assert.equal(await button(page, 'Submit edit').isEnabled(), false);
+      await button(page, 'Back').click();
+      await button(page, 'Edit post').waitFor();
+      await page.evaluate(() => window.lythausSyntheticBack());
+      await open(page, 'Open comments', 'Synthetic owner comment');
+      await button(page, 'Edit comment').click();
+      await enterText(page, page.getByRole('textbox', { name: /Your comment/ }), 'Private draft of my comment');
+      await content(page, 'Draft saved on this device.').waitFor();
+      assert.equal(await button(page, 'Submit edit').isEnabled(), false);
+      await button(page, 'Back').click();
+      const reply = page.getByRole('textbox', { name: /Write a reply/ });
+      await enterText(page, reply, 'Private draft of my reply');
+      await reply.press('Enter');
+      await content(page, 'Draft saved on this device.').waitFor();
+      assert.equal(await button(page, /Send reply/).isEnabled(), false);
+      const requests = await page.evaluate(async id => {
+        const response = await fetch('/api/fixture/stats', { headers: { 'X-Synthetic-Case': id } });
+        return (await response.json()).requests;
+      }, result.caseId);
+      assert.deepEqual(requests, []);
+      assert.deepEqual(result.writes, []);
+      result.checks.push('Draft-only post and comment edits save privately', 'Keyboard and button reply send no mutation');
+    });
+    await run('composer', {width,theme,submissionMode:'legacy-contract'}, async (page,result) => {
       await button(page,'Open composer').click();
       await button(page,'Post').waitFor();
       assert.equal(await button(page,'Post').isEnabled(),false);
-      assert.equal(await page.getByRole('checkbox').count(),2);
+      assert.equal(await page.getByRole('checkbox').count(),0);
       await screenshot(page,result,'composer-empty');
       await enterText(page,page.getByRole('textbox',{name:/Your post/}),'Delayed synthetic post');
       await tick(page);
-      assert.equal(await button(page,'Post').isEnabled(),false);
-      await declare(page);
       await until(()=>button(page,'Post').isEnabled(),'Post did not enable');
       await screenshot(page,result,'composer-filled');
       const field = await page.getByRole('textbox',{name:/Your post/}).boundingBox();
@@ -82,20 +104,22 @@ try {
       verifyBody(result.writes[0],'Delayed synthetic post');
       assert.equal(result.writes[0].method,'POST');
       assert.equal(result.writes[0].path,'/api/posts');
-      result.checks.push('Nonblank page with expected identity','Floating label visible in screenshot','Explicit declaration required; generated option absent','Double submit sends one canonical request','Pending creation feedback');
+      result.checks.push('Nonblank page with expected identity','Floating label visible in screenshot','Legacy contract sends its stored mode without visible declaration controls','Double submit sends one canonical request','Pending creation feedback');
       await screenshot(page,result,'post-created-pending');
     });
-    await run('comments-crud', {width,theme}, async (page,result) => {
+    await run('comments-crud', {width,theme,submissionMode:'legacy-contract'}, async (page,result) => {
       await open(page,'Open comments','Synthetic owner comment');
       await content(page,'Synthetic other comment',{exact:true}).waitFor();
       assert.equal(await button(page,'Edit comment').count(),1);
       assert.equal(await button(page,'Delete comment').count(),1);
       await screenshot(page,result,'comments-read');
+      await seedContentDraft(page, 'comment:owner:c1', {
+        body: 'Synthetic owner comment', declaredCreationMode: 'ai_assisted',
+      });
       await button(page,'Edit comment').click();
       await page.getByRole('textbox',{name:/Your comment/}).waitFor();
-      assert.equal(await page.getByRole('checkbox',{name:'Human-authored',exact:true}).getAttribute('aria-checked'),'false');
+      assert.equal(await page.getByRole('checkbox').count(),0);
       await enterText(page,page.getByRole('textbox',{name:/Your comment/}),'Synthetic edited comment');
-      await declare(page,'AI-assisted');
       await button(page,'Submit edit').click();
       await content(page,'Synthetic edited comment',{exact:true}).waitFor();
       await content(page,'Under review. Publication checks are pending.',{exact:true}).waitFor();
@@ -114,16 +138,15 @@ try {
       assert.equal(result.writes.length,2);
       assert.equal(result.writes[1].method,'DELETE');
       assert.equal(result.writes[1].path,'/api/comments/c1');
-      result.checks.push('Canonical read bodies','Only owner controls rendered','Fresh edit declaration; canonical PUT; pending feedback','Cancel deletion sends no request','Matching delete acknowledgement removes item');
+      result.checks.push('Canonical read bodies','Only owner controls rendered','Stored AI-assisted edit mode preserved on canonical PUT; pending feedback','Cancel deletion sends no request','Matching delete acknowledgement removes item');
       await screenshot(page,result,'comment-deleted');
     });
-    await run('post-crud', {width,theme}, async (page,result) => {
+    await run('post-crud', {width,theme,submissionMode:'legacy-contract'}, async (page,result) => {
       await open(page,'Open post','Synthetic published post');
       await button(page,'Edit post').click();
       await page.getByRole('textbox',{name:/Your post/}).waitFor();
-      assert.equal(await page.getByRole('checkbox',{name:'Human-authored',exact:true}).getAttribute('aria-checked'),'false');
+      assert.equal(await page.getByRole('checkbox').count(),0);
       await enterText(page,page.getByRole('textbox',{name:/Your post/}),'Synthetic edited post');
-      await declare(page);
       await button(page,'Submit edit').click();
       await content(page,'Synthetic edited post',{exact:true}).waitFor();
       await content(page,'Under review. Publication checks are pending.',{exact:true}).waitFor();
@@ -142,23 +165,22 @@ try {
       assert.equal(result.writes.length,2);
       assert.equal(result.writes[1].method,'DELETE');
       assert.equal(result.writes[1].path,'/api/posts/p1');
-      result.checks.push('Owned published post read','Fresh explicit edit declaration','Partial PUT ack preserves author controls; pending feedback','Cancel sends no deletion; acknowledged deletion returns');
+      result.checks.push('Owned published post read','Existing post declaration retained on edit','Partial PUT ack preserves author controls; pending feedback','Cancel sends no deletion; acknowledged deletion returns');
       await screenshot(page,result,'post-deleted');
     });
   }
-  await run('reply-and-retry',{width:390,theme:'light'},async(page,result)=>{
+  await run('reply-and-retry',{submissionMode:'legacy-contract',width:390,theme:'light'},async(page,result)=>{
     await open(page,'Open comments','Synthetic owner comment');
     await button(page,'Reply').nth(1).click();
     await content(page,'Replying to Rowan West',{exact:true}).waitFor();
     await enterText(page,page.getByRole('textbox',{name:/Write a reply/}),'Retry canonical child body');
-    await declare(page);
     await button(page,/Send reply/).click();
     await button(page,'Retry same comment').waitFor();
     assert.equal(result.writes.length,1);
     verifyBody(result.writes[0],'Retry canonical child body','human','c2');
     assert.equal(await page.getByRole('textbox',{name:/Write a reply/}).isEnabled(),false);
     assert.equal(await page.getByRole('textbox',{name:/Write a reply/}).inputValue(),'Retry canonical child body');
-    assert.equal(await page.getByRole('checkbox',{name:'Human-authored',exact:true}).isEnabled(),false);
+    assert.equal(await page.getByRole('checkbox').count(),0);
     await screenshot(page,result,'reply-uncertain');
     await button(page,'Retry').click();
     await content(page,'Retry canonical child body',{exact:true}).waitFor();
@@ -166,13 +188,12 @@ try {
     assert.deepEqual(result.writes[1],result.writes[0]);
     assert.equal(await button(page,'Reply').count(),2);
     await content(page,'Under review. Publication checks are pending.',{exact:true}).waitFor();
-    result.checks.push('Reply sends parentId and unchanged body without mention prefix','Uncertain response locks draft/declaration','Banner Retry replays same request/key','One-level reply; pending state visible');
+    result.checks.push('Reply sends parentId and unchanged body without mention prefix','Uncertain response locks draft and preserves its original payload','Banner Retry replays same request/key','One-level reply; pending state visible');
     await screenshot(page,result,'reply-retried-pending');
   });
-  await run('comment-inflight',{width:390,theme:'dark'},async(page,result)=>{
+  await run('comment-inflight',{submissionMode:'legacy-contract',width:390,theme:'dark'},async(page,result)=>{
     await open(page,'Open comments','Synthetic owner comment');
     await enterText(page,page.getByRole('textbox',{name:/Write a reply/}),'Delayed single comment');
-    await declare(page);
     await button(page,/Send reply/).evaluate(node=>{node.click();node.click();});
     await until(()=>Promise.resolve(result.writes.length===1),'Comment request not sent');
     await button(page,'Back').click();
@@ -218,7 +239,7 @@ try {
       result.checks.push('Foreign post owner actions absent','Comment actions scoped to current owner','No foreign mutation invoked');
     });
   }
-  await run('discover-edit',{width:1024,theme:'dark'},async(page,result)=>{
+  await run('discover-edit',{submissionMode:'legacy-contract',width:1024,theme:'dark'},async(page,result)=>{
     await button(page,'Open Discover').click();
     await content(page,'Synthetic published post',{exact:true}).first().waitFor();
     await screenshot(page,result,'discover-read');
@@ -226,13 +247,12 @@ try {
     await content(page,'Edit post',{exact:true}).click();
     await page.getByRole('textbox',{name:/Your post/}).waitFor();
     await enterText(page,page.getByRole('textbox',{name:/Your post/}),'Synthetic Discover edit');
-    await declare(page);
     await button(page,'Submit edit').click();
     await content(page,'Edit submitted. Publication checks are pending.',{exact:true}).waitFor();
     assert.equal(result.writes.length,1);
     verifyBody(result.writes[0],'Synthetic Discover edit');
     await until(()=>content(page,'Synthetic published post',{exact:true}).count().then(n=>n===0),'Discover item not refreshed');
-    result.checks.push('Discover renders source-backed card','Feed owner action uses shared declared editor','Successful pending edit refreshes public feed');
+    result.checks.push('Discover renders source-backed card','Feed owner action uses the existing post declaration','Successful pending edit refreshes public feed');
     await screenshot(page,result,'discover-edit-pending');
   });
   await run('appeal-trust-status',{width:390,theme:'light',scenario:'appeal'},async(page,result)=>{

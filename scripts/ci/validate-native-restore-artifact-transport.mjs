@@ -29,17 +29,22 @@ export async function verifyArtifactTransportFixture(env, fetchImpl = fetch, pau
     'artifact_rehearsal_upload_unproven');
   const metadataPath = `/actions/artifacts/${env.REHEARSAL_ARTIFACT_ID}`;
   const metadataUrl = `https://api.github.com/repos/${env.GITHUB_REPOSITORY}${metadataPath}`;
+  const archiveUrl = `${metadataUrl}/zip`;
   const visibilityDelays = [1000, 2500, 5000];
-  let retryCount = 0, metadataHttpStatus;
+  const metadataRead = { retries: 0 };
+  const archiveRead = { retries: 0 };
+  const reads = new Map([[metadataUrl, metadataRead], [archiveUrl, archiveRead]]);
   async function readFixture(url, options) {
-    if (url !== metadataUrl || options.method !== 'GET') return fetchImpl(url, options);
+    const read = reads.get(url);
+    if (!read || options.method !== 'GET') return fetchImpl(url, options);
     for (;;) {
+      read.status = undefined;
       const response = await fetchImpl(url, options);
       if (response.redirected || (response.url && response.url !== url)) return response;
-      metadataHttpStatus = response.status;
-      if (response.status !== 404 || retryCount === visibilityDelays.length) return response;
+      read.status = response.status;
+      if (response.status !== 404 || read.retries === visibilityDelays.length) return response;
       await response.body?.cancel();
-      await pause(visibilityDelays[retryCount++]);
+      await pause(visibilityDelays[read.retries++]);
     }
   }
   let archive;
@@ -50,8 +55,12 @@ export async function verifyArtifactTransportFixture(env, fetchImpl = fetch, pau
     archive = await githubArtifactDownloader(env, readFixture)({ artifactId: env.REHEARSAL_ARTIFACT_ID,
       runId: env.GITHUB_RUN_ID });
   } catch (error) {
-    if (error?.code === 'github_evidence_read_failed_http_4xx' && Number.isInteger(metadataHttpStatus)
-      && metadataHttpStatus >= 400 && metadataHttpStatus < 500) error.fixtureMetadataHttpStatus = metadataHttpStatus;
+    if (error?.code === 'github_evidence_read_failed_http_4xx' && Number.isInteger(metadataRead.status)
+      && metadataRead.status >= 400 && metadataRead.status < 500) error.fixtureMetadataHttpStatus = metadataRead.status;
+    if (['github_artifact_redirect_unproven', 'github_artifact_unavailable'].includes(error?.code)
+      && Number.isInteger(archiveRead.status) && archiveRead.status >= 100 && archiveRead.status <= 599) {
+      error.fixtureArchiveHttpStatus = archiveRead.status;
+    }
     throw error;
   }
   requireThat(sha256(archive) === env.REHEARSAL_ARTIFACT_DIGEST, 'artifact_rehearsal_archive_digest_mismatch');
@@ -99,6 +108,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   catch (error) {
     process.stdout.write(JSON.stringify({ state: 'ARTIFACT_TRANSPORT_UNPROVEN', blockers: [failureCode(error)],
       ...(error?.fixtureMetadataHttpStatus ? { fixtureMetadataHttpStatus: error.fixtureMetadataHttpStatus } : {}),
+      ...(error?.fixtureArchiveHttpStatus ? { fixtureArchiveHttpStatus: error.fixtureArchiveHttpStatus } : {}),
       providerMutations: false, recoveryCertified: false }) + '\n');
     process.exitCode = 1;
   }

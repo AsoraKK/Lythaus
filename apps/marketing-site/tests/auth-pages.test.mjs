@@ -34,7 +34,7 @@ test('password reset completion consumes the token once and clears it after succ
   assert.match(resetPassword, /body: JSON\.stringify\(\{ token, password: password\.value \}\)/);
   assert.match(resetPassword, /reset_token_invalid/);
   assert.match(resetPassword, /existing sessions were signed out/);
-  assert.match(resetPassword, /acceptsPassword\(password.value, 'creation'\)/);
+  assert.match(resetPassword, /acceptsPassword\(password.value, 'creation'\)/); // password policy check
   assert.doesNotMatch(resetPassword, /minlength=/);
 });
 
@@ -63,15 +63,21 @@ test('sign-in exposes recovery actions and only offers resend after valid verifi
 
 test('verification page never mutates on GET and consumes the token with deliberate POST', () => {
   assert.match(verifyEmail, /data-email-verification-form/);
-  assert.match(verifyEmail, /Confirm your email/);
+  assert.match(verifyEmail, /Confirm your email/); // email-bound verification
   assert.match(verifyEmail, /window\.history\.replaceState\(null, '', '\/verify-email'\)/);
   assert.match(verifyEmail, /method: 'POST'/);
-  assert.match(verifyEmail, /body: JSON\.stringify\(\{ token, password: password.value \}\)/);
+  assert.match(verifyEmail, /body: JSON\.stringify\(\{ token, password: password.value, email: suppliedEmail \|\| undefined \}\)/);
   assert.match(verifyEmail, /window.addEventListener\('hashchange', captureLink\)/);
   assert.match(verifyEmail, /generation !== linkGeneration/);
   assert.doesNotMatch(verifyEmail, /method:\s*['"]GET['"]/);
   assert.match(verifyEmail, /verification_token_invalid/);
   assert.match(verifyEmail, /already used/);
+});
+
+test('verification allows ordinary links and explains the email field for invitations', () => {
+  assert.match(verifyEmail, /<label for="verification-email">Email address<\/label>/);
+  assert.doesNotMatch(verifyEmail.match(/<input id="verification-email"[^>]*>/)[0], /\brequired\b/);
+  assert.match(verifyEmail, /If this is an invitation, enter the address where you received it\./);
 });
 
 test('check-email and token-bearing pages use neutral, non-indexed security copy', () => {
@@ -106,4 +112,9 @@ test('production reset links target the user-facing reset page', () => {
 test('signup keeps its existing reverify action', () => {
   assert.match(signup, /data-signup-resend/);
   assert.match(signup, /mode: 'resend_verification'/);
+  assert.ok(signup.includes('name="inviteCode"'));
+  assert.ok(signup.includes('autocomplete="one-time-code"'));
+  assert.ok(signup.includes('/api/auth/email/verify'));
+  assert.ok(signup.includes('invite_required'));
+  assert.ok(signup.includes("window.history.replaceState(null, '', '/signup')"));
 });

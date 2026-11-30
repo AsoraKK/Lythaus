@@ -98,6 +98,56 @@ test('a persistent missing fixture or a permission denial blocks without reading
   }
 });
 
+test('the synthetic ZIP can become visible after its metadata, then must pass payload verification', async t => {
+  for (const tampered of [false, true]) {
+    const f = fixture(t, tampered ? {bytes: Buffer.from('different payload')} : {});
+    const delays = [];
+    let metadataCalls = 0, archiveCalls = 0;
+    const fetchImpl = (url, options) => {
+      if (url.endsWith('/actions/artifacts/51') && ++metadataCalls === 1) return new Response(null, {status: 404});
+      if (url.endsWith('/actions/artifacts/51/zip') && ++archiveCalls <= 2) return new Response(null, {status: 404});
+      return f.fetchImpl(url, options);
+    };
+    const result = verifyArtifactTransportFixture(f.env, fetchImpl, async delay => { delays.push(delay); });
+    if (tampered) await assert.rejects(result, {code: 'artifact_rehearsal_extracted_bytes_mismatch'});
+    else assert.equal((await result).state, 'ARTIFACT_TRANSPORT_VERIFIED');
+    assert.deepEqual(delays, [1000, 1000, 2500]);
+    assert.equal(archiveCalls, 3);
+  }
+});
+
+test('synthetic ZIP errors preserve the download contract and expose only a same-endpoint status', async t => {
+  for (const status of [200, 301, 401, 403, 404, 410, 429, 503]) {
+    const f = fixture(t);
+    let attempts = 0;
+    const fetchImpl = (url, options) => {
+      if (!url.endsWith('/actions/artifacts/51/zip')) return f.fetchImpl(url, options);
+      attempts++;
+      return new Response('private response', {status, headers: {location: 'https://example.invalid/signed-secret'}});
+    };
+    await assert.rejects(verifyArtifactTransportFixture(f.env, fetchImpl, async () => {}), error => {
+      assert.equal(error.code, status === 410 ? 'github_artifact_unavailable' : 'github_artifact_redirect_unproven');
+      assert.equal(error.fixtureArchiveHttpStatus, status);
+      assert.doesNotMatch(JSON.stringify(error), /signed-secret|private response/);
+      return true;
+    });
+    assert.equal(attempts, status === 404 ? 4 : 1);
+  }
+  const f = fixture(t);
+  let attempts = 0;
+  const redirected = (url, options) => {
+    if (!url.endsWith('/actions/artifacts/51/zip')) return f.fetchImpl(url, options);
+    return ++attempts === 1 ? new Response(null, {status: 404})
+      : {redirected: true, url: 'https://example.invalid/signed-secret', status: 404};
+  };
+  await assert.rejects(verifyArtifactTransportFixture(f.env, redirected, async () => {}), error => {
+    assert.equal(error.code, 'github_artifact_redirect_unproven');
+    assert.equal(error.fixtureArchiveHttpStatus, undefined);
+    return true;
+  });
+  assert.equal(attempts, 2);
+});
+
 test('GitHub evidence read failures expose only sanitized categories', async t => {
   const env = { GITHUB_REPOSITORY: 'SyntheticOwner/Lythaus', GH_TOKEN: 'synthetic-github-token-do-not-log' };
   const expectedUrl = 'https://api.github.com/repos/SyntheticOwner/Lythaus/actions/artifacts/51';

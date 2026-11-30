@@ -196,6 +196,8 @@ test('concurrent registration claims serialize and never overwrite a committed c
 test('Jobs rechecks expiry, consumption and supersession using only authorized token metadata', async t => {
   const f = await fixture(t);
   await f.first.query('BEGIN');
+  // Recreate the original Jobs grants even when CI uses the proposed role template.
+  await f.first.query('REVOKE USAGE ON SCHEMA marketing FROM lythaus_jobs');
   const challenge = uuidv7();
   await f.first.query(`INSERT INTO identity.email_verification_tokens(id,user_id,token_hash,expires_at)
     VALUES($1,$2,decode($3,'base64'),now()+interval '30 minutes')`, [challenge, f.userId, f.tokenHash]);
@@ -204,6 +206,7 @@ test('Jobs rechecks expiry, consumption and supersession using only authorized t
     (id,user_id,purpose,challenge_id,template_version,correlation_id,state,delivery_envelope_ciphertext,delivery_envelope_encryption_key_version)
     VALUES($1,$2,'verification',$3,'v1','synthetic-fixture','processing','encrypted-fixture','v1')`, [row, f.userId, challenge]);
   await f.first.query('SET LOCAL ROLE lythaus_jobs');
+  assert.equal((await f.first.query("SELECT has_schema_privilege(current_user, 'marketing', 'USAGE') AS allowed")).rows[0].allowed, false);
   assert.equal(await lockDeliverableEmail(f.first, row, f.userId), true);
   await f.first.query('RESET ROLE');
   await f.first.query('UPDATE identity.email_verification_tokens SET superseded_at=now() WHERE id=$1', [challenge]);
@@ -217,6 +220,15 @@ test('Jobs rechecks expiry, consumption and supersession using only authorized t
     await f.first.query("UPDATE system.transactional_email_outbox SET state='processing',terminal_at=NULL WHERE id=$1",[row]);
     assert.equal(await lockDeliverableEmail(f.first,row,f.userId),false);
   }
+});
+
+test('Jobs detects a partial invite schema even without marketing access and activation', async t => {
+  const f = await fixture(t);
+  await f.first.query('BEGIN');
+  await f.first.query('REVOKE USAGE ON SCHEMA marketing FROM lythaus_jobs');
+  await f.first.query('CREATE TABLE marketing.waitlist_invites (id uuid)');
+  await f.first.query('SET LOCAL ROLE lythaus_jobs');
+  await assert.rejects(lockDeliverableEmail(f.first, uuidv7(), f.userId, false), /email_waitlist_authorization_unavailable/);
 });
 
 test('security notification has no challenge/bearer dependency and expires after its short delivery window', async t => {

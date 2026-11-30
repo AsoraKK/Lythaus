@@ -19,5 +19,11 @@ void main() {
       // TODO
     });
 
+    // Required for a waitlist invitation. Ordinary verification links accept token and password alone. If supplied, the address must match the challenge.
+    // String email
+    test('to test the property `email`', () async {
+      // TODO
+    });
+
   });
 }
