@@ -30,6 +30,43 @@ const sha = value => /^[a-f0-9]{40}$/.test(value ?? '');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const git = (...args) => execFileSync('git', args, { maxBuffer: 8 * 1024 * 1024 });
 
+// These inventories were built with the production public API origin and Turnstile site key.
+// The previous artifact is deployed on the immutable marketing Pages URL. Any new output needs review.
+export const STATIC_TOOLCHAIN_RELEASE = Object.freeze({
+  baseSha: '23c607268b20102dc7014f0a0ceaf8511f9df7ed',
+  baselineDeploymentId: 'e3c87a09-5c8e-4713-ad7d-7be8b926e41e',
+  baselineArtifactSha256: 'f1fd277470b9e8a34ccd8845e13913050b4aa5ebeff93a43c6cc1d433879f1a5',
+  artifactSha256: 'a08614ad2ecfd86bff907fca2f5e2be736959901a0ef567a8b031da4b4828963',
+  fileCount: 62,
+});
+const STATIC_TOOLCHAIN_INPUTS = Object.freeze({
+  'apps/marketing-site/package.json': ['89abec1eefd8c09b36a8cc7cf9ba2e3d8c3970feb67d6b112d88375f7fde19ff', 'd6d77f7fb2aba5bf1929f422b9f035a211afdbef358e69e8e6e8ac8e9e181490'],
+  'apps/marketing-site/package-lock.json': ['e2433286fe599edf2ceec9d83825b2f607a8d943266bf10d28a6a1ac29f43b6d', 'ec454e19511f32c76e205d26f7965df5248256167a8e520c0060aa16954b123c'],
+});
+
+export function classifyStaticToolchainChanges(changes, readHash) {
+  const inputs = changes.filter(({ name }) => !name.startsWith('apps/marketing-site/tests/')
+    && /^(?:apps\/marketing-site\/|design\/|assets\/(?:brand|fonts)\/|tools\/marketing\/|packages\/contracts\/src\/|\.env(?:\.|$)|\.npmrc$)/u.test(name));
+  if (inputs.length !== Object.keys(STATIC_TOOLCHAIN_INPUTS).length || new Set(inputs.map(row => row.name)).size !== inputs.length)
+    throw new Error('marketing_toolchain_input_set_changed');
+  for (const row of inputs) {
+    const hashes = STATIC_TOOLCHAIN_INPUTS[row.name];
+    if (!hashes || row.status !== 'M' || row.oldMode !== '100644' || row.newMode !== '100644'
+      || readHash('base', row.name) !== hashes[0] || readHash('candidate', row.name) !== hashes[1])
+      throw new Error('marketing_toolchain_input_unapproved');
+  }
+  return { status: 'STATIC_TOOLCHAIN_ONLY', recovery: 'NOT_APPLICABLE', changes: inputs.map(row => row.name).sort(),
+    repositoryChangeCount: changes.length, qualification: STATIC_TOOLCHAIN_RELEASE };
+}
+
+export function verifyMarketingArtifact(scope, before, inventory) {
+  if (scope.status === 'PRESENTATION_ONLY' && before.commitSha !== STATIC_TOOLCHAIN_RELEASE.baseSha) return;
+  if (scope.status !== 'STATIC_TOOLCHAIN_ONLY' || before.commitSha !== STATIC_TOOLCHAIN_RELEASE.baseSha
+    || before.deploymentId !== STATIC_TOOLCHAIN_RELEASE.baselineDeploymentId
+    || inventory.sha256 !== STATIC_TOOLCHAIN_RELEASE.artifactSha256 || inventory.fileCount !== STATIC_TOOLCHAIN_RELEASE.fileCount)
+    throw new Error('marketing_qualified_artifact_mismatch');
+}
+
 export function parseRawChanges(bytes) {
   const entries = bytes.toString('utf8').split('\0');
   if (entries.pop() !== '' || entries.length % 2) throw new Error('marketing_diff_incomplete');
@@ -78,7 +115,10 @@ export function verifyPresentationScope(baseSha, candidateSha) {
   try { git('merge-base', '--is-ancestor', baseSha, candidateSha); }
   catch { throw new Error('marketing_deployed_commit_not_ancestor'); }
   const changes = parseRawChanges(git('diff', '--no-ext-diff', '--no-renames', '--no-abbrev', '--raw', '-z', baseSha, candidateSha, '--'));
-  const classified = classifyPresentationChanges(changes, (side, name) => git('show', `${side === 'base' ? baseSha : candidateSha}:${name}`));
+  const readBlob = (side, name) => git('show', `${side === 'base' ? baseSha : candidateSha}:${name}`);
+  const classified = baseSha === STATIC_TOOLCHAIN_RELEASE.baseSha
+    ? classifyStaticToolchainChanges(changes, (side, name) => hash(readBlob(side, name)))
+    : classifyPresentationChanges(changes, readBlob);
   return { schemaVersion: 1, baseSha, candidateSha, ...classified };
 }
 
