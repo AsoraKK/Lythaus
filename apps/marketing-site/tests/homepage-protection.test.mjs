@@ -333,7 +333,7 @@ function assertRootToolingLockOnlyHasSecurityPatches(current = JSON.parse(readFi
     else delete current.packages[key];
   }
   assert.equal(createHash('sha256').update(JSON.stringify(canonicalMetadata(toolingMetadata))).digest('hex'),
-    'a3e8e150083508df24907868ae110f18156c89567322eeac6a9a13a7d92e8d3d',
+    '8895c5ba115183cc6b024ea984b8078f3b8e9d72ee08d1f21ac3f54b8bfe65e7',
     'CLI/test dependencies must retain exact reviewed registry metadata');
   const { packages: baseline, ...baselineHeader } = original;
   const { packages, ...header } = current;
@@ -345,8 +345,8 @@ function assertRootToolingLockOnlyHasSecurityPatches(current = JSON.parse(readFi
     if (!isDeepStrictEqual(baseline[key], packages[key])) delta[key] = packages[key] ?? null;
   }
   assert.equal(createHash('sha256').update(JSON.stringify(canonicalMetadata(delta))).digest('hex'),
-    '569c308b09c71f9951641ad22761f208b24143a548b61c00f44d7b35bbbda44c',
-    'Root tooling lock may change only for the reviewed security patches and exact Jest upgrade');
+    'bdc9de37d3f859481f1c45cbfb7dd15175546ae0f89f0344c81d7fd03a558bee',
+    'Root tooling lock may change only for the reviewed security patches and test/toolchain packages');
 }
 function assertJestWatcherDependencies(packages) {
   const consumers = {
@@ -368,8 +368,8 @@ function assertJestWatcherDependencies(packages) {
 }
 function applyReviewedToolVersions(baseline, current) {
   const versions = {
-    '@redocly/cli': '^2.66.0',
-    '@stoplight/spectral-cli': '6.16.3',
+    '@redocly/cli': '^2.84.0',
+    '@stoplight/spectral-cli': '6.17.1',
     'ts-jest': '^29.4.15',
     yaml: '^2.9.1',
   };
@@ -383,13 +383,13 @@ function assertReviewedWorkerToolchain(packages, original) {
   const workerCliPackage = /^node_modules\/(?:wrangler(?:\/node_modules\/(?:esbuild|@esbuild\/[^/]+))?|esbuild|miniflare|workerd|@esbuild\/[^/]+|@cloudflare\/(?:unenv-preset|workerd-[^/]+))$/;
   const toolchain = Object.fromEntries(Object.entries(packages).filter(([key]) => workerCliPackage.test(key)));
   const digest = createHash('sha256').update(JSON.stringify(canonicalMetadata(toolchain))).digest('hex');
-  assert.equal(digest, '4c285b379cb2098fe196c75b9bb508ce9085126c7d353296a6f3a252cf2227b0',
+  assert.equal(digest, '459799e7e39022aa7e9c010669f76f4b669b16d61523cb0510ae6f96f7266b08',
     'Root tooling lock may change only for the reviewed security patches and exact Wrangler toolchain');
   for (const key of Object.keys(toolchain)) delete packages[key];
   for (const [key, entry] of Object.entries(original)) {
     if (workerCliPackage.test(key)) packages[key] = entry;
   }
-  assert.equal(packages[''].devDependencies.wrangler, '^4.151.3', 'Use the reviewed Wrangler dependency');
+  assert.equal(packages[''].devDependencies.wrangler, '^4.168.0', 'Use the reviewed Wrangler dependency');
   packages[''].devDependencies.wrangler = original[''].devDependencies.wrangler;
 }
 function assertMarketingLockOnlyHasSecurityPatch(current = JSON.parse(readFileSync(path.join(root, 'apps/marketing-site/package-lock.json'), 'utf8'))) {
@@ -1118,8 +1118,8 @@ export class AuthEmailEnvelope extends WorkerEntrypoint<EnvBindings> {
       applyReviewedToolVersions(before.devDependencies, after.devDependencies);
       assert.deepEqual(after.scarfSettings, { enabled: false }, 'Spectral installation analytics must stay disabled');
       before.scarfSettings = { enabled: false };
-      assert.equal(after.devDependencies.wrangler, '^4.151.3');
-      before.devDependencies.wrangler = '^4.151.3';
+      assert.equal(after.devDependencies.wrangler, '^4.168.0');
+      before.devDependencies.wrangler = '^4.168.0';
       before.devDependencies.playwright = '^1.64.0';
       assert.equal(after.overrides['fast-glob'], '$fast-glob', 'Spectral must retain the exact reviewed override');
       before.devDependencies['fast-glob'] = reviewedSpectralAdapter;
