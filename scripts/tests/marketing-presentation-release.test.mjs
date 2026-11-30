@@ -7,7 +7,7 @@ import test from 'node:test';
 import { classifyPresentationChanges, classifyStaticToolchainChanges, parseRawChanges, STATIC_TOOLCHAIN_RELEASE,
   verifyMarketingArtifact, verifyPresentationScope } from '../ci/marketing-presentation-scope.mjs';
 import { artifactDigest, assertCandidateBound, assertCleanBuildInputs, assertSnapshotUnchanged, canonicalMarketingProject,
-  readPublicSurfaces, rollbackMarketing } from '../ci/marketing-presentation-deployment.mjs';
+  readPublicSurfaces, rollbackMarketing, verifyServedSignupBundle } from '../ci/marketing-presentation-deployment.mjs';
 import { verifyMarketingReleaseEvidence } from '../ci/marketing-presentation-evidence.mjs';
 
 const base = '2961ad91f9ad62ff3276f87195b0a7a821b559e1';
@@ -59,6 +59,32 @@ test('actual deployed-to-main comparison admits only the reviewed presentation b
   const result = verifyPresentationScope(base, candidate);
   assert.equal(result.status, 'PRESENTATION_ONLY'); assert.equal(result.recovery, 'NOT_APPLICABLE');
   assert.equal(result.changes.length, 11); assert.ok(result.changes.includes('apps/marketing-site/src/pages/index.astro'));
+});
+
+test('immutable Pages and both public hosts must serve the exact candidate signup module and bytes', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'marketing-served-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'signup')); fs.mkdirSync(path.join(root, '_astro'));
+  const script = '/_astro/signup.candidate.js', html = `<script type="module" src="${script}"></script>`;
+  fs.writeFileSync(path.join(root, 'signup/index.html'), html);
+  fs.writeFileSync(path.join(root, script), 'candidate bytes');
+  const seen = [];
+  function read(mode) {
+    return async (value, options) => {
+      assert.equal(options.redirect, 'manual');
+      const url = new URL(value); seen.push(url.hostname);
+      if (url.hostname === 'www.lythaus.co') return Response.redirect((mode === 'other host' ? 'https://example.invalid' : 'https://lythaus.co') + url.pathname, 301);
+      const wrong = url.hostname === 'lythaus.co';
+      return new Response(url.pathname === '/signup/' ? (wrong && mode === 'stale page' ? '<p>prior</p>' : html)
+        : (wrong && mode === 'stale script' ? 'stale bytes' : 'candidate bytes'));
+    };
+  }
+  const result = await verifyServedSignupBundle(next, root, read('current'));
+  assert.equal(result.resource, script);
+  for (const host of [new URL(next.deploymentUrl).hostname, 'lythaus.co', 'www.lythaus.co']) assert.ok(seen.includes(host));
+  for (const mode of ['stale page', 'stale script', 'other host']) {
+    await assert.rejects(verifyServedSignupBundle(next, root, read(mode)), /marketing_(?:served_bundle_unverified|public_route_invalid)/);
+  }
 });
 
 for (const name of ['package-lock.json', 'apps/marketing-site/package.json', 'tools/marketing/astro-cache-policy/index.cjs',

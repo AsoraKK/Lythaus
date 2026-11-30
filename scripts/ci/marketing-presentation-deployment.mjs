@@ -112,6 +112,32 @@ export async function readPublicSurfaces(fetchImpl = fetch) {
   return rows;
 }
 
+export async function verifyServedSignupBundle(candidate, artifactDir, fetchImpl = fetch) {
+  assertStoredDeployment(candidate);
+  const signup = fs.readFileSync(path.join(artifactDir, 'signup/index.html'), 'utf8');
+  const scripts = [...signup.matchAll(/<script type="module" src="(\/_astro\/signup\.[\w.-]+\.js)">/g)];
+  if (scripts.length !== 1) throw new Error('marketing_signup_bundle_unidentified');
+  const [tag, resource] = scripts[0];
+  const expected = digest(fs.readFileSync(path.join(artifactDir, resource)));
+  const hosts = [candidate.deploymentUrl, 'https://lythaus.co', 'https://www.lythaus.co'];
+  async function get(origin, route) {
+    const options = { redirect: 'manual', signal: AbortSignal.timeout(30000) };
+    let response = await fetchImpl(origin + route, options);
+    if (origin === 'https://www.lythaus.co' && [301, 302, 307, 308].includes(response.status)) {
+      const target = response.headers.get('location');
+      if (!target || new URL(target, origin).href !== 'https://lythaus.co' + route) throw new Error('marketing_public_route_invalid');
+      response = await fetchImpl('https://lythaus.co' + route, options);
+    }
+    if (response.status !== 200) throw new Error('marketing_served_bundle_unverified');
+    return Buffer.from(await response.arrayBuffer());
+  }
+  for (const origin of hosts) {
+    if (!(await get(origin, '/signup/')).includes(Buffer.from(tag))
+      || digest(await get(origin, resource)) !== expected) throw new Error('marketing_served_bundle_unverified');
+  }
+  return { hosts, resource, sha256: expected };
+}
+
 export async function rollbackMarketing({ before, candidate, releaseSha, token, account = ACCOUNT, fetchImpl = fetch,
   sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds)) }) {
   if (!candidate) throw new Error('marketing_candidate_unbound_no_rollback');
@@ -179,6 +205,9 @@ async function main() {
     if (candidate.commitSha !== releaseSha || candidate.deploymentId === before.deploymentId
       || candidate.deploymentUrl !== process.env.MARKETING_DEPLOYMENT_URL) throw new Error('marketing_candidate_binding_invalid');
     write('candidate', candidate);
+  } else if (operation === 'verify-served') {
+    if (read('scope').status === 'STATIC_TOOLCHAIN_ONLY')
+      write('served-bundle', await verifyServedSignupBundle(read('candidate'), artifact));
   } else if (operation === 'verify-current') {
     const before = read('before'), candidate = read('candidate');
     assertCandidateBound(before, candidate, await readCanonical({ token, account }), releaseSha);
