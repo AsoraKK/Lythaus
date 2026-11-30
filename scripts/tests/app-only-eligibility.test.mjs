@@ -84,10 +84,10 @@ test('full-stack recovery and focus changes stay outside the reviewed app-only i
   }
 });
 
-test('reviewed root lock changes only follow-redirects to the approved 1.16.2 artifact', () => {
+test('the archived app-only lock changes only follow-redirects and the full-stack tooling lock stays ineligible', () => {
   const baseSha = 'fee93bdb60e782507d8f27b6811b536d4fe14422';
   const baseLock = JSON.parse(execFileSync('git', ['show', `${baseSha}:package-lock.json`], { encoding: 'utf8' }));
-  const actualLock = JSON.parse(readFileSync('package-lock.json', 'utf8'));
+  const archivedLock = execFileSync('git', ['show', '68a1828881f32f98b3a11cefc327bdebfed66a4f:package-lock.json'], { encoding: 'utf8' });
   const expectedLock = structuredClone(baseLock);
   const path = 'node_modules/follow-redirects';
   const entry = expectedLock.packages[path];
@@ -100,11 +100,17 @@ test('reviewed root lock changes only follow-redirects to the approved 1.16.2 ar
     integrity: 'sha512-/kVP2U8z596Ia0gwFrwyIeo74ta5aVmSeU1FfAUMAmcEP5EP7zydmag3SLiN64NaRKef3lxsq7i/g7ltJQDGow==',
   });
 
-  // Deep equality against the full base lock makes every unrelated lockfile
-  // change fail, even if a caller attempted to replace the reviewed blob pin.
-  assert.deepEqual(actualLock, expectedLock);
-  const actualBlob = execFileSync('git', ['hash-object', 'package-lock.json'], { encoding: 'utf8' }).trim();
-  assert.equal(actualBlob, REVIEWED_APP_INPUTS['package-lock.json'][2]);
+  assert.deepEqual(JSON.parse(archivedLock), expectedLock);
+  const archivedBlob = execFileSync('git', ['hash-object', '--stdin'], { input: archivedLock, encoding: 'utf8' }).trim();
+  assert.equal(archivedBlob, REVIEWED_APP_INPUTS['package-lock.json'][2]);
+
+  const current = readFileSync('package-lock.json', 'utf8');
+  assert.deepEqual(JSON.parse(current).packages[path], entry);
+  const currentBlob = execFileSync('git', ['hash-object', '--stdin'], { input: current, encoding: 'utf8' }).trim();
+  assert.equal(currentBlob, '68ad12a008a28b9091f692876a515712c14b2947', 'exact reviewed full-stack lock');
+  const entries = structuredClone(REVIEWED_APP_INPUTS);
+  entries['package-lock.json'][2] = currentBlob;
+  assert.throws(() => assertReviewedEntries(entries), /reviewed app input changed: package-lock\.json/);
 });
 
 test('the full-stack CI workflow preserves the browser regression and remains outside app-only qualification', () => {
@@ -116,8 +122,13 @@ test('the full-stack CI workflow preserves the browser regression and remains ou
   const nextStep = '      - name: Build live reload gate Flutter fixture\n';
   const blobHash = input => execFileSync('git', ['hash-object', '--stdin'], { input, encoding: 'utf8' }).trim();
   assert.ok(current.includes(addition + nextStep));
-  // Removing only the browser regression yields the exact reviewed QA workflow.
-  assert.equal(blobHash(current.replace(addition, '')), '2b9440cc882d47c2e9fe14b8f549742c251840a7');
+  // Reverse the 12 reviewed artifact-action upgrades and the synthetic step to
+  // recover the exact archived QA workflow, including all step positions.
+  const currentAction = 'uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9';
+  const priorAction = 'uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f';
+  assert.equal(current.split(currentAction).length - 1, 12);
+  const archivedQa = current.replaceAll(currentAction, priorAction).replace(addition, '');
+  assert.equal(blobHash(archivedQa), '2b9440cc882d47c2e9fe14b8f549742c251840a7');
   assert.equal(blobHash(predecessor.replace(nextStep, addition + nextStep)), REVIEWED_APP_INPUTS['.github/workflows/ci.yml'][2]);
   const entries = structuredClone(REVIEWED_APP_INPUTS);
   entries['.github/workflows/ci.yml'][2] = blobHash(current);

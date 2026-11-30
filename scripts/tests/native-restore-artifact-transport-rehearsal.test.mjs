@@ -200,7 +200,7 @@ test('real transport rehearsal uses existing CodeQL read authority and a separat
   const verify = steps.findIndex(step => step.run === 'node scripts/ci/validate-native-restore-artifact-transport.mjs verify');
   assert.ok(prepare > steps.findIndex(step => step.uses?.startsWith('github/codeql-action/analyze@')));
   assert.ok(prepare < upload && upload < verify);
-  assert.equal(steps[upload].uses, 'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02');
+  assert.equal(steps[upload].uses, 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9');
   assert.equal(steps[upload].with.overwrite, false); assert.equal(steps[upload].with['retention-days'], 1);
   assert.deepEqual(steps[verify].env, { GH_TOKEN: '${{ github.token }}',
     REHEARSAL_ARTIFACT_ID: '${{ steps.artifact_roundtrip.outputs.artifact-id }}',

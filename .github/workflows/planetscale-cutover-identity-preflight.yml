@@ -90,7 +90,7 @@ jobs:
           node scripts/ci/admin-subject-rebind-service-token.mjs > "$RUNNER_TEMP/rebind-service-token-audit.json"
       - name: Retain sanitized service-token audit
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: rebind-service-token-audit-${{ inputs.release_sha }}-${{ github.run_id }}
           path: ${{ runner.temp }}/rebind-service-token-audit.json
@@ -168,7 +168,7 @@ jobs:
           fi
       - name: Retain sanitized role audit
         if: always() && inputs.inspection == 'migration-role-audit'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: migration-role-audit-${{ inputs.release_sha }}-${{ github.run_id }}
           path: ${{ runner.temp }}/migration-role-audit.json
@@ -176,7 +176,7 @@ jobs:
           retention-days: 7
       - name: Retain non-executable disabled installation approval packet
         if: always() && inputs.inspection == 'rebind-install-packet'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: rebind-install-packet-${{ inputs.release_sha }}-${{ github.run_id }}
           path: ${{ runner.temp }}/rebind-install-packet.json
@@ -184,7 +184,7 @@ jobs:
           retention-days: 7
       - name: Retain sanitized probe checkpoint
         if: always() && inputs.inspection == 'migration-probe'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: migration-probe-${{ inputs.release_sha }}-${{ github.run_id }}
           path: ${{ runner.temp }}/migration-probe.json
@@ -254,7 +254,7 @@ jobs:
           fi
       - name: Retain sanitized target comparison
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: admin-rebind-install-target-${{ inputs.release_sha }}-${{ github.run_id }}
           path: ${{ runner.temp }}/install-target-diagnostic.json
@@ -343,7 +343,7 @@ jobs:
 
       - name: Upload sanitized identity evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: planetscale-cutover-identity-${{ inputs.release_sha }}
           path: ${{ runner.temp }}/planetscale-cutover-identity
@@ -406,7 +406,7 @@ jobs:
         run: node scripts/ci/planetscale-native-restore-inventory.mjs > "$RUNNER_TEMP/native-restore-inventory.json"
       - name: Retain only sanitized restore metadata
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: native-restore-inventory-${{ inputs.release_sha }}
           path: ${{ runner.temp }}/native-restore-inventory.json
