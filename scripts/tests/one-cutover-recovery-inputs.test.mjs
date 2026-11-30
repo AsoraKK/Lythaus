@@ -207,8 +207,8 @@ test('both protected native checkpoints must resolve on the exact branch and agr
     const resources = new Map();
     for (const receipt of Object.values(restores)) {
       const {database, databaseId, branchId} = receipt.target;
-      const branch = {id:branchId, name:'main', production:true, ready:true, deletion_protected:true, deleted_at:null};
-      const db = {id:databaseId, name:database};
+      const branch = {id:branchId, name:'main', production:true, ready:true, state:'ready', deletion_protected:true, deleted_at:null};
+      const db = {id:databaseId, name:database, kind:'postgresql'};
       const backup = {id:receipt.nativeBackupId, state:'success', protected:true, deleted_at:null,
         database_branch:{id:branchId, name:'main', deleted_at:null}, completed_at:receipt.nativeBackupCompletedAt,
         expires_at:receipt.nativeBackupExpiresAt};
