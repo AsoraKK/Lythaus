@@ -2,6 +2,7 @@
   "name": "lythaus-monorepo",
   "version": "1.0.0",
   "private": true,
+  "scarfSettings": { "enabled": false },
   "description": "Lythaus platform - Flutter clients with Cloudflare Workers and PlanetScale PostgreSQL",
   "scripts": {
     "prepare": "if [ \"$CI\" = \"true\" ]; then exit 0; fi; command -v npx >/dev/null 2>&1 && npx husky install || true",
@@ -124,8 +125,8 @@
   },
   "devDependencies": {
     "@openapitools/openapi-generator-cli": "^2.41.0",
-    "@redocly/cli": "^2.51.2",
-    "@stoplight/spectral-cli": "6.15.0",
+    "@redocly/cli": "^2.66.0",
+    "@stoplight/spectral-cli": "6.16.3",
     "@types/jest": "^30.0.0",
     "@types/pg": "^8.23.1",
     "ajv": "^8.17.1",
@@ -140,11 +141,11 @@
     "openapi-client-axios": "^7.7.0",
     "playwright": "^1.60.0",
     "tesseract.js": "^7.0.0",
-    "ts-jest": "^29.4.12",
+    "ts-jest": "^29.4.15",
     "ts-node": "^10.9.2",
     "typescript": "5.5.4",
     "wrangler": "^4.129.1",
-    "yaml": "^2.8.1"
+    "yaml": "^2.9.1"
   },
   "overrides": {
     "concurrently@10.0.5": {

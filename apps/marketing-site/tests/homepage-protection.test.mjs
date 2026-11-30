@@ -277,6 +277,7 @@ function assertRootToolingLockOnlyHasSecurityPatches(current = JSON.parse(readFi
     const key = `node_modules/${name}`;
     current.packages[key] = original.packages[key];
   }
+  applyReviewedToolVersions(original.packages[''].devDependencies, current.packages[''].devDependencies);
   assertExactImageAndQuotingPatches(current, original, 'package-lock.json');
   assert.deepEqual(current.packages['node_modules/undici'], {
     version: '7.30.1',
@@ -312,6 +313,16 @@ function assertRootToolingLockOnlyHasSecurityPatches(current = JSON.parse(readFi
     const packagePath = `node_modules/${name}`;
     current.packages[packagePath] = original.packages[packagePath];
   }
+  const toolingMetadata = {};
+  for (const name of ['@redocly/cli', '@stoplight/spectral-cli', 'ts-jest', 'yaml', '@scarf/scarf']) {
+    const key = `node_modules/${name}`;
+    toolingMetadata[key] = current.packages[key];
+    if (original.packages[key]) current.packages[key] = original.packages[key];
+    else delete current.packages[key];
+  }
+  assert.equal(createHash('sha256').update(JSON.stringify(canonicalMetadata(toolingMetadata))).digest('hex'),
+    'a3e8e150083508df24907868ae110f18156c89567322eeac6a9a13a7d92e8d3d',
+    'CLI/test dependencies must retain exact reviewed registry metadata');
   const { packages: baseline, ...baselineHeader } = original;
   const { packages, ...header } = current;
   assert.deepEqual(header, baselineHeader);
@@ -342,6 +353,18 @@ function assertJestWatcherDependencies(packages) {
   assert.equal(createHash('sha256').update(JSON.stringify(canonicalMetadata(helpers))).digest('hex'),
     '1df80741687acde7e86af41ff581849b37ba1830a8775562855a85ee47129c72',
     'Jest glob helpers must retain the exact reviewed registry metadata');
+}
+function applyReviewedToolVersions(baseline, current) {
+  const versions = {
+    '@redocly/cli': '^2.66.0',
+    '@stoplight/spectral-cli': '6.16.3',
+    'ts-jest': '^29.4.15',
+    yaml: '^2.9.1',
+  };
+  for (const [name, version] of Object.entries(versions)) {
+    assert.equal(current[name], version, `${name} must match the reviewed CLI/test dependency`);
+    baseline[name] = version;
+  }
 }
 const reviewedAstroPolicy = 'file:../../tools/marketing/astro-cache-policy';
 function assertMarketingLockOnlyHasSecurityPatch(current = JSON.parse(readFileSync(path.join(root, 'apps/marketing-site/package-lock.json'), 'utf8'))) {
@@ -889,6 +912,16 @@ test('Zod security patch rejects vulnerable or unreviewed metadata and unrelated
   }
 });
 
+test('tool upgrades reject a changed direct version or transitive tarball', () => {
+  const readLock = () => JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
+  const direct = readLock();
+  direct.packages[''].devDependencies['ts-jest'] = '*';
+  assert.throws(() => assertRootToolingLockOnlyHasSecurityPatches(direct), /ts-jest must match/);
+  const transitive = readLock();
+  transitive.packages['node_modules/@scarf/scarf'].resolved = 'https://example.invalid/changed.tgz';
+  assert.throws(() => assertRootToolingLockOnlyHasSecurityPatches(transitive), /exact reviewed registry metadata/);
+});
+
 test('Spectral security replacement rejects changed targets, metadata or resurrected vulnerable dependencies', () => {
   const readLock = () => JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
   for (const [packagePath, field, value] of [
@@ -1051,6 +1084,9 @@ export class AuthEmailEnvelope extends WorkerEntrypoint<EnvBindings> {
       assertSpectralAdapterReference(after.devDependencies);
       assert.equal(after.devDependencies.jest, '^30.5.2');
       before.devDependencies.jest = '^30.5.2';
+      applyReviewedToolVersions(before.devDependencies, after.devDependencies);
+      assert.deepEqual(after.scarfSettings, { enabled: false }, 'Spectral installation analytics must stay disabled');
+      before.scarfSettings = { enabled: false };
       assert.equal(after.overrides['fast-glob'], '$fast-glob', 'Spectral must retain the exact reviewed override');
       before.devDependencies['fast-glob'] = reviewedSpectralAdapter;
       before.overrides['fast-glob'] = '$fast-glob';
