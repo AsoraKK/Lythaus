@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import transition from '../../infrastructure/cloudflare/production-database-transition.json' with {type:'json'};
+import readback from '../../docs/evidence/production-cutover-bindings-2026-11-30.json' with {type:'json'};
 import { observedAccessChallenge, verifyPagesAsset, verifyProductionAdminReads, verifyProductionFlagsSession }
   from '../ci/verify-production-flags-session.mjs';
 
@@ -73,7 +73,7 @@ test('requires both ordinary main-frame API reads from the pinned Worker and act
 });
 
 test('requires a fresh top-level Access challenge at the exact production application', async () => {
-  const issuer = transition.destination.productionAdminDiagnostic.uiIssuer;
+  const issuer = readback.productionUi.issuer;
   const location = issuer + '/cdn-cgi/access/login/admin.lythaus.co?opaque=fixture';
   const challenge = (destination, status = 302) => response(flags, null, { status: () => status,
     request: { resourceType: () => 'document', isNavigationRequest: () => true }, headers: { location: destination } });

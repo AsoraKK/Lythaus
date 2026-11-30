@@ -1,6 +1,6 @@
 # New-core recovery rehearsal
 
-Lythaus (formerly Asora) selected a private, encrypted logical backup in its existing Cloudflare account alongside PlanetScale native backups. The later real-data rehearsal needs its own approval. It requires no live traffic change or downtime. A Cloudflare account lockout or service outage can make the R2 copy inaccessible. The public cutover remains **NOT READY**. [Production cutover](new-core-production-cutover.md) · [Canonical recovery gate](planetscale-restore.md)
+The approved recovery design uses a private, encrypted logical backup in its existing Cloudflare account alongside PlanetScale native backups. The later real-data rehearsal needs its own approval. It requires no live traffic change or downtime. A Cloudflare account lockout or service outage can make the R2 copy inaccessible. The public cutover remains **NOT READY**. [Production cutover](new-core-production-cutover.md) · [Canonical recovery gate](planetscale-restore.md)
 
 ## Destination and access
 

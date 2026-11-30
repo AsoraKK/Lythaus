@@ -1,0 +1,20 @@
+{
+  "observedAtUtc": "2026-11-30T11:28:11Z",
+  "source": "Cloudflare account API, read-only Worker deployments, versions, Hyperdrive and Access metadata",
+  "productionUi": {
+    "domain": "admin.lythaus.co",
+    "issuer": "https://asorateam.cloudflareaccess.com",
+    "applicationId": "2d440b64-6cde-48d7-b3cb-132129ee036f",
+    "audienceSha256": "d67cf2f89905b88266223d562aa75e9a51477b035cefdd3990f880b7d10549d8"
+  },
+  "productionBindings": [
+    {"worker":"lythaus-public-api-development","version":"7c1fcbea-b02a-4ea8-a34f-3e82a4605526","percent":100,"bindings":{"DB_APP_FRESH":"3e59f07db51345aa896333ca861d1adf"}},
+    {"worker":"lythaus-admin-api-development","version":"14f1b832-5f0e-45a3-a031-7fe775d53109","percent":100,"bindings":{"DB_ADMIN_FRESH":"6bfbb0eab42642e8ad294dbf59294ed3","DB_PRIVACY_FRESH":"bae909aa72e244bfa9b8ca8a948053b6"}},
+    {"worker":"lythaus-jobs-development","version":"10a22480-a262-4f30-bb62-9a9479357e98","percent":100,"bindings":{"DB_JOBS_FRESH":"442bb04b99004cb38c6974ec031d65ee","DB_PRIVACY_FRESH":"bae909aa72e244bfa9b8ca8a948053b6"}},
+    {"worker":"lythaus-auth-acceptance-coordinator-development","version":"53692f33-6de6-45cc-8b72-08e14c6998a6","percent":100,"bindings":{"DB_ADMIN_FRESH":"6bfbb0eab42642e8ad294dbf59294ed3"}}
+  ],
+  "activeProductionConnectorProperties":{"branchId":"vqa2g2xc9wsl","logicalDatabase":"postgres","cachingDisabled":true,"tlsMode":"verify-full"},
+  "reservedIsolatedConnector":"7e39fc4a286147988ed12df7a6322616",
+  "otherUnboundOldConnector":"ce4167041c64442a8031cbae9d51f200",
+  "newCoreProductionConnectorCount":0
+}

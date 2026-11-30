@@ -18,7 +18,7 @@ try {
   await db.query(`CREATE SCHEMA privacy; CREATE SCHEMA identity; CREATE SCHEMA system; CREATE SCHEMA moderation;
     CREATE TABLE privacy.legal_holds (active boolean);
     CREATE TABLE identity.auth_sessions (expires_at timestamptz);
-    CREATE TABLE identity.email_credentials (password_hash jsonb);
+    CREATE TABLE identity.email_credentials (user_id integer, verified_at timestamptz, password_hash jsonb);
     CREATE TABLE identity.admin_memberships (id integer, active boolean);
     CREATE TABLE moderation.cases (state text);
     CREATE TABLE system.audit_events (id integer);
@@ -35,7 +35,10 @@ try {
     GRANT USAGE ON SCHEMA identity,moderation TO lythaus_admin;
     GRANT USAGE ON SCHEMA identity TO lythaus_runtime;
     GRANT USAGE ON SCHEMA identity,system,privacy TO lythaus_privacy;
-    GRANT USAGE ON SCHEMA system TO lythaus_jobs;
+    GRANT USAGE ON SCHEMA identity,system TO lythaus_jobs;
+    GRANT SELECT ON identity.email_credentials TO lythaus_runtime,lythaus_jobs;
+    GRANT SELECT (user_id,verified_at) ON identity.email_credentials TO lythaus_admin;
+    GRANT SELECT (user_id), DELETE ON identity.email_credentials TO lythaus_privacy;
     GRANT SELECT ON identity.admin_memberships, moderation.cases TO lythaus_admin;
     GRANT EXECUTE ON FUNCTION identity.bootstrap_first_administrator(uuid,bytea,uuid,text) TO lythaus_admin;
     GRANT SELECT ON identity.auth_sessions TO lythaus_runtime;
@@ -54,7 +57,8 @@ try {
     assert.equal(row.candidate_count, '1');
     assert.match(row.candidate_login_sha256, /^[0-9a-f]{64}$/);
     assert.equal(row.class_restricted && row.candidate_restricted && row.inherit_only_edge && row.representative_read, true);
-    assert.equal(row.credential_hash_read || row.audit_update || row.membership_insert_or_update, false);
+    assert.equal(row.audit_update || row.membership_insert_or_update, false);
+    assert.equal(row.credential_hash_read, row === runtime);
     assert.equal(row.bootstrap_execute, row === admin);
     assert.equal(row.candidate_assumable_roles, '0');
     assert.equal(row.candidate_owned_objects, '0');
@@ -65,7 +69,9 @@ try {
   await db.query(`CREATE ROLE pscale_api_000000000004 LOGIN;
     GRANT lythaus_jobs TO pscale_api_000000000004 WITH INHERIT TRUE, SET FALSE;
     GRANT SELECT ON system.outbox_events TO lythaus_jobs;`);
-  assert.equal((await inspect()).every(row => row.inherit_only_edge && row.representative_read), true);
+  const qualified = await inspect();
+  assert.equal(qualified.every(row => row.inherit_only_edge && row.representative_read), true);
+  assert.equal(qualified.find(row => row.role_class === 'lythaus_jobs').credential_hash_read, true);
   for (const [login, role, allowed, denied] of [
     ['pscale_api_000000000001', 'lythaus_runtime', ['SELECT expires_at FROM identity.auth_sessions'], 'DELETE FROM identity.admin_memberships'],
     ['pscale_api_000000000002', 'lythaus_privacy', ['SELECT active FROM privacy.legal_holds', 'DELETE FROM identity.admin_memberships',
@@ -77,9 +83,13 @@ try {
     await db.query('SET SESSION AUTHORIZATION ' + login);
     try {
       for (const command of allowed) await db.query(command);
-      for (const command of [denied, 'SET ROLE '+role, 'SELECT password_hash FROM identity.email_credentials']) {
+      await db.query('SELECT user_id FROM identity.email_credentials WHERE false');
+      for (const command of [denied, 'SET ROLE '+role]) {
         await assert.rejects(db.query(command), {code:'42501'});
       }
+      const credentialRead = 'SELECT password_hash FROM identity.email_credentials WHERE false';
+      if (role === 'lythaus_runtime' || role === 'lythaus_jobs') await db.query(credentialRead);
+      else await assert.rejects(db.query(credentialRead), {code:'42501'});
     } finally { await db.query('RESET SESSION AUTHORIZATION'); }
   }
   await db.query(`GRANT lythaus_jobs TO pscale_api_000000000001 WITH INHERIT FALSE, SET TRUE;
@@ -94,7 +104,7 @@ try {
   assert.equal(compromised.candidate_owned_objects, '1');
   assert.ok(Number(compromised.candidate_direct_acl_dependencies) >= 2);
   assert.equal(compromised.credential_hash_read && compromised.bootstrap_execute, true);
-  console.log('PG17 verified four role classes, Privacy erasure, allowed reads, denied credentials, SET, ownership and direct grants.');
+  console.log('PG17 verified four role classes, Privacy erasure, per-role credential columns, denied SET, ownership and direct grants.');
 } finally {
   await db.end();
 }

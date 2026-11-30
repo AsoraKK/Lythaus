@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
 const require = createRequire(import.meta.url);
@@ -6,7 +7,7 @@ const wranglerRequire = createRequire(require.resolve('wrangler/package.json'));
 const { hash } = wranglerRequire('blake3-wasm');
 const flags = 'https://admin.lythaus.co/flags';
 const origin = new URL(flags).origin;
-const issuer = require('../../infrastructure/cloudflare/production-database-transition.json').destination.productionAdminDiagnostic.uiIssuer;
+const issuerSha256 = require('../../infrastructure/cloudflare/production-database-transition.json').destination.productionAdminDiagnostic.uiIssuerSha256;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const commit = /^[a-f0-9]{40}$/;
 
@@ -98,7 +99,8 @@ export async function observedAccessChallenge(response, page) {
       || response.fromServiceWorker() || response.request().redirectedFrom() || ![302, 303, 307].includes(response.status())) return false;
   try {
     const redirect = new URL(await response.headerValue('location'), flags);
-    return redirect.origin === issuer && redirect.pathname === '/cdn-cgi/access/login/admin.lythaus.co';
+    return createHash('sha256').update(redirect.origin).digest('hex') === issuerSha256
+      && redirect.pathname === '/cdn-cgi/access/login/admin.lythaus.co';
   } catch {
     return false;
   }

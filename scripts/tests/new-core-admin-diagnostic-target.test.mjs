@@ -57,7 +57,7 @@ function fixture() {
 test('new-core production comparison checks both providers and pins a single generated login', async () => {
   const f = fixture();
   assert.deepEqual(await inspectNewCoreDiagnosticTarget(f.input), {branchId, role:username,
-    originFingerprint:f.input.destination.originSha256,uiAudience:'synthetic-ui',uiIssuer:plan.destination.productionAdminDiagnostic.uiIssuer});
+    originFingerprint:f.input.destination.originSha256,uiAudience:'synthetic-ui',uiIssuerSha256:plan.destination.productionAdminDiagnostic.uiIssuerSha256});
   assert.equal(new Set(f.requests).size,9);
 });
 
@@ -84,7 +84,7 @@ test('provider drift rejects the target, generated role, TLS, parent, routes or 
     f => { f.service.name = 'another-worker'; }, f => { f.version.annotations['workers/tag'] = 'e'.repeat(40); },
     f => { f.bindings.shift(); }, f => { f.bindings[1].id = driveId; },
     f => { f.routes[0].script = 'another'; }, f => { f.routes.push({...f.routes[0],pattern:'admin.lythaus.co/api/admin/recovery/*'}); },
-    f => { f.app.aud = 'different'; }, f => { f.input.destination.productionAdminDiagnostic.uiIssuer = 'https://wrong.cloudflareaccess.com'; },
+    f => { f.app.aud = 'different'; }, f => { f.input.destination.productionAdminDiagnostic.uiIssuerSha256 = hash('https://wrong.cloudflareaccess.com'); },
   ]) {
     const f = fixture();
     change(f);
