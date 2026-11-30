@@ -45,11 +45,11 @@ export async function harness() {
   }};
 }
 
-export async function newPage(runtime, { width = 390, height = 900, textScale = 1, keyboardInset = 0, theme = 'light', actor = 'owner', scenario = '', caseId = randomUUID(), storageState } = {}) {
+export async function newPage(runtime, { width = 390, height = 900, textScale = 1, keyboardInset = 0, theme = 'light', actor = 'owner', scenario = '', caseId = randomUUID(), storageState, submissionMode = 'draft-only' } = {}) {
   const context = await runtime.browser.newContext({ viewport: { width, height },
     colorScheme: theme, locale: 'en-US', timezoneId: 'Etc/UTC',
     reducedMotion: 'reduce', serviceWorkers: 'block', storageState });
-  const result = { width, height, textScale, keyboardInset, theme, actor, errors: [], warnings: [], blocked: [],
+  const result = { width, height, textScale, keyboardInset, theme, actor, submissionMode, errors: [], warnings: [], blocked: [],
     writes: [], checks: [], screenshots: [], expectedHttpErrors: [], caseId };
   await context.route('**/*', route => {
     const url = new URL(route.request().url());
@@ -74,13 +74,19 @@ export async function newPage(runtime, { width = 390, height = 900, textScale = 
     else if (message.type() === 'error') result.errors.push(text);
     else if (message.type() === 'warning') result.warnings.push(text);
   });
-  const query = new URLSearchParams({ theme, actor, scenario, case: caseId,
+  const query = new URLSearchParams({ theme, actor, scenario, submissionMode, case: caseId,
     textScale: String(textScale), keyboardInset: String(keyboardInset) });
   await page.goto(runtime.origin + '/?' + query, { waitUntil: 'load' });
   await page.locator('flt-semantics-placeholder').waitFor({ timeout: 60000 });
   await page.locator('flt-semantics-placeholder').evaluate(element => element.click());
   await page.getByRole('button', { name: 'Open composer', exact: true }).waitFor();
   return { page, context, result };
+}
+
+export async function seedContentDraft(page, scope, value) {
+  const saved = await page.evaluate(({ scope, value }) =>
+    window.lythausSyntheticSeedContentDraft(scope, JSON.stringify(value)), { scope, value });
+  assert.equal(saved, true, 'The synthetic legacy draft must be saved to this actor’s local registry');
 }
 
 export async function enterText(page, input, text) {

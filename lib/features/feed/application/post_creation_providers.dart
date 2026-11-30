@@ -196,7 +196,9 @@ class PostCreationNotifier extends StateNotifier<PostCreationState> {
         ? pending.payload
         : registry.draft(_scope);
     final restoredText = saved?['body'] as String? ?? '';
-    final restoredMode = saved?['declaredCreationMode'];
+    final restoredMode = pending?.needsReentry == true
+        ? pending!.payload['declaredCreationMode']
+        : saved?['declaredCreationMode'];
     state = PostCreationState(
       text: restoredText,
       aiLabel: restoredMode == 'ai_assisted'

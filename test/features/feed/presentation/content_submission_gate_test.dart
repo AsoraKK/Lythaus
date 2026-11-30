@@ -267,6 +267,35 @@ void main() {
     },
   );
 
+  for (final entry in {'human': 'human', 'ai_assisted': 'assisted'}.entries) {
+    testWidgets('post re-entry preserves the original ${entry.key} mode', (
+      tester,
+    ) async {
+      const scope = 'post-create:draft-owner';
+      final fixture = _Fixture();
+      addTearDown(fixture.container.dispose);
+      final registry = fixture.registry;
+      await registry.refresh();
+      final original = await registry.beginDurable(scope, {
+        'body': 'Private text from an earlier session',
+        'declaredCreationMode': entry.key,
+      });
+      registry.activate(null);
+      await registry.ready;
+      registry.activate('draft-owner');
+      await registry.ready;
+      expect(registry.pending(scope)!.needsReentry, isTrue);
+      expect(registry.pending(scope)!.payload.containsKey('body'), isFalse);
+
+      await fixture.mount(tester, const CreatePostScreen());
+      final draft = fixture.container.read(postCreationProvider);
+      expect(draft.text, isEmpty);
+      expect(draft.aiLabel, entry.value);
+      expect(registry.pending(scope)?.key, original.key);
+      fixture.expectNoWrites(pendingCount: 1);
+    });
+  }
+
   testWidgets('private-image runtime enablement does not expose uploads', (
     tester,
   ) async {
