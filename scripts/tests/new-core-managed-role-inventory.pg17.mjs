@@ -14,21 +14,30 @@ try {
     current_setting('server_version_num')::int / 10000 AS major, current_user AS executor,
     inet_server_addr() = '127.0.0.1'::inet AS loopback`);
   assert.deepEqual(server, {name: 'fixture-xwkb9quljkzd', major: 17, executor: 'postgres', loopback: true});
-  assert.equal((await db.query("SELECT count(*)::int AS n FROM pg_namespace WHERE nspname IN ('privacy','identity','system')")).rows[0].n, 0);
-  await db.query(`CREATE SCHEMA privacy; CREATE SCHEMA identity; CREATE SCHEMA system;
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM pg_namespace WHERE nspname IN ('privacy','identity','system','moderation')")).rows[0].n, 0);
+  await db.query(`CREATE SCHEMA privacy; CREATE SCHEMA identity; CREATE SCHEMA system; CREATE SCHEMA moderation;
     CREATE TABLE privacy.legal_holds (active boolean);
     CREATE TABLE identity.auth_sessions (expires_at timestamptz);
     CREATE TABLE identity.email_credentials (password_hash jsonb);
-    CREATE TABLE identity.admin_memberships (id integer);
+    CREATE TABLE identity.admin_memberships (id integer, active boolean);
+    CREATE TABLE moderation.cases (state text);
     CREATE TABLE system.audit_events (id integer);
     CREATE TABLE system.outbox_events (dispatched_at timestamptz);
     CREATE FUNCTION identity.bootstrap_first_administrator(uuid,bytea,uuid,text) RETURNS boolean LANGUAGE SQL AS 'SELECT false';
     REVOKE EXECUTE ON FUNCTION identity.bootstrap_first_administrator(uuid,bytea,uuid,text) FROM PUBLIC;
     CREATE ROLE lythaus_runtime NOLOGIN NOINHERIT; CREATE ROLE lythaus_jobs NOLOGIN NOINHERIT;
-    CREATE ROLE lythaus_privacy NOLOGIN NOINHERIT;
+    CREATE ROLE lythaus_privacy NOLOGIN NOINHERIT; CREATE ROLE lythaus_admin NOLOGIN NOINHERIT;
     CREATE ROLE pscale_api_000000000001 LOGIN; CREATE ROLE pscale_api_000000000002 LOGIN;
     GRANT lythaus_runtime TO pscale_api_000000000001 WITH INHERIT TRUE, SET FALSE;
     GRANT lythaus_privacy TO pscale_api_000000000002 WITH INHERIT TRUE, SET FALSE;
+    CREATE ROLE pscale_api_000000000003 LOGIN;
+    GRANT lythaus_admin TO pscale_api_000000000003 WITH INHERIT TRUE, SET FALSE;
+    GRANT USAGE ON SCHEMA identity,moderation TO lythaus_admin;
+    GRANT USAGE ON SCHEMA identity TO lythaus_runtime;
+    GRANT USAGE ON SCHEMA identity,system,privacy TO lythaus_privacy;
+    GRANT USAGE ON SCHEMA system TO lythaus_jobs;
+    GRANT SELECT ON identity.admin_memberships, moderation.cases TO lythaus_admin;
+    GRANT EXECUTE ON FUNCTION identity.bootstrap_first_administrator(uuid,bytea,uuid,text) TO lythaus_admin;
     GRANT SELECT ON identity.auth_sessions TO lythaus_runtime;
     GRANT SELECT ON privacy.legal_holds TO lythaus_privacy;
     GRANT DELETE ON identity.admin_memberships,system.audit_events TO lythaus_privacy;`);
@@ -38,32 +47,54 @@ try {
     finally { await db.query('ROLLBACK'); }
   }
   assert.equal((await db.query(sql)).rows.length, 0, 'read-write session is ineligible');
-  const [jobs, privacy, runtime] = await inspect();
+  const [admin, jobs, privacy, runtime] = await inspect();
   assert.equal(jobs.candidate_count, '0');
   assert.equal(jobs.candidate_login_sha256, null);
-  for (const row of [privacy, runtime]) {
+  for (const row of [admin, privacy, runtime]) {
     assert.equal(row.candidate_count, '1');
     assert.match(row.candidate_login_sha256, /^[0-9a-f]{64}$/);
     assert.equal(row.class_restricted && row.candidate_restricted && row.inherit_only_edge && row.representative_read, true);
-    assert.equal(row.credential_hash_read || row.bootstrap_execute || row.audit_update || row.membership_insert_or_update, false);
+    assert.equal(row.credential_hash_read || row.audit_update || row.membership_insert_or_update, false);
+    assert.equal(row.bootstrap_execute, row === admin);
     assert.equal(row.candidate_assumable_roles, '0');
     assert.equal(row.candidate_owned_objects, '0');
     assert.equal(row.candidate_direct_acl_dependencies, '0');
   }
   assert.equal(privacy.membership_delete && privacy.audit_delete && privacy.legal_hold_table_read, true);
   assert.equal(runtime.membership_delete || runtime.audit_delete || runtime.legal_hold_table_read, false);
+  await db.query(`CREATE ROLE pscale_api_000000000004 LOGIN;
+    GRANT lythaus_jobs TO pscale_api_000000000004 WITH INHERIT TRUE, SET FALSE;
+    GRANT SELECT ON system.outbox_events TO lythaus_jobs;`);
+  assert.equal((await inspect()).every(row => row.inherit_only_edge && row.representative_read), true);
+  for (const [login, role, allowed, denied] of [
+    ['pscale_api_000000000001', 'lythaus_runtime', ['SELECT expires_at FROM identity.auth_sessions'], 'DELETE FROM identity.admin_memberships'],
+    ['pscale_api_000000000002', 'lythaus_privacy', ['SELECT active FROM privacy.legal_holds', 'DELETE FROM identity.admin_memberships',
+      'DELETE FROM system.audit_events'], 'UPDATE system.audit_events SET id=1'],
+    ['pscale_api_000000000003', 'lythaus_admin', ['SELECT active FROM identity.admin_memberships', 'SELECT state FROM moderation.cases'],
+      'UPDATE identity.admin_memberships SET active=false'],
+    ['pscale_api_000000000004', 'lythaus_jobs', ['SELECT dispatched_at FROM system.outbox_events'], 'DELETE FROM system.audit_events'],
+  ]) {
+    await db.query('SET SESSION AUTHORIZATION ' + login);
+    try {
+      for (const command of allowed) await db.query(command);
+      for (const command of [denied, 'SET ROLE '+role, 'SELECT password_hash FROM identity.email_credentials']) {
+        await assert.rejects(db.query(command), {code:'42501'});
+      }
+    } finally { await db.query('RESET SESSION AUTHORIZATION'); }
+  }
   await db.query(`GRANT lythaus_jobs TO pscale_api_000000000001 WITH INHERIT FALSE, SET TRUE;
     CREATE TABLE public.fixture_owned(id integer); ALTER TABLE public.fixture_owned OWNER TO pscale_api_000000000001;
     GRANT SELECT (password_hash) ON identity.email_credentials TO pscale_api_000000000001;
     GRANT EXECUTE ON FUNCTION identity.bootstrap_first_administrator(uuid,bytea,uuid,text) TO pscale_api_000000000001;`);
   const changed = await inspect();
-  assert.equal(changed[0].inherit_only_edge, false);
-  assert.equal(changed[2].candidate_parent_edges, '2');
-  assert.equal(changed[2].candidate_assumable_roles, '1');
-  assert.equal(changed[2].candidate_owned_objects, '1');
-  assert.ok(Number(changed[2].candidate_direct_acl_dependencies) >= 2);
-  assert.equal(changed[2].credential_hash_read && changed[2].bootstrap_execute, true);
-  console.log('PG17 managed class inventory verified missing candidates, class-specific denials, SET, ownership and direct grants.');
+  const compromised = changed.find(row => row.role_class === 'lythaus_runtime');
+  assert.equal(changed.some(row => row.role_class === 'lythaus_jobs' && !row.inherit_only_edge), true);
+  assert.equal(compromised.candidate_parent_edges, '2');
+  assert.equal(compromised.candidate_assumable_roles, '1');
+  assert.equal(compromised.candidate_owned_objects, '1');
+  assert.ok(Number(compromised.candidate_direct_acl_dependencies) >= 2);
+  assert.equal(compromised.credential_hash_read && compromised.bootstrap_execute, true);
+  console.log('PG17 verified four role classes, Privacy erasure, allowed reads, denied credentials, SET, ownership and direct grants.');
 } finally {
   await db.end();
 }

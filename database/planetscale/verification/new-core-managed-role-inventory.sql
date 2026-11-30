@@ -9,7 +9,7 @@ WITH target AS (
     AND NOT pg_catalog.pg_is_in_recovery()
     AND 'xwkb9quljkzd' = ANY(pg_catalog.regexp_split_to_array(current_setting('cluster_name'), '[^a-z0-9]+'))
 ), classes(name) AS (
-  VALUES ('lythaus_privacy'), ('lythaus_runtime'), ('lythaus_jobs')
+  VALUES ('lythaus_admin'), ('lythaus_privacy'), ('lythaus_runtime'), ('lythaus_jobs')
 ), candidates AS (
   SELECT membership.*, member.rolname, member.rolcanlogin, member.rolsuper,
     member.rolcreatedb, member.rolcreaterole, member.rolreplication, member.rolbypassrls
@@ -42,6 +42,8 @@ SELECT classes.name AS role_class, class.oid IS NOT NULL AS class_present,
   (SELECT count(*) FROM pg_catalog.pg_db_role_setting WHERE setrole IN (candidate.member, class.oid)) AS role_settings,
   (SELECT count(*) FROM pg_catalog.pg_user_mappings WHERE umuser IN (candidate.member, class.oid)) AS user_mappings,
   CASE classes.name
+    WHEN 'lythaus_admin' THEN has_column_privilege(candidate.member, 'identity.admin_memberships', 'active', 'SELECT')
+      AND has_column_privilege(candidate.member, 'moderation.cases', 'state', 'SELECT')
     WHEN 'lythaus_privacy' THEN has_column_privilege(candidate.member, 'privacy.legal_holds', 'active', 'SELECT')
     WHEN 'lythaus_runtime' THEN has_column_privilege(candidate.member, 'identity.auth_sessions', 'expires_at', 'SELECT')
     WHEN 'lythaus_jobs' THEN has_column_privilege(candidate.member, 'system.outbox_events', 'dispatched_at', 'SELECT')

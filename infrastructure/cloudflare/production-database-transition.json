@@ -28,6 +28,11 @@
     "branchId": "xwkb9quljkzd",
     "originSha256": "30458dae9a257fc30c567ae95f44975fc766233fb11fc15d2542399bbdcd3558",
     "schemaReceipt": "44045540354",
+    "productionAdminDiagnostic": {
+      "uiAudienceSha256": "d67cf2f89905b88266223d562aa75e9a51477b035cefdd3990f880b7d10549d8",
+      "managedRoleId": null,
+      "caCertificateId": null
+    },
     "isolatedAdminConnector": "7e39fc4a286147988ed12df7a6322616",
     "ownerAccess": {
       "applicationId": "edd1c92d-bb85-4cd3-b31b-5971a7b12d13",

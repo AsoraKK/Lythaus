@@ -4,6 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { verifyCloudflareAdminAccess } from './verify-cloudflare-admin-access.mjs';
 import { verifyHyperdriveTargets } from './verify-cloudflare-hyperdrive-targets.mjs';
+import { inspectNewCoreDiagnosticTarget } from './new-core-admin-diagnostic-target.mjs';
 import { branchQualifiedDatabaseTarget } from './planetscale-0021-target-identity.mjs';
 import { planetScaleServiceTokenAuthorizationHeader } from '../planetscale/service-token-auth.mjs';
 import { validateSubjectDiagnosticPolicy, SUBJECT_DIAGNOSTIC_MAX_WINDOW_SECONDS } from '../../apps/lythaus-admin-api/src/solo-recovery/diagnostic-policy.ts';
@@ -76,27 +77,31 @@ export async function buildSubjectDiagnosticPolicy({
   nowMs = Date.now(),
   verifyTargets = verifyHyperdriveTargets,
   intendedHumanPin,
+  inspectNewCore = false,
 } = {}) {
   if (environment.CLOUDFLARE_ACCOUNT_ID !== ACCOUNT_ID || !/^[a-f0-9]{64}$/.test(intendedHumanPin ?? '')
     || !/^[a-f0-9]{40}$/.test(environment.RELEASE_SHA ?? '') || environment.RELEASE_SHA !== environment.GITHUB_SHA) {
     throw new Error('subject_diagnostic_release_context_invalid');
   }
-  const roleIdentifiers = JSON.parse(environment.PSCALE_ROLE_IDENTIFIERS ?? '{}');
-  const databaseTarget = branchMetadata(
-    environment.PLANETSCALE_SCHEMA_READ_DATABASE_URL ?? '', roleIdentifiers,
-    environment.PSCALE_BRANCH_NAME ?? '',
-  );
+  const databaseTarget = inspectNewCore
+    ? await inspectNewCoreDiagnosticTarget({environment, fetchImpl})
+    : branchMetadata(environment.PLANETSCALE_SCHEMA_READ_DATABASE_URL ?? '',
+      JSON.parse(environment.PSCALE_ROLE_IDENTIFIERS ?? '{}'), environment.PSCALE_BRANCH_NAME ?? '');
   const { branchId, role } = databaseTarget;
-  await verifyPlanetScaleMainBranch(branchId, environment, fetchImpl);
+  if (!inspectNewCore) await verifyPlanetScaleMainBranch(branchId, environment, fetchImpl);
   const access = await verifyCloudflareAdminAccess({ environment, fetchImpl,
     verifyHuman: email => humanPin(environment.RELEASE_SHA, email) === intendedHumanPin });
   if (access.status !== 'verified' || access.adminApiAudienceMatchesSnapshot !== true) {
     throw new Error('subject_diagnostic_access_policy_unverified');
   }
   const adminAudience = access.applications.find(application => application.name === 'Lythaus Admin UI')?.audience;
-  if (!adminAudience || adminAudience === access.adminApiAudience) throw new Error('subject_diagnostic_ui_audience_invalid');
+  if (!adminAudience || adminAudience === access.adminApiAudience || (inspectNewCore && databaseTarget.uiAudience !== adminAudience)) {
+    throw new Error('subject_diagnostic_ui_audience_invalid');
+  }
   const domain = environment.PRODUCT_INTEGRITY_ACCESS_TEAM_DOMAIN ?? '';
-  if (!/^[a-z0-9-]+\.cloudflareaccess\.com$/.test(domain)) throw new Error('subject_diagnostic_access_issuer_invalid');
+  if (!/^[a-z0-9-]+\.cloudflareaccess\.com$/.test(domain) || (inspectNewCore && domain !== 'asorateam.cloudflareaccess.com')) {
+    throw new Error('subject_diagnostic_access_issuer_invalid');
+  }
   const response = await fetchImpl(`https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/access/organizations`, {
     method: 'GET', redirect: 'error', headers: { authorization: `Bearer ${environment.CLOUDFLARE_API_TOKEN}` },
     signal: AbortSignal.timeout(15_000),
@@ -104,20 +109,20 @@ export async function buildSubjectDiagnosticPolicy({
   const org = response.ok && await response.json();
   if (org?.success !== true || org.result?.auth_domain !== domain) throw new Error('subject_diagnostic_access_issuer_invalid');
 
-  const targets = await verifyTargets({
-    environment: { ...environment, HYPERDRIVE_VERIFY_IDS: adminBindingId() },
-    fetchImpl,
-    readOnlyGetOnly: true,
-  });
-  const adminBindings = targets.bindings?.filter((binding) => (
-    binding.worker === 'lythaus-admin-api-development' && binding.binding === 'DB_ADMIN_FRESH' && binding.roleClass === 'lythaus_admin'
-  )) ?? [];
-  if (targets.status !== 'pass' || targets.targetBranch !== 'main' || adminBindings.length !== 1
-    || targets.originFingerprint !== databaseTarget.originFingerprint
-    || adminBindings[0].hyperdriveId !== adminBindingId()
-    || adminBindings[0].originFingerprint !== databaseTarget.originFingerprint
-    || adminBindings[0].roleMatches !== true || adminBindings[0].runtimeRoleMatches !== true) {
-    throw new Error('subject_diagnostic_admin_hyperdrive_unverified');
+  if (!inspectNewCore) {
+    const targets = await verifyTargets({
+      environment: { ...environment, HYPERDRIVE_VERIFY_IDS: adminBindingId() },
+      fetchImpl, readOnlyGetOnly: true,
+    });
+    const adminBindings = targets.bindings?.filter(binding => binding.worker === 'lythaus-admin-api-development'
+      && binding.binding === 'DB_ADMIN_FRESH' && binding.roleClass === 'lythaus_admin') ?? [];
+    if (targets.status !== 'pass' || targets.targetBranch !== 'main' || adminBindings.length !== 1
+      || targets.originFingerprint !== databaseTarget.originFingerprint
+      || adminBindings[0].hyperdriveId !== adminBindingId()
+      || adminBindings[0].originFingerprint !== databaseTarget.originFingerprint
+      || adminBindings[0].roleMatches !== true || adminBindings[0].runtimeRoleMatches !== true) {
+      throw new Error('subject_diagnostic_admin_hyperdrive_unverified');
+    }
   }
   const now = Math.floor(nowMs / 1000);
   return validateSubjectDiagnosticPolicy({
@@ -160,8 +165,9 @@ export async function prepareSubjectDiagnosticPolicy({
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     if (process.argv[2] === '--stage-human') stageDiagnosticHuman(process.env);
-    else if (process.argv[2] === '--inspect') {
-      await buildSubjectDiagnosticPolicy({ intendedHumanPin: humanPin(process.env.RELEASE_SHA, process.env.EXPECTED_DIAGNOSTIC_HUMAN_EMAIL) });
+    else if (process.argv.length === 3 && ['--inspect','--inspect-new-core'].includes(process.argv[2])) {
+      await buildSubjectDiagnosticPolicy({ intendedHumanPin: humanPin(process.env.RELEASE_SHA, process.env.EXPECTED_DIAGNOSTIC_HUMAN_EMAIL),
+        inspectNewCore: process.argv[2] === '--inspect-new-core' });
       console.log('Protected issuer, audiences, human selectors and production database target verified.');
     } else if (process.argv.length === 2) await prepareSubjectDiagnosticPolicy();
     else throw new Error('subject_diagnostic_operation_invalid');
