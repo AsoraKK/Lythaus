@@ -387,7 +387,7 @@ jobs:
           ACTIVITY_PILOT_BROWSER_ENGINE=webkit node scripts/tests/activity-pilot.browser.mjs
       - name: Upload purpose-local synthetic visual evidence
         if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: activity-pilot-browser-evidence
           path: build/activity-pilot-browser
@@ -486,18 +486,18 @@ jobs:
         run: npm run openapi:docs
       - run: npm run openapi:test:contract
       - name: Upload OpenAPI contract artifacts
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: openapi-contract-artifacts
           path: |
             api/openapi/dist/openapi.json
       - name: Upload bundled OpenAPI spec
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: openapi.json
           path: api/openapi/dist/openapi.json
       - name: Upload OpenAPI docs
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: openapi-docs
           path: api/openapi/dist/index.html
@@ -550,7 +550,7 @@ jobs:
             exit 1
           fi
       - name: Publish immutable web release artifact
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: flutter-web-release
           path: build/web
@@ -574,7 +574,7 @@ jobs:
           NAVIGATION_BROWSER=webkit node scripts/tests/adaptive-shell.browser.mjs
       - name: Upload adaptive shell evidence
         if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: adaptive-shell-browser-evidence
           path: build/adaptive-shell-evidence
@@ -613,7 +613,7 @@ jobs:
         run: bash scripts/run-full-login-scale-diagnostic.sh
       - name: Upload failure-only WPE diagnosis
         if: ${{ always() && steps.approved_brand_gate.outcome == 'failure' }}
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: full-login-scale-wpe
           path: build/full-login-scale
@@ -621,7 +621,7 @@ jobs:
           retention-days: 7
       - name: Upload approved brand screenshots
         if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: approved-brand-browser-evidence
           path: build/brand-evidence
@@ -633,7 +633,7 @@ jobs:
         run: node --test scripts/tests/public-read-only-browser-policy.browser.mjs
       - name: Upload guest tag search browser evidence
         if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: guest-tag-search-browser-evidence
           path: build/guest-search-evidence
@@ -647,7 +647,7 @@ jobs:
         run: node --experimental-strip-types --test --test-timeout=600000 scripts/tests/profile-visual-qa.browser.mjs
       - name: Upload member profile visual evidence
         if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: member-profile-visual-evidence
           path: build/profile-visual-evidence
@@ -661,7 +661,7 @@ jobs:
         run: node scripts/tests/content-journey.browser.mjs
       - name: Upload content journey browser evidence
         if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: content-journey-browser-evidence
           path: build/content-journey-evidence
@@ -709,7 +709,7 @@ jobs:
         run: npm run marketing:test:browser
       - name: Upload marketing brand browser evidence
         if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: marketing-brand-browser-evidence
           path: ${{ runner.temp }}/lythaus-marketing-brand-evidence

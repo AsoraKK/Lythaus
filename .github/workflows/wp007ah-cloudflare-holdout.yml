@@ -179,7 +179,7 @@ jobs:
         shell: bash
         run: npm run authenticity:wp007ahr-build-transfer-manifest -- --output-cache "$OUTPUT_CACHE"
       - name: Upload one-day private transport artifact
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: wp007ah-holdout-${{ github.run_id }}
           path: ${{ runner.temp }}/wp007ah-holdout-${{ github.run_id }}
@@ -279,7 +279,7 @@ jobs:
         shell: bash
         run: npm run authenticity:wp007ahr-build-transfer-manifest -- --output-cache "$OUTPUT_CACHE"
       - name: Upload one-day private FLUX.1 transport artifact
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: wp007ahr4-flux1-${{ github.run_id }}
           path: ${{ runner.temp }}/wp007ahr4-flux1-${{ github.run_id }}

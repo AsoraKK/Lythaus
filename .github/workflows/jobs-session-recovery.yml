@@ -54,7 +54,7 @@ jobs:
           echo "count=$count" >> "$GITHUB_OUTPUT"
       - name: Download only the original sanitized baseline
         if: steps.locate.outputs.count == '1'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: jobs-session-recovery-${{ env.RECOVER_RUN_ID }}
           path: .artifacts/jobs-session/
@@ -67,7 +67,7 @@ jobs:
         run: node --experimental-strip-types scripts/ci/jobs-session-executor.mjs recover
       - name: Preserve sanitized recovery verification
         if: always() && steps.locate.outputs.count == '1'
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: jobs-session-restoration-${{ env.RECOVER_RUN_ID }}-${{ github.run_id }}
           path: .artifacts/jobs-session/restoration.json

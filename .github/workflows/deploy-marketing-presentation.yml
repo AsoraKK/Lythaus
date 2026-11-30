@@ -85,7 +85,7 @@ jobs:
           node scripts/ci/marketing-presentation-deployment.mjs scope
           node scripts/ci/marketing-presentation-deployment.mjs snapshot-surface
       - name: Preserve prior marketing deployment before activation
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: marketing-presentation-before-${{ inputs.release_sha }}
           path: ${{ runner.temp }}/marketing-presentation-release
@@ -216,7 +216,7 @@ jobs:
           jq -n --slurpfile before "$MARKETING_RELEASE_DIR/before.json" --slurpfile candidate "$MARKETING_RELEASE_DIR/candidate.json" --slurpfile artifact "$MARKETING_RELEASE_DIR/artifact.json" --slurpfile scope "$MARKETING_RELEASE_DIR/scope.json" \
             '{schemaVersion:1,releaseType:("MARKETING_"+$scope[0].status),ownerTest:true,sourceSha:$candidate[0].commitSha,previousDeployment:$before[0],deployment:$candidate[0],artifact:$artifact[0],scope:$scope[0],databaseRecovery:"NOT_APPLICABLE",recoveryCertified:false,workersDeployed:false,routes:"PASS",browser:"PASS",formFlow:"SYNTHETIC_INTERCEPTED",completedAt:now|todate}' > "$MARKETING_RELEASE_DIR/receipt.json"
       - name: Upload marketing-only release receipt
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: marketing-presentation-release-${{ inputs.release_sha }}
           path: ${{ runner.temp }}/marketing-presentation-release
@@ -248,7 +248,7 @@ jobs:
           fi
       - name: Preserve failure and rollback evidence
         if: ${{ always() && steps.predeploy.outcome == 'success' && steps.deploy.outcome != 'skipped' && (failure() || cancelled()) }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: marketing-presentation-failure-${{ inputs.release_sha }}
           path: ${{ runner.temp }}/marketing-presentation-release
