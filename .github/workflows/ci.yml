@@ -317,8 +317,8 @@ jobs:
           ref: 796be6129e0da2dbccd3f285aa7c34c2f201433a
           path: candidate
           persist-credentials: false
-      - name: Verify the exact full Admin module for isolated staging
-        run: bash scripts/ci/build-isolated-enrollment-module.sh
+      - name: Rebuild the exact historical Admin module with audited dependencies
+        run: bash scripts/tests/build-isolated-enrollment-rehearsal.sh
       - name: Rehearse signed owner and outsider sessions through the sealed Worker and disposable PG17
         env:
           WRANGLER_SEND_METRICS: 'false'

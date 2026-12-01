@@ -127,7 +127,13 @@ test('the full-stack CI workflow preserves the browser regression and remains ou
   const currentAction = 'uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9';
   const priorAction = 'uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f';
   assert.equal(current.split(currentAction).length - 1, 12);
-  const archivedQa = current.replaceAll(currentAction, priorAction).replace(addition, '');
+  const auditedRehearsal = '      - name: Rebuild the exact historical Admin module with audited dependencies\n'
+    + '        run: bash scripts/tests/build-isolated-enrollment-rehearsal.sh\n';
+  const priorRehearsal = '      - name: Verify the exact full Admin module for isolated staging\n'
+    + '        run: bash scripts/ci/build-isolated-enrollment-module.sh\n';
+  assert.equal(current.split(auditedRehearsal).length - 1, 1);
+  const archivedQa = current.replace(auditedRehearsal, priorRehearsal)
+    .replaceAll(currentAction, priorAction).replace(addition, '');
   assert.equal(blobHash(archivedQa), '2b9440cc882d47c2e9fe14b8f549742c251840a7');
   assert.equal(blobHash(predecessor.replace(nextStep, addition + nextStep)), REVIEWED_APP_INPUTS['.github/workflows/ci.yml'][2]);
   const entries = structuredClone(REVIEWED_APP_INPUTS);
