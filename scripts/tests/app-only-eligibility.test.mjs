@@ -56,16 +56,21 @@ test('full-stack recovery and focus changes stay outside the reviewed app-only i
       ['test/features/feed/presentation/content_submission_gate_test.dart', 'fdfe32f9b0c1f55605802ca16e5cd8755fe8b2c9', '10fca5ea6660990544044c3a1d290b98bc3ccddc'],
       ['scripts/tests/flutter-auth.browser.mjs', 'acb42105796a23b568fe5918136fd343e6adda82', '465a16a277b069612dce18529ace9d897aa22828'],
     ];
+    const generatedClient = 'lib/generated/api_client';
     git('read-tree', 'HEAD');
     git('add', '--', 'lib/core/config/web_release_reload_gate.dart',
       'test/core/config/web_release_reload_gate_test.dart',
-      ...fullStackChanges.map(([file]) => file));
+      generatedClient, ...fullStackChanges.map(([file]) => file));
     const candidateTree = git('write-tree');
     for (const name of ['lib', 'test', 'scripts/tests/flutter-auth.browser.mjs']) {
       const entries = structuredClone(REVIEWED_APP_INPUTS);
       entries[name][2] = git('rev-parse', `${candidateTree}:${name}`);
       assert.throws(() => assertReviewedEntries(entries), /reviewed app input/, name);
     }
+    // Check the integrated Admin client before restoring the exact protected-main subtree.
+    assert.equal(git('rev-parse', `${candidateTree}:${generatedClient}`), '2cabc865354fd0d1c82aee079e516f54b875a998');
+    git('rm', '--cached', '-r', '-q', '--', generatedClient);
+    git('read-tree', `--prefix=${generatedClient}/`, 'ccf1e6ce41200e2dc9c4552311efb7adb1d48281');
     // Restore only the exact prior identities in the temporary index.
     // A fresh squash checkout may lack their contents, but a Git tree records hashes.
     for (const [file, prior, current] of fullStackChanges) {
@@ -123,6 +128,11 @@ test('the full-stack CI workflow preserves the browser regression and remains ou
   const nextStep = '      - name: Build live reload gate Flutter fixture\n';
   const blobHash = input => execFileSync('git', ['hash-object', '--stdin'], { input, encoding: 'utf8' }).trim();
   assert.ok(current.includes(addition + nextStep));
+  const cutoverStep = '      - run: node --test scripts/tests/production-database-cutover.test.mjs\n';
+  const diagnosticTest = '          scripts/tests/new-core-admin-diagnostic-target.test.mjs\n';
+  assert.equal(blobHash(current), 'c67393d574dffc9d9801f81b302258646d6c7757', 'exact integrated full-stack workflow');
+  const protectedMain = current.replace(cutoverStep, '').replace(diagnosticTest, '');
+  assert.equal(blobHash(protectedMain), '156a34a9e57b959254bfb9fd7d73b271cdc882d2', 'exact protected-main workflow');
   // Reverse the 12 reviewed artifact-action upgrades and the synthetic step to
   // recover the exact archived QA workflow, including all step positions.
   const currentAction = 'uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9';
@@ -133,7 +143,7 @@ test('the full-stack CI workflow preserves the browser regression and remains ou
   const priorRehearsal = '      - name: Verify the exact full Admin module for isolated staging\n'
     + '        run: bash scripts/ci/build-isolated-enrollment-module.sh\n';
   assert.equal(current.split(auditedRehearsal).length - 1, 1);
-  const archivedQa = current.replace(auditedRehearsal, priorRehearsal)
+  const archivedQa = protectedMain.replace(auditedRehearsal, priorRehearsal)
     .replaceAll(currentAction, priorAction).replace(addition, '');
   assert.equal(blobHash(archivedQa), '2b9440cc882d47c2e9fe14b8f549742c251840a7');
   assert.equal(blobHash(predecessor.replace(nextStep, addition + nextStep)), REVIEWED_APP_INPUTS['.github/workflows/ci.yml'][2]);
