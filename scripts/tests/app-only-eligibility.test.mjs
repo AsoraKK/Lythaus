@@ -54,13 +54,14 @@ test('full-stack recovery and focus changes stay outside the reviewed app-only i
       ['lib/features/feed/application/post_creation_providers.dart', '42c91ee945f22eaacc9f6ac8b0811390633e0bd8', 'bc4ca4f07f315d199f6b725634f1fa00781b60ee'],
       ['test/browser/content_journey_entry.dart', 'ac4f400763ad776850cee2d1ef68c399faae00af', '223edde463effac69e168a44f1282e6465801f24'],
       ['test/features/feed/presentation/content_submission_gate_test.dart', 'fdfe32f9b0c1f55605802ca16e5cd8755fe8b2c9', '10fca5ea6660990544044c3a1d290b98bc3ccddc'],
+      ['scripts/tests/flutter-auth.browser.mjs', 'acb42105796a23b568fe5918136fd343e6adda82', '465a16a277b069612dce18529ace9d897aa22828'],
     ];
     git('read-tree', 'HEAD');
     git('add', '--', 'lib/core/config/web_release_reload_gate.dart',
-      'test/core/config/web_release_reload_gate_test.dart', 'scripts/tests/flutter-auth.browser.mjs',
+      'test/core/config/web_release_reload_gate_test.dart',
       ...fullStackChanges.map(([file]) => file));
     const candidateTree = git('write-tree');
-    for (const name of ['lib', 'test']) {
+    for (const name of ['lib', 'test', 'scripts/tests/flutter-auth.browser.mjs']) {
       const entries = structuredClone(REVIEWED_APP_INPUTS);
       entries[name][2] = git('rev-parse', `${candidateTree}:${name}`);
       assert.throws(() => assertReviewedEntries(entries), /reviewed app input/, name);
