@@ -19,7 +19,7 @@ import { handleMonthlyContextReview } from './monthly-context-review.ts';
 import { appealOutcomeAuditPlan, assertActionableModerationCase, evaluateAppealFromRecords, parseAppealAdjudicationRequest, type AppealAdjudicationRecord, type AppealVoteRecord } from './runtime-policy.ts';
 import { reopenModerationCase } from './moderation-rereview-runtime.ts';
 import { assertExpectedModerationReviewCycle } from '../../../packages/db/src/moderation-review-cycle.ts';
-import { assertWaitlistAdminRole, assertWaitlistStatusTransition, parseWaitlistId, parseWaitlistRetentionHoldUpdate, parseWaitlistStatusUpdate, requireWaitlistEncryptionKey, waitlistAuditMetadata, waitlistPageRequest, WAITLIST_SEARCH_MAX_CANDIDATES } from './waitlist-runtime-policy.ts';
+import { LEGACY_WAITLIST_STATUS_SQL, assertWaitlistAdminRole, assertWaitlistStatusTransition, parseWaitlistStatusUpdate, parseWaitlistId, parseWaitlistRetentionHoldUpdate, requireWaitlistEncryptionKey, waitlistAuditMetadata, waitlistPageRequest, WAITLIST_SEARCH_MAX_CANDIDATES } from './waitlist-runtime-policy.ts';
 import {
   createWaitlistEntry,
   deleteWaitlistEntry,
@@ -27,6 +27,7 @@ import {
   getAdminEmailHealth,
   getAdminUser,
   inviteAdminUser,
+  inviteWaitlistContact,
   listAdminUsers,
   patchAdminUser,
   resendAdminVerification,
@@ -43,6 +44,7 @@ interface Env extends EnvBindings {
   ACCESS_AUDIENCES?: string;
   COMMUNITY_APPEAL_RULES_VERSION?: string;
   MONTHLY_REPUTATION_CONTEXT_RULES?: string;
+  WAITLIST_INVITE_SCHEMA_ENABLED?: string;
   SUPPORT_FEEDBACK_ENABLED?: string;
   SUPPORT_FEEDBACK_POLICY?: string;
 }
@@ -61,7 +63,7 @@ const ADMIN_ERROR_CODES = new Set([
   'overview_owner_required', 'overview_unavailable', 'overview_invalid_period',
   'admin_mutation_content_type_invalid', 'admin_mutation_origin_invalid', 'admin_role_required', 'admin_subject_key_not_configured',
   'auth_data_unavailable', 'auth_email_dispatch_unavailable', 'confirmation_required',
-  'email_already_verified', 'email_change_requires_public_flow', 'idempotency_in_progress', 'idempotency_key_reused', 'idempotency_key_required', 'invalid_email',
+  'email_already_verified', 'email_change_requires_public_flow', 'idempotency_in_progress', 'idempotency_key_reused', 'idempotency_key_required', 'idempotency_outcome_unknown', 'invalid_email',
   'ai_assisted_character_limit_exceeded', 'ai_generated_public_content_blocked',
   'appeal_adjudication_decision_invalid', 'appeal_adjudication_locked',
   'appeal_adjudication_list_forbidden', 'appeal_adjudication_not_recorded', 'appeal_adjudicator_conflict',
@@ -77,7 +79,8 @@ const ADMIN_ERROR_CODES = new Set([
   'invalid_waitlist_search', 'invalid_waitlist_source', 'legal_hold_not_found',
   'moderation_case_already_resolved', 'moderation_case_not_found', 'moderation_declaration_missing',
   'moderation_case_superseded', 'rate_limit_exceeded', 'reason_code_required',
-  'profile_editing_unavailable', 'request_too_large', 'reviewer_qualification_state_invalid', 'unknown_field', 'user_email_exists', 'user_not_found', 'waitlist_duplicate', 'waitlist_not_found', 'waitlist_search_limit_exceeded', 'waitlist_status_transition_invalid', 'waitlist_unavailable',
+  'profile_editing_unavailable', 'request_too_large', 'reviewer_qualification_state_invalid', 'unknown_field', 'user_email_exists', 'user_not_found', 'waitlist_duplicate', 'waitlist_not_found', 'waitlist_search_limit_exceeded', 'waitlist_status_transition_invalid', 'waitlist_invite_not_eligible', 'waitlist_status_managed', 'waitlist_unavailable',
+  'waitlist_invites_disabled',
 ]);
 
 function adminError(error: unknown): { exposedCode: string; internalCode: string; status: number } {
@@ -86,12 +89,12 @@ function adminError(error: unknown): { exposedCode: string; internalCode: string
   const status = exposedCode === 'admin_request_failed' || exposedCode === 'appeal_adjudication_not_recorded' ? 500
     : ['access_verification_not_configured', 'admin_subject_key_not_configured', 'waitlist_unavailable', 'account_support_unavailable', 'overview_unavailable'].includes(exposedCode) ? 503
     : ['access_required', 'access_assertion_invalid', 'access_subject_missing'].includes(exposedCode) ? 401
-      : ['auth_data_unavailable', 'auth_email_dispatch_unavailable'].includes(exposedCode) ? 503
+            : ['auth_data_unavailable', 'auth_email_dispatch_unavailable', 'waitlist_invites_disabled'].includes(exposedCode) ? 503
         : ['admin_role_required', 'admin_mutation_origin_invalid', 'account_support_owner_required', 'overview_owner_required', 'community_appeal_triage_not_allowed', 'monthly_context_actor_not_allowed', 'appeal_adjudication_list_forbidden', 'profile_editing_unavailable'].includes(exposedCode) ? 403
           : ['appeal_profile_access_unavailable', 'appeal_resolution_unavailable', 'community_appeals_unavailable', 'monthly_context_unavailable'].includes(exposedCode) ? 503
             : ['community_appeal_state_conflict', 'monthly_context_idempotency_reused', 'monthly_context_revision_conflict', 'monthly_context_rules_locked', 'monthly_context_scope_changed', 'moderation_case_revision_conflict', 'moderation_case_state_conflict'].includes(exposedCode) ? 409
           : exposedCode === 'not_found' || exposedCode.endsWith('_not_found') ? 404
-              : ['appeal_adjudication_locked', 'appeal_already_resolved', 'email_already_verified', 'idempotency_in_progress', 'idempotency_key_reused', 'moderation_case_already_resolved', 'moderation_case_superseded', 'moderation_declaration_missing', 'user_email_exists', 'waitlist_duplicate', 'waitlist_status_transition_invalid'].includes(exposedCode) ? 409
+              : ['appeal_adjudication_locked', 'appeal_already_resolved', 'email_already_verified', 'idempotency_in_progress', 'idempotency_key_reused', 'idempotency_outcome_unknown', 'moderation_case_already_resolved', 'moderation_case_superseded', 'moderation_declaration_missing', 'user_email_exists', 'waitlist_duplicate', 'waitlist_status_transition_invalid', 'waitlist_status_managed', 'waitlist_invite_not_eligible'].includes(exposedCode) ? 409
               : exposedCode === 'waitlist_search_limit_exceeded' ? 422
                 : exposedCode === 'request_too_large' ? 413
                 : exposedCode === 'admin_mutation_content_type_invalid' ? 415
@@ -187,6 +190,7 @@ interface WaitlistRow {
   created_at: string | Date;
   cursor_timestamp: string;
   retention_hold: boolean;
+  invite_delivery_state: string;
 }
 
 export async function listWaitlist(request: Request, env: Env, actor: AdminActor, correlation: string, runQuery: typeof query = query): Promise<Response> {
@@ -205,21 +209,36 @@ export async function listWaitlist(request: Request, env: Env, actor: AdminActor
   if (filters.createdBefore) conditions.push(`w.created_at < ${addValue(filters.createdBefore)}::timestamptz`);
   if (page.cursor) conditions.push(`(w.created_at, w.id) < (${addValue(page.cursor.timestamp)}::timestamptz, ${addValue(page.cursor.id)}::uuid)`);
   const limitValue = addValue(filters.query ? WAITLIST_SEARCH_MAX_CANDIDATES + 1 : page.limit + 1);
+  const inviteDeliveryProjection = env.WAITLIST_INVITE_SCHEMA_ENABLED === 'true'
+    ? `COALESCE((SELECT CASE WHEN wi.revoked_at IS NOT NULL THEN 'revoked'
+                             WHEN wi.redeemed_at IS NOT NULL OR t.consumed_at IS NOT NULL THEN 'redeemed'
+                             WHEN o.state IN ('bounced', 'complained', 'rejected') THEN o.state
+                             WHEN o.state = 'failed' AND o.provider_error_category IS DISTINCT FROM 'transient' THEN 'delivery_attention'
+                             WHEN t.expires_at <= now() AND t.superseded_at IS NULL THEN 'expired'
+                             ELSE o.state END
+                   FROM marketing.waitlist_invites wi
+                   LEFT JOIN system.transactional_email_outbox o ON o.id=wi.outbox_id
+                   LEFT JOIN identity.email_verification_tokens t ON t.id=wi.challenge_id
+                WHERE wi.waitlist_id=w.id
+                ORDER BY wi.created_at DESC LIMIT 1), 'not_invited')::text AS invite_delivery_state`
+    : `'not_invited'::text AS invite_delivery_state`;
   const [records, summaryResult] = await Promise.all([
     runQuery<WaitlistRow>(env.DB_ADMIN_FRESH,
       `SELECT w.id, convert_from(w.email_ciphertext, 'utf8') AS email_ciphertext,
               w.encryption_key_version, w.status, w.source, w.created_at,
               to_char(w.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_timestamp,
-              w.retention_hold
+              w.retention_hold,
+              ${inviteDeliveryProjection}
          FROM marketing.waitlist_signups w
         WHERE ${conditions.join(' AND ')}
         ORDER BY w.created_at DESC, w.id DESC
         LIMIT ${limitValue}`,
       values),
-    runQuery<{ total_waiting: string; last_7_days: string; last_24_hours: string }>(env.DB_ADMIN_FRESH,
+    runQuery<{ total_waiting: string; last_7_days: string; last_24_hours: string; legacy_status: boolean }>(env.DB_ADMIN_FRESH,
       `SELECT count(id) FILTER (WHERE status = 'waiting')::text AS total_waiting,
               count(id) FILTER (WHERE created_at >= now() - interval '7 days')::text AS last_7_days,
-              count(id) FILTER (WHERE created_at >= now() - interval '24 hours')::text AS last_24_hours
+              count(id) FILTER (WHERE created_at >= now() - interval '24 hours')::text AS last_24_hours,
+              (${LEGACY_WAITLIST_STATUS_SQL}) AS legacy_status
          FROM marketing.waitlist_signups`),
   ]);
   const decryptedCandidates = filters.query ? await Promise.all(records.rows.slice(0, WAITLIST_SEARCH_MAX_CANDIDATES).map(async row => ({
@@ -235,6 +254,7 @@ export async function listWaitlist(request: Request, env: Env, actor: AdminActor
       id: row.id,
       email: searchMatch?.row.id === row.id ? searchMatch.email : await decryptField({ ciphertext: row.email_ciphertext, encryptionKeyVersion: row.encryption_key_version }, encryptionKey),
       status: row.status,
+      inviteDeliveryState: row.invite_delivery_state,
       source: row.source,
       createdAt: new Date(row.created_at).toISOString(),
       retentionHold: row.retention_hold,
@@ -253,6 +273,8 @@ export async function listWaitlist(request: Request, env: Env, actor: AdminActor
     }), hasSearch: Boolean(filters.query), statusFilter: filters.status, sourceFilter: filters.source })]);
   return json({
     items,
+    inviteFeatureEnabled: env.WAITLIST_INVITE_SCHEMA_ENABLED === 'true',
+    manualStatusEnabled: env.WAITLIST_INVITE_SCHEMA_ENABLED !== 'true' && summaryResult.rows[0]?.legacy_status === true,
     nextCursor: hasMore && tail ? encodeCursor({ timestamp: tail.cursor_timestamp, id: tail.id }) : null,
     summary: {
       totalWaiting: Number(summaryResult.rows[0]?.total_waiting ?? 0),
@@ -265,14 +287,16 @@ export async function listWaitlist(request: Request, env: Env, actor: AdminActor
 async function updateWaitlistStatus(request: Request, env: Env, actor: AdminActor, rawId: string, correlation: string): Promise<Response> {
   assertWaitlistAdminRole(actor.role);
   const id = parseWaitlistId(rawId);
+  if (env.WAITLIST_INVITE_SCHEMA_ENABLED === 'true') throw new Error('waitlist_status_managed');
   const input = rejectUnknownFields(await readBoundedJson(request), ['status', 'reasonCode', 'confirmation']);
   const status = parseWaitlistStatusUpdate(input);
   const reasonCode = parseReasonCode(input.reasonCode);
   requireConfirmation(input.confirmation, `UPDATE WAITLIST STATUS ${id} TO ${status.toUpperCase()}`);
   const result = await transaction(env.DB_ADMIN_FRESH, async (client) => {
-    const current = await client.query<{ status: string }>(
-      `SELECT status FROM marketing.waitlist_signups WHERE id = $1 FOR UPDATE`, [id]);
+    const current = await client.query<{ status: string; legacy_status: boolean }>(
+      `SELECT status, (${LEGACY_WAITLIST_STATUS_SQL}) AS legacy_status FROM marketing.waitlist_signups WHERE id = $1 FOR UPDATE`, [id]);
     if (current.rowCount !== 1) throw new Error('waitlist_not_found');
+    if (current.rows[0].legacy_status !== true) throw new Error('waitlist_status_managed');
     const previousStatus = current.rows[0].status;
     assertWaitlistStatusTransition(previousStatus, status);
     if (previousStatus !== status) {
@@ -1339,6 +1363,11 @@ export default {
       if (request.method === 'POST' && waitlistStatus) {
         assertAdminMutationRequest(request, env.CORS_ALLOWED_ORIGINS);
         return cors(await updateWaitlistStatus(request, env, actor, waitlistStatus[1], id));
+      }
+      const waitlistInvite = url.pathname.match(/^\/api\/admin\/waitlist\/([^/]+)\/invite$/);
+      if (request.method === 'POST' && waitlistInvite) {
+        assertAdminMutationRequest(request, env.CORS_ALLOWED_ORIGINS);
+        return cors(await inviteWaitlistContact(request, keeperEnv, actor, waitlistInvite[1], id));
       }
       const waitlistRetentionHold = url.pathname.match(/^\/api\/admin\/waitlist\/([^/]+)\/retention-hold$/);
       if (request.method === 'POST' && waitlistRetentionHold) {

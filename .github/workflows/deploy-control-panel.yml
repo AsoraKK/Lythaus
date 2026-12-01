@@ -207,7 +207,7 @@ jobs:
 
       - name: Upload control-panel deployment evidence
         if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: control-panel-pages-evidence-${{ inputs.release_sha }}
           if-no-files-found: warn

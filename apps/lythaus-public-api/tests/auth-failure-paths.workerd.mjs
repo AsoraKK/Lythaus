@@ -293,6 +293,15 @@ describe('Public API authentication failures in native Workerd', { timeout: 180_
   before(async () => { fixture = await createFixture(); });
   after(async () => { await fixture?.dispose(); });
 
+  test('private auth errors retain their complete contract under default compression negotiation', async () => {
+    const response = await fixture.request('/api/auth/email', {
+      mode: 'login', email: 'not-an-email', password: 'synthetic login input',
+    }, { acceptEncoding: null });
+    const encoding = response.headers.get('mf-content-encoding');
+    assert.ok(['gzip', 'br'].includes(encoding), 'Miniflare must report a supported compressed response');
+    assertPrivateError(response, await response.json(), 400, 'invalid_email', { 'mf-content-encoding': encoding });
+  });
+
   test('provider failures fail closed before account or email intent persistence', async () => {
     const cases = [
       { name: 'screening redirect', screening: 'redirect', expected: 'password_screening_unavailable', expectedStatus: 503, screeningCalls: 1, turnstileCalls: 0 },
@@ -423,16 +432,16 @@ describe('Public API authentication failures in native Workerd', { timeout: 180_
     await fixture.insertChallenge(user.id, validToken, 'valid');
 
     for (const token of [expiredToken, supersededToken]) {
-      const stale = await fixture.request('/api/auth/email/verify', { token, password: ownerPassword });
+      const stale = await fixture.request('/api/auth/email/verify', { token, email, password: ownerPassword });
       assertPrivateError(stale, await stale.json(), 400, 'verification_token_invalid');
       assert.equal((await fixture.account(email)).verified_at, null, 'stale evidence cannot verify or replace the credential');
     }
 
-    const verified = await fixture.request('/api/auth/email/verify', { token: validToken, password: ownerPassword });
+    const verified = await fixture.request('/api/auth/email/verify', { token: validToken, email, password: ownerPassword });
     assert.equal(verified.status, 200);
     assert.deepEqual(await verified.json(), { state: 'verified' });
     assert.ok((await fixture.account(email)).verified_at);
-    const replayedProof = await fixture.request('/api/auth/email/verify', { token: validToken, password: ownerPassword });
+    const replayedProof = await fixture.request('/api/auth/email/verify', { token: validToken, email, password: ownerPassword });
     assertPrivateError(replayedProof, await replayedProof.json(), 400, 'verification_token_invalid');
     assert.equal(await fixture.sessionCount(user.id), 0, 'verification does not silently create an authenticated session');
 
@@ -470,7 +479,7 @@ describe('Public API authentication failures in native Workerd', { timeout: 180_
       const verificationMessage = await fixture.emailEnvelope(email, 'verification');
       assert.equal(verificationMessage.to, email);
       const verified = await fixture.request('/api/auth/email/verify', {
-        token: verificationMessage.token, password: ownerPassword,
+        token: verificationMessage.token, email, password: ownerPassword,
       });
       assert.equal(verified.status, 200);
       assert.deepEqual(await verified.json(), { state: 'verified' });
@@ -727,6 +736,7 @@ async function createFixture() {
     bindings: {
       DB_APP_FRESH: { role: 'lythaus_runtime' },
       ENVIRONMENT: 'local', EXPECTED_HOSTNAMES: 'api.lythaus.test',
+      WAITLIST_INVITES_REQUIRED: 'false',
       CORS_ALLOWED_ORIGINS: 'https://app.lythaus.test',
       WORKER_VERSION: { id: uuidv7(), tag: 'synthetic-auth-workerd' },
       AUTH_PASSWORD_PEPPER_V1: randomBytes(32).toString('base64'),
@@ -825,7 +835,7 @@ async function createFixture() {
     email: fixtureEmail,
     idempotencyKey: fixtureIdempotencyKey,
     rateLimitIp() { return `${ipPrefix}::ffff`; },
-    async request(path, body, options = {}) {
+    async request(path, body, { acceptEncoding = 'gzip', ...options } = {}) {
       const ip = options.ip ?? `${ipPrefix}::${(++requestSequence).toString(16)}`;
       const scope = ['/api/auth/email', '/api/auth/email/verify'].includes(path) ? `auth:${path}` : 'public-api';
       rateLimitSubjects.set(`${scope}\u0000${ip}`, { scope, subject: ip });
@@ -836,6 +846,7 @@ async function createFixture() {
         rateLimitSubjects.set(`${addressScope}\u0000${addressLookup}`, { scope: addressScope, subject: addressLookup });
       }
       const headers = new Headers({ 'content-type': 'application/json', 'cf-connecting-ip': ip });
+      if (acceptEncoding !== null) headers.set('accept-encoding', acceptEncoding);
       if (options.idempotencyKey) headers.set('idempotency-key', options.idempotencyKey);
       if (options.access) headers.set('authorization', `Bearer ${options.access}`);
       const response = await worker.dispatchFetch(`https://api.lythaus.test${path}`, {

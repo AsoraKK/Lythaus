@@ -120,14 +120,28 @@ for(const {name,engine,width,ownerResponseDelayMs} of scenarios) {
       await target.locator('flt-semantics-placeholder').waitFor({timeout:60000});
       await target.locator('flt-semantics-placeholder').evaluate(node=>node.click());
     }
-    async function openSettingsFromReadyProfile() {
-      await page.getByRole('button',{name:/^Profile(?:\b|$)/}).click();
-      if(width<700){
-        await page.getByLabel(/Reputation New, new, active/).waitFor();
-        await page.getByLabel(/^Monthly level unavailable/).waitFor();
+    async function openSettingsFromReadyProfile({profileAlreadyOpen=false}={}) {
+      if(!profileAlreadyOpen){
+        await page.getByRole('button',{name:'Menu',exact:true}).click();
+        await page.getByRole('button',{name:'Profile',exact:true}).click();
       }
-      await page.getByRole('button',{name:'Open settings',exact:true}).waitFor();
-      await page.getByRole('button',{name:'Open settings',exact:true}).click();
+      const settings=page.getByRole('button',{name:'Open settings',exact:true});
+      await settings.waitFor();
+      if(width<700){
+        await page.mouse.move(width/2,500);
+        await page.mouse.wheel(0,-2000);
+        for(const readiness of [
+          page.locator('flt-semantics span').filter({hasText:/Reputation New, new, active/}),
+          page.getByLabel(/^Monthly level unavailable/),
+        ]){
+          for(let attempt=0;attempt<10&&!await readiness.isVisible();attempt++){
+            await page.mouse.wheel(0,250);
+            await page.waitForTimeout(150);
+          }
+          await readiness.waitFor();
+        }
+      }
+      await settings.click();
       await page.waitForURL(url=>url.pathname==='/settings');
     }
     await openApp();
@@ -232,7 +246,7 @@ for(const {name,engine,width,ownerResponseDelayMs} of scenarios) {
       await page.getByRole('button',{name:'Back',exact:true}).click();
       await page.waitForURL(url=>url.pathname==='/'&&(width>=700||url.searchParams.get('tab')==='profile'));
       lifecycle.phase('settings_revisit');
-      await openSettingsFromReadyProfile();
+      await openSettingsFromReadyProfile({profileAlreadyOpen:width<700});
       await page.getByText('Account security',{exact:true}).click();
       await page.waitForURL(url=>url.pathname==='/settings/security');
     }

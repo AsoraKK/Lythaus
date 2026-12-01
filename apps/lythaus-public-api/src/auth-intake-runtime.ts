@@ -1,6 +1,6 @@
 import { query, type HyperdriveBinding } from '@lythaus/db';
-import { hmac } from '@noble/hashes/hmac';
-import { sha256 } from '@noble/hashes/sha2';
+import { hmac } from '@noble/hashes/hmac.js';
+import { sha256 } from '@noble/hashes/sha2.js';
 import { idempotencyKey } from './auth-runtime-policy.ts';
 
 export async function idempotentAuthIntake(input: {

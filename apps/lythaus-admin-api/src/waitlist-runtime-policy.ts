@@ -8,6 +8,11 @@ export interface WaitlistPageRequest {
 export type WaitlistStatus = 'invited' | 'converted';
 export const WAITLIST_SEARCH_MAX_CANDIDATES = 1000;
 
+// Schema installation transfers status ownership to the managed invitation flow, even while sends are paused.
+export const LEGACY_WAITLIST_STATUS_SQL = `pg_catalog.to_regclass('marketing.waitlist_invites') IS NULL
+  AND pg_catalog.to_regprocedure('marketing.unsubscribe_waitlist_entry(uuid)') IS NULL
+  AND pg_catalog.to_regprocedure('marketing.lock_waitlist_invite_for_verification(uuid,uuid,bytea)') IS NULL`;
+
 const WAITLIST_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const WAITLIST_STATUSES = new Set<WaitlistStatus>(['invited', 'converted']);
 

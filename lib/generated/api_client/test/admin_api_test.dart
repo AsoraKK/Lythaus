@@ -305,6 +305,15 @@ void main() {
       // TODO
     });
 
+    // Send a one-time signup invitation to a waitlist entry
+    //
+    // Administrator and owner roles may queue a one-time email-bound signup invitation for an eligible waiting entry. Provider acceptance advances the waitlist state; queue submission does not prove inbox delivery.
+    //
+    //Future<AdminWaitlistInvite202Response> adminWaitlistInvite(String waitlistId, String idempotencyKey, AdminWaitlistInviteRequest adminWaitlistInviteRequest) async
+    test('test adminWaitlistInvite', () async {
+      // TODO
+    });
+
     // List private beta waitlist signups
     //
     // Administrator-only PII access. Every successful view is written to the admin audit log.
@@ -315,6 +324,8 @@ void main() {
     });
 
     // Edit a waitlist signup
+    //
+    // The source may be updated independently. A requested status transition requires manual status updates to be enabled and sends no invitation.
     //
     //Future<WaitlistStatusResponse> adminWaitlistPatch(String waitlistId, AdminWaitlistPatch adminWaitlistPatch) async
     test('test adminWaitlistPatch', () async {
@@ -332,7 +343,7 @@ void main() {
 
     // Update a waitlist signup status
     //
-    // Administrator and owner roles may update a waitlist record status. The response never includes email lookup or ciphertext fields.
+    // An authorized administrator can record an allowed manual transition with its reason and confirmation before the invitation rollout. This action sends no email. Once the invitation system owns status, manual changes return waitlist_status_managed.
     //
     //Future<WaitlistStatusResponse> adminWaitlistStatusUpdate(String waitlistId, WaitlistStatusUpdate waitlistStatusUpdate) async
     test('test adminWaitlistStatusUpdate', () async {
