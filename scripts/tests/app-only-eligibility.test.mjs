@@ -107,7 +107,7 @@ test('the archived app-only lock changes only follow-redirects and the full-stac
   const current = readFileSync('package-lock.json', 'utf8');
   assert.deepEqual(JSON.parse(current).packages[path], entry);
   const currentBlob = execFileSync('git', ['hash-object', '--stdin'], { input: current, encoding: 'utf8' }).trim();
-  assert.equal(currentBlob, '68ad12a008a28b9091f692876a515712c14b2947', 'exact reviewed full-stack lock');
+  assert.equal(currentBlob, '9c4eda9c02f3cfce395422630f4b50a6b0c2a11d', 'exact reviewed full-stack lock');
   const entries = structuredClone(REVIEWED_APP_INPUTS);
   entries['package-lock.json'][2] = currentBlob;
   assert.throws(() => assertReviewedEntries(entries), /reviewed app input changed: package-lock\.json/);

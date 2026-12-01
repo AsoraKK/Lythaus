@@ -9,6 +9,7 @@
     "@lythaus/db": "file:../../packages/db",
     "@lythaus/media": "file:../../packages/media",
     "@lythaus/observability": "file:../../packages/observability",
-    "@lythaus/security": "file:../../packages/security"
+    "@lythaus/security": "file:../../packages/security",
+    "@noble/hashes": "^2.4.0"
   }
 }

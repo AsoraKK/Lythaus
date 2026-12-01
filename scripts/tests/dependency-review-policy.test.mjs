@@ -1,8 +1,34 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { dependencyGraphChanged, dependencyGraphMetadata, shouldRunLocalAudit } from '../ci/dependency-review-policy.mjs';
-import { comparison, apiFailure, resolvedDependencies, missingCoverage } from '../ci/dependency-review-native.mjs';
+import { comparison, apiFailure, resolvedDependencies, missingCoverage, isLockedWorkspace } from '../ci/dependency-review-native.mjs';
 import fs from 'node:fs';
+
+test('a shared npm lock binds the workspace declaration, installed link and dependency metadata', () => {
+  const directory = 'packages/fixture';
+  const manifest = { name: '@example/fixture', version: '1.0.0', dependencies: { library: '^2.0.0' } };
+  const root = { workspaces: [directory] };
+  const lock = { lockfileVersion: 3, packages: {
+    '': { workspaces: [directory] }, [directory]: structuredClone(manifest),
+    'node_modules/@example/fixture': { link: true, resolved: directory },
+  } };
+  assert.equal(isLockedWorkspace(directory, manifest, root, lock), true);
+  assert.equal(isLockedWorkspace(directory, manifest, { workspaces: [] }, lock), false);
+  for (const change of [
+    next => { next.lockfileVersion = 1; },
+    next => { next.packages[''].workspaces = []; },
+    next => { next.packages[directory].dependencies.library = '1.0.0'; },
+    next => { next.packages[directory].devDependencies = { unrelated: '1' }; },
+    next => { next.packages[directory].name = '@example/other'; },
+    next => { delete next.packages[directory]; },
+    next => { next.packages['node_modules/@example/fixture'].resolved = 'packages/other'; },
+    next => { next.packages['node_modules/@example/fixture'].link = false; },
+  ]) {
+    const changed = structuredClone(lock);
+    change(changed);
+    assert.equal(isLockedWorkspace(directory, manifest, root, changed), false);
+  }
+});
 
 test('native comparison requires distinct exact commits and classifies actual API errors', () => {
   assert.deepEqual(comparison('a'.repeat(40), 'b'.repeat(40)), { baseSha: 'a'.repeat(40), reviewedHeadSha: 'b'.repeat(40) });

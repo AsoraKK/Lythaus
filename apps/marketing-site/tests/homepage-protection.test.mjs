@@ -137,6 +137,14 @@ function assertOnlyReviewedNativeModerationTestRegistration(before, after) {
   assert.deepEqual(after, before, 'Only the exact native moderation, publication, and reputation commands may be registered; unrelated scripts and dependencies stay frozen');
 }
 const reviewedToolingSecurityPatches = {
+  '@noble/hashes': {
+    version: '2.4.0',
+    resolved: 'https://registry.npmjs.org/@noble/hashes/-/hashes-2.4.0.tgz',
+    integrity: 'sha512-X5XaVWZIBCT7HHZGm5I7ZQXDwLG+bGXuSrMQAW+7Zvl87h1kmc1ZB1VSRJcpUfoUrGQp4Fkoxm5kZ+Ms+aW+eA==',
+    license: 'MIT',
+    engines: { node: '>= 20.19.0' },
+    funding: { url: 'https://paulmillr.com/funding/' },
+  },
   'follow-redirects': {
     version: '1.16.2',
     resolved: 'https://registry.npmjs.org/follow-redirects/-/follow-redirects-1.16.2.tgz',
@@ -320,6 +328,10 @@ function assertRootToolingLockOnlyHasSecurityPatches(current = JSON.parse(readFi
     assert.deepEqual(current.packages[packagePath], patch, `${name} must use the exact reviewed security patch`);
     current.packages[packagePath] = original.packages[packagePath];
   }
+  for (const workspace of hashWorkspaces) {
+    assertHashDependencyUpgrade(current.packages[workspace], original.packages[workspace]);
+    current.packages[workspace] = original.packages[workspace];
+  }
   assertSpectralAdapterReference(current.packages[''].devDependencies);
   original.packages[''].devDependencies.playwright = '^1.64.0';
   for (const [name, integrity] of [
@@ -448,6 +460,12 @@ function assertMarketingLockOnlyHasSecurityPatch(current = JSON.parse(readFileSy
   // Bind the entire Astro 7.4.13 graph, including optional platforms and all transitive integrity values.
   assert.equal(metadataDigest(current), '10f5026a78cd22c14a957b75a732e1260bef5cc1341882cfb7eb1d3d6c3524d2',
     'Marketing lock may change only for the exact reviewed security repairs');
+}
+const hashWorkspaces = ['packages/security', 'apps/lythaus-public-api'];
+function assertHashDependencyUpgrade(current, original) {
+  assert.deepEqual(current, {
+    ...original, dependencies: { ...original.dependencies, '@noble/hashes': '^2.4.0' },
+  }, 'Only the expected noble hashes dependency may change in the frozen workspace');
 }
 const authRepairPaths = new Set([
   'package.json',
@@ -584,6 +602,11 @@ export function assertHomepageFrozen() {
   const changed = [];
   for (const entry of entries) {
     const [metadata, filename] = entry.split('\t');
+    if (hashWorkspaces.some(workspace => filename === `${workspace}/package.json`)) {
+      const original = JSON.parse(git('show', `${baselineSha}:${filename}`));
+      assertHashDependencyUpgrade(JSON.parse(readFileSync(path.join(root, filename), 'utf8')), original);
+      continue;
+    }
     if (filename === 'apps/marketing-site/src/components/OpeningWordmark.astro') {
       assertAuthorizedOpeningWordmark(filename, git('hash-object', `--path=${filename}`, filename));
       continue;
