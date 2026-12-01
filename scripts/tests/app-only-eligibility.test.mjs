@@ -54,13 +54,14 @@ test('full-stack recovery and focus changes stay outside the reviewed app-only i
       ['lib/features/feed/application/post_creation_providers.dart', '42c91ee945f22eaacc9f6ac8b0811390633e0bd8', 'bc4ca4f07f315d199f6b725634f1fa00781b60ee'],
       ['test/browser/content_journey_entry.dart', 'ac4f400763ad776850cee2d1ef68c399faae00af', '223edde463effac69e168a44f1282e6465801f24'],
       ['test/features/feed/presentation/content_submission_gate_test.dart', 'fdfe32f9b0c1f55605802ca16e5cd8755fe8b2c9', '10fca5ea6660990544044c3a1d290b98bc3ccddc'],
+      ['scripts/tests/flutter-auth.browser.mjs', 'acb42105796a23b568fe5918136fd343e6adda82', '465a16a277b069612dce18529ace9d897aa22828'],
     ];
     git('read-tree', 'HEAD');
     git('add', '--', 'lib/core/config/web_release_reload_gate.dart',
-      'test/core/config/web_release_reload_gate_test.dart', 'scripts/tests/flutter-auth.browser.mjs',
+      'test/core/config/web_release_reload_gate_test.dart',
       ...fullStackChanges.map(([file]) => file));
     const candidateTree = git('write-tree');
-    for (const name of ['lib', 'test']) {
+    for (const name of ['lib', 'test', 'scripts/tests/flutter-auth.browser.mjs']) {
       const entries = structuredClone(REVIEWED_APP_INPUTS);
       entries[name][2] = git('rev-parse', `${candidateTree}:${name}`);
       assert.throws(() => assertReviewedEntries(entries), /reviewed app input/, name);
@@ -107,7 +108,7 @@ test('the archived app-only lock changes only follow-redirects and the full-stac
   const current = readFileSync('package-lock.json', 'utf8');
   assert.deepEqual(JSON.parse(current).packages[path], entry);
   const currentBlob = execFileSync('git', ['hash-object', '--stdin'], { input: current, encoding: 'utf8' }).trim();
-  assert.equal(currentBlob, '9c4eda9c02f3cfce395422630f4b50a6b0c2a11d', 'exact reviewed full-stack lock');
+  assert.equal(currentBlob, '852d8badcd897a62d84f13c1aa96f6f25c3e016b', 'exact reviewed full-stack lock');
   const entries = structuredClone(REVIEWED_APP_INPUTS);
   entries['package-lock.json'][2] = currentBlob;
   assert.throws(() => assertReviewedEntries(entries), /reviewed app input changed: package-lock\.json/);
@@ -127,7 +128,13 @@ test('the full-stack CI workflow preserves the browser regression and remains ou
   const currentAction = 'uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9';
   const priorAction = 'uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f';
   assert.equal(current.split(currentAction).length - 1, 12);
-  const archivedQa = current.replaceAll(currentAction, priorAction).replace(addition, '');
+  const auditedRehearsal = '      - name: Rebuild the exact historical Admin module with audited dependencies\n'
+    + '        run: bash scripts/tests/build-isolated-enrollment-rehearsal.sh\n';
+  const priorRehearsal = '      - name: Verify the exact full Admin module for isolated staging\n'
+    + '        run: bash scripts/ci/build-isolated-enrollment-module.sh\n';
+  assert.equal(current.split(auditedRehearsal).length - 1, 1);
+  const archivedQa = current.replace(auditedRehearsal, priorRehearsal)
+    .replaceAll(currentAction, priorAction).replace(addition, '');
   assert.equal(blobHash(archivedQa), '2b9440cc882d47c2e9fe14b8f549742c251840a7');
   assert.equal(blobHash(predecessor.replace(nextStep, addition + nextStep)), REVIEWED_APP_INPUTS['.github/workflows/ci.yml'][2]);
   const entries = structuredClone(REVIEWED_APP_INPUTS);

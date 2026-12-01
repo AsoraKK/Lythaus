@@ -120,9 +120,11 @@ for(const {name,engine,width,ownerResponseDelayMs} of scenarios) {
       await target.locator('flt-semantics-placeholder').waitFor({timeout:60000});
       await target.locator('flt-semantics-placeholder').evaluate(node=>node.click());
     }
-    async function openSettingsFromReadyProfile() {
-      await page.getByRole('button',{name:'Menu',exact:true}).click();
-      await page.getByRole('button',{name:'Profile',exact:true}).click();
+    async function openSettingsFromReadyProfile({profileAlreadyOpen=false}={}) {
+      if(!profileAlreadyOpen){
+        await page.getByRole('button',{name:'Menu',exact:true}).click();
+        await page.getByRole('button',{name:'Profile',exact:true}).click();
+      }
       const settings=page.getByRole('button',{name:'Open settings',exact:true});
       await settings.waitFor();
       if(width<700){
@@ -244,7 +246,7 @@ for(const {name,engine,width,ownerResponseDelayMs} of scenarios) {
       await page.getByRole('button',{name:'Back',exact:true}).click();
       await page.waitForURL(url=>url.pathname==='/'&&(width>=700||url.searchParams.get('tab')==='profile'));
       lifecycle.phase('settings_revisit');
-      await openSettingsFromReadyProfile();
+      await openSettingsFromReadyProfile({profileAlreadyOpen:width<700});
       await page.getByText('Account security',{exact:true}).click();
       await page.waitForURL(url=>url.pathname==='/settings/security');
     }

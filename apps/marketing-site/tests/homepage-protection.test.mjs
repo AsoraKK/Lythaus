@@ -230,7 +230,7 @@ function assertSpectralAdapterReference(dependencies) {
   assert.equal(dependencies['fast-glob'], reviewedSpectralAdapter, 'Spectral must use the exact reviewed local adapter');
 }
 const reviewedImageAndQuotingPatchHashes = {
-  'package-lock.json': 'ea852c24e87d78b7ac561de93135b0cbd0efbe99ae7f480ac5f8fe283267bd33',
+  'package-lock.json': '493ba36114d49d7991e5e84474806df149c300971c08daeb9189186b8a2a3b8b',
   'apps/marketing-site/package-lock.json': '56c2a6078dc427a69a47ad58a3b90e78fbc51444073e14223609fd551ab74f0a',
 };
 const sharpLinuxPlatforms = [
@@ -375,7 +375,7 @@ function assertRootToolingLockOnlyHasSecurityPatches(current = JSON.parse(readFi
     if (!isDeepStrictEqual(baseline[key], packages[key])) delta[key] = packages[key] ?? null;
   }
   assert.equal(createHash('sha256').update(JSON.stringify(canonicalMetadata(delta))).digest('hex'),
-    'b4bbc562e85f86439068604144df45190d4bdaa9a5500a3b896551021025d6a6',
+    '63028af731456cf51637f1c1bf22dd421a9d8987378408022e5afc78a45b0976',
     'Root tooling lock may change only for the reviewed security patches and test/toolchain packages');
 }
 function assertJestWatcherDependencies(packages) {
@@ -414,13 +414,13 @@ function assertReviewedWorkerToolchain(packages, original) {
   const workerCliPackage = /^node_modules\/(?:wrangler(?:\/node_modules\/(?:esbuild|@esbuild\/[^/]+))?|esbuild|miniflare|workerd|@esbuild\/[^/]+|@cloudflare\/(?:unenv-preset|workerd-[^/]+))$/;
   const toolchain = Object.fromEntries(Object.entries(packages).filter(([key]) => workerCliPackage.test(key)));
   const digest = createHash('sha256').update(JSON.stringify(canonicalMetadata(toolchain))).digest('hex');
-  assert.equal(digest, '459799e7e39022aa7e9c010669f76f4b669b16d61523cb0510ae6f96f7266b08',
+  assert.equal(digest, 'dea450747d8fdee1b30367b9919e578bd1a72279a18b7ff4922caeac6ddfe2f3',
     'Root tooling lock may change only for the reviewed security patches and exact Wrangler toolchain');
   for (const key of Object.keys(toolchain)) delete packages[key];
   for (const [key, entry] of Object.entries(original)) {
     if (workerCliPackage.test(key)) packages[key] = entry;
   }
-  assert.equal(packages[''].devDependencies.wrangler, '^4.168.0', 'Use the reviewed Wrangler dependency');
+  assert.equal(packages[''].devDependencies.wrangler, '^4.169.0', 'Use the reviewed Wrangler dependency');
   packages[''].devDependencies.wrangler = original[''].devDependencies.wrangler;
 }
 function assertMarketingLockOnlyHasSecurityPatch(current = JSON.parse(readFileSync(path.join(root, 'apps/marketing-site/package-lock.json'), 'utf8'))) {
@@ -1173,8 +1173,8 @@ export class AuthEmailEnvelope extends WorkerEntrypoint<EnvBindings> {
       applyReviewedToolVersions(before.devDependencies, after.devDependencies);
       assert.deepEqual(after.scarfSettings, { enabled: false }, 'Spectral installation analytics must stay disabled');
       before.scarfSettings = { enabled: false };
-      assert.equal(after.devDependencies.wrangler, '^4.168.0');
-      before.devDependencies.wrangler = '^4.168.0';
+      assert.equal(after.devDependencies.wrangler, '^4.169.0');
+      before.devDependencies.wrangler = '^4.169.0';
       before.devDependencies.playwright = '^1.64.0';
       assert.equal(after.overrides['fast-glob'], '$fast-glob', 'Spectral must retain the exact reviewed override');
       before.devDependencies['fast-glob'] = reviewedSpectralAdapter;
