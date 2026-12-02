@@ -21,6 +21,7 @@ function fixture() {
   const origin = {scheme:'postgres', host:'fixture.psdb.cloud', port:5432, database:'postgres'};
   destination.originSha256 = hash(JSON.stringify(origin));
   Object.assign(destination.productionAdminDiagnostic, {managedRoleId:id, caCertificateId:ca, uiAudienceSha256:hash('synthetic-ui')});
+  destination.managedProductionRoles = {lythaus_admin:{roleId:id,providerName:'production-admin'}};
   const db = {id:plan.destination.databaseId, name:plan.destination.database, kind:'postgresql'};
   const branch = {id:branchId, name:'main', ready:true, production:true};
   const role = {id, branch, name:'production-admin', base_username:username, username:username + '.' + branchId,
@@ -66,6 +67,9 @@ test('unreviewed, rollback, shared and isolated connectors fail before provider 
     d => { d.connectors.lythaus_admin = null; }, d => { d.connectors.lythaus_admin = plan.destination.isolatedAdminConnector; },
     d => { d.connectors.lythaus_admin = plan.rollback.connectors.lythaus_admin; }, d => { d.connectors.lythaus_jobs = driveId; },
     d => { d.productionAdminDiagnostic.managedRoleId = null; }, d => { d.productionAdminDiagnostic.caCertificateId = null; },
+    d => { d.managedProductionRoles.lythaus_admin.roleId = 'abcdefghijkl'; },
+    d => { d.managedProductionRoles.lythaus_admin.roleId = d.productionAdminDiagnostic.managedRoleId = '1rggg2c6gwtc'; },
+    d => { d.managedProductionRoles.lythaus_admin.providerName = 'lythaus-isolated-admin'; },
   ]) {
     const f = fixture();
     change(f.input.destination);
@@ -79,6 +83,7 @@ test('provider drift rejects the target, generated role, TLS, parent, routes or 
     f => { f.db.id = plan.rollback.databaseId; }, f => { f.branch.ready = false; },
     f => { f.role.default = true; }, f => { f.role.inherited_roles = ['postgres']; },
     f => { f.role.name = 'lythaus-isolated-admin'; }, f => { f.role.base_username = 'another'; },
+    f => { f.role.name = 'another-production-name'; },
     f => { f.drive.mtls.ca_certificate_id = 'other'; }, f => { f.drive.origin.host = 'other.psdb.cloud'; },
     f => { f.drive.origin.user = 'postgres.'+branchId; }, f => { f.drive.caching.disabled = false; },
     f => { f.service.name = 'another-worker'; }, f => { f.version.annotations['workers/tag'] = 'e'.repeat(40); },

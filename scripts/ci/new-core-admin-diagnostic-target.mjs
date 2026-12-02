@@ -17,10 +17,14 @@ const requireTarget = (match, reason) => { if (!match) throw Error('subject_diag
 export async function inspectNewCoreDiagnosticTarget({environment, fetchImpl = fetch, destination = plan.destination}) {
   const driveId = destination.connectors.lythaus_admin;
   const { managedRoleId, caCertificateId } = destination.productionAdminDiagnostic;
+  const productionRole = destination.managedProductionRoles?.lythaus_admin;
   requireTarget(/^[a-f0-9]{32}$/.test(driveId) && driveId !== TARGET.hyperdrive
     && !Object.values(plan.rollback.connectors).includes(driveId)
     && Object.values(destination.connectors).filter(id => id === driveId).length === 1
-    && /^[a-z0-9]{12}$/.test(managedRoleId ?? '') && /^[a-f0-9]{32}$|^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(caCertificateId ?? ''),
+    && /^[a-z0-9]{12}$/.test(managedRoleId ?? '') && managedRoleId !== '1rggg2c6gwtc'
+    && productionRole?.roleId === managedRoleId && typeof productionRole.providerName === 'string'
+    && productionRole.providerName.trim().length > 0 && productionRole.providerName !== 'lythaus-isolated-admin'
+    && /^[a-f0-9]{32}$|^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(caCertificateId ?? ''),
   'new_core_reviewed_pins_required');
   const expectedUser = 'pscale_api_' + managedRoleId;
   const qualifiedUser = expectedUser + '.' + TARGET.branch;
@@ -47,7 +51,7 @@ export async function inspectNewCoreDiagnosticTarget({environment, fetchImpl = f
   'new_core_database_mismatch');
   requireTarget(providerRole?.id === managedRoleId && providerRole.branch?.id === TARGET.branch
     && providerRole.branch.name === 'main' && providerRole.base_username === expectedUser && providerRole.username === qualifiedUser
-    && typeof providerRole.name === 'string' && providerRole.name.length > 0 && providerRole.name !== 'lythaus-isolated-admin'
+    && providerRole.name === productionRole.providerName
     && providerRole.database_name === 'postgres' && providerRole.ready === true && providerRole.default === false
     && providerRole.expired === false && (providerRole.ttl === null || providerRole.ttl === 0)
     && ['expires_at','disabled_at','dropped_at','drop_failed','deleted_at'].every(k => providerRole[k] === null)

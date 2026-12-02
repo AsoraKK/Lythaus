@@ -1,0 +1,64 @@
+{
+  "status": "BLOCKED_FOR_FULL_PRODUCTION",
+  "scope": "Signed new-core subject comparison, normal membership and rate limit, health, moderation case list, auth-acceptance coordinator SQL",
+  "group": "lythaus_production_admin",
+  "database": "postgres",
+  "schemas": ["identity", "moderation", "system"],
+  "initialAdminOnly": {
+    "identity.admin_memberships": {"SELECT": ["user_id", "role", "active", "revoked_at", "access_subject_hmac"]},
+    "identity.users": {"SELECT": ["id", "status", "deleted_at"]},
+    "moderation.cases": {"SELECT": ["id", "content_type", "content_id", "state", "policy_version", "created_at", "resolved_at", "source_event_id"]},
+    "moderation.content_flags": {"SELECT": ["id", "content_type", "content_id"]},
+    "moderation.decisions": {"SELECT": ["id", "case_id", "created_at"]},
+    "system.audit_events": {"SELECT": ["id", "actor_id", "action", "target_type", "target_id", "created_at"]},
+    "system.rate_limit_windows": {
+      "SELECT": ["scope", "subject_hash", "window_started_at", "request_count"],
+      "INSERT": ["scope", "subject_hash", "window_started_at", "request_count", "expires_at"],
+      "UPDATE": ["request_count"]
+    }
+  },
+  "relations": {
+    "identity.admin_memberships": {
+      "SELECT": ["user_id", "role", "active", "revoked_at", "access_subject_hmac"]
+    },
+    "identity.users": {
+      "SELECT": ["id", "status", "deleted_at", "created_at", "is_production_acceptance"]
+    },
+    "identity.email_verification_tokens": {
+      "SELECT": ["id", "created_at", "expires_at", "consumed_at", "superseded_at"]
+    },
+    "identity.password_reset_tokens": {
+      "SELECT": ["id", "created_at", "consumed_at", "superseded_at"]
+    },
+    "moderation.cases": {
+      "SELECT": ["id", "content_type", "content_id", "state", "policy_version", "created_at", "resolved_at", "source_event_id"]
+    },
+    "moderation.content_flags": {
+      "SELECT": ["id", "content_type", "content_id"]
+    },
+    "moderation.decisions": {
+      "SELECT": ["id", "case_id", "created_at"]
+    },
+    "system.audit_events": {
+      "SELECT": ["id", "actor_id", "action", "target_type", "target_id", "created_at", "correlation_id", "metadata"],
+      "INSERT": ["id", "action", "target_type", "target_id", "reason_code", "correlation_id", "metadata"]
+    },
+    "system.rate_limit_windows": {
+      "SELECT": ["scope", "subject_hash", "window_started_at", "request_count"],
+      "INSERT": ["scope", "subject_hash", "window_started_at", "request_count", "expires_at"],
+      "UPDATE": ["request_count"]
+    },
+    "system.production_auth_acceptance_events": {
+      "SELECT": ["run_id", "event_type", "occurred_at"],
+      "INSERT": ["id", "run_id", "event_type"]
+    },
+    "system.production_auth_acceptance_runs": {
+      "SELECT": ["id", "release_sha", "candidate_worker", "candidate_version", "candidate_uploaded_at", "candidate_staged_at", "created_at", "expires_at", "status", "context_lookup_hmac", "context_ciphertext", "context_encryption_key_version", "primary_email_ciphertext", "primary_email_encryption_key_version", "resend_email_ciphertext", "resend_email_encryption_key_version", "primary_user_id", "resend_fixture_user_id", "initial_verification_challenge_id", "resend_previous_challenge_id", "resend_verification_challenge_id", "password_reset_challenge_id", "turnstile_verified_at", "turnstile_hostname", "turnstile_action", "pre_reset_refresh_ciphertext", "pre_reset_refresh_encryption_key_version", "pre_reset_refresh_captured_at"],
+      "INSERT": ["id", "release_sha", "candidate_worker", "candidate_version", "candidate_uploaded_at", "candidate_staged_at", "expires_at", "context_lookup_hmac", "context_ciphertext", "context_encryption_key_version", "primary_email_ciphertext", "primary_email_encryption_key_version", "primary_email_lookup_hmac", "resend_email_ciphertext", "resend_email_encryption_key_version", "resend_email_lookup_hmac"],
+      "UPDATE": ["status", "initial_verification_challenge_id", "resend_verification_challenge_id", "password_reset_challenge_id", "completed_at", "pre_reset_refresh_ciphertext", "pre_reset_refresh_encryption_key_version", "pre_reset_refresh_captured_at"]
+    },
+    "system.transactional_email_outbox": {
+      "SELECT": ["id", "user_id", "purpose", "challenge_id", "state", "provider", "provider_message_id", "provider_error_category", "accepted_at", "delivered_at", "created_at", "acceptance_run_id", "correlation_id"]
+    }
+  }
+}
