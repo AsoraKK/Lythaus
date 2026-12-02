@@ -108,10 +108,31 @@ test('the archived app-only lock changes only follow-redirects and the full-stac
   const current = readFileSync('package-lock.json', 'utf8');
   assert.deepEqual(JSON.parse(current).packages[path], entry);
   const currentBlob = execFileSync('git', ['hash-object', '--stdin'], { input: current, encoding: 'utf8' }).trim();
-  assert.equal(currentBlob, '852d8badcd897a62d84f13c1aa96f6f25c3e016b', 'exact reviewed full-stack lock');
+  assert.equal(currentBlob, '314a73960f251020a67bafc1c8f9a88f9b59f959', 'exact reviewed full-stack lock');
   const entries = structuredClone(REVIEWED_APP_INPUTS);
   entries['package-lock.json'][2] = currentBlob;
   assert.throws(() => assertReviewedEntries(entries), /reviewed app input changed: package-lock\.json/);
+});
+
+test('the full-stack ws fix preserves both prior locks apart from the audited development package', () => {
+  for (const [file, originalBlob] of [
+    ['package-lock.json','852d8badcd897a62d84f13c1aa96f6f25c3e016b'],
+    ['apps/control-panel/package-lock.json','d9f956ff81009c92bfa0309236aefa58a9f41b39'],
+  ]) {
+    const expected = JSON.parse(execFileSync('git', ['cat-file','blob',originalBlob], {encoding:'utf8'}));
+    const ws = expected.packages['node_modules/ws'];
+    assert.equal(ws.dev, true);
+    assert.equal(ws.version, '8.21.0');
+    Object.assign(ws, {
+      version: '8.23.0',
+      resolved: 'https://registry.npmjs.org/ws/-/ws-8.23.0.tgz',
+      integrity: 'sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==',
+    });
+    assert.deepEqual(JSON.parse(readFileSync(file,'utf8')),expected,file);
+  }
+  const manifest = JSON.parse(readFileSync('package.json','utf8'));
+  assert.deepEqual(manifest.overrides.miniflare, {undici:'7.30.1', ws:'8.23.0'});
+  assert.equal(manifest.overrides.ws, undefined);
 });
 
 test('the full-stack CI workflow preserves the browser regression and remains outside app-only qualification', () => {

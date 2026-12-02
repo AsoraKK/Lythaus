@@ -1,0 +1,20 @@
+{
+  "destination": {
+    "database": "lythaus-new-core",
+    "databaseId": "87dbkhprjh30",
+    "branchId": "xwkb9quljkzd",
+    "originSha256": "30458dae9a257fc30c567ae95f44975fc766233fb11fc15d2542399bbdcd3558",
+    "isolatedSchemaPhase": "clean-install",
+    "initialAdminPrivateDelivery": null,
+    "initialAdminGrantReceipt": null,
+    "managedProductionRoles": {
+      "lythaus_admin": null,
+      "lythaus_privacy": null,
+      "lythaus_runtime": null,
+      "lythaus_jobs": null
+    },
+    "productionAdminDiagnostic": {
+      "managedRoleId": null
+    }
+  }
+}

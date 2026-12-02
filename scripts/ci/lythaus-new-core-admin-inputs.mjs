@@ -17,7 +17,7 @@ const requireCheck = (value, code) => { if (!value) throw new Failure(code); };
 const reason = (error, fallback) => error instanceof Failure ? error.message : fallback;
 const createPg = async config => new (await import('pg')).default.Client(config);
 
-async function loadReaders() {
+export async function loadVerifiedSchemaReaders() {
   const directory = path.resolve('worker-source');
   const git = (...args) => execFileSync('git', ['-C', directory, ...args], { stdio:['ignore','pipe','pipe'], encoding:'utf8' }).trim();
   requireCheck(git('rev-parse','HEAD') === '276b43265584ec0dc158e67cbdb13cb58ece75db' && !git('status','--porcelain','--untracked-files=no'), 'fingerprint_source_unverified');
@@ -129,7 +129,7 @@ async function inspectDatabase(raw, role, deps) {
       report.moderationRead = true;
     }
     if (!isAdmin || managed) {
-      const readers = deps.fingerprintReaders ?? await loadReaders();
+      const readers = deps.fingerprintReaders ?? await loadVerifiedSchemaReaders();
       const catalog = await readers.schemaDefinitionFingerprint(client);
       const acl = await readers.schemaGrantFingerprint(client);
       report.receiptFingerprintsMatch = catalog.sha256 === definition && acl.sha256 === grants;
