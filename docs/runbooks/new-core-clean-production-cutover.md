@@ -31,6 +31,8 @@ The read-only new-core primary catalog reproduced the [clean-install reader](htt
 
 ## Rehearsal and rollback
 
+The [service configuration review](new-core-clean-service-state.md) found no general production SQL seed to copy. A fresh budget ledger starts with zero recorded spending. The serving Public and Jobs configurations enable budget enforcement and transactional email, and Jobs enables AI and has an AI binding. Keep chargeable work and external delivery fenced until current-period commitments and any active stops are accounted for independently. The scheduled email relay also checks the outbox when queue dispatch is disabled. Fence schedules as well as queues.
+
 Use the [candidate comparison](../../scripts/ci/compare-no-import-candidates.mjs) on independently verified provider and review receipts. Check same-Worker identity, exact old and new credential roles, all six binding references and every other binding descriptor, runtime configuration, route, Pages surface, Access application and trigger. It compares supplied observations. It cannot verify a private secret value, sign in, stage a Worker or authorize traffic. The four production connector pins remain unset.
 
 Use disposable synthetic databases with deliberately distinct records and an already-established destination membership. Exercise all six substitutions together on the existing topology. Prove the destination only serves its own fixture records and one active membership. Check required service bindings and the normal Public, Admin, Jobs, Privacy and coordinator contracts, including HTTP headers. Use synthetic jobs and suppress external deliveries. Capture receipt scopes explicitly for handler tests, simulated Cloudflare topology and physical-connector tests.
