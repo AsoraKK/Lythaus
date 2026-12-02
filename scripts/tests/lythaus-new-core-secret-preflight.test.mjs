@@ -146,6 +146,7 @@ test('inspection modes are dispatch-only and isolate their respective secret inp
   const initial = workflow.jobs['inspect-initial-production-admin'];
   assert.equal(initial.if, "inputs.inspection == 'initial-production-admin' || inputs.inspection == 'initial-production-admin-delivery' || inputs.inspection == 'initial-production-admin-forecast'");
   assert.equal(initial.needs,'verify-gate');
+  assert.deepEqual(initial.permissions,{contents:'read',actions:'read','pull-requests':'read'});
   assert.equal(initial.environment,'production');
   assert.match(initial.steps.at(-4).run,/requireApproval: true/);
   assert.deepEqual(refs(initial),['PLANETSCALE_API_TOKEN','LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL']);

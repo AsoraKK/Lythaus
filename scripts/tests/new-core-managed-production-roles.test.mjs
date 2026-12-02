@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { inspectManagedProductionRoles, inspectInitialProductionAdmin, inspectInitialPrivateDelivery, inspectInitialForecast } from '../ci/new-core-managed-production-roles.mjs';
-import { BASE_GRANTS, DEFINITION, GROUP, exactInitialCatalog, initialAdditions, isolatedSchemaForPhase, sourceDigest, validInitialReceipt, verifyInitialSources } from '../ci/new-core-initial-admin-overlay.mjs';
+import { BASE_GRANTS, DEFINITION, GROUP, exactInitialCatalog, initialAdditions, isolatedSchemaForPhase, sourceDigest, validInitialReceipt, verifyInitialSources, verifyPrivateCustody } from '../ci/new-core-initial-admin-overlay.mjs';
 import { TARGET } from '../ci/lythaus-new-core-isolation-review.mjs';
 import { branchQualifiedDatabaseTarget } from '../ci/planetscale-0021-target-identity.mjs';
 
@@ -15,7 +15,7 @@ function fixture() {
     productionAdminDiagnostic:{managedRoleId:'a00000000000'},managedProductionRoles:{},isolatedSchemaPhase:'clean-install',
     initialAdminGrantReceipt:null,initialAdminPrivateDelivery:{databaseId:'87dbkhprjh30',branchId:TARGET.branch,roleId:'a00000000000',
       custodianGitHubUserId:'211295889',destination:'production/LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL',
-      privateIssuanceAndDeliveryAttested:true,review:'https://github.com/AsoraKK/Lythaus/pull/1#pullrequestreview-123'}};
+      privateIssuanceAndDeliveryAttested:true,attestationBodySha256:'a'.repeat(64),review:'https://github.com/AsoraKK/Lythaus/pull/1#pullrequestreview-123'}};
   const probe = {requests:0, connections:0, reads:0, peer:true, receipt:true, inventory:{}, contract:{}, target:true};
   const database = {id:target.databaseId,name:target.database,kind:'postgresql'};
   const branch = {id:TARGET.branch,name:'main',production:true,ready:true};
@@ -29,7 +29,7 @@ function fixture() {
       inherited_roles:[],expires_at:null,disabled_at:null,dropped_at:null,drop_failed:null,deleted_at:null});
     env[secrets[index]] = 'postgresql://' + login + '.' + TARGET.branch + ':synthetic@fixture.invalid/postgres?sslmode=verify-full';
   }
-  const deps = { target, fetchImpl:async (url,options) => {
+  const deps = { target, verifyCustody:async()=>true, fetchImpl:async (url,options) => {
     assert.equal(options.method,'GET'); assert.equal(options.redirect,'error'); probe.requests++;
     const suffix = url.split('/databases/lythaus-new-core')[1];
     const body = suffix === '' ? database : suffix === '/branches/main' ? branch : records.get(suffix.split('/').at(-1));
@@ -120,12 +120,62 @@ test('private delivery requires custody evidence, a primary zero-authority sessi
     assert.deepEqual(await inspectInitialPrivateDelivery(f.env,f.deps),{scope:'initial-admin-private-delivery',passed:false,inputs:{}});
   }
   f.probe.delivery={};
+  f.deps.verifyCustody=async ()=>{throw Error('GitHub read forbidden');};
+  const beforeDenied=f.probe.requests;
+  assert.equal((await inspectInitialPrivateDelivery(f.env,f.deps)).passed,false);
+  assert.equal(f.probe.requests,beforeDenied);
+  f.deps.verifyCustody=async ()=>true;
   f.deps.preOverlayBaseline=async ()=>{throw Error('private-catalog-drift');};
   assert.equal((await inspectInitialPrivateDelivery(f.env,f.deps)).passed,false);
   const requests=f.probe.requests;
   f.target.initialAdminPrivateDelivery.privateIssuanceAndDeliveryAttested=false;
   assert.equal((await inspectInitialPrivateDelivery(f.env,f.deps)).passed,false);
   assert.equal(f.probe.requests,requests);
+});
+
+test('custody requires the exact original, unedited owner approval on the pinned PR',async()=>{
+  const env={GITHUB_REPOSITORY:'AsoraKK/Lythaus',GITHUB_REPOSITORY_ID:'1010752912'};
+  const digest=body=>createHash('sha256').update(body.replaceAll('\r\n','\n')).digest('hex');
+  for (const kind of ['issuecomment','pullrequestreview']) {
+    const pin=structuredClone(fixture().target.initialAdminPrivateDelivery);
+    const prUrl='https://github.com/AsoraKK/Lythaus/pull/1172';
+    pin.review=prUrl+'#'+kind+'-321';
+    const approved='I attest to private issuance and delivery of role '+pin.roleId+' on '+pin.databaseId+'/'+pin.branchId+' to '+pin.destination+'.';
+    pin.attestationBodySha256=digest(approved);
+    const pr={number:1172,html_url:prUrl,base:{repo:{id:1010752912}}};
+    const isReview=kind==='pullrequestreview';
+    const record={id:321,node_id:'fixture-node',body:approved,html_url:pin.review,user:{id:211295889,type:'User'},
+      submitted_at:'2026-12-02T10:00:00Z',state:'APPROVED',pull_request_url:'https://api.github.com/repos/AsoraKK/Lythaus/pulls/1172',
+      created_at:'2026-12-02T10:00:00Z',updated_at:'2026-12-02T10:00:00Z',issue_url:'https://api.github.com/repos/AsoraKK/Lythaus/issues/1172'};
+    const node={id:record.node_id,__typename:isReview?'PullRequestReview':'IssueComment',url:pin.review,lastEditedAt:null,state:'APPROVED',
+      author:{databaseId:211295889},body:approved};
+    async function verify(change=()=>{}) {
+      const f=structuredClone({pr,record,node,pin});
+      change(f);
+      const read=async path=>{
+        if(path==='/pulls/1172') return f.pr;
+        assert.equal(path,isReview?'/pulls/1172/reviews/321':'/issues/comments/321');
+        return f.record;
+      };
+      return verifyPrivateCustody(env,f.pin,pin.roleId,read,async id=>{assert.equal(id,record.node_id);return f.node;});
+    }
+    assert.equal(await verify(),true);
+    const changes=[f=>f.pr.base.repo.id=99,f=>f.pr.number=111,f=>f.record.id=123,f=>f.record.user.id=1,
+      f=>f.record.html_url=prUrl+'#'+kind+'-999',f=>f.node.lastEditedAt='2026-12-02T10:00:00Z',
+      f=>delete f.node.lastEditedAt,f=>f.node.author.databaseId=1,f=>f.node.id='another-node',f=>f.node.body+=' changed',
+      f=>f.pin.attestationBodySha256='1'.repeat(64),f=>f.record.body=f.node.body='generic approval',
+      f=>f.pin.review=f.pin.review.replace('AsoraKK','Elsewhere')];
+    changes.push(isReview?f=>f.record.state='DISMISSED':f=>f.record.updated_at='2026-12-02T11:00:00Z');
+    for (const token of [pin.roleId,pin.branchId,pin.databaseId,pin.destination]) changes.push(f=>{
+      f.record.body=f.node.body=approved.replace(token,token+'_other');
+      f.pin.attestationBodySha256=digest(f.node.body);
+    });
+    for (const phrase of ['I do not attest to','I approve future','I confirm pending']) changes.push(f=>{
+      f.record.body=f.node.body=approved.replace('I attest to',phrase);
+      f.pin.attestationBodySha256=digest(f.node.body);
+    });
+    for (const change of changes) assert.equal(await verify(change),false);
+  }
 });
 
 test('both global projections and all six parts of each allowed grant are pinned',async () => {

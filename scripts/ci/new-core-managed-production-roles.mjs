@@ -6,7 +6,7 @@ import { TARGET } from './lythaus-new-core-isolation-review.mjs';
 import { installedSchemaMatchesReceipt, verifiedOriginIssuers } from './lythaus-new-core-admin-inputs.mjs';
 import { adminDatabaseConnectionConfig, branchQualifiedDatabaseTarget } from './planetscale-0021-target-identity.mjs';
 import { verifyExistingGate } from './lythaus-new-core-secret-preflight.mjs';
-import { GROUP, matchesInitialOverlay, readPreOverlayBaseline, sourceDigest, validBeforeReceipt, validInitialReceipt, validPrivateDelivery, verifyInitialSources } from './new-core-initial-admin-overlay.mjs';
+import { GROUP, matchesInitialOverlay, readPreOverlayBaseline, sourceDigest, validBeforeReceipt, validInitialReceipt, validPrivateDelivery, verifyInitialSources, verifyPrivateCustody } from './new-core-initial-admin-overlay.mjs';
 import { APPLICATION_SCHEMAS } from './product-integrity-schema-contract.mjs';
 
 const read = file => readFileSync(new URL(file, import.meta.url), 'utf8');
@@ -104,12 +104,14 @@ async function inspectRoles(env, scope, {
   verifyPeer = verifiedOriginIssuers, matchesReceipt = installedSchemaMatchesReceipt, matchesOverlay = matchesInitialOverlay,
   preOverlayBaseline = readPreOverlayBaseline,
   verifySources = verifyInitialSources,
+  verifyCustody = verifyPrivateCustody,
 } = {}) {
   const inputs = {};
   let privateDelivery;
   let forecast;
   try {
     const pins = reviewedPins(target,scope);
+    if (scope !== 'all') requireEvidence(await verifyCustody(env,target.initialAdminPrivateDelivery,pins.lythaus_admin.roleId));
     if (scope === 'initial') requireEvidence(await verifySources(env,target.initialAdminGrantReceipt));
     if (scope === 'forecast') requireEvidence(await verifySources(env,target.initialAdminOverlayProposal,undefined,true));
     const auth = planetScaleServiceTokenAuthorizationHeader(env.PLANETSCALE_API_TOKEN);
