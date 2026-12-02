@@ -13,8 +13,10 @@ try {
   const sql = await readFile(new URL('../../database/planetscale/verification/new-core-managed-role-inventory.sql', import.meta.url), 'utf8');
   const { rows: [server] } = await db.query(`SELECT current_setting('cluster_name') AS name,
     current_setting('server_version_num')::int / 10000 AS major, current_user AS executor,
-    inet_server_addr() = '127.0.0.1'::inet AS loopback`);
-  assert.deepEqual(server, {name: 'fixture-xwkb9quljkzd', major: 17, executor: 'postgres', loopback: true});
+    inet_server_addr() = '127.0.0.1'::inet AS server_loopback,
+    inet_client_addr() = '127.0.0.1'::inet AS client_loopback, inet_server_port() AS port`);
+  assert.deepEqual(server, {name: 'fixture-xwkb9quljkzd', major: 17, executor: 'postgres',
+    server_loopback: true, client_loopback: true, port: Number(address.port || 5432)});
   assert.equal((await db.query("SELECT count(*)::int AS n FROM pg_namespace WHERE nspname IN ('privacy','identity','system','moderation')")).rows[0].n, 0);
   await db.query(`CREATE SCHEMA privacy; CREATE SCHEMA identity; CREATE SCHEMA system; CREATE SCHEMA moderation;
     CREATE TABLE privacy.legal_holds (active boolean);

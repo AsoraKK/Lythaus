@@ -127,20 +127,29 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit
       - name: Verify managed production role qualification on a disposable PostgreSQL 17 primary
         run: |
+          port=55437
+          node --input-type=module - "$port" <<'JS'
+          import { createServer } from 'node:net';
+          const probe = createServer();
+          probe.on('error', () => { console.error('Disposable PG17 port is unavailable'); process.exitCode = 1; });
+          probe.listen(Number(process.argv[2]), '127.0.0.1', () => probe.close());
+          JS
           export POSTGRES_PASSWORD
           POSTGRES_PASSWORD=$(openssl rand -hex 24)
-          fixture=$(docker run --detach --rm --env POSTGRES_PASSWORD \
-            --publish '127.0.0.1::5432' postgres:17@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f \
-            -c cluster_name=fixture-xwkb9quljkzd)
+          fixture=$(docker run --detach --rm --network host --env POSTGRES_PASSWORD --env PGPORT="$port" \
+            postgres:17@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f \
+            -c listen_addresses=127.0.0.1 -c port="$port" -c cluster_name=fixture-xwkb9quljkzd)
           trap 'docker stop "$fixture" >/dev/null' EXIT
-          endpoint=$(docker port "$fixture" 5432/tcp)
-          [[ "$endpoint" =~ ^127\.0\.0\.1:([0-9]+)$ ]]
+          ready() {
+            docker exec "$fixture" sh -c 'test "$(head -n 1 "$PGDATA/postmaster.pid" 2>/dev/null)" = 1 &&
+              pg_isready -q -h 127.0.0.1 -p "$PGPORT" -U postgres -d postgres'
+          }
           for ((i=0; i<30; i++)); do
-            if docker exec "$fixture" pg_isready -h 127.0.0.1 -U postgres -d postgres >/dev/null; then break; fi
+            if ready; then break; fi
             sleep 1
           done
-          docker exec "$fixture" pg_isready -h 127.0.0.1 -U postgres -d postgres >/dev/null
-          SYNTHETIC_PG_URL="postgresql://postgres:${POSTGRES_PASSWORD}@$endpoint/postgres" node scripts/tests/new-core-managed-role-inventory.pg17.mjs
+          ready
+          SYNTHETIC_PG_URL="postgresql://postgres:${POSTGRES_PASSWORD}@127.0.0.1:$port/postgres" node scripts/tests/new-core-managed-role-inventory.pg17.mjs
       - name: Prepare a disposable non-bootstrap postgres owner for managed-role tests
         run: |
           node --input-type=module <<'JS'
