@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import './new-core-managed-production-roles.test.mjs';
 import fs from 'node:fs';
 import test from 'node:test';
 import YAML from 'yaml';
@@ -123,6 +124,20 @@ test('workflow is dispatch-only, gated, limited to read permissions and injects 
   assert.deepEqual(workflow.permissions,{contents:'read',actions:'read'});
   assert.equal(workflow.jobs['inspect-existing-inputs'].needs,'verify-gate');
   assert.equal(workflow.jobs['inspect-existing-inputs'].environment.name,'production');
-  const refs=[...text.matchAll(/secrets\.([A-Z0-9_]+)/g)].map(m=>m[1]);assert.deepEqual(refs,[...INPUTS]);
+  const secretRefs = job => [...JSON.stringify(job).matchAll(/secrets\.([A-Z0-9_]+)/g)].map(match=>match[1]);
+  const original = workflow.jobs['inspect-existing-inputs'];
+  const delivery = workflow.jobs['inspect-initial-production-admin'];
+  assert.deepEqual(Object.keys(workflow.jobs),['verify-gate','inspect-existing-inputs','inspect-initial-production-admin']);
+  assert.deepEqual(workflow.on.workflow_dispatch.inputs.inspection.options,['schema-preflight','initial-production-admin-delivery']);
+  assert.deepEqual(secretRefs(original),[...INPUTS]);
+  assert.deepEqual(secretRefs(workflow.jobs['verify-gate']),[]);
+  assert.equal(delivery.if,"inputs.inspection == 'initial-production-admin-delivery'");
+  assert.equal(delivery.needs,'verify-gate');
+  assert.equal(delivery.environment,'production');
+  assert.deepEqual(delivery.permissions,{contents:'read',actions:'read','pull-requests':'read'});
+  assert.deepEqual(secretRefs(delivery),['PLANETSCALE_API_TOKEN','LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL']);
+  assert.equal(delivery.steps.find(step=>secretRefs(step).length)?.id,'inspect');
+  const reviewStep = delivery.steps.findIndex(step=>step.run?.includes('requireApproval: true'));
+  assert.ok(reviewStep >= 0 && reviewStep < delivery.steps.findIndex(step=>step.id==='inspect'));
   assert.doesNotMatch(text,/--apply-live|--provision|upload-artifact|secrets: inherit|environment_writer|PROVISIONER_DATABASE_URL/i);
 });

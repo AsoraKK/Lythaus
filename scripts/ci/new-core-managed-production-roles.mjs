@@ -1,0 +1,117 @@
+import { appendFileSync, readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { planetScaleServiceTokenAuthorizationHeader } from '../planetscale/service-token-auth.mjs';
+import { TARGET } from './lythaus-new-core-isolation-review.mjs';
+import { verifiedOriginIssuers } from './lythaus-new-core-admin-inputs.mjs';
+import { adminDatabaseConnectionConfig, branchQualifiedDatabaseTarget } from './planetscale-0021-target-identity.mjs';
+import { verifyExistingGate } from './lythaus-new-core-secret-preflight.mjs';
+import { readPreOverlayBaseline, sourceDigest, validPrivateDelivery, verifyPrivateCustody } from './new-core-initial-admin-overlay.mjs';
+import { APPLICATION_SCHEMAS } from './product-integrity-schema-contract.mjs';
+
+const read = file => readFileSync(new URL(file, import.meta.url), 'utf8');
+const destination = JSON.parse(read('../../infrastructure/cloudflare/production-database-transition.json')).destination;
+const unprivilegedSession = read('../../database/planetscale/verification/new-core-initial-admin-private-session.sql');
+const labels = ['lythaus_admin','lythaus_privacy','lythaus_runtime','lythaus_jobs'];
+const roleId = /^[a-z0-9]{12}$/;
+function requireEvidence(condition) {
+  if (!condition) throw new Error('managed_production_role_unverified');
+}
+
+function reviewedPin(target) {
+  const pins = target.managedProductionRoles;
+  requireEvidence(target.database === 'lythaus-new-core' && target.databaseId === '87dbkhprjh30'
+    && target.branchId === TARGET.branch && target.originSha256 === TARGET.origin
+    && pins && Object.keys(pins).length === labels.length && labels.every(label => Object.hasOwn(pins,label)));
+  const pin = pins.lythaus_admin;
+  requireEvidence(pin && roleId.test(pin.roleId) && pin.roleId !== '1rggg2c6gwtc'
+    && typeof pin.providerName === 'string' && pin.providerName.trim().length > 0 && pin.providerName !== 'lythaus-isolated-admin');
+  const supplied = Object.values(pins).filter(pin => pin !== null);
+  requireEvidence(new Set(supplied.map(pin => pin.roleId)).size === supplied.length
+    && new Set(supplied.map(pin => pin.providerName)).size === supplied.length
+    && pins.lythaus_admin.roleId === target.productionAdminDiagnostic?.managedRoleId);
+  requireEvidence(validPrivateDelivery(target.initialAdminPrivateDelivery,pin.roleId));
+  requireEvidence(target.isolatedSchemaPhase === 'clean-install'
+    && pin.grantSha256 === null && pin.graphSha256 === null && target.initialAdminGrantReceipt === null);
+  return pin;
+}
+
+async function readProvider(suffix, authorization, fetchImpl) {
+  const url = 'https://api.planetscale.com/v1/organizations/lythaus/databases/lythaus-new-core' + suffix;
+  const response = await fetchImpl(url, {method:'GET', redirect:'error', cache:'no-store',
+    headers:{Authorization:authorization, Accept:'application/json'}, signal:AbortSignal.timeout(15000)});
+  requireEvidence(response.status === 200 && !response.redirected && (!response.url || response.url === url));
+  return response.json();
+}
+
+function checkProviderRole(record, pin) {
+  const username = 'pscale_api_' + pin.roleId;
+  requireEvidence(record?.id === pin.roleId && record.name === pin.providerName && record.base_username === username
+    && record.username === username + '.' + TARGET.branch && record.database_name === 'postgres'
+    && record.branch?.name === 'main' && record.branch.id === TARGET.branch && record.ready === true
+    && record.default === false && record.expired === false && record.with_replication === false
+    && (record.ttl === null || record.ttl === 0) && Array.isArray(record.inherited_roles) && !record.inherited_roles.length
+    && ['expires_at','disabled_at','dropped_at','drop_failed','deleted_at'].every(key => record[key] === null));
+  return username;
+}
+
+export async function inspectInitialPrivateDelivery(env,{
+  target = destination, fetchImpl = fetch, parseTarget = branchQualifiedDatabaseTarget,
+  createClient = async config => new (await import('pg')).default.Client(config),
+  verifyPeer = verifiedOriginIssuers, preOverlayBaseline = readPreOverlayBaseline, verifyCustody = verifyPrivateCustody,
+} = {}) {
+  const scope = 'initial-admin-private-delivery';
+  try {
+    const pin = reviewedPin(target);
+    requireEvidence(await verifyCustody(env,target.initialAdminPrivateDelivery,pin.roleId));
+    const auth = planetScaleServiceTokenAuthorizationHeader(env.PLANETSCALE_API_TOKEN);
+    const [db,branch] = await Promise.all(['','/branches/main'].map(path => readProvider(path,auth,fetchImpl)));
+    requireEvidence(db.id === target.databaseId && db.name === target.database && db.kind === 'postgresql'
+      && branch.id === TARGET.branch && branch.name === 'main' && branch.production === true && branch.ready === true);
+    const raw = env.LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL;
+    const record = await readProvider('/branches/main/roles/' + pin.roleId,auth,fetchImpl);
+    const username = checkProviderRole(record,pin);
+    const parsed = parseTarget(raw);
+    requireEvidence(Boolean(new URL(raw).password) && parsed.role === username && parsed.branchId === TARGET.branch
+      && parsed.sqlDatabaseName === 'postgres' && parsed.originFingerprint === TARGET.origin && parsed.origin.port === 5432);
+    const client = await createClient({...adminDatabaseConnectionConfig(raw),
+      options:'-c default_transaction_read_only=on -c search_path=pg_catalog',
+      statement_timeout:15000, query_timeout:17000, connectionTimeoutMillis:10000});
+    let connectionFailed = false;
+    let privateDelivery;
+    client.on('error', () => { connectionFailed = true; });
+    try {
+      await client.connect();
+      verifyPeer(client.connection.stream,parsed.origin.host);
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const {rows} = await client.query(unprivilegedSession,[username,TARGET.branch,APPLICATION_SCHEMAS]);
+      requireEvidence(rows.length === 1 && rows[0].primary_session === true
+        && rows[0].clean_login === true && rows[0].no_application_authority === true);
+      const identity = {roleId:pin.roleId,databaseId:target.databaseId,branchId:target.branchId};
+      privateDelivery = {...identity,baseline:await preOverlayBaseline(client)};
+      await client.query('ROLLBACK');
+    } finally { await client.end(); }
+    requireEvidence(!connectionFailed);
+    return {scope,passed:true,inputs:{lythaus_admin:true},privateDelivery};
+  } catch {
+    return {scope,passed:false,inputs:{}};
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    const env = process.env;
+    requireEvidence(env.REQUESTED_INSPECTION === 'initial-production-admin-delivery'
+      && env.GITHUB_WORKFLOW_REF === env.GITHUB_REPOSITORY + '/.github/workflows/lythaus-new-core-secret-preflight.yml@refs/heads/main');
+    await verifyExistingGate({env,requireApproval:true});
+    const report = await inspectInitialPrivateDelivery(env);
+    if (report.passed) {
+      const observed = report.privateDelivery;
+      appendFileSync(env.GITHUB_OUTPUT,'before_digest='+sourceDigest('before',observed,observed.baseline)+'\n');
+    }
+    console.log(JSON.stringify(report));
+    if (!report.passed) process.exitCode = 1;
+  } catch {
+    console.error(JSON.stringify({passed:false}));
+    process.exitCode = 1;
+  }
+}
