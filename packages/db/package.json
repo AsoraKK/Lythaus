@@ -8,6 +8,7 @@
     "pg": "^8.23.0"
   },
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./new-core-diagnostic-transaction": "./src/new-core-diagnostic-transaction.ts"
   }
 }

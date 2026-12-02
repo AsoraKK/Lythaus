@@ -3,6 +3,7 @@ import type { EnvBindings } from '@lythaus/cloudflare-env';
 import { assertExpectedHostname, correlationId, json, logEvent } from '@lythaus/observability';
 import { hmacLookup, uuidv7 } from '@lythaus/security';
 import adminWorker from './index.ts';
+import { handleSubjectDiagnostic, SUBJECT_DIAGNOSTIC_PATH } from './solo-recovery/subject-diagnostic.ts';
 import { adminCorsPreflight, assertAdminMutationRequest, withAdminCors } from './admin-cors-policy.ts';
 import { verifiedAccessSubject } from './admin-access-runtime-policy.ts';
 import { rejectUnknownFields, requireConfirmation } from './admin-runtime-policy.ts';
@@ -90,6 +91,7 @@ async function handleFirstAdminBootstrap(request: Request, env: Env): Promise<Re
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    if (new URL(request.url).pathname === SUBJECT_DIAGNOSTIC_PATH) return handleSubjectDiagnostic(request, env);
     if (new URL(request.url).pathname === BOOTSTRAP_PATH) {
       return handleFirstAdminBootstrap(request, env);
     }
