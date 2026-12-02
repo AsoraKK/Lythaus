@@ -1,5 +1,6 @@
 import { X509Certificate } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import tls from 'node:tls';
 import { pathToFileURL } from 'node:url';
@@ -22,6 +23,13 @@ export async function loadVerifiedSchemaReaders() {
   const git = (...args) => execFileSync('git', ['-C', directory, ...args], { stdio:['ignore','pipe','pipe'], encoding:'utf8' }).trim();
   requireCheck(git('rev-parse','HEAD') === '276b43265584ec0dc158e67cbdb13cb58ece75db' && !git('status','--porcelain','--untracked-files=no'), 'fingerprint_source_unverified');
   return import(pathToFileURL(path.join(directory, 'scripts/ci/lythaus-new-core-clean-install.mjs')).href);
+}
+
+export async function installedSchemaMatchesReceipt(client, readers) {
+  readers ??= await loadVerifiedSchemaReaders();
+  const catalog = await readers.schemaDefinitionFingerprint(client);
+  const acl = await readers.schemaGrantFingerprint(client);
+  return catalog.sha256 === definition && acl.sha256 === grants;
 }
 
 export function verifiedOriginIssuers(stream, host) {
@@ -129,10 +137,13 @@ async function inspectDatabase(raw, role, deps) {
       report.moderationRead = true;
     }
     if (!isAdmin || managed) {
-      const readers = deps.fingerprintReaders ?? await loadVerifiedSchemaReaders();
-      const catalog = await readers.schemaDefinitionFingerprint(client);
-      const acl = await readers.schemaGrantFingerprint(client);
-      report.receiptFingerprintsMatch = catalog.sha256 === definition && acl.sha256 === grants;
+      if (managed) {
+        const {isolatedSchemaForPhase} = await import('./new-core-initial-admin-overlay.mjs');
+        const transition = JSON.parse(readFileSync(new URL('../../infrastructure/cloudflare/production-database-transition.json',import.meta.url),'utf8'));
+        report.receiptFingerprintsMatch = await isolatedSchemaForPhase(client,transition.destination,deps.fingerprintReaders,installedSchemaMatchesReceipt);
+      } else {
+        report.receiptFingerprintsMatch = await installedSchemaMatchesReceipt(client,deps.fingerprintReaders);
+      }
       requireCheck(report.receiptFingerprintsMatch, 'schema_or_grants_changed');
     }
     if (!isAdmin) {

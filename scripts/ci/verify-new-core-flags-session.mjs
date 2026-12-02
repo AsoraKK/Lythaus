@@ -30,20 +30,22 @@ export async function verifyFlagsSession(page, candidate) {
   const apiUrl = origin + '/api/admin/moderation/cases';
   if (page.url() !== pageUrl) throw new Error('flags_owner_navigation_required');
   const waitForUiRead = url => page.waitForResponse(response => response.url() === url
-    && response.request().method() === 'GET' && (!isolated || ['fetch','xhr'].includes(response.request().resourceType()))
+    && response.request().method() === 'GET' && ['fetch','xhr'].includes(response.request().resourceType())
     && response.frame() === page.mainFrame(), {timeout:30000});
   const [health, api, document] = await Promise.all([
-    isolated ? waitForUiRead(healthUrl) : null, waitForUiRead(apiUrl), page.reload({waitUntil:'domcontentloaded'}),
+    waitForUiRead(healthUrl), waitForUiRead(apiUrl), page.reload({waitUntil:'domcontentloaded'}),
   ]);
   await exactResponse(document, page, candidate, pageUrl, 'text/html');
-  if (isolated) await exactResponse(health, page, candidate, healthUrl, 'application/json');
+  await exactResponse(health, page, candidate, healthUrl, 'application/json');
   await exactResponse(api, page, candidate, apiUrl, 'application/json');
   let healthData, data;
-  try { [healthData, data] = await Promise.all([health?.json(), api.json()]); }
+  try { [healthData, data] = await Promise.all([health.json(), api.json()]); }
   catch { throw new Error('flags_invalid_json'); }
   const databaseTime = healthData?.database?.database_time;
-  if (isolated && (healthData?.status !== 'ok' || typeof databaseTime !== 'string'
-    || !Number.isFinite(Date.parse(databaseTime)))) throw new Error('flags_database_health_mismatch');
+  if (healthData?.status !== 'ok' || typeof databaseTime !== 'string'
+    || !/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d/.test(databaseTime) || !Number.isFinite(Date.parse(databaseTime))) {
+    throw new Error('flags_health_contract_mismatch');
+  }
   if (!Array.isArray(data?.items) || !data.items.every(row =>
     typeof row?.id === 'string' && row.id.length > 0 && typeof row.state === 'string')) {
     throw new Error('flags_cases_contract_mismatch');
@@ -52,7 +54,7 @@ export async function verifyFlagsSession(page, candidate) {
   await page.getByRole('heading', {name:'Cases', exact:true}).waitFor({state:'visible'});
   if (page.url() !== pageUrl || await page.locator('.notice.error:visible').count()) throw new Error('flags_ui_failed');
   return {hostname, versionId, sourceSha, renderedFlags:true, sameOriginCasesJson:true, apiStatus:200,
-    ...(isolated ? {sameOriginDatabaseHealthJson:true, healthStatus:200} : {})};
+    sameOriginHealthJson:true, healthStatus:200, ...(isolated ? {sameOriginDatabaseHealthJson:true} : {})};
 }
 
 export async function verifyNonmemberSession(page, candidate) {

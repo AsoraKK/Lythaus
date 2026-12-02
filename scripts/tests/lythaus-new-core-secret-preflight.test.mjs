@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import './new-core-managed-production-roles.test.mjs';
 import fs from 'node:fs';
 import test from 'node:test';
 import YAML from 'yaml';
+import { inspectProductionRoles } from '../ci/new-core-production-role-check.mjs';
+import { TARGET } from '../ci/lythaus-new-core-isolation-review.mjs';
+import { branchQualifiedDatabaseTarget } from '../ci/planetscale-0021-target-identity.mjs';
 import { SCHEMA_SHA, INPUTS, assertContext, verifyExistingGate,
   inspectSqlInput, inspectExistingSecrets } from '../ci/lythaus-new-core-secret-preflight.mjs';
 
@@ -117,27 +119,125 @@ test('a successful combined report contains no input values or SQL identities',a
   const serialized=JSON.stringify(result);for(const secret of Object.values(env)) assert.equal(serialized.includes(secret),false);
   assert.doesNotMatch(serialized,/psdb\.cloud|synthetic-private-password|synthetic-value/);
 });
-test('workflow is dispatch-only, gated, limited to read permissions and injects only the three named inputs',()=>{
+test('inspection modes are dispatch-only and isolate their respective secret inputs',()=>{
   const text=fs.readFileSync('.github/workflows/lythaus-new-core-secret-preflight.yml','utf8');
   const workflow=YAML.parse(text);
   assert.deepEqual(Object.keys(workflow.on),['workflow_dispatch']);
   assert.deepEqual(workflow.permissions,{contents:'read',actions:'read'});
   assert.equal(workflow.jobs['inspect-existing-inputs'].needs,'verify-gate');
   assert.equal(workflow.jobs['inspect-existing-inputs'].environment.name,'production');
-  const secretRefs = job => [...JSON.stringify(job).matchAll(/secrets\.([A-Z0-9_]+)/g)].map(match=>match[1]);
-  const original = workflow.jobs['inspect-existing-inputs'];
+  const refs = job => [...JSON.stringify(job).matchAll(/secrets\.([A-Z0-9_]+)/g)].map(m => m[1]);
+  const legacy = workflow.jobs['inspect-existing-inputs'];
+  const production = workflow.jobs['inspect-production-roles'];
+  assert.deepEqual(refs(legacy), [...INPUTS]);
+  assert.equal(legacy.if, "inputs.inspection == 'schema-preflight' || inputs.inspection == ''");
+  const choice = workflow.on.workflow_dispatch.inputs.inspection;
+  assert.equal(choice.default,'schema-preflight');
+  assert.equal(choice.required,false);
+  assert.deepEqual(choice.options,['schema-preflight','installed-production-roles','managed-production-roles',
+    'initial-production-admin','initial-production-admin-delivery','initial-production-admin-forecast']);
+  assert.deepEqual(refs(workflow.jobs['verify-gate']),[]);
+  assert.equal(production.if, "inputs.inspection == 'installed-production-roles'");
+  assert.equal(production.needs, 'verify-gate');
+  assert.equal(production.environment, 'production');
+  assert.match(production.steps.at(-2).run, /requireApproval: true/);
+  assert.deepEqual(refs(production), ['PRIVACY', 'RUNTIME', 'JOBS'].map(name => 'LYTHAUS_NEW_CORE_' + name + '_DATABASE_URL'));
+  const managed = workflow.jobs['inspect-managed-production-roles'];
+  assert.equal(managed.if, "inputs.inspection == 'managed-production-roles'");
+  assert.equal(managed.needs, 'verify-gate');
+  assert.equal(managed.environment, 'production');
+  assert.match(managed.steps.at(-2).run, /requireApproval: true/);
+  assert.deepEqual(refs(managed), ['PLANETSCALE_API_TOKEN', ...['PRODUCTION_ADMIN', 'PRIVACY', 'RUNTIME', 'JOBS']
+    .map(name => 'LYTHAUS_NEW_CORE_' + name + '_DATABASE_URL')]);
   const delivery = workflow.jobs['inspect-initial-production-admin'];
-  assert.deepEqual(Object.keys(workflow.jobs),['verify-gate','inspect-existing-inputs','inspect-initial-production-admin']);
-  assert.deepEqual(workflow.on.workflow_dispatch.inputs.inspection.options,['schema-preflight','initial-production-admin-delivery']);
-  assert.deepEqual(secretRefs(original),[...INPUTS]);
-  assert.deepEqual(secretRefs(workflow.jobs['verify-gate']),[]);
-  assert.equal(delivery.if,"inputs.inspection == 'initial-production-admin-delivery'");
-  assert.equal(delivery.needs,'verify-gate');
-  assert.equal(delivery.environment,'production');
-  assert.deepEqual(delivery.permissions,{contents:'read',actions:'read','pull-requests':'read'});
-  assert.deepEqual(secretRefs(delivery),['PLANETSCALE_API_TOKEN','LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL']);
-  assert.equal(delivery.steps.find(step=>secretRefs(step).length)?.id,'inspect');
-  const reviewStep = delivery.steps.findIndex(step=>step.run?.includes('requireApproval: true'));
-  assert.ok(reviewStep >= 0 && reviewStep < delivery.steps.findIndex(step=>step.id==='inspect'));
+  assert.equal(delivery.if, "inputs.inspection == 'initial-production-admin-delivery'");
+  const grants = workflow.jobs['inspect-initial-production-admin-grants'];
+  assert.equal(grants.if, "inputs.inspection == 'initial-production-admin' || inputs.inspection == 'initial-production-admin-forecast'");
+  assert.deepEqual(Object.keys(workflow.jobs).sort(),['verify-gate','inspect-existing-inputs','inspect-production-roles',
+    'inspect-managed-production-roles','inspect-initial-production-admin','inspect-initial-production-admin-grants'].sort());
+  for (const job of [delivery,grants]) {
+    assert.equal(job.needs,'verify-gate');
+    assert.deepEqual(job.permissions,{contents:'read',actions:'read','pull-requests':'read'});
+    assert.equal(job.environment,'production');
+    assert.deepEqual(refs(job),['PLANETSCALE_API_TOKEN','LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL']);
+    assert.equal(job.steps.find(step=>refs(step).length)?.id,'inspect');
+    const review = job.steps.findIndex(step=>step.run?.includes('requireApproval: true'));
+    assert.ok(review >= 0 && review < job.steps.findIndex(step=>step.id==='inspect'));
+  }
+  assert.deepEqual(delivery.steps.slice(0,-1),grants.steps.slice(0,-1));
+  assert.match(delivery.steps.at(-1).name,/before SHA-256/);
+  assert.match(grants.steps.at(-1).name,/after SHA-256/);
   assert.doesNotMatch(text,/--apply-live|--provision|upload-artifact|secrets: inherit|environment_writer|PROVISIONER_DATABASE_URL/i);
+});
+
+function productionFixture({ changeRow = {}, connectError = false, receipt = true, wrongPeer = false } = {}) {
+  const inputs = Object.fromEntries(['PRIVACY', 'RUNTIME', 'JOBS'].map(name =>
+    ['LYTHAUS_NEW_CORE_' + name + '_DATABASE_URL', url('lythaus_' + name.toLowerCase())]));
+  const calls = [];
+  const clients = [];
+  const deps = {
+    parseTarget(raw) { return { ...branchQualifiedDatabaseTarget(raw), originFingerprint: TARGET.origin }; },
+    createClient(config) {
+      clients.push(config);
+      return {
+        connection: { stream: {} }, on() {}, async end() {},
+        async connect() { if (connectError) throw new Error('driver echoed ' + config.connectionString); },
+        async query(sql, args) {
+          calls.push(sql);
+          if (args) return { rows: [{ identity_matches: true, read_only: true, roles_restricted: true,
+            ddl_restricted: true, sensitive_grants_match: true, ...changeRow }] };
+          return { rows: [], rowCount: 0 };
+        },
+      };
+    },
+    verifyPeer() { if (wrongPeer) throw new Error('private TLS metadata'); },
+    async matchesReceipt() { return receipt; },
+  };
+  return { inputs, calls, clients, deps };
+}
+
+test('post-install validation checks each exact session and performs one zero-row application read per role', async () => {
+  const f = productionFixture();
+  const result = await inspectProductionRoles(f.inputs, f.deps);
+  assert.equal(result.passed, true);
+  assert.equal(f.clients.length, 3);
+  for (const config of f.clients) {
+    assert.equal(config.ssl.rejectUnauthorized, true);
+    assert.match(config.options, /default_transaction_read_only=on/);
+  }
+  assert.deepEqual(f.calls.filter(sql => sql.endsWith('LIMIT 0')), [
+    'SELECT id, active FROM privacy.legal_holds LIMIT 0', 'SELECT id, expires_at FROM identity.auth_sessions LIMIT 0',
+    'SELECT id, dispatched_at FROM system.outbox_events LIMIT 0',
+  ]);
+});
+
+test('a missing password or mismatch of role, origin, branch or TLS mode stops before authentication', async () => {
+  for (const replace of [raw => raw.replace('lythaus_privacy.', 'lythaus_admin.'), raw => raw.replace(TARGET.branch, 'oldbranch'),
+    raw => raw.replace('verify-full', 'disable'), raw => raw.replace(':synthetic-private-password', '')]) {
+    const f = productionFixture();
+    const result = await inspectProductionRoles({ LYTHAUS_NEW_CORE_PRIVACY_DATABASE_URL: replace(f.inputs.LYTHAUS_NEW_CORE_PRIVACY_DATABASE_URL) }, f.deps);
+    assert.equal(result.passed, false);
+    assert.equal(f.clients.length, 0);
+  }
+  const f = productionFixture();
+  await inspectProductionRoles(f.inputs, { ...f.deps, parseTarget: branchQualifiedDatabaseTarget });
+  assert.equal(f.clients.length, 0);
+});
+
+test('peer failure, session drift, excessive privileges or changed receipt prevent application probes', async () => {
+  for (const change of [{ wrongPeer: true }, { receipt: false },
+    ...['identity_matches', 'roles_restricted', 'ddl_restricted', 'read_only', 'sensitive_grants_match'].map(key => ({ changeRow: { [key]: false } }))]) {
+    const f = productionFixture(change);
+    const result = await inspectProductionRoles(f.inputs, f.deps);
+    assert.equal(result.passed, false);
+    assert.ok(!f.calls.some(sql => sql.endsWith('LIMIT 0')));
+  }
+});
+
+test('driver errors on the three production roles produce sanitized booleans only', async () => {
+  const f = productionFixture({ connectError: true });
+  const result = await inspectProductionRoles(f.inputs, f.deps);
+  assert.equal(result.passed, false);
+  assert.ok(Object.values(result.inputs).every(report => Object.values(report).every(v => typeof v === 'boolean')));
+  assert.doesNotMatch(JSON.stringify(result), /fixture|synthetic|postgresql:|driver echoed/);
 });

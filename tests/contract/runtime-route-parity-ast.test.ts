@@ -369,7 +369,7 @@ describe('source-derived OpenAPI route parity', () => {
       public: publicExtraction.routes.filter((route) => !internalRouteKeys.has(routeKey(route))).length,
       admin: adminExtraction.routes.filter((route) => !internalRouteKeys.has(routeKey(route))).length,
     };
-    expect(routeCounts).toEqual({ public: 136, admin: 66 });
+    expect(routeCounts).toEqual({ public: 136, admin: 67 });
     expect(runtimeRoutes.map(routeKey)).toEqual(expect.arrayContaining([
       'GET /feedback/post/{param}',
       'GET /feedback/comment/{param}',
@@ -396,6 +396,7 @@ describe('source-derived OpenAPI route parity', () => {
       'POST /waitlist',
       'DELETE /posts/{param}',
       'GET /admin/privacy/requests',
+      'GET /admin/privacy/summary',
       'GET /admin/overview',
       'GET /admin/account-support/access',
       'POST /admin/account-support/lookup',

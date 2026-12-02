@@ -48,7 +48,7 @@ function original(overrides = {}) {
     binding_checksum: checksum(Buffer.from(hmacLookup('synthetic-subject-a', 'synthetic-key-only'), 'base64')),
     revoked: false, bootstrap_principal: true, ...overrides };
 }
-function fixture({ row = original(), session = {} } = {}) {
+function fixture({ row = original(), session = {}, expectedBinding = 'DB_ADMIN_FRESH' } = {}) {
   const now = Math.floor(Date.now() / 1000);
   const sourceCommit = 'a'.repeat(40);
   const origin = 'https://admin.example.invalid';
@@ -81,7 +81,7 @@ function fixture({ row = original(), session = {} } = {}) {
   const sql = [];
   const dbSession = { database_name: 'postgres', current_user: 'fixture_admin', session_user: 'fixture_admin', transaction_read_only: 'on', branch_primary: true, ...session };
   const run = async (binding, work) => {
-    assert.equal(binding, env.DB_ADMIN_FRESH);
+    assert.equal(binding, env[expectedBinding]);
     const client = { async query(statement, values) {
       sql.push({ statement, values });
       if (statement === 'SET TRANSACTION READ ONLY') return { command: 'SET', rowCount: null, rows: [] };
@@ -310,6 +310,41 @@ test('platform-local proxy requires the verified branch primary and effective ro
     const response = await handleSubjectDiagnostic(await f.request(), f.env, { policy: f.policy, run: f.run });
     assert.equal(response.status, status);
     assert.equal(f.sql.some(entry => entry.statement === SUBJECT_DIAGNOSTIC_SQL), status === 200);
+  }
+});
+
+test('signed new-core comparison reads only its dedicated native binding and pinned SQL session', async () => {
+  const role = 'pscale_api_123456abcdef';
+  const name = 'DB_ADMIN_NEW_CORE_DIAGNOSTIC';
+  for (const [change, status] of [
+    ['valid', 200], ['missing', 404], ['legacy', 404], ['host', 404], ['origin-digest', 404],
+    ['branch', 404], ['session-role', 404], ['subject', 200], ['audience', 404],
+  ]) {
+    const f = fixture({ expectedBinding: name, session: { current_user: role,
+      session_user: change === 'session-role' ? 'another' : role, branch_primary: change !== 'branch' } });
+    f.policy.origin = 'https://admin.lythaus.co';
+    f.policy.databaseTarget = { branchId: 'xwkb9quljkzd', databaseName: 'postgres',
+      originFingerprint: change === 'origin-digest' ? '0'.repeat(64) : '30458dae9a257fc30c567ae95f44975fc766233fb11fc15d2542399bbdcd3558',
+      roleFingerprint: checksum('lythaus-admin-diagnostic-role:v1:' + role) };
+    f.env.EXPECTED_HOSTNAMES = 'admin.lythaus.co';
+    let ordinaryReads = 0;
+    Object.defineProperty(f.env, 'DB_ADMIN_FRESH', { get() { ordinaryReads++; throw new Error('unexpected ordinary binding'); } });
+    if (change === 'legacy') f.env[name] = { connectionString: 'postgresql://proxy@hyperdrive.local/postgres?sslmode=disable' };
+    else if (change !== 'missing') f.env[name] = Object.create({
+      scheme: 'postgresql', host: change === 'host' ? 'wrong.invalid' : 'a'.repeat(32) + '.workers.alt',
+      port: 5432, database: 'postgres', user: 'fixture', password: 'synthetic', connect() {},
+      get connectionString() { throw new Error('native binding getter'); },
+    });
+    const claims = change === 'subject' ? { sub: 'another-subject' } : change === 'audience' ? { aud: ['fixture-ui'] } : {};
+    const response = await handleSubjectDiagnostic(await f.request(claims, { host: 'admin.lythaus.co' }), f.env,
+      { policy: f.policy, run: f.run });
+    assert.equal(response.status, status, change);
+    assert.equal(ordinaryReads, 0, change);
+    if (status === 200) {
+      const body = await response.json();
+      assert.equal(body.activeMembershipMatches, change === 'valid');
+      assert.deepEqual(f.sql[1].values, ['xwkb9quljkzd']);
+    } else assert.ok(f.sql.every(query => query.statement !== SUBJECT_DIAGNOSTIC_SQL), change);
   }
 });
 
