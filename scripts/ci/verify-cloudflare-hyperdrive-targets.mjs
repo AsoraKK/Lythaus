@@ -6,7 +6,8 @@ import { createReadOnlyClient, TARGET } from './lythaus-new-core-isolation-revie
 import { WORKER_VERSION_ID } from './resolve-production-version-state.mjs';
 import { pathToFileURL } from 'node:url';
 import { loadFirstFullAdminReceipt } from './first-full-admin-receipt.mjs';
-import { transition, prepareReplacementAdminUpload, verifyFirstFullStageEvidence, verifyReplacementAdminUpload, validateProductionDatabaseMap, verifyIsolatedAdminVersions, verifyRollbackPlane } from './production-database-cutover.mjs';
+import { deploymentPayloadForRollback, validateAcceptanceRollbackSnapshot } from '../release/acceptance-rollback-snapshot.mjs';
+import { transition, prepareReplacementAdminUpload, verifyFirstFullStageEvidence, verifyReplacementAdminUpload, validateProductionDatabaseMap, verifyIsolatedAdminVersions, verifyRollbackPlane, requireOrdinaryReleaseTarget, verifyAutomaticSourceRollback } from './production-database-cutover.mjs';
 
 const root = process.cwd();
 const manifestPath = path.join(root, 'infrastructure', 'cloudflare', 'native-hyperdrive-production.json');
@@ -287,7 +288,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const target = validateProductionDatabaseMap(manifest, configs, transition, requireDestination, releaseAdminWorker);
   const adminActions = ['--prepare-admin-upload','--verify-admin-upload','--record-admin-zero-stage','--recheck-admin-zero-stage'];
   const actions = process.argv.filter(arg => adminActions.includes(arg));
-  if (actions.length) {
+  if (process.argv.includes('--ordinary-release-target')) {
+    requireOrdinaryReleaseTarget(target);
+  } else if (actions.length) {
     if (actions.length !== 1) throw new Error('Admin candidate operation is ambiguous');
     const [action] = actions;
     const argument = process.argv[process.argv.indexOf(action) + 1];
@@ -332,11 +335,27 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       }
     }
   } else if (process.argv.includes('--rollback-database')) {
-    if (target === transition.destination) {
-      const dir = path.join(process.env.RUNNER_TEMP, 'production-cutover');
-      const read = file => JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
-      const restoreAdminRoute = process.argv.includes('--restore-admin-route') ? read('admin-api-route-before.json') : undefined;
-      await verifyRollbackPlane({manifest,token:process.env.CLOUDFLARE_API_TOKEN,restoreAdminRoute,snapshot:component=>({
+    const dir = path.join(process.env.RUNNER_TEMP, 'production-cutover');
+    const read = file => JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+    const restoreAdminRoute = process.argv.includes('--restore-admin-route') ? read('admin-api-route-before.json') : undefined;
+    if (process.argv.includes('--restore-coordinator-route')) {
+      const route = read('coordinator-route-before.json').route;
+      if (route !== null && (route?.pattern !== 'admin.lythaus.co/api/admin/production-auth-acceptance/*'
+        || route.script !== 'lythaus-auth-acceptance-coordinator-development')) throw new Error('rollback coordinator route target unverified');
+    }
+    const qualify = target === transition.destination ? verifyRollbackPlane : verifyAutomaticSourceRollback;
+    if (process.argv.includes('--approval-handoff')) {
+      requireOrdinaryReleaseTarget(target);
+      const handoff = validateAcceptanceRollbackSnapshot(read('acceptance-rollback-snapshot.json'));
+      if (handoff.routes.coordinator && handoff.routes.coordinator.script !== 'lythaus-auth-acceptance-coordinator-development') {
+        throw new Error('rollback coordinator route goes outside the verified production map');
+      }
+      await qualify({manifest,token:process.env.CLOUDFLARE_API_TOKEN,restoreAdminRoute:{route:handoff.routes.adminApi},
+        snapshot:component => component === 'coordinator' && handoff.deferredComponents.includes(component)
+          ? {deployment:{status:'NOT_INSPECTED_OWNER_TEST'},versions:{status:'NOT_INSPECTED_OWNER_TEST'}}
+          : {deployment:deploymentPayloadForRollback(handoff,component)}});
+    } else {
+      await qualify({manifest,token:process.env.CLOUDFLARE_API_TOKEN,restoreAdminRoute,snapshot:component=>({
         deployment:read(component+'-before.json'),versions:read(component+'-before-versions.json'),
       })});
     }

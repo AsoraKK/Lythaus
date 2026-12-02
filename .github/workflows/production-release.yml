@@ -117,6 +117,9 @@ jobs:
           fetch-depth: 0
       - name: Require explicit production confirmation
         run: test "${{ inputs.confirm_production }}" = true
+      - name: Keep the first database cutover outside ordinary automatic releases
+        if: inputs.release_mode != 'app_only'
+        run: node scripts/ci/verify-cloudflare-hyperdrive-targets.mjs --ordinary-release-target
       - name: Keep identity-binding activation separate from owner-testing and diagnostic exceptions
         if: vars.ADMIN_SUBJECT_REBIND_RELEASE_SHA != '' && vars.ADMIN_SUBJECT_REBIND_RELEASE_SHA == inputs.release_sha
         env:
@@ -1004,6 +1007,7 @@ jobs:
           if component_changed public || component_changed admin || component_changed jobs || component_changed coordinator; then
             rollback_args=()
             if component_changed admin; then rollback_args+=(--restore-admin-route); fi
+            if component_changed coordinator; then rollback_args+=(--restore-coordinator-route); fi
             if ! admin_traffic_worker="$(node scripts/ci/verify-cloudflare-hyperdrive-targets.mjs --rollback-database "${rollback_args[@]}")"; then
               echo 'ROLLBACK_FAILED=1' >> "$GITHUB_ENV"
               exit 1

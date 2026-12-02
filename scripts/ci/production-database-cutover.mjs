@@ -482,23 +482,76 @@ export function validateProductionDatabaseMap(manifest, configs, plan = transiti
   return target;
 }
 
-export async function verifyRollbackPlane({ manifest, snapshot, token, restoreAdminRoute, fetchImpl = fetch, destination = transition.destination }) {
+export function requireOrdinaryReleaseTarget(target) {
+  if (target.databaseId !== transition.rollback.databaseId || target.branchId !== transition.rollback.branchId) {
+    throw new Error('The existing production hostname requires a reviewed first-cutover executor; hold writes and reconcile.');
+  }
+}
+
+export function verifyAutomaticSourceRollback({source = transition.rollback, ...args}) {
+  requireOrdinaryReleaseTarget(source);
+  return verifyRollbackPlane({...args, destination:source, checkServingSource:true});
+}
+
+export async function verifyRollbackPlane({ manifest, snapshot, token, restoreAdminRoute, fetchImpl = fetch, destination = transition.destination, checkServingSource = false }) {
+  const adminWorker = checkServingSource ? 'lythaus-admin-api-development' : TARGET.worker;
   if (restoreAdminRoute !== undefined && (restoreAdminRoute?.route?.pattern !== 'admin.lythaus.co/api/admin/*'
-      || restoreAdminRoute.route.script !== TARGET.worker)) {
+      || restoreAdminRoute.route.script !== adminWorker)) {
     throw new Error('rollback route would restore unverified Admin traffic; retain the write fence and reconcile');
   }
   const api = createReadOnlyClient(token, fetchImpl, true);
   const account = '/accounts/' + transition.accountId;
+  let coordinatorRoutePresent = false;
+  if (checkServingSource) {
+    const routes = (await api.get(`/zones/${TARGET.zone}/workers/routes`)).result;
+    const adminPatterns = ['admin.lythaus.co/api/admin/*','admin.lythaus.co/api/admin/production-auth-acceptance/*'];
+    if (!Array.isArray(routes) || routes.some(route => route?.pattern?.replace(/^https?:\/\//,'').startsWith('admin.lythaus.co/api/admin/')
+      && !adminPatterns.includes(route.pattern))) throw new Error('rollback serving route inventory differs');
+    for (const [pattern, worker] of [['admin.lythaus.co/api/admin/*',adminWorker],
+      ['admin.lythaus.co/api/admin/production-auth-acceptance/*','lythaus-auth-acceptance-coordinator-development']]) {
+      const matching = routes.filter(route => route.pattern === pattern);
+      if (worker === 'lythaus-auth-acceptance-coordinator-development') {
+        coordinatorRoutePresent = matching.length > 0;
+        if (!coordinatorRoutePresent) continue;
+      }
+      if (matching.length !== 1 || matching[0].script !== worker) throw new Error('rollback serving route is unverified; retain the write fence');
+    }
+  }
   const checked = new Set();
   for (const [component, app] of Object.entries({public:'lythaus-public-api', admin:'lythaus-admin-api',
     jobs:'lythaus-jobs', coordinator:'lythaus-auth-acceptance-coordinator'})) {
-    const worker = component === 'admin' ? TARGET.worker : app + '-development';
+    const worker = component === 'admin' ? adminWorker : app + '-development';
+    const script = account + '/workers/scripts/' + worker;
     const prior = snapshot(component);
-    const priorVersions = parseProductionDeploymentState(prior.deployment, prior.versions).serving;
+    const missingCoordinator = checkServingSource && component === 'coordinator' && (
+      prior.deployment?.status === 'NOT_INSPECTED_OWNER_TEST' && prior.versions?.status === 'NOT_INSPECTED_OWNER_TEST'
+      || prior.deployment?.versions?.length === 0 && (prior.deployment.parent?.status === 'ABSENT'
+        || prior.deployment.parent?.status === 'VERIFIED' && prior.deployment.parent?.deployment?.exists === false));
     const expected = manifest.bindings.filter(row => row.worker === worker);
     if (expected.length !== Object.keys(consumers[app]).length) throw new Error('rollback binding inventory incomplete');
-    for (const {versionId} of priorVersions) {
-      const version = (await api.get(account + '/workers/scripts/' + worker + '/versions/' + versionId)).result;
+    const metadata = new Map();
+    if (checkServingSource && !missingCoordinator && !prior.versions) {
+      for (const row of prior.deployment.versions) {
+        if (!WORKER_VERSION_ID.test(row?.version_id ?? '')) throw new Error('rollback predecessor version ID invalid');
+        metadata.set(row.version_id, (await api.get(script + '/versions/' + row.version_id)).result);
+      }
+    }
+    const priorVersions = missingCoordinator ? [] : parseProductionDeploymentState(prior.deployment, prior.versions ?? [...metadata.values()]).serving;
+    const ids = new Set(priorVersions.map(row => row.versionId));
+    if (checkServingSource) {
+      const history = await api.get(script + '/deployments',missingCoordinator && !coordinatorRoutePresent);
+      const list = Array.isArray(history?.result) ? history.result : history?.result?.deployments;
+      if (missingCoordinator && !coordinatorRoutePresent && (history === null || Array.isArray(list) && !list.length)) continue;
+      const latest = list?.[0];
+      if (!Array.isArray(latest?.versions) || !latest.versions.length) throw new Error('rollback live deployment missing');
+      for (const row of latest.versions) {
+        if (!WORKER_VERSION_ID.test(row?.version_id ?? '')) throw new Error('rollback live version ID invalid');
+        metadata.set(row.version_id, (await api.get(script + '/versions/' + row.version_id)).result);
+      }
+      for (const {versionId} of parseProductionDeploymentState(latest,[...metadata.values()]).serving) ids.add(versionId);
+    }
+    for (const versionId of ids) {
+      const version = metadata.get(versionId) ?? (await api.get(script + '/versions/' + versionId)).result;
       if (version?.id !== versionId || !Array.isArray(version.resources?.bindings)) throw new Error('rollback version metadata unavailable');
       const actual = databaseBindings(version.resources);
       if (actual.length !== expected.length) throw new Error('rollback version has an unexpected database binding');
@@ -509,8 +562,10 @@ export async function verifyRollbackPlane({ manifest, snapshot, token, restoreAd
         if (checked.has(entry.hyperdriveId)) continue;
         const config = (await api.get(account + '/hyperdrive/configs/' + entry.hyperdriveId)).result;
         const evidence = hyperdriveEvidence(config, undefined, {hyperdrive:entry.hyperdriveId,branch:destination.branchId,origin:destination.originSha256});
+        const conflictingUsername = config.origin?.user !== undefined && config.origin?.username !== undefined && config.origin.user !== config.origin.username;
         if (!evidence.idMatches || entry.hyperdriveId !== destination.connectors[entry.expectedRoleKey] || entry.hyperdriveId === destination.isolatedAdminConnector
-          || !evidence.originMatches || !evidence.branchMatches || evidence.scopedRole !== entry.expectedRoleKey
+          || !evidence.originMatches || !evidence.branchMatches || conflictingUsername
+          || ((!checkServingSource || evidence.scopedRole !== null) && evidence.scopedRole !== entry.expectedRoleKey)
           || !evidence.cacheDisabled || !evidence.verifyFullAndCaConfigured) throw new Error('rollback database identity unverified');
         checked.add(entry.hyperdriveId);
       }

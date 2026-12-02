@@ -295,6 +295,7 @@ jobs:
           RELEASE_SHA: ${{ inputs.release_sha }}
         run: |
           set -euo pipefail
+          node scripts/ci/verify-cloudflare-hyperdrive-targets.mjs --ordinary-release-target
           git fetch --no-tags origin main
           checked_out_sha="$(git rev-parse HEAD)"
           remote_main_sha="$(git rev-parse origin/main)"
@@ -644,6 +645,7 @@ jobs:
               exit 1
             fi
           fi
+          node scripts/ci/verify-cloudflare-hyperdrive-targets.mjs --rollback-database --release-admin-worker "$ADMIN_TRAFFIC_WORKER"
       - name: Capture predeployment same-origin admin API route
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -1866,6 +1868,7 @@ jobs:
             echo 'RELEASE_FAILURE_CODE=candidate_activation_failed'
             echo 'RELEASE_FAILURE_MESSAGE=changed candidate activation failed'
           } >> "$GITHUB_ENV"
+          node scripts/ci/verify-cloudflare-hyperdrive-targets.mjs --rollback-database --release-admin-worker "$ADMIN_TRAFFIC_WORKER"
           component_changed() {
             jq -e --arg component "$1" --argjson components "$CHANGED_COMPONENTS_JSON" '$components | index($component) != null' <<< '{}' >/dev/null
           }
@@ -2125,6 +2128,7 @@ jobs:
           fi
           rollback_args=()
           if [[ "${ADMIN_ROUTE_TRIGGER_ATTEMPTED:-false}" == true ]]; then rollback_args+=(--restore-admin-route); fi
+          if [[ "${COORDINATOR_ROUTE_TRIGGER_ATTEMPTED:-false}" == true ]]; then rollback_args+=(--restore-coordinator-route); fi
           if ! node scripts/ci/verify-cloudflare-hyperdrive-targets.mjs --rollback-database --release-admin-worker "$ADMIN_TRAFFIC_WORKER" "${rollback_args[@]}"; then
             echo 'ROLLBACK_STATE=BLOCKED' >> "$GITHUB_ENV"
             echo 'ACTIVATION_STATE=BLOCKED' >> "$GITHUB_ENV"
