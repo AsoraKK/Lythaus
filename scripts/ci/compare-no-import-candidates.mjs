@@ -51,7 +51,30 @@ function bindings(rows, labels, connectorIds) {
 }
 
 const versionFields = ['version','sourceSha','traffic','mode','moduleSha256','scriptRuntimeSha256','configurationSha256','bindings'];
-const configDigests = ['moduleSha256','scriptRuntimeSha256','configurationSha256'];
+const configDigests = ['scriptRuntimeSha256','configurationSha256'];
+const compatibilityPurposes = new Map([
+  ['lythaus-admin-api-development','existing-host-signed-admin-and-response-provenance'],
+  ['lythaus-jobs-development','monthly-policy-guard'],
+]);
+
+function compareModule(worker, releaseSha, pin, record) {
+  const before = record.source.moduleSha256, after = record.candidate.moduleSha256;
+  check(digest(before) && digest(after), 'module_digest');
+  if (!Object.hasOwn(pin,'moduleCompatibility')) {
+    check(before === after && !Object.hasOwn(record,'compatibilityReceipt'), 'module_drift');
+    return;
+  }
+  // The existing review and evidence collector authenticate the receipt. Its
+  // projection must identify the exact reviewed change and staged Worker.
+  const change = pin.moduleCompatibility;
+  keys(change,['purpose','sourceModuleSha256','candidateModuleSha256','runId','receiptSha256']);
+  check(compatibilityPurposes.has(worker) && compatibilityPurposes.get(worker) === change.purpose
+    && before !== after && before === change.sourceModuleSha256 && after === change.candidateModuleSha256
+    && typeof change.runId === 'string' && /^[1-9][0-9]*$/.test(change.runId) && digest(change.receiptSha256), 'module_compatibility');
+  check(isDeepStrictEqual(record.compatibilityReceipt,{...change,releaseSha,worker,workerId:pin.workerId,
+    sourceVersion:pin.sourceVersion,sourceSha:pin.sourceSha,candidateVersion:pin.candidateVersion,candidateSha:pin.candidateSha,
+    result:'passed'}), 'module_receipt');
+}
 const surfaceDigests = ['routesSha256','customDomainsSha256','pagesSha256','accessSha256','triggersSha256'];
 const adminRoutes = {'admin.lythaus.co/api/admin/*':'lythaus-admin-api-development',
   'admin.lythaus.co/api/admin/production-auth-acceptance/*':'lythaus-auth-acceptance-coordinator-development'};
@@ -96,8 +119,9 @@ export function compareNoImportCandidates(review, observed, plan = transition) {
   const scriptIds = new Set(), versionIds = new Set();
   for (const worker of workers) {
     const pin = review.workers[worker], record = observed.workers[worker];
-    keys(pin,['workerId','sourceVersion','sourceSha','candidateVersion','candidateSha']);
-    keys(record,['workerId','source','candidate']);
+    const moduleChange = Object.hasOwn(pin,'moduleCompatibility');
+    keys(pin,['workerId','sourceVersion','sourceSha','candidateVersion','candidateSha',...(moduleChange ? ['moduleCompatibility'] : [])]);
+    keys(record,['workerId','source','candidate',...(moduleChange ? ['compatibilityReceipt'] : [])]);
     const {source,candidate} = record;
     keys(source,versionFields); keys(candidate,versionFields);
     check(id(pin.workerId) && pin.workerId === record.workerId && !scriptIds.has(pin.workerId)
@@ -109,6 +133,7 @@ export function compareNoImportCandidates(review, observed, plan = transition) {
     }
     check(source.traffic === 100 && candidate.traffic === 0 && ['modules','service-worker'].includes(source.mode)
       && source.mode === candidate.mode && configDigests.every(k => digest(source[k]) && source[k] === candidate[k]), 'worker_drift');
+    compareModule(worker,review.releaseSha,pin,record);
     const rows = production.bindings.filter(row => row.worker === worker);
     check(rows.length > 0 && rows.every(row => row.hyperdriveId === plan.rollback.connectors[row.expectedRoleKey]), 'source_manifest');
     const labels = new Map(rows.map(row => [row.binding,row.expectedRoleKey]));

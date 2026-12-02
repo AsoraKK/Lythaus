@@ -54,6 +54,47 @@ test('compares six role-specific replacements only and reports secret values out
   assert.throws(()=>compareNoImportCandidates(review,observed),/managed_role_pin/);
 });
 
+const jobs = 'lythaus-jobs-development';
+function reviewedChange(f, worker, purpose) {
+  const pin = f.review.workers[worker], record = f.observed.workers[worker];
+  record.candidate.moduleSha256 = hash('new-module-' + worker);
+  pin.moduleCompatibility = {purpose,sourceModuleSha256:record.source.moduleSha256,
+    candidateModuleSha256:record.candidate.moduleSha256,runId:'1234',receiptSha256:hash('receipt-' + worker)};
+  record.compatibilityReceipt = {...pin.moduleCompatibility,releaseSha:f.review.releaseSha,worker,workerId:pin.workerId,
+    sourceVersion:pin.sourceVersion,sourceSha:pin.sourceSha,candidateVersion:pin.candidateVersion,candidateSha:pin.candidateSha,result:'passed'};
+}
+
+test('compares the two explicitly reviewed compatible module changes in one candidate set', () => {
+  const f = fixture();
+  reviewedChange(f, admin, 'existing-host-signed-admin-and-response-provenance');
+  reviewedChange(f, jobs, 'monthly-policy-guard');
+  assert.equal(compareNoImportCandidates(f.review,f.observed,f.plan).status,'CANDIDATE_PROJECTIONS_CONSISTENT');
+});
+
+for (const [label, mutate] of Object.entries({
+  'missing reviewed change': f=>{delete f.review.workers[jobs].moduleCompatibility;},
+  'missing upstream receipt': f=>{delete f.observed.workers[jobs].compatibilityReceipt;},
+  'wrong worker': f=>{f.observed.workers[jobs].compatibilityReceipt.worker = admin;},
+  'wrong reviewed before digest': f=>{f.review.workers[jobs].moduleCompatibility.sourceModuleSha256 = hash('other');},
+  'changed staged bytes': f=>{f.observed.workers[jobs].candidate.moduleSha256 = hash('other');},
+  'unrelated receipt purpose': f=>{reviewedChange(f,jobs,'unrelated-release');},
+  'public Worker exception': f=>{reviewedChange(f,'lythaus-public-api-development','monthly-policy-guard');},
+  'coordinator exception': f=>{reviewedChange(f,'lythaus-auth-acceptance-coordinator-development','existing-host-signed-admin-and-response-provenance');},
+  'mismatched receipt digest': f=>{f.observed.workers[jobs].compatibilityReceipt.receiptSha256 = hash('other');},
+  'failed compatibility': f=>{f.observed.workers[jobs].compatibilityReceipt.result = 'failed';},
+  'prior release': f=>{f.observed.workers[jobs].compatibilityReceipt.releaseSha = '0'.repeat(40);},
+  'another immutable candidate': f=>{f.observed.workers[jobs].compatibilityReceipt.candidateVersion = uuid(90);},
+  'unexpected runtime change alongside approved bytes': f=>{f.observed.workers[jobs].candidate.scriptRuntimeSha256 = hash('other');},
+  'unexpected binding change alongside approved bytes': f=>{f.observed.workers[jobs].candidate.bindings.at(-1).descriptorSha256 = hash('other');},
+})) {
+  test(`rejects module change with ${label}`, () => {
+    const f = fixture();
+    reviewedChange(f,jobs,'monthly-policy-guard');
+    mutate(f);
+    assert.throws(()=>compareNoImportCandidates(f.review,f.observed,f.plan),/candidate_comparison_/);
+  });
+}
+
 for (const [label,mutate] of Object.entries({
   'wrong stage release': f=>{f.observed.releaseSha = '0'.repeat(40);},
   'replaced immutable Worker': f=>{f.observed.workers[admin].workerId = uuid(9);},
