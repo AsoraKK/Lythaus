@@ -55,7 +55,7 @@ jobs:
           cat "$RUNNER_TEMP/jobs-hyperdrive-origin.json"
           cat "$RUNNER_TEMP/jobs-hyperdrive-origin.json" >> "$GITHUB_STEP_SUMMARY"
       - name: Retain only the allowlisted username and target identity
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: jobs-hyperdrive-origin-${{ github.run_id }}
           path: ${{ runner.temp }}/jobs-hyperdrive-origin.json

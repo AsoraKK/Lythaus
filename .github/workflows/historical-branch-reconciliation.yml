@@ -36,7 +36,7 @@ jobs:
         run: node scripts/github/reconcile-historical-branches.mjs
       - name: Upload machine-readable reconciliation evidence
         if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: historical-branch-reconciliation-${{ github.sha }}
           if-no-files-found: error

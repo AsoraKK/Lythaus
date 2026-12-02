@@ -8,7 +8,7 @@ import 'package:lythaus_api_client/api.dart';
 ## Properties
 Name | Type | Description | Notes
 ------------ | ------------- | ------------- | -------------
-**status** | **String** |  | [optional]
+**status** | **String** | Available when manual status updates are enabled. | [optional]
 **source_** | **String** |  | [optional]
 **reasonCode** | **String** |  |
 **confirmation** | **String** |  |

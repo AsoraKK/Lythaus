@@ -29,6 +29,7 @@ test('intake replays a completed neutral result without replaying Turnstile or s
   assert.equal((await idempotentAuthIntake(f.input, f.query)).status, 202);
   assert.equal(f.runs, 1);
   assert.deepEqual(Object.keys(f.row.response).sort(), ['requestHash', 'state']);
+  assert.equal(f.row.response.requestHash, 'fdbbee7e92b3c3aed39a9cdd1a0fc7837b1effb86e7d5a2628e1d048c64bbc3b');
   const stored = JSON.stringify(f.statements);
   for (const secret of [f.input.payload.email, f.input.payload.password]) assert.ok(!stored.includes(secret));
   assert.ok(!stored.includes(f.input.key));

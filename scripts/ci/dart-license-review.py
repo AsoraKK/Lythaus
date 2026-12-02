@@ -7,6 +7,7 @@ from pathlib import Path
 import tarfile
 import urllib.parse
 import urllib.request
+from npm_alias_review import review_aliases
 
 EVIDENCE = {
     'file_selector_ios': ('0.5.3+6', '97269e5307a0ab813b1fa2430bada0a96e0afb74848417f8676f64ba5de0051c'),
@@ -61,10 +62,11 @@ def verify_archive(raw, expected_digest, expected_license_digest=LICENSE_SHA256)
 def main():
     directory = Path('.artifacts/security-run-evidence')
     comparison = json.loads((directory / 'comparison.json').read_text())
-    receipt = {'schemaVersion': 'lythaus-dart-license-resolution-v1', 'conclusion': 'failure', 'packages': [], 'nativeLimitationRun': '36337306887', 'deniedLicenses': sorted(DENIED)}
+    receipt = {'schemaVersion': 'lythaus-artifact-license-resolution-v2', 'conclusion': 'failure', 'packages': [], 'dartNativeLimitationRun': '36337306887', 'jestNativeLimitationRun': '46421096021', 'deniedLicenses': sorted(DENIED)}
     try:
         require({value.strip() for value in os.environ.get('DENY_LICENSES', '').split(',')} == DENIED, 'LICENSE_POLICY_CHANGED_REVIEW_REQUIRED')
         require(comparison.get('coverage') == 'COMPLETE', 'NATIVE_COVERAGE_REQUIRED')
+        receipt['packages'].extend(review_aliases(comparison, DENIED))
         selected = [row for row in comparison['changes'] if row['change_type'] == 'added' and row['ecosystem'].lower() == 'pub' and row['name'] in EVIDENCE]
         for change in selected:
             version, digest = eligible(change, comparison['expected'])

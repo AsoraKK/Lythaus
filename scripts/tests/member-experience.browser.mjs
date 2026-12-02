@@ -12,6 +12,7 @@ async function run(name, options, task) {
   result.name = name;
   try {
     await task(page, context, result);
+    assert.deepEqual(result.writes, []);
     assert.deepEqual(result.errors, []);
     assert.deepEqual(result.blocked, []);
     result.status = 'passed';
@@ -30,25 +31,26 @@ try {
   for (const width of [320, 390, 1280]) for (const theme of ['light', 'dark']) {
     await run('member-feed', { width, theme }, async (page, _, result) => {
       await button(page, 'Open Discover').click();
-      await text(page, 'Kai Rivers').waitFor();
-      await page.getByLabel(/Author declaration:\s*Human-authored/).waitFor();
+      await button(page, 'Kai Rivers').waitFor();
+      await page.getByRole('group', { name: /View Kai Rivers profile.*Synthetic published post/ }).waitFor();
       await screenshot(page, result, 'member-feed');
       await button(page, 'Post actions').click();
       for (const diagnostic of ['Created: complete', 'Media checked: none', 'Moderation: none', 'No extra signals']) {
         assert.equal(await page.getByText(diagnostic, { exact: true }).count(), 0);
       }
       await screenshot(page, result, 'member-feed-details');
-      await text(page, 'Post details').click();
-      await text(page, 'Post Receipt').waitFor();
+      await page.getByRole('menuitem', { name: 'Post details', exact: true }).click();
+      await page.getByRole('group', { name: 'Post Receipt', exact: true }).waitFor();
       await text(page, 'Submission recorded').waitFor();
+      await text(page, 'A declaration does not verify authorship.').waitFor();
       await screenshot(page, result, 'member-content-history');
       await button(page, 'Close receipt').click();
-      assert.equal(result.writes.length, 0);
-      result.checks.push('Public name projection', 'Self-declaration is explicit', 'Post actions contain no internal states');
-      result.checks.push('Accessible history action opens the existing drawer without a content write');
+      result.checks.push('Published post identifies its author', 'Post actions contain no internal states',
+        'Receipt shows the recorded submission and the limits of its authorship evidence');
     });
     await run('member-composer', { width, theme }, async (page, _, result) => {
       await button(page, 'Open composer').click();
+      await text(page, 'You can keep a private draft on this device.').waitFor();
       await text(page, 'Photos are not available yet').waitFor();
       await screenshot(page, result, 'member-composer');
       for (const diagnostic of ['Capture metadata hash', 'Edit history hash', 'Source attestation', 'Add media']) {
@@ -56,61 +58,71 @@ try {
       }
       assert.equal(await button(page, 'Post').isEnabled(), false);
       await button(page, 'Posting policy').click();
-      await text(page, 'AI-generated public content is not allowed.').waitFor();
+      const policy = page.getByRole('alertdialog');
+      for (const rule of ['AI-generated or AI-edited media are not permitted.',
+        'AI-generated text may contain up to 250 characters.', 'Ordinary text may contain up to 5,000 characters.',
+        'Posting remains unavailable while publication checks are being validated.']) {
+        await policy.getByText(rule, { exact: false }).or(policy.getByLabel(rule, { exact: false })).first().waitFor();
+      }
       await screenshot(page, result, 'member-posting-policy');
       await button(page, 'Done').click();
-      await enterText(page, page.getByRole('textbox', { name: /Your post/ }), 'A quiet morning in the neighbourhood.');
-      await page.getByRole('checkbox', { name: 'Human-authored', exact: true }).click();
-      await button(page, 'Post').click();
+      const draft = 'A quiet morning in the neighbourhood.';
+      const input = page.getByRole('textbox', { name: 'Your post', exact: true });
+      await enterText(page, input, draft);
+      await text(page, 'Draft saved on this device.').waitFor();
+      assert.equal(await input.inputValue(), draft);
+      assert.equal(await button(page, 'Post').isEnabled(), false);
+      assert.equal(await page.getByRole('checkbox', { name: /Human-authored|AI-assisted/ }).count(), 0);
+      await screenshot(page, result, 'member-private-draft');
+      await button(page, 'Close composer').click();
       await button(page, 'Open composer').waitFor();
-      await text(page, 'Post submitted. Publication checks are pending.').waitFor();
-      assert.equal(result.writes.length, 1);
-      await screenshot(page, result, 'member-submitted-pending');
-      result.checks.push('Media gate is explained', 'Required declaration', 'Full policy is accessible', 'Accepted pending returns to a nonblank caller');
+      result.checks.push('Media availability and current posting rules', 'Local draft saved while Post stays disabled');
     });
   }
   for (const theme of ['light', 'dark']) {
-    await run('member-post-history', {width:390,theme}, async (page, _, result) => {
+    await run('member-post-history', { width: 390, theme, scenario: 'appeal' }, async (page, _, result) => {
       await button(page,'Open post').click();
       await text(page,'Synthetic published post').waitFor();
-      await button(page,'Trust details').click();
-      await text(page,'does not independently verify authorship').waitFor();
+      await button(page, 'Kai Rivers').waitFor();
+      const appealDetails = page.getByRole('group', { name: /Appeal in progress.*Supporting evidence supplied/ });
+      await appealDetails.getByRole('button', { name: 'Trust details' }).click();
+      assert.equal(await page.getByRole('checkbox', { name: 'Appeal open', exact: true }).count(), 1);
       await button(page,'View content history').click();
-      await text(page,'Post Receipt').waitFor();
+      await page.getByRole('group', { name: 'Post Receipt', exact: true }).waitFor();
       await text(page,'Submission recorded').waitFor();
+      await text(page, 'A declaration does not verify authorship.').waitFor();
       await screenshot(page,result,'member-post-history');
-      assert.equal(result.writes.length,0);
-      result.checks.push('Post detail compact history action remains reachable','Synthetic receipt reader only; no new native API or appeal activation');
+      result.checks.push('Author, open appeal and supporting evidence shown on the post',
+        'Trust details opens the recorded history without an appeal or publication request');
     });
   }
-  await run('offline-post-retry', { width: 390, theme: 'dark' }, async (page, context, result) => {
+  await run('offline-private-draft', { width: 390, theme: 'dark' }, async (page, context, result) => {
     await button(page, 'Open composer').click();
     const body = 'A saved update while offline.';
     const input = page.getByRole('textbox', { name: /Your post/ });
-    await enterText(page, input, body);
-    await page.getByRole('checkbox', { name: 'Human-authored', exact: true }).click();
     await context.setOffline(true);
-    await button(page, 'Post').click();
-    await button(page, 'Retry submission').waitFor();
-    await text(page, 'Check your connection and retry.').waitFor();
+    await page.waitForFunction(() => !navigator.onLine);
+    await enterText(page, input, body);
+    await text(page, 'Draft saved on this device.').waitFor();
     assert.equal(await input.inputValue(), body);
-    await button(page, 'Retry submission').hover();
-    assert.equal(await text(page, 'Choose Human-authored or AI-assisted before posting.').count(), 0);
+    assert.equal(await button(page, 'Post').isEnabled(), false);
+    assert.equal(await button(page, 'Retry submission').count(), 0);
     await screenshot(page, result, 'member-offline-draft');
     await context.setOffline(false);
-    assert.equal(result.writes.length, 1);
-    await button(page, 'Retry submission').click();
-    await button(page, 'Open composer').waitFor();
-    assert.equal(result.writes.length, 2);
-    assert.equal(result.writes[0].key, result.writes[1].key);
-    assert.deepEqual(result.writes[0].body, result.writes[1].body);
+    await page.waitForFunction(() => navigator.onLine);
+    await button(page, 'Close composer').click();
+    await button(page, 'Open composer').click();
+    await text(page, 'Draft restored on this device.').waitFor();
+    await input.click();
+    assert.equal(await input.inputValue(), body);
+    assert.equal(await button(page, 'Post').isEnabled(), false);
     const stats = await page.evaluate(async id => (await fetch('/api/fixture/stats', {
       headers: { 'X-Synthetic-Case': id },
     })).json(), result.caseId);
-    assert.equal(stats.posts.filter(post => post.body === body).length, 1);
-    result.expectedHttpErrors.push(...result.errors.filter(error => error.includes('ERR_INTERNET_DISCONNECTED')));
-    result.errors = result.errors.filter(error => !error.includes('ERR_INTERNET_DISCONNECTED'));
-    result.checks.push('Offline preserves draft', 'Reconnect does not automatically send', 'Explicit retry keeps request key and creates one pending post');
+    assert.deepEqual(stats.requests, []);
+    assert.deepEqual(stats.posts.map(post => post.id), ['p1']);
+    result.checks.push('Offline typing persists locally', 'Reopening after reconnect restores the same draft',
+      'Reconnect and reopening produce no submission or retry');
   });
 } finally {
   await runtime.close();

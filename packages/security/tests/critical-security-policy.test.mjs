@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { hmac } from '@noble/hashes/hmac';
-import { scrypt } from '@noble/hashes/scrypt';
-import { sha256 } from '@noble/hashes/sha2';
+import { hmac } from '@noble/hashes/hmac.js';
+import { scrypt } from '@noble/hashes/scrypt.js';
+import { sha256 } from '@noble/hashes/sha2.js';
 import { SignJWT, exportJWK, exportPKCS8, generateKeyPair } from 'jose';
 import {
   LYTHAUS_ACCESS_TOKEN_AUDIENCE,
@@ -10,6 +10,7 @@ import {
   constantTimeEqual,
   decryptField,
   encryptField,
+  hashAuthToken,
   hashPassword,
   hashResetToken,
   hmacLookup,
@@ -24,6 +25,23 @@ import {
 function encode(bytes) {
   return Buffer.from(bytes).toString('base64');
 }
+
+test('existing Argon2id, scrypt, lookup and token records preserve their byte encoding', () => {
+  // Synthetic records from @noble/hashes 1.8.0, cross-checked against node:crypto.
+  const password = '  e\u0301 archive 🪶  ';
+  for (const [algorithm, digest] of [
+    ['argon2id', 'fRuP5/63jh+jGnd/yJ36R8u+cIJCSHXsXQ0/akmBZxg='],
+    ['scrypt', 'dG28BvMmrj21SRda7VWxVik53ttlm7QODfnndSPFwkU='],
+  ]) {
+    const record = { algorithm, version: 1, salt: 'AQIDBAUGBwgJCgsMDQ4PEA==', digest, pepperVersion: 'v1' };
+    assert.equal(verifyPassword(password, record, 'fixture-pepper', 'v1'), true);
+    assert.equal(verifyPassword(password.trim(), record, 'fixture-pepper', 'v1'), false);
+  }
+  assert.equal(hmacLookup(' MÉL@EXAMPLE.INVALID ', 'fixture-key'), 'MHVQsMlRJ6SPIbKc5ZuuoKDumkAyvpk7OyesENNwr+s=');
+  assert.equal(hashResetToken('fixture-token'), '0H+WPCu3o8x0qRDlHKAHWxlNpBKpNzeIHxBaVRVqmI8=');
+  assert.equal(hashAuthToken('fixture-token', 'verification'), 'PbUSgf4VgnRFvBtFMBiqPfJSqYTu9J/bnCjjefR33Dg=');
+  assert.equal(hashAuthToken('fixture-token', 'password_reset'), 'XIPpEIIYd1f7lzxZlF5p+tBefjBjO/1fxuqUZXw7wU8=');
+});
 
 test('unknown login runs the current password verifier but can never authenticate a fixture digest',()=>{
   assert.equal(verifyLoginPassword('synthetic unknown password',undefined,'synthetic-pepper'),false);

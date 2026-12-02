@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { verifyPresentationScope } from './marketing-presentation-scope.mjs';
+import { STATIC_TOOLCHAIN_RELEASE, verifyMarketingArtifact, verifyPresentationScope } from './marketing-presentation-scope.mjs';
 
 const ACCOUNT = 'e5b7ae46e04698f507b7e4b3d4ef1af0';
 const PROJECT = 'lythaus-marketing';
@@ -112,6 +112,123 @@ export async function readPublicSurfaces(fetchImpl = fetch) {
   return rows;
 }
 
+// These two entire HTML documents differ only by the zone's 367-byte analytics
+// insertion immediately before </body> on the qualified rollback deployment.
+const rollbackHomepage = new Set([
+  '1f81887c49b5d295114d1a77a831395a91d4b4a3ed2779a2d8f2c97cf26da734',
+  'a22a814e7aa7564c20ff0299337ae557a0ca3c2269d32cbadf872a8960eb64d2',
+]);
+
+export async function verifyRestoredPublicSurfaces(before, expected, {
+  assertCurrent, readSurfaces = readPublicSurfaces, record,
+  sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds)),
+}) {
+  const origins = ['https://lythaus.co', 'https://www.lythaus.co'];
+  const hasBothHosts = rows => Array.isArray(rows) && rows.length === origins.length
+    && rows.every((row, i) => row.origin === origins[i]);
+  if (!hasBothHosts(expected)) throw new Error('marketing_rollback_snapshot_invalid');
+  const qualified = before.deploymentId === STATIC_TOOLCHAIN_RELEASE.baselineDeploymentId
+    && before.commitSha === STATIC_TOOLCHAIN_RELEASE.baseSha;
+  const observations = [];
+  for (const delay of [0, 5000, 15000]) {
+    if (delay) await sleep(delay);
+    await assertCurrent();
+    const observed = await readSurfaces();
+    observations.push({ observedAt: new Date().toISOString(), surfaces: observed });
+    record(observations);
+    await assertCurrent();
+    if (hasBothHosts(observed) && observed.every((row, i) => {
+      const prior = expected[i];
+      const recognized = qualified && rollbackHomepage.has(prior.bodySha256) && rollbackHomepage.has(row.bodySha256);
+      return encode(prior) === encode(recognized ? { ...row, bodySha256: prior.bodySha256 } : row);
+    })) return;
+  }
+  throw new Error('marketing_rollback_surface_unverified');
+}
+
+// The previous signup module was verified on the immutable deployment bound by STATIC_TOOLCHAIN_RELEASE.
+const previousSignup = Object.freeze({
+  resource: '/_astro/signup.astro_astro_type_script_index_0_lang.B-KXfGgn.js',
+  sha256: '77eeee3fff728fded891b45dd47fa82afa9598f595ddcfb59275411135b7a40b',
+});
+
+export async function verifyServedSignupBundle(candidate, artifactDir, {
+  assertCurrent, record = () => {}, baseline = previousSignup, fetchImpl = fetch,
+  sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
+}) {
+  assertStoredDeployment(candidate);
+  const signup = fs.readFileSync(path.join(artifactDir, 'signup/index.html'), 'utf8');
+  const scriptPattern = /<script type="module" src="(\/_astro\/signup\.[\w.-]+\.js)">/g;
+  const scripts = [...signup.matchAll(scriptPattern)];
+  if (scripts.length !== 1) throw new Error('marketing_signup_bundle_unidentified');
+  const resource = scripts[0][1];
+  const expected = digest(fs.readFileSync(path.join(artifactDir, resource)));
+  const hosts = [candidate.deploymentUrl, 'https://lythaus.co', 'https://www.lythaus.co'];
+  const deadline = AbortSignal.timeout(180000);
+  async function get(origin, route) {
+    const options = { redirect: 'manual', signal: AbortSignal.any([deadline, AbortSignal.timeout(10000)]) };
+    const evidence = { status: null, redirectStatus: null, redirect: null };
+    try {
+      let response = await fetchImpl(origin + route, options);
+      if ([301, 302, 303, 307, 308].includes(response.status)) {
+        evidence.redirectStatus = response.status;
+        evidence.status = response.status;
+        evidence.redirect = 'unexpected';
+        const location = response.headers.get('location');
+        if (origin !== 'https://www.lythaus.co' || response.status === 303 || !location
+          || new URL(location, origin).href !== 'https://lythaus.co' + route) return { evidence };
+        evidence.redirect = 'canonical_apex';
+        response = await fetchImpl('https://lythaus.co' + route, options);
+      }
+      evidence.status = response.status;
+      if (response.status !== 200) return { evidence };
+      const bytes = Buffer.from(await response.arrayBuffer());
+      evidence.sha256 = digest(bytes);
+      return { evidence, bytes };
+    } catch {
+      evidence.readFailed = true;
+      return { evidence };
+    }
+  }
+  async function observe(origin) {
+    const [page, bundle] = await Promise.all([get(origin, '/signup/'), get(origin, resource)]);
+    const matches = page.bytes ? [...page.bytes.toString('utf8').matchAll(scriptPattern)] : [];
+    const reference = matches.length === 1 ? matches[0][1] : null;
+    page.evidence.version = !page.bytes ? 'unavailable' : reference === resource ? 'candidate'
+      : reference === baseline.resource ? 'baseline' : 'unknown';
+    bundle.evidence.version = !bundle.bytes ? 'unavailable' : bundle.evidence.sha256 === expected ? 'candidate' : 'unknown';
+    const result = { origin, page: page.evidence, bundle: bundle.evidence };
+    if (page.evidence.version === 'baseline') {
+      const previous = await get(origin, baseline.resource);
+      result.previousBundle = { ...previous.evidence, version: previous.evidence.sha256 === baseline.sha256 ? 'baseline' : 'unknown' };
+    }
+    return result;
+  }
+  const delays = [0, 5000, 10000, 15000, 30000, 30000, 30000];
+  const attempts = [];
+  for (const delay of delays) {
+    if (delay) await sleep(delay);
+    if (deadline.aborted) break;
+    await assertCurrent();
+    const observations = await Promise.all(hosts.map(observe));
+    const attempt = { observedAt: new Date().toISOString(), canonicalBefore: true, canonicalAfter: false, observations };
+    attempts.push(attempt);
+    const receipt = { deploymentId: candidate.deploymentId, sourceSha: candidate.commitSha, hosts, resource, sha256: expected, baseline, attempts };
+    try { await assertCurrent(); attempt.canonicalAfter = true; }
+    finally { record(receipt); }
+    if (observations.every(row => row.page.version === 'candidate' && row.bundle.version === 'candidate')) return receipt;
+    if (observations.some(row => [row.page, row.bundle, row.previousBundle].some(result => result?.redirect === 'unexpected')))
+      throw new Error('marketing_public_route_invalid');
+    const immutable = observations[0];
+    if (immutable.page.version !== 'candidate' || immutable.bundle.version !== 'candidate') break;
+    // Only the verified prior module on a public host or a missing new asset can be propagation.
+    if (!observations.slice(1).every(row =>
+      (row.page.version === 'candidate' || (row.page.version === 'baseline' && row.previousBundle?.version === 'baseline'))
+      && (row.bundle.version === 'candidate' || row.bundle.status === 404))) break;
+  }
+  throw new Error('marketing_served_bundle_unverified');
+}
+
 export async function rollbackMarketing({ before, candidate, releaseSha, token, account = ACCOUNT, fetchImpl = fetch,
   sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds)) }) {
   if (!candidate) throw new Error('marketing_candidate_unbound_no_rollback');
@@ -159,22 +276,34 @@ async function main() {
     assertCleanBuildInputs();
     const before = read('before'), scope = read('scope');
     if (scope.candidateSha !== releaseSha || scope.baseSha !== before.commitSha
-      || scope.baselineDeploymentId !== before.deploymentId || scope.status !== 'PRESENTATION_ONLY')
+      || scope.baselineDeploymentId !== before.deploymentId)
       throw new Error('marketing_scope_binding_invalid');
+    const inventory = artifactDigest(artifact);
+    verifyMarketingArtifact(scope, before, inventory);
     write('artifact', { releaseSha, baselineDeploymentId: before.deploymentId, scopeSha256: digest(encode(scope)),
-      ...artifactDigest(artifact), databaseRecovery: 'NOT_APPLICABLE' });
+      ...inventory, databaseRecovery: 'NOT_APPLICABLE' });
   } else if (operation === 'predeploy') {
     assertCleanBuildInputs();
     const before = read('before'), scope = read('scope'), expected = read('artifact');
+    const inventory = artifactDigest(artifact);
+    verifyMarketingArtifact(scope, before, inventory);
     if (scope.candidateSha !== releaseSha || expected.releaseSha !== releaseSha
       || expected.baselineDeploymentId !== before.deploymentId || expected.scopeSha256 !== digest(encode(scope))
-      || expected.sha256 !== artifactDigest(artifact).sha256) throw new Error('marketing_artifact_binding_invalid');
+      || expected.sha256 !== inventory.sha256) throw new Error('marketing_artifact_binding_invalid');
     assertSnapshotUnchanged(before, await readCanonical({ token, account }));
   } else if (operation === 'bind') {
     const before = read('before'), candidate = await readCanonical({ token, account });
     if (candidate.commitSha !== releaseSha || candidate.deploymentId === before.deploymentId
       || candidate.deploymentUrl !== process.env.MARKETING_DEPLOYMENT_URL) throw new Error('marketing_candidate_binding_invalid');
     write('candidate', candidate);
+  } else if (operation === 'verify-served') {
+    if (read('scope').status === 'STATIC_TOOLCHAIN_ONLY') {
+      const before = read('before'), candidate = read('candidate');
+      await verifyServedSignupBundle(candidate, artifact, {
+        assertCurrent: async () => assertCandidateBound(before, candidate, await readCanonical({ token, account }), releaseSha),
+        record: receipt => write('served-bundle', receipt),
+      });
+    }
   } else if (operation === 'verify-current') {
     const before = read('before'), candidate = read('candidate');
     assertCandidateBound(before, candidate, await readCanonical({ token, account }), releaseSha);
@@ -191,8 +320,12 @@ async function main() {
     }
   } else if (operation === 'verify-rollback-surface') {
     const rollback = read('rollback');
-    if (!['BASELINE_UNCHANGED', 'ROLLED_BACK_PROVIDER_READBACK'].includes(rollback.status)
-      || encode(await readPublicSurfaces()) !== encode(read('before-surface'))) throw new Error('marketing_rollback_surface_unverified');
+    if (!['BASELINE_UNCHANGED', 'ROLLED_BACK_PROVIDER_READBACK'].includes(rollback.status)) throw new Error('marketing_rollback_surface_unverified');
+    const before = read('before');
+    await verifyRestoredPublicSurfaces(before, read('before-surface'), {
+      assertCurrent: async () => assertSnapshotUnchanged(before, await readCanonical({ token, account })),
+      record: observations => write('rollback-surfaces', observations),
+    });
     write('rollback', { ...rollback, status: rollback.status === 'BASELINE_UNCHANGED'
       ? 'BASELINE_UNCHANGED_AND_SURFACES_VERIFIED' : 'ROLLED_BACK_AND_SURFACES_VERIFIED' });
   } else throw new Error('marketing_operation_invalid');

@@ -93,15 +93,28 @@ class LythIconButton extends StatelessWidget {
         icon: child,
         onPressed: callback,
         tooltip: tooltip,
-        style: style,
+        style: style.copyWith(
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.disabled)
+                ? null
+                : color ?? context.colorScheme.onPrimary,
+          ),
+          side: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.focused)
+                ? BorderSide(color: context.colorScheme.onPrimary, width: 2)
+                : null,
+          ),
+        ),
       ),
       2 => IconButton.outlined(
         icon: child,
         onPressed: callback,
         tooltip: tooltip,
         style: style.copyWith(
-          side: WidgetStatePropertyAll(
-            BorderSide(color: context.colorScheme.outline),
+          side: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.focused)
+                ? BorderSide(color: context.colorScheme.primary, width: 2)
+                : BorderSide(color: context.colorScheme.outline),
           ),
         ),
       ),

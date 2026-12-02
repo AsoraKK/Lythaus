@@ -1,0 +1,46 @@
+diff --git a/apps/control-panel/package-lock.json b/apps/control-panel/package-lock.json
+index 667b455cd64c2788f209c685ac9a8d3a4afe8c14..d9f956ff81009c92bfa0309236aefa58a9f41b39 100644
+--- a/apps/control-panel/package-lock.json
++++ b/apps/control-panel/package-lock.json
+@@ -13 +13 @@
+-        "react-router-dom": "^7.18.0"
++        "react-router-dom": "^7.18.7"
+@@ -3372,3 +3372,3 @@
+-      "version": "7.18.2",
+-      "resolved": "https://registry.npmjs.org/react-router/-/react-router-7.18.2.tgz",
+-      "integrity": "sha512-aUVMjFm3GAPTTZL7oYr5E7ETiqfQCHRLH+B+5afnICvf0r7kkK4eR6SMuwbSTJw/7t+12khT/Kahij49fqOCIg==",
++      "version": "7.18.7",
++      "resolved": "https://registry.npmjs.org/react-router/-/react-router-7.18.7.tgz",
++      "integrity": "sha512-nXl672FFobymVY/Ywbo0DnlXV/+VXOB5pOslCeuVqoegwwL7sau2yASdyGoWHvPRxAoqUBrAiFZRdli4nT7Wow==",
+@@ -3383,0 +3384 @@
++        "@types/react": ">=18",
+@@ -3387,0 +3389,3 @@
++        "@types/react": {
++          "optional": true
++        },
+@@ -3394,3 +3398,3 @@
+-      "version": "7.18.2",
+-      "resolved": "https://registry.npmjs.org/react-router-dom/-/react-router-dom-7.18.2.tgz",
+-      "integrity": "sha512-AIKJ/jgGlFb3EbfCXk5Gzshiwt+l3mqbCrNjmEWMMjqQxNJ3svBa6bgzFyCC2Sw3RA0VWF1kg3uQf2OFhxb8hw==",
++      "version": "7.18.7",
++      "resolved": "https://registry.npmjs.org/react-router-dom/-/react-router-dom-7.18.7.tgz",
++      "integrity": "sha512-EBWBKV1TjvScebAIvidowN0Bfh9Bg7p54IDBRVJkFXz0wBKTBblDNLxUvCewx/GdzTiC7VWV/MOjWqsLWEMygA==",
+@@ -3399 +3403 @@
+-        "react-router": "7.18.2"
++        "react-router": "7.18.7"
+diff --git a/apps/control-panel/package.json b/apps/control-panel/package.json
+index 1caf9a43cdb145a1040048f40456ab4c9eedfd92..bb6448435149f3714f59a7140924556d90d8b755 100644
+--- a/apps/control-panel/package.json
++++ b/apps/control-panel/package.json
+@@ -16 +16 @@
+-    "react-router-dom": "^7.18.0"
++    "react-router-dom": "^7.18.7"
+diff --git a/package-lock.json b/package-lock.json
+index c2f497fda82aee9ed291c179748ba5c0b0f7459c..e6e891b3ea45debe0c088ace6d39e7d22927a8be 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -4734 +4734,3 @@
+-      "version": "7.0.6",
++      "version": "7.1.2",
++      "resolved": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.2.tgz",
++      "integrity": "sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==",

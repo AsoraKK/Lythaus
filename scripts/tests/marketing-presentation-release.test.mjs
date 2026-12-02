@@ -3,10 +3,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { classifyPresentationChanges, parseRawChanges, verifyPresentationScope } from '../ci/marketing-presentation-scope.mjs';
+import { classifyPresentationChanges, classifyStaticToolchainChanges, parseRawChanges, STATIC_TOOLCHAIN_RELEASE,
+  verifyMarketingArtifact, verifyPresentationScope } from '../ci/marketing-presentation-scope.mjs';
 import { artifactDigest, assertCandidateBound, assertCleanBuildInputs, assertSnapshotUnchanged, canonicalMarketingProject,
-  readPublicSurfaces, rollbackMarketing } from '../ci/marketing-presentation-deployment.mjs';
+  readPublicSurfaces, rollbackMarketing, verifyRestoredPublicSurfaces, verifyServedSignupBundle } from '../ci/marketing-presentation-deployment.mjs';
 import { verifyMarketingReleaseEvidence } from '../ci/marketing-presentation-evidence.mjs';
 
 const base = '2961ad91f9ad62ff3276f87195b0a7a821b559e1';
@@ -21,10 +23,124 @@ const project = (commitSha, deploymentId) => ({ success: true, result: { id: pro
     deployment_trigger: { metadata: { branch: 'main', commit_dirty: false, commit_hash: commitSha } } } } });
 const before = canonicalMarketingProject(project(base, beforeId)), next = canonicalMarketingProject(project(candidate, newId));
 
+test('the static toolchain exception accepts only the reviewed Astro manifests', () => {
+  const approved = {
+    'apps/marketing-site/package.json': { base: '89abec1eefd8c09b36a8cc7cf9ba2e3d8c3970feb67d6b112d88375f7fde19ff',
+      candidate: 'd6d77f7fb2aba5bf1929f422b9f035a211afdbef358e69e8e6e8ac8e9e181490' },
+    'apps/marketing-site/package-lock.json': { base: 'e2433286fe599edf2ceec9d83825b2f607a8d943266bf10d28a6a1ac29f43b6d',
+      candidate: 'ec454e19511f32c76e205d26f7965df5248256167a8e520c0060aa16954b123c' },
+  };
+  const rows = Object.keys(approved).map(name => ({ name, status: 'M', newMode: '100644', oldMode: '100644' }));
+  const readHash = (side, name) => approved[name][side];
+  const scoped = classifyStaticToolchainChanges([...rows, { name: 'apps/lythaus-admin-api/src/index.ts' }], readHash);
+  assert.equal(scoped.status, 'STATIC_TOOLCHAIN_ONLY');
+  assert.equal(scoped.repositoryChangeCount, 3);
+  assert.deepEqual(scoped.changes, Object.keys(approved).sort());
+  for (const name of ['apps/marketing-site/src/pages/signup.astro', 'apps/marketing-site/src/pages/index.astro',
+    'apps/marketing-site/functions/worker.js', 'apps/marketing-site/public/_headers', 'design/tokens.json',
+    'packages/contracts/src/password-policy.ts', '.env.production']) {
+    assert.throws(() => classifyStaticToolchainChanges([...rows, { name }], readHash), /marketing_toolchain_input_set_changed/);
+  }
+  assert.throws(() => classifyStaticToolchainChanges(rows, () => '00'), /marketing_toolchain_input_unapproved/);
+});
+
+test('the Astro release binds the exact serving deployment and all output bytes', () => {
+  const expected = STATIC_TOOLCHAIN_RELEASE, scope = { status: 'STATIC_TOOLCHAIN_ONLY' };
+  const current = { commitSha: expected.baseSha, deploymentId: expected.baselineDeploymentId };
+  const inventory = { sha256: expected.artifactSha256, fileCount: expected.fileCount };
+  verifyMarketingArtifact(scope, current, inventory);
+  for (const [releaseScope, deployment, files] of [
+    [{ status: 'PRESENTATION_ONLY' }, current, inventory], [scope, { ...current, deploymentId: newId }, inventory],
+    [scope, { ...current, commitSha: candidate }, inventory], [scope, current, { ...inventory, fileCount: 61 }],
+    [scope, current, { ...inventory, sha256: expected.baselineArtifactSha256 }],
+  ]) assert.throws(() => verifyMarketingArtifact(releaseScope, deployment, files), /marketing_qualified_artifact_mismatch/);
+});
+
 test('actual deployed-to-main comparison admits only the reviewed presentation bytes', () => {
   const result = verifyPresentationScope(base, candidate);
   assert.equal(result.status, 'PRESENTATION_ONLY'); assert.equal(result.recovery, 'NOT_APPLICABLE');
   assert.equal(result.changes.length, 11); assert.ok(result.changes.includes('apps/marketing-site/src/pages/index.astro'));
+});
+
+test('immutable Pages and both public hosts must serve the exact candidate signup module and bytes', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'marketing-served-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'signup')); fs.mkdirSync(path.join(root, '_astro'));
+  const script = '/_astro/signup.candidate.js', html = `<script type="module" src="${script}"></script>`;
+  fs.writeFileSync(path.join(root, 'signup/index.html'), html);
+  fs.writeFileSync(path.join(root, script), 'candidate bytes');
+  const seen = [];
+  function read(mode) {
+    return async (value, options) => {
+      assert.equal(options.redirect, 'manual');
+      const url = new URL(value); seen.push(url.hostname);
+      if (url.hostname === 'www.lythaus.co') return Response.redirect((mode === 'other host' ? 'https://example.invalid' : 'https://lythaus.co') + url.pathname, 301);
+      const wrong = url.hostname === 'lythaus.co';
+      return new Response(url.pathname === '/signup/' ? (wrong && mode === 'stale page' ? '<p>prior</p>' : html)
+        : (wrong && mode === 'stale script' ? 'stale bytes' : 'candidate bytes'));
+    };
+  }
+  const options = mode => ({ fetchImpl: read(mode), assertCurrent: async () => {}, sleep: () => assert.fail('Should not retry') });
+  const result = await verifyServedSignupBundle(next, root, options('current'));
+  assert.equal(result.resource, script);
+  for (const host of [new URL(next.deploymentUrl).hostname, 'lythaus.co', 'www.lythaus.co']) assert.ok(seen.includes(host));
+  for (const mode of ['stale page', 'stale script', 'other host']) {
+    await assert.rejects(verifyServedSignupBundle(next, root, options(mode)), /marketing_(?:served_bundle_unverified|public_route_invalid)/);
+  }
+});
+
+test('bounded propagation requires the same canonical candidate and the known prior module before a public-host retry', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'marketing-propagation-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'signup')); fs.mkdirSync(path.join(root, '_astro'));
+  const resource = '/_astro/signup.current.js', priorResource = '/_astro/signup.prior.js';
+  const html = url => `<script type="module" src="${url}"></script>`;
+  fs.writeFileSync(path.join(root, 'signup/index.html'), html(resource));
+  fs.writeFileSync(path.join(root, resource), 'candidate');
+  const baseline = { resource: priorResource, sha256: createHash('sha256').update('previous').digest('hex') };
+  for (const mode of ['previous then current', 'candidate then missing asset', 'always previous', 'unknown prior bytes',
+    'wrong bytes at candidate URL', 'unrecognized markup', 'immutable changed', 'canonical changed',
+    'canonical changed after reads', 'empty module response']) {
+    let round = 1, boundChecks = 0, evidence;
+    const options = {
+      baseline, sleep: async () => { round++; }, record: item => { evidence = item; },
+      assertCurrent: async () => {
+        boundChecks++;
+        if ((mode === 'canonical changed' && boundChecks === 3) || (mode === 'canonical changed after reads' && boundChecks === 2))
+          throw new Error('marketing_candidate_not_current');
+      },
+      fetchImpl: async value => {
+        const url = new URL(value);
+        if (url.hostname === 'www.lythaus.co') return Response.redirect('https://lythaus.co' + url.pathname, 301);
+        const immutable = url.origin === next.deploymentUrl;
+        const delayed = !immutable && (mode === 'always previous' || round === 1);
+        if (url.pathname === '/signup/') {
+          if (mode === 'immutable changed' && immutable) return new Response(html(priorResource));
+          if (delayed && mode === 'unrecognized markup') return new Response(html('/_astro/signup.unknown.js'));
+          return new Response(html(delayed && mode !== 'candidate then missing asset' ? priorResource : resource));
+        }
+        if (url.pathname === priorResource) return new Response(mode === 'unknown prior bytes' ? 'unexpected' : 'previous');
+        assert.equal(url.pathname, resource);
+        if (delayed && mode === 'wrong bytes at candidate URL') return new Response('previous');
+        if (delayed && mode === 'empty module response') return new Response(null, { status: 204 });
+        return delayed ? new Response('not found', { status: 404 }) : new Response('candidate');
+      },
+    };
+    if (['previous then current', 'candidate then missing asset'].includes(mode)) {
+      const result = await verifyServedSignupBundle(next, root, options);
+      assert.equal(result.attempts.length, 2);
+      assert.equal(boundChecks, 4);
+      assert.ok(result.attempts.every(item => item.canonicalBefore && item.canonicalAfter));
+      assert.equal(result.attempts[0].observations[2].page.redirect, 'canonical_apex');
+      assert.equal(result.attempts[0].observations[2].bundle.status, 404);
+      if (mode === 'previous then current') assert.equal(result.attempts[0].observations[1].previousBundle.sha256, baseline.sha256);
+      assert.equal(result.attempts[1].observations[1].bundle.sha256, result.sha256);
+    } else {
+      await assert.rejects(verifyServedSignupBundle(next, root, options), /marketing_(?:served_bundle_unverified|candidate_not_current)/, mode);
+      assert.equal(evidence.attempts.length, mode === 'always previous' ? 7 : 1, mode);
+      if (mode === 'canonical changed after reads') assert.equal(evidence.attempts[0].canonicalAfter, false);
+    }
+  }
 });
 
 for (const name of ['package-lock.json', 'apps/marketing-site/package.json', 'tools/marketing/astro-cache-policy/index.cjs',
@@ -132,6 +248,43 @@ test('unchanged, replaced or uncertain deployment never causes a blind rollback'
   await assert.rejects(() => rollbackMarketing({ before, candidate: next, releaseSha: candidate, token: 'synthetic', account,
     fetchImpl: mockFetch([json(project(candidate, newId)), new Error('unknown POST outcome')], posts) }), /unknown POST outcome/);
   assert.equal(posts.length, 1);
+});
+
+test('rollback compares both whole documents, routes and headers against the bound baseline', async () => {
+  const plain = '1f81887c49b5d295114d1a77a831395a91d4b4a3ed2779a2d8f2c97cf26da734';
+  const withBeacon = 'a22a814e7aa7564c20ff0299337ae557a0ca3c2269d32cbadf872a8960eb64d2';
+  const baseline = { ...before, deploymentId: STATIC_TOOLCHAIN_RELEASE.baselineDeploymentId,
+    commitSha: STATIC_TOOLCHAIN_RELEASE.baseSha };
+  const rows = hash => ['https://lythaus.co', 'https://www.lythaus.co'].map(origin => ({
+    origin, finalUrl: 'https://lythaus.co/', headers: { 'x-frame-options': 'DENY' }, bodySha256: hash,
+  }));
+  async function verify(previous, expected, observed) {
+    let reads = 0, checks = 0;
+    const records = [];
+    await verifyRestoredPublicSurfaces(previous, expected, {
+      assertCurrent: async () => { checks++; }, sleep: async () => {},
+      readSurfaces: async () => observed[Math.min(reads++, observed.length - 1)],
+      record: attempts => records.push(attempts.at(-1).surfaces),
+    });
+    assert.equal(checks, 2 * reads);
+    assert.equal(records.length, reads);
+    return reads;
+  }
+  assert.equal(await verify(baseline, rows(plain), [rows(withBeacon)]), 1);
+  assert.equal(await verify(baseline, rows(withBeacon), [rows('f'.repeat(64)), rows(plain)]), 2);
+  assert.equal(await verify(before, rows(plain), [rows(plain)]), 1);
+  for (const changed of [rows('f'.repeat(64)), rows(withBeacon).reverse(), rows(withBeacon).slice(1),
+    rows(withBeacon).map(row => ({ ...row, finalUrl: 'https://www.lythaus.co/' })),
+    rows(withBeacon).map(row => ({ ...row, headers: { 'x-frame-options': 'SAMEORIGIN' } }))]) {
+    await assert.rejects(() => verify(baseline, rows(plain), [changed]), /marketing_rollback_surface_unverified/);
+  }
+  await assert.rejects(() => verify({ ...baseline, commitSha: candidate }, rows(plain), [rows(withBeacon)]), /unverified/);
+  await assert.rejects(() => verify({ ...baseline, deploymentId: newId }, rows(plain), [rows(withBeacon)]), /unverified/);
+  let checks = 0;
+  await assert.rejects(() => verifyRestoredPublicSurfaces(baseline, rows(plain), {
+    assertCurrent: async () => { if (++checks === 2) throw Error('deployment changed'); },
+    readSurfaces: async () => rows(plain), record: () => {},
+  }), /deployment changed/);
 });
 
 test('public surface evidence requires both canonical hosts, headers and waitlist form', async () => {
