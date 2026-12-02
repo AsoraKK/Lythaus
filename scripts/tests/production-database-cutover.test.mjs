@@ -9,6 +9,7 @@ import { PINS, REPOSITORY } from '../ci/lythaus-new-core-schema-install-control.
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import './production-first-cutover-safety.test.mjs';
+import './compare-no-import-candidates.test.mjs';
 import { inspectPromotionSource, prepareReplacementAdminUpload, verifyReplacementAdminUpload, transition, validateProductionDatabaseMap, verifyIsolatedAdminBeforePromotion, verifyIsolatedAdminVersions, verifyRollbackPlane } from '../ci/production-database-cutover.mjs';
 import { verifyAdminZeroStage } from '../ci/verify-cloudflare-hyperdrive-targets.mjs';
 import { bindingRepairState } from '../ci/new-core-isolated-repair-state.mjs';
