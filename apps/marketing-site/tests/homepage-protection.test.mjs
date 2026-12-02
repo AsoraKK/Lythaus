@@ -315,6 +315,14 @@ function assertRootToolingLockOnlyHasSecurityPatches(current = JSON.parse(readFi
     engines: { node: '>=20.18.1' },
   }, 'Undici must use the exact reviewed security patch metadata');
   current.packages['node_modules/undici'] = original.packages['node_modules/undici'];
+  const previousWs = JSON.parse(git('show', '12f1aad8e8318a9581d4eb511ccb7509ff4ea594:package-lock.json')).packages['node_modules/ws'];
+  assert.deepEqual(current.packages['node_modules/ws'], {
+    ...previousWs,
+    version: '8.23.0',
+    resolved: 'https://registry.npmjs.org/ws/-/ws-8.23.0.tgz',
+    integrity: 'sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==',
+  }, 'Miniflare ws must retain the exact reviewed security patch metadata');
+  current.packages['node_modules/ws'] = previousWs;
   for (const [name, version] of [['brace-expansion', '5.0.12'], ['basic-ftp', '6.2.1']]) {
     const packagePath = `node_modules/${name}`;
     const patched = current.packages[packagePath];
@@ -827,6 +835,15 @@ test('reviewed tooling patches keep every other dependency frozen', () => {
   assert.throws(() => assertRootToolingLockOnlyHasSecurityPatches(changed), /Root tooling lock may change only for the reviewed security patches/);
 });
 
+test('the scoped Miniflare ws patch rejects changed integrity or runtime metadata', () => {
+  const lock = JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
+  for (const change of [{integrity:'sha512-invalid'}, {dev:false}]) {
+    const changed = structuredClone(lock);
+    Object.assign(changed.packages['node_modules/ws'], change);
+    assert.throws(() => assertRootToolingLockOnlyHasSecurityPatches(changed), /Miniflare ws must retain the exact reviewed security patch metadata/);
+  }
+});
+
 test('Sharp Linux platform metadata matches the reviewed registry in all affected locks', () => {
   for (const filename of ['package-lock.json', 'apps/marketing-site/package-lock.json', 'ml/datasets/tools/materialise/package-lock.json']) {
     assertSharpLinuxPlatformMetadata(JSON.parse(readFileSync(path.join(root, filename), 'utf8')));
@@ -1164,6 +1181,7 @@ export class AuthEmailEnvelope extends WorkerEntrypoint<EnvBindings> {
       before.overrides['brace-expansion'] = '5.0.12';
       before.overrides.undici = '7.30.1';
       before.overrides.miniflare.undici = '7.30.1';
+      before.overrides.miniflare.ws = '8.23.0';
       before.overrides['get-uri@8.0.1'] = { 'basic-ftp': '6.2.1' };
       before.overrides['fast-uri'] = '3.1.8';
       before.overrides['ip-address'] = '10.7.1';
