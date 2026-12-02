@@ -1,5 +1,7 @@
 # New-core recovery rehearsal
 
+**Historical import design.** The [clean cutover](new-core-clean-production-cutover.md) supersedes the old-core backup, export, restore and import steps below. The hosted synthetic R2 receipts remain evidence of that storage path. Leave the source backup and legal hold untouched.
+
 The approved recovery design uses a private, encrypted logical backup in its existing Cloudflare account alongside PlanetScale native backups. The later real-data rehearsal needs its own approval. It requires no live traffic change or downtime. A Cloudflare account lockout or service outage can make the R2 copy inaccessible. The public cutover remains **NOT READY**. [Production cutover](new-core-production-cutover.md) · [Canonical recovery gate](planetscale-restore.md)
 
 ## Destination and access
