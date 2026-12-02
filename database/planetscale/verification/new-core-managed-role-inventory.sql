@@ -10,6 +10,21 @@ WITH target AS (
     AND 'xwkb9quljkzd' = ANY(pg_catalog.regexp_split_to_array(current_setting('cluster_name'), '[^a-z0-9]+'))
 ), classes(name) AS (
   VALUES ('lythaus_admin'), ('lythaus_privacy'), ('lythaus_runtime'), ('lythaus_jobs')
+), objects AS (
+  -- Resolve by catalog OID. A candidate must be able to prove denial on
+  -- another class's relations without USAGE on the other class's schema.
+  SELECT max(c.oid) FILTER (WHERE n.nspname='identity' AND c.relname='admin_memberships') AS memberships,
+    max(c.oid) FILTER (WHERE n.nspname='identity' AND c.relname='auth_sessions') AS sessions,
+    max(c.oid) FILTER (WHERE n.nspname='identity' AND c.relname='email_credentials') AS credentials,
+    max(c.oid) FILTER (WHERE n.nspname='privacy' AND c.relname='legal_holds') AS holds,
+    max(c.oid) FILTER (WHERE n.nspname='system' AND c.relname='outbox_events') AS outbox,
+    max(c.oid) FILTER (WHERE n.nspname='system' AND c.relname='audit_events') AS audit,
+    max(c.oid) FILTER (WHERE n.nspname='moderation' AND c.relname='cases') AS cases
+  FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+), bootstrap AS (
+  SELECT p.oid FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+  WHERE n.nspname='identity' AND p.proname='bootstrap_first_administrator'
+    AND p.proargtypes=ARRAY['uuid'::regtype,'bytea'::regtype,'uuid'::regtype,'text'::regtype]::oidvector
 ), candidates AS (
   SELECT membership.*, member.rolname, member.rolcanlogin, member.rolsuper,
     member.rolcreatedb, member.rolcreaterole, member.rolreplication, member.rolbypassrls
@@ -42,21 +57,21 @@ SELECT classes.name AS role_class, class.oid IS NOT NULL AS class_present,
   (SELECT count(*) FROM pg_catalog.pg_db_role_setting WHERE setrole IN (candidate.member, class.oid)) AS role_settings,
   (SELECT count(*) FROM pg_catalog.pg_user_mappings WHERE umuser IN (candidate.member, class.oid)) AS user_mappings,
   CASE classes.name
-    WHEN 'lythaus_admin' THEN has_column_privilege(candidate.member, 'identity.admin_memberships', 'active', 'SELECT')
-      AND has_column_privilege(candidate.member, 'moderation.cases', 'state', 'SELECT')
-    WHEN 'lythaus_privacy' THEN has_column_privilege(candidate.member, 'privacy.legal_holds', 'active', 'SELECT')
-    WHEN 'lythaus_runtime' THEN has_column_privilege(candidate.member, 'identity.auth_sessions', 'expires_at', 'SELECT')
-    WHEN 'lythaus_jobs' THEN has_column_privilege(candidate.member, 'system.outbox_events', 'dispatched_at', 'SELECT')
+    WHEN 'lythaus_admin' THEN has_column_privilege(candidate.member, objects.memberships, 'active', 'SELECT')
+      AND has_column_privilege(candidate.member, objects.cases, 'state', 'SELECT')
+    WHEN 'lythaus_privacy' THEN has_column_privilege(candidate.member, objects.holds, 'active', 'SELECT')
+    WHEN 'lythaus_runtime' THEN has_column_privilege(candidate.member, objects.sessions, 'expires_at', 'SELECT')
+    WHEN 'lythaus_jobs' THEN has_column_privilege(candidate.member, objects.outbox, 'dispatched_at', 'SELECT')
   END AS representative_read,
-  has_table_privilege(candidate.member, 'privacy.legal_holds', 'SELECT') AS legal_hold_table_read,
-  has_column_privilege(candidate.member, 'identity.email_credentials', 'password_hash', 'SELECT') AS credential_hash_read,
-  has_table_privilege(candidate.member, 'identity.admin_memberships', 'DELETE') AS membership_delete,
-  has_any_column_privilege(candidate.member, 'identity.admin_memberships', 'INSERT')
-    OR has_any_column_privilege(candidate.member, 'identity.admin_memberships', 'UPDATE') AS membership_insert_or_update,
-  has_table_privilege(candidate.member, 'system.audit_events', 'DELETE') AS audit_delete,
-  has_any_column_privilege(candidate.member, 'system.audit_events', 'UPDATE') AS audit_update,
-  has_function_privilege(candidate.member, 'identity.bootstrap_first_administrator(uuid,bytea,uuid,text)', 'EXECUTE') AS bootstrap_execute
-FROM target CROSS JOIN classes
+  has_table_privilege(candidate.member, objects.holds, 'SELECT') AS legal_hold_table_read,
+  has_column_privilege(candidate.member, objects.credentials, 'password_hash', 'SELECT') AS credential_hash_read,
+  has_table_privilege(candidate.member, objects.memberships, 'DELETE') AS membership_delete,
+  has_any_column_privilege(candidate.member, objects.memberships, 'INSERT')
+    OR has_any_column_privilege(candidate.member, objects.memberships, 'UPDATE') AS membership_insert_or_update,
+  has_table_privilege(candidate.member, objects.audit, 'DELETE') AS audit_delete,
+  has_any_column_privilege(candidate.member, objects.audit, 'UPDATE') AS audit_update,
+  has_function_privilege(candidate.member, bootstrap.oid, 'EXECUTE') AS bootstrap_execute
+FROM target CROSS JOIN classes CROSS JOIN objects CROSS JOIN bootstrap
 LEFT JOIN pg_catalog.pg_roles class ON class.rolname = classes.name
 LEFT JOIN candidates candidate ON candidate.roleid = class.oid
 ORDER BY classes.name, candidate_login_sha256;

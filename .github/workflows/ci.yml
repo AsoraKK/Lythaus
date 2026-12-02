@@ -88,7 +88,7 @@ jobs:
       - name: Validate read-only GitHub controls audit contract
         run: node --test scripts/tests/github-controls-audit.test.mjs
       - name: Validate the owner-reviewed new-core secret preflight without credentials
-        run: node --test scripts/tests/lythaus-new-core-secret-preflight.test.mjs
+        run: node --test scripts/tests/lythaus-new-core-secret-preflight.test.mjs scripts/tests/new-core-managed-production-roles.test.mjs
       - name: Validate schema-install control and receipt reuse without credentials
         run: node --test scripts/tests/lythaus-new-core-schema-install-control.test.mjs
       - name: Validate the isolated admin metadata inspector without credentials
@@ -125,6 +125,20 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci --ignore-scripts --no-audit
+      - name: Verify managed production role qualification on a disposable PostgreSQL 17 primary
+        run: |
+          fixture=$(docker run --detach --rm --env POSTGRES_PASSWORD=disposable_fixture_only \
+            --publish '127.0.0.1::5432' postgres:17@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f \
+            -c cluster_name=fixture-xwkb9quljkzd)
+          trap 'docker stop "$fixture" >/dev/null' EXIT
+          endpoint=$(docker port "$fixture" 5432/tcp)
+          [[ "$endpoint" =~ ^127\.0\.0\.1:([0-9]+)$ ]]
+          for ((i=0; i<30; i++)); do
+            if docker exec "$fixture" pg_isready -h 127.0.0.1 -U postgres -d postgres >/dev/null; then break; fi
+            sleep 1
+          done
+          docker exec "$fixture" pg_isready -h 127.0.0.1 -U postgres -d postgres >/dev/null
+          SYNTHETIC_PG_URL="postgresql://postgres:disposable_fixture_only@$endpoint/postgres" node scripts/tests/new-core-managed-role-inventory.pg17.mjs
       - name: Prepare a disposable non-bootstrap postgres owner for managed-role tests
         run: |
           node --input-type=module <<'JS'

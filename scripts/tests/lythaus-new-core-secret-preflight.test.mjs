@@ -119,7 +119,7 @@ test('a successful combined report contains no input values or SQL identities',a
   const serialized=JSON.stringify(result);for(const secret of Object.values(env)) assert.equal(serialized.includes(secret),false);
   assert.doesNotMatch(serialized,/psdb\.cloud|synthetic-private-password|synthetic-value/);
 });
-test('both inspection modes are dispatch-only and isolate their three secret inputs',()=>{
+test('inspection modes are dispatch-only and isolate their respective secret inputs',()=>{
   const text=fs.readFileSync('.github/workflows/lythaus-new-core-secret-preflight.yml','utf8');
   const workflow=YAML.parse(text);
   assert.deepEqual(Object.keys(workflow.on),['workflow_dispatch']);
@@ -130,12 +130,19 @@ test('both inspection modes are dispatch-only and isolate their three secret inp
   const legacy = workflow.jobs['inspect-existing-inputs'];
   const production = workflow.jobs['inspect-production-roles'];
   assert.deepEqual(refs(legacy), [...INPUTS]);
-  assert.equal(legacy.if, "inputs.inspection != 'installed-production-roles'");
+  assert.equal(legacy.if, "inputs.inspection == 'schema-preflight'");
   assert.equal(production.if, "inputs.inspection == 'installed-production-roles'");
   assert.equal(production.needs, 'verify-gate');
   assert.equal(production.environment, 'production');
   assert.match(production.steps.at(-2).run, /requireApproval: true/);
   assert.deepEqual(refs(production), ['PRIVACY', 'RUNTIME', 'JOBS'].map(name => 'LYTHAUS_NEW_CORE_' + name + '_DATABASE_URL'));
+  const managed = workflow.jobs['inspect-managed-production-roles'];
+  assert.equal(managed.if, "inputs.inspection == 'managed-production-roles'");
+  assert.equal(managed.needs, 'verify-gate');
+  assert.equal(managed.environment, 'production');
+  assert.match(managed.steps.at(-2).run, /requireApproval: true/);
+  assert.deepEqual(refs(managed), ['PLANETSCALE_API_TOKEN', ...['PRODUCTION_ADMIN', 'PRIVACY', 'RUNTIME', 'JOBS']
+    .map(name => 'LYTHAUS_NEW_CORE_' + name + '_DATABASE_URL')]);
   assert.doesNotMatch(text,/--apply-live|--provision|upload-artifact|secrets: inherit|environment_writer|PROVISIONER_DATABASE_URL/i);
 });
 

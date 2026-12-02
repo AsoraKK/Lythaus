@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import pg from 'pg';
+import { verifyProductionClass } from '../ci/new-core-managed-production-roles.mjs';
 
 const address = new URL(process.env.SYNTHETIC_PG_URL);
 assert.equal(address.hostname, '127.0.0.1');
@@ -18,6 +19,7 @@ try {
   await db.query(`CREATE SCHEMA privacy; CREATE SCHEMA identity; CREATE SCHEMA system; CREATE SCHEMA moderation;
     CREATE TABLE privacy.legal_holds (active boolean);
     CREATE TABLE identity.auth_sessions (expires_at timestamptz);
+    CREATE TABLE identity.users (id integer);
     CREATE TABLE identity.email_credentials (user_id integer, verified_at timestamptz, password_hash jsonb);
     CREATE TABLE identity.admin_memberships (id integer, active boolean);
     CREATE TABLE moderation.cases (state text);
@@ -92,6 +94,39 @@ try {
       else await assert.rejects(db.query(credentialRead), {code:'42501'});
     } finally { await db.query('RESET SESSION AUTHORIZATION'); }
   }
+  const contract = await readFile(new URL('../../database/planetscale/verification/new-core-managed-production-contract.sql', import.meta.url),'utf8');
+  await db.query("REVOKE EXECUTE ON FUNCTION identity.bootstrap_first_administrator(uuid,bytea,uuid,text) FROM lythaus_admin");
+  await db.query('GRANT lythaus_runtime,lythaus_privacy,lythaus_admin,lythaus_jobs TO postgres WITH ADMIN TRUE, INHERIT FALSE, SET FALSE');
+  await db.query("SET search_path=pg_catalog");
+  const classPins = new Map();
+  async function qualify(label, positive) {
+    const pin = classPins.get(label);
+    const login = 'pscale_api_' + pin.roleId;
+    await db.query('SET SESSION AUTHORIZATION ' + login);
+    try {
+      await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const check = verifyProductionClass(db,label,login,pin);
+      if (positive) await check; else await assert.rejects(check);
+    } finally {
+      await db.query('ROLLBACK'); await db.query('RESET SESSION AUTHORIZATION');
+    }
+  }
+  for (const [index,label] of ['lythaus_runtime','lythaus_privacy','lythaus_admin','lythaus_jobs'].entries()) {
+    const roleId = String(index + 1).padStart(12,'0');
+    const {rows:[baseline]} = await db.query(contract,['pscale_api_'+roleId,label,'xwkb9quljkzd']);
+    classPins.set(label,{roleId,grantSha256:baseline.grant_sha256,graphSha256:baseline.graph_sha256});
+    await qualify(label,true);
+  }
+  for (const [change,revoke,label] of [
+    ['GRANT SELECT (password_hash) ON identity.email_credentials TO lythaus_admin','REVOKE SELECT (password_hash) ON identity.email_credentials FROM lythaus_admin','lythaus_admin'],
+    ['GRANT EXECUTE ON FUNCTION identity.bootstrap_first_administrator(uuid,bytea,uuid,text) TO PUBLIC','REVOKE EXECUTE ON FUNCTION identity.bootstrap_first_administrator(uuid,bytea,uuid,text) FROM PUBLIC','lythaus_admin'],
+    ['GRANT SELECT ON privacy.legal_holds TO lythaus_privacy WITH GRANT OPTION','REVOKE GRANT OPTION FOR SELECT ON privacy.legal_holds FROM lythaus_privacy','lythaus_privacy'],
+    ['GRANT lythaus_runtime TO pscale_api_000000000004 WITH INHERIT FALSE, SET TRUE','REVOKE lythaus_runtime FROM pscale_api_000000000004','lythaus_jobs'],
+    ['ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO lythaus_jobs','ALTER DEFAULT PRIVILEGES REVOKE SELECT ON TABLES FROM lythaus_jobs','lythaus_jobs'],
+    ['REVOKE DELETE ON system.audit_events FROM lythaus_privacy','GRANT DELETE ON system.audit_events TO lythaus_privacy','lythaus_privacy'],
+  ]) {
+    await db.query(change); await qualify(label,false); await db.query(revoke); await qualify(label,true);
+  }
   await db.query(`GRANT lythaus_jobs TO pscale_api_000000000001 WITH INHERIT FALSE, SET TRUE;
     CREATE TABLE public.fixture_owned(id integer); ALTER TABLE public.fixture_owned OWNER TO pscale_api_000000000001;
     GRANT SELECT (password_hash) ON identity.email_credentials TO pscale_api_000000000001;
@@ -104,6 +139,7 @@ try {
   assert.equal(compromised.candidate_owned_objects, '1');
   assert.ok(Number(compromised.candidate_direct_acl_dependencies) >= 2);
   assert.equal(compromised.credential_hash_read && compromised.bootstrap_execute, true);
+  await qualify('lythaus_runtime',false);
   console.log('PG17 verified four role classes, Privacy erasure, per-role credential columns, denied SET, ownership and direct grants.');
 } finally {
   await db.end();
