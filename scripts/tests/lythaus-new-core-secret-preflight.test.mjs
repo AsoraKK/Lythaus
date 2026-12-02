@@ -143,6 +143,12 @@ test('inspection modes are dispatch-only and isolate their respective secret inp
   assert.match(managed.steps.at(-2).run, /requireApproval: true/);
   assert.deepEqual(refs(managed), ['PLANETSCALE_API_TOKEN', ...['PRODUCTION_ADMIN', 'PRIVACY', 'RUNTIME', 'JOBS']
     .map(name => 'LYTHAUS_NEW_CORE_' + name + '_DATABASE_URL')]);
+  const initial = workflow.jobs['inspect-initial-production-admin'];
+  assert.equal(initial.if, "inputs.inspection == 'initial-production-admin' || inputs.inspection == 'initial-production-admin-delivery' || inputs.inspection == 'initial-production-admin-forecast'");
+  assert.equal(initial.needs,'verify-gate');
+  assert.equal(initial.environment,'production');
+  assert.match(initial.steps.at(-4).run,/requireApproval: true/);
+  assert.deepEqual(refs(initial),['PLANETSCALE_API_TOKEN','LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL']);
   assert.doesNotMatch(text,/--apply-live|--provision|upload-artifact|secrets: inherit|environment_writer|PROVISIONER_DATABASE_URL/i);
 });
 

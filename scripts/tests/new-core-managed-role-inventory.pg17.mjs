@@ -52,7 +52,9 @@ try {
     finally { await db.query('ROLLBACK'); }
   }
   assert.equal((await db.query(sql)).rows.length, 0, 'read-write session is ineligible');
-  const [admin, jobs, privacy, runtime] = await inspect();
+  const [admin, jobs, privacy, productionAdmin, runtime] = await inspect();
+  assert.equal(productionAdmin.role_class,'lythaus_production_admin');
+  assert.equal(productionAdmin.class_present,false);
   assert.equal(jobs.candidate_count, '0');
   assert.equal(jobs.candidate_login_sha256, null);
   for (const row of [admin, privacy, runtime]) {
@@ -72,7 +74,7 @@ try {
     GRANT lythaus_jobs TO pscale_api_000000000004 WITH INHERIT TRUE, SET FALSE;
     GRANT SELECT ON system.outbox_events TO lythaus_jobs;`);
   const qualified = await inspect();
-  assert.equal(qualified.every(row => row.inherit_only_edge && row.representative_read), true);
+  assert.equal(qualified.filter(row=>row.role_class!=='lythaus_production_admin').every(row => row.inherit_only_edge && row.representative_read), true);
   assert.equal(qualified.find(row => row.role_class === 'lythaus_jobs').credential_hash_read, true);
   for (const [login, role, allowed, denied] of [
     ['pscale_api_000000000001', 'lythaus_runtime', ['SELECT expires_at FROM identity.auth_sessions'], 'DELETE FROM identity.admin_memberships'],
@@ -95,8 +97,26 @@ try {
     } finally { await db.query('RESET SESSION AUTHORIZATION'); }
   }
   const contract = await readFile(new URL('../../database/planetscale/verification/new-core-managed-production-contract.sql', import.meta.url),'utf8');
-  await db.query("REVOKE EXECUTE ON FUNCTION identity.bootstrap_first_administrator(uuid,bytea,uuid,text) FROM lythaus_admin");
-  await db.query('GRANT lythaus_runtime,lythaus_privacy,lythaus_admin,lythaus_jobs TO postgres WITH ADMIN TRUE, INHERIT FALSE, SET FALSE');
+  const privateSession = await readFile(new URL('../../database/planetscale/verification/new-core-initial-admin-private-session.sql', import.meta.url),'utf8');
+  const fixtureSchemas=['identity','system','moderation','privacy'];
+  await db.query('CREATE ROLE pscale_api_000000000005 LOGIN');
+  async function privateBoundary(login) {
+    await db.query('SET SESSION AUTHORIZATION '+login);
+    try {
+      await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      return (await db.query(privateSession,[login,'xwkb9quljkzd',fixtureSchemas])).rows[0];
+    } finally {
+      await db.query('ROLLBACK'); await db.query('RESET SESSION AUTHORIZATION');
+    }
+  }
+  assert.deepEqual(await privateBoundary('pscale_api_000000000005'),{primary_session:true,clean_login:true,no_application_authority:true});
+  await db.query(`CREATE ROLE lythaus_production_admin NOLOGIN NOINHERIT;
+    GRANT lythaus_production_admin TO pscale_api_000000000005 WITH INHERIT TRUE, SET FALSE;
+    GRANT USAGE ON SCHEMA identity,moderation TO lythaus_production_admin;
+    GRANT SELECT (active) ON identity.admin_memberships TO lythaus_production_admin;
+    GRANT SELECT (state) ON moderation.cases TO lythaus_production_admin;`);
+  assert.deepEqual(await privateBoundary('pscale_api_000000000005'),{primary_session:true,clean_login:false,no_application_authority:false});
+  await db.query('GRANT lythaus_runtime,lythaus_privacy,lythaus_production_admin,lythaus_admin,lythaus_jobs TO postgres WITH ADMIN TRUE, INHERIT FALSE, SET FALSE');
   await db.query("SET search_path=pg_catalog");
   const classPins = new Map();
   async function qualify(label, positive) {
@@ -112,13 +132,14 @@ try {
     }
   }
   for (const [index,label] of ['lythaus_runtime','lythaus_privacy','lythaus_admin','lythaus_jobs'].entries()) {
-    const roleId = String(index + 1).padStart(12,'0');
-    const {rows:[baseline]} = await db.query(contract,['pscale_api_'+roleId,label,'xwkb9quljkzd']);
+    const roleId = String(label==='lythaus_admin'?5:index + 1).padStart(12,'0');
+    const physical = label==='lythaus_admin'?'lythaus_production_admin':label;
+    const {rows:[baseline]} = await db.query(contract,['pscale_api_'+roleId,physical,'xwkb9quljkzd']);
     classPins.set(label,{roleId,grantSha256:baseline.grant_sha256,graphSha256:baseline.graph_sha256});
     await qualify(label,true);
   }
   for (const [change,revoke,label] of [
-    ['GRANT SELECT (password_hash) ON identity.email_credentials TO lythaus_admin','REVOKE SELECT (password_hash) ON identity.email_credentials FROM lythaus_admin','lythaus_admin'],
+    ['GRANT SELECT (password_hash) ON identity.email_credentials TO lythaus_production_admin','REVOKE SELECT (password_hash) ON identity.email_credentials FROM lythaus_production_admin','lythaus_admin'],
     ['GRANT EXECUTE ON FUNCTION identity.bootstrap_first_administrator(uuid,bytea,uuid,text) TO PUBLIC','REVOKE EXECUTE ON FUNCTION identity.bootstrap_first_administrator(uuid,bytea,uuid,text) FROM PUBLIC','lythaus_admin'],
     ['GRANT SELECT ON privacy.legal_holds TO lythaus_privacy WITH GRANT OPTION','REVOKE GRANT OPTION FOR SELECT ON privacy.legal_holds FROM lythaus_privacy','lythaus_privacy'],
     ['GRANT lythaus_runtime TO pscale_api_000000000004 WITH INHERIT FALSE, SET TRUE','REVOKE lythaus_runtime FROM pscale_api_000000000004','lythaus_jobs'],

@@ -63,7 +63,7 @@ SELECT current_user=c.rolname AND session_user=current_user AND current_database
       CROSS JOIN unnest(ARRAY['TRUNCATE','TRIGGER','MAINTAIN']) priv
       WHERE (n.nspname,rel.relname) IN (('identity','users'),('identity','admin_memberships'),('system','audit_events'))
         AND has_table_privilege(c.oid,rel.oid,priv))
-    AND ($2<>'lythaus_admin' OR NOT has_any_column_privilege(c.oid,'identity.users','INSERT'))
+    AND ($2 NOT IN ('lythaus_admin','lythaus_production_admin') OR NOT has_any_column_privilege(c.oid,'identity.users','INSERT'))
     AND ($2<>'lythaus_runtime' OR NOT has_any_column_privilege(c.oid,(SELECT hold.oid FROM pg_class hold JOIN pg_namespace n
       ON n.oid=hold.relnamespace WHERE n.nspname='privacy' AND hold.relname='legal_holds'),'SELECT'))
     AND NOT EXISTS (SELECT FROM pg_database d WHERE has_database_privilege(c.oid,d.oid,'CREATE'))

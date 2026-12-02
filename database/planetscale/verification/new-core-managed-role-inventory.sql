@@ -9,7 +9,7 @@ WITH target AS (
     AND NOT pg_catalog.pg_is_in_recovery()
     AND 'xwkb9quljkzd' = ANY(pg_catalog.regexp_split_to_array(current_setting('cluster_name'), '[^a-z0-9]+'))
 ), classes(name) AS (
-  VALUES ('lythaus_admin'), ('lythaus_privacy'), ('lythaus_runtime'), ('lythaus_jobs')
+  VALUES ('lythaus_admin'), ('lythaus_production_admin'), ('lythaus_privacy'), ('lythaus_runtime'), ('lythaus_jobs')
 ), objects AS (
   -- Resolve by catalog OID. A candidate must be able to prove denial on
   -- another class's relations without USAGE on the other class's schema.
@@ -58,6 +58,8 @@ SELECT classes.name AS role_class, class.oid IS NOT NULL AS class_present,
   (SELECT count(*) FROM pg_catalog.pg_user_mappings WHERE umuser IN (candidate.member, class.oid)) AS user_mappings,
   CASE classes.name
     WHEN 'lythaus_admin' THEN has_column_privilege(candidate.member, objects.memberships, 'active', 'SELECT')
+      AND has_column_privilege(candidate.member, objects.cases, 'state', 'SELECT')
+    WHEN 'lythaus_production_admin' THEN has_column_privilege(candidate.member, objects.memberships, 'active', 'SELECT')
       AND has_column_privilege(candidate.member, objects.cases, 'state', 'SELECT')
     WHEN 'lythaus_privacy' THEN has_column_privilege(candidate.member, objects.holds, 'active', 'SELECT')
     WHEN 'lythaus_runtime' THEN has_column_privilege(candidate.member, objects.sessions, 'expires_at', 'SELECT')

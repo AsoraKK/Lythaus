@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import pg from 'pg';
 import ts from 'typescript';
+import { exactInitialCatalog, forecastHistoricalRaw, globalInventorySql, initialAdditions, projectHistoricalRaw } from '../ci/new-core-initial-admin-overlay.mjs';
+import { loadVerifiedSchemaReaders } from '../ci/lythaus-new-core-admin-inputs.mjs';
 
 const root = new URL('../../', import.meta.url);
 const read = file => readFileSync(new URL(file, root), 'utf8');
@@ -107,12 +109,28 @@ try {
   assert.equal(server.loopback,true);
   assert.equal(server.version,170012);
   assert.equal(server.migrations,22);
+  const readers = await loadVerifiedSchemaReaders();
+  async function historicRaw() {
+    let rows;
+    const result = await readers.schemaGrantFingerprint({query:async (...args)=>{
+      const query = await db.query(...args);
+      rows = query.rows;
+      return query;
+    }});
+    return {rows,sha256:result.sha256};
+  }
   // Model the real isolated inheritance topology independently of the production group.
   await db.query('CREATE ROLE fixture_isolated_admin LOGIN');
   await db.query('GRANT lythaus_admin TO fixture_isolated_admin WITH INHERIT TRUE, SET FALSE, ADMIN FALSE');
   const graph = () => db.query(`SELECT roleid::regrole::text AS role, member::regrole::text AS member, grantor::regrole::text AS grantor,
     inherit_option,set_option,admin_option FROM pg_auth_members ORDER BY role,member,grantor`).then(r => r.rows);
   const before = (await db.query(allAcls)).rows;
+  const rawBefore = await historicRaw();
+  const grantors={databaseGrantor:'postgres',schemaGrantor:'postgres',columnGrantor:'postgres'};
+  const globalBefore = (await db.query(globalInventorySql,[JSON.stringify(initialAdditions(grantors))])).rows[0];
+  const forecastRaw=forecastHistoricalRaw(rawBefore.rows,grantors);
+  assert.deepEqual(globalBefore.additions,[]);
+  assert.equal(globalBefore.full_sha256,globalBefore.projected_sha256);
   const oldEdges = await graph();
   const columnRights = role => db.query(`SELECT format('%I.%I.%I',n.nspname,c.relname,a.attname) AS name,
     ARRAY(SELECT p FROM unnest(ARRAY['SELECT','INSERT','UPDATE','REFERENCES']) p
@@ -159,9 +177,30 @@ try {
   await addColumns(manifest.initialAdminOnly);
   await verifyColumnRights();
   await db.query('SET LOCAL ROLE '+login);
+  const rawInitial = await historicRaw();
+  const globalInitial = (await db.query(globalInventorySql,['[]'])).rows[0];
+  assert.equal(globalBefore.forecast_sha256,globalInitial.full_sha256);
+  assert.equal(forecastRaw,rawInitial.sha256);
+  const fixtureReceipt = {databaseGrantor:'postgres',schemaGrantor:'postgres',columnGrantor:'postgres',
+    before:{globalAclSha256:globalBefore.full_sha256},after:{globalAclSha256:globalInitial.full_sha256}};
+  assert.notEqual(rawBefore.sha256,rawInitial.sha256);
+  assert.equal(globalInitial.additions.length,42);
+  assert.equal(exactInitialCatalog(globalInitial,fixtureReceipt),true);
+  assert.equal(await projectHistoricalRaw(db,rawInitial.rows,initialAdditions(fixtureReceipt)),rawBefore.sha256);
   for (const sql of initialStatements) await explain(sql);
   assert.equal((await db.query("SELECT has_any_column_privilege('system.production_auth_acceptance_runs','SELECT') AS ledger")).rows[0].ledger,false);
   await db.query('RESET ROLE');
+  await db.query('SAVEPOINT drift');
+  await db.query('GRANT SELECT (password_hash) ON identity.email_credentials TO '+group+' WITH GRANT OPTION');
+  let changed = (await db.query(globalInventorySql,['[]'])).rows[0];
+  assert.equal(exactInitialCatalog(changed,{...fixtureReceipt,after:{globalAclSha256:changed.full_sha256}}),false);
+  await db.query('ROLLBACK TO SAVEPOINT drift');
+  await db.query('GRANT SELECT (password_hash) ON identity.email_credentials TO fixture_isolated_admin');
+  changed = (await db.query(globalInventorySql,['[]'])).rows[0];
+  assert.notEqual(changed.projected_sha256,globalBefore.full_sha256);
+  assert.equal(exactInitialCatalog(changed,{...fixtureReceipt,after:{globalAclSha256:changed.full_sha256}}),false);
+  await db.query('ROLLBACK TO SAVEPOINT drift');
+  await db.query('RELEASE SAVEPOINT drift');
   const initialColumns = columns.length;
   await proveMinimum(columns,initialStatements);
   await addColumns(manifest.relations);
