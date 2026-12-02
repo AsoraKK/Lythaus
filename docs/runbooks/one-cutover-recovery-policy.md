@@ -1,8 +1,33 @@
 # One-cutover recovery policy
 
+## Clean cutover proposal for review
+
+**2 December 2026 · NO-GO.** Production would start with the existing state of `lythaus/lythaus-new-core/main` (`87dbkhprjh30/xwkb9quljkzd`, logical database `postgres`). Old-core (`hzhe0cbn6rxi/vqa2g2xc9wsl`) stays intact with its existing hold, dependent objects and recovery access. Records and pending work held only there stay there. The owner withdrew the source backup protection and old-data rehearsal operations. The executable policy below still describes that former operation. Its packet, receipts and release run number 134 are ineligible for this clean cutover. Protected main continues to block public release. [Clean cutover scope and writer fences](https://github.com/AsoraKK/Lythaus/blob/ce5a31c792ea860ff438d7a383f29d525ff13c6d/docs/runbooks/new-core-clean-production-cutover.md#public-release-gate) · [Protected recovery verifier](https://github.com/AsoraKK/Lythaus/blob/12f1aad8e8318a9581d4eb511ccb7509ff4ea594/scripts/ci/verify-production-recovery-readiness.mjs)
+
+### Evidence for a destination-only decision
+
+| Decision | Evidence the independent reviewer would need |
+| --- | --- |
+| Define the recovery point | Before rehearsal, agree a UTC cutoff, maximum data loss (RPO) in seconds and maximum time to validated service readability (RTO) in seconds. For the new-core native backup and the consistent encrypted logical export, record each actual recovery point and its provider or transaction marker. If the markers differ, reconcile every intervening committed change against a reviewed transaction or application record, or demonstrate that a verified write fence held across both points. An unexplained interval fails the comparison. |
+| Restore both copies | Obtain separate operation, time and spend approval before handling real data or creating a hosted target. Restore a fresh protected native backup by exact ID. Independently retrieve, decrypt and restore the manifest-pinned new-core package from private EU R2 bucket `lythaus-cutover-recovery-eu`. Use separate disposable targets with no serving bindings, credentials for external delivery, active queues, Jobs or email. Bind the receipts to the exact new-core primary, target IDs, package and manifest hashes, object versions, and protected producer's commit, run, attempt and artifact digests. Keep dumps, keys and row contents private. |
+| Prove each restored state | At its recorded point, compare relation counts and integrity checks, foreign keys, sequences, migration and grant fingerprints, pending work, and the provisioned service state. Verify one existing active administrator, one total membership, the locked credentialless audit principal, one consumed latch and one completion event. Retrieve required object versions and exercise approved protected-field reads with recoverable application keys wherever the destination contains such fields. Record measured coverage for empty tables separately. Preserve holds on destination material and demonstrate shared storage isolation for the retained source hold. Reject any unexplained difference or external dispatch. |
+| Measure freshness and recovery | Require each backup's recovery point and each successful restore check to be within the preceding 24 hours at decision time. Require a valid, protected native backup and retrievable locked R2 object through the approved window. For each path, measure the gap in seconds from its proven recovery point through the agreed cutoff. Credit an idle interval only when a fence or complete transaction record proves no missing commits. Measure recovery time from starting retrieval or provider restore to the successful integrity and readability checks. Record both measured pairs against the pre-agreed numeric limits. A missing time, stale evidence, negative interval or exceeded limit yields NO-GO. |
+
+PlanetScale native backups and same-account R2 offer two recovery paths. A Cloudflare account lockout or outage can prevent R2 retrieval even with the decryption keys. Independent recovery remains unverified. Any future exception must be reviewed specifically for this residual risk. A separate implementation review must preserve every other public release gate, source hold and writer fence.
+
+### Approval, expiry and recovery after the switch
+
+1. The protected release workflow would bind the clean operation to one reviewed release SHA, transition digest, exact source and destination IDs, recovery packet digest, canonical workflow and run ID, attempt 1, and a UTC window of at most 24 hours. An independent reviewer verifies both destination restore receipts, differences between their recovery points and the measured objectives before owner action. Kyle then accepts the lockout/outage risk for that packet and separately approves that exact traffic change and window. Keep the protected environment review and use only the future run's generated approval text.
+2. The approved window includes its start and excludes its end. Recheck the pins, receipts, provider scope, gate results and approvals before each mutation. Expiry, live drift, a failed or cancelled attempt, a mismatched or reused receipt, or a changed SHA, run or window closes that decision. Recovery evidence tied to a different operation cannot authorize this one. Any later attempt needs a newly reviewed packet and fresh approvals. While fenced, a pre-write abort can restore the six source bindings together. After an acknowledged or uncertain destination write or external effect, hold writes and recover forward.
+3. After the switch, validate fresh native and encrypted R2 restores of new-core against a recorded post-switch cutoff that includes acknowledged writes. Verify those writes, held objects, application readability and deduplicated pending work within the accepted RPO/RTO. Separate production Admin sign-in and live application acceptance from that recovery proof. Decide retirement separately after observing zero old-core application reads and writes throughout the longest enabled schedule and retries, reconciling direct clients and hold custody, and obtaining owner approval.
+
+No clean-operation packet, executable exception or traffic approval exists in this proposal. The following sections preserve the withdrawn import proposal and its historical run references.
+
+## Historical import proposal
+
 **Current decision: NO-GO.** The production release requires independently recoverable data. A private EU Cloudflare R2 copy adds a recovery path separate from PlanetScale. A Cloudflare account lockout or outage can still prevent retrieval even when the decryption and application keys are available. Kyle manages Cloudflare login and MFA recovery privately. The independent-recovery requirement remains unmet. This proposal records whether the owner accepted that residual risk for one database move. The existing public release gate remains authoritative. [Production release workflow](../../.github/workflows/production-release.yml)
 
-## Exact boundary
+### Exact boundary
 
 | Item | Required value |
 | --- | --- |
@@ -16,7 +41,7 @@ The ordinal is **consumed on dispatch**, including an unrelated release, failed 
 
 The companion read-only assessment in the existing canonical preflight can report `ONE_CUTOVER_RISK_ACCEPTED` only for this operation. It keeps independent recovery unverified. A missing receipt, an additional unsuccessful native check, a stale backup, a changed source, mismatched approvals or an unavailable provider produces `NO_GO`. A positive advisory result cannot deploy or switch bindings. The current draft supplies neither a mutation executor nor public-release approval. [Verifier](../../scripts/ci/one-cutover-recovery-policy.mjs)
 
-## Prepare evidence before dispatch
+### Prepare evidence before dispatch
 
 1. **Verify and protect the native backups.** Use approved metadata access to verify each database, branch, primary, selected completed backup ID, completion, protection and actual expiry. Pin the old-core native restore record, restored branch ID and artifact SHA-256. Require all existing native checks apart from independent recovery, a successful isolated restore, and independent review. Allow room for the entire rehearsal inside the 24-hour freshness limit and backup expiry. The previous preflight returned a metadata 404 before reading its backup. Qualify the exact protected runner credential on the source before any retry. A signed-in provider inventory is a separate credential path. [Failed preflight](https://github.com/AsoraKK/Lythaus/actions/runs/46300697155) · [Native restore runbook](planetscale-native-restore-runner.md)
 2. **Verify storage capabilities.** The prior hosted dashboard receipt covers one 365-byte ciphertext downloaded from the EU bucket with SHA-256 `83529d7aa44cb1995ee4d545d278993b4506a6adcad64680f0b18fb756b7dc7d`. An unsigned request failed and the object showed its lock. Its disposable key expired before hosted decryption. Reuse that receipt. On a fresh synthetic object, use separate private single-object upload and read capabilities, confirm reciprocal denial, retrieve, decrypt and reconcile the expected plaintext hash. A separately authorized signer and operator must supply those capabilities privately before the hosted check. Scope the uploader to creating the new ciphertext and keep decryption with a separate custodian. Only a separately authorized storage administrator can dispose of eligible material. [Recovery packet and synthetic evidence in draft #1172](https://github.com/AsoraKK/Lythaus/pull/1172)
@@ -26,7 +51,7 @@ The companion read-only assessment in the existing canonical preflight can repor
 
 Use the [#1172 rehearsal packet](https://github.com/AsoraKK/Lythaus/pull/1172) for ownership, isolated target selection, exact approvals and cost admission. Two Frankfurt PS-5 single-node targets at 26 GiB for two hours each were estimated at USD 0.043 for compute and storage, or about USD 0.058 including 250 MB of chargeable PlanetScale egress. Add native backup/WAL overage, protected retention, R2 storage and requests, runner costs, applicable tax and overruns. A 250 MB routine package retained for 35 days consumes about 0.292 GB-month. Held objects and dependencies accrue storage until authorized disposition. Refresh prices, remaining quotas and all-in bounds before approval. The native runner's existing USD 10 cumulative guard remains in force. No hosted spend or new subscription is approved by this document. [PlanetScale pricing](https://planetscale.com/docs/postgres/pricing) · [R2 pricing](https://developers.cloudflare.com/r2/pricing/)
 
-## Review and decision
+### Review and decision
 
 After the trusted rehearsal producer exists and succeeds, an independently reviewed release PR can add `infrastructure/cloudflare/one-cutover-recovery.packet.json` with the exact receipts, operator and reviewer IDs, window, objectives and transition digest. The preparation PR intentionally supplies no live packet. Omit `releaseSha` and `runId` from the committed template. The canonical run reads the template from its reviewed release commit and injects those two values in memory before hashing the final packet. Present both canonical identifiers, the digest and UTC times in the run summary. [Trusted input collection](../../scripts/ci/one-cutover-recovery-inputs.mjs)
 
@@ -38,7 +63,7 @@ Only when execution integration has been independently reviewed, the other produ
 
 Keep the underlying public gate closed while the policy lacks a separately reviewed production executor. Before each actual mutation that executor must re-fetch the canonical run, receipt provenance, protected SHA, transition and approvals, and recheck the UTC window, freeze and delta evidence. On uncertainty or expiry, hold writes at the last reconciled point. This document requests no dispatch or owner approval today.
 
-## Distinct production milestones
+### Distinct production milestones
 
 | Milestone | Evidence and responsible operator |
 | --- | --- |
