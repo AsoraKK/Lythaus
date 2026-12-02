@@ -164,7 +164,10 @@ test('custody requires the exact original, unedited owner approval on the pinned
       f=>f.record.html_url=prUrl+'#'+kind+'-999',f=>f.node.lastEditedAt='2026-12-02T10:00:00Z',
       f=>delete f.node.lastEditedAt,f=>f.node.author.databaseId=1,f=>f.node.id='another-node',f=>f.node.body+=' changed',
       f=>f.pin.attestationBodySha256='1'.repeat(64),f=>f.record.body=f.node.body='generic approval',
-      f=>f.pin.review=f.pin.review.replace('AsoraKK','Elsewhere')];
+      f=>f.pin.review='https://github.com/another-owner/Lythaus/pull/1172#'+kind+'-321',
+      f=>f.pin.review=f.pin.review.replace('/Lythaus/','/Lythaus-fork/'),
+      f=>f.pin.review=f.pin.review.replace('github.com/','github.com.attacker.invalid/'),
+      f=>f.pin.review=f.pin.review.replace('/pull/1172','/pull/../pull/1172')];
     changes.push(isReview?f=>f.record.state='DISMISSED':f=>f.record.updated_at='2026-12-02T11:00:00Z');
     for (const token of [pin.roleId,pin.branchId,pin.databaseId,pin.destination]) changes.push(f=>{
       f.record.body=f.node.body=approved.replace(token,token+'_other');

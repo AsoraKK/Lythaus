@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { loadVerifiedSchemaReaders } from './lythaus-new-core-admin-inputs.mjs';
 import { githubRead } from './planetscale-native-restore-evidence.mjs';
+import { REPOSITORY } from './lythaus-new-core-schema-install-control.mjs';
 
 const read = path => readFileSync(new URL('../../' + path, import.meta.url),'utf8');
 const manifest = JSON.parse(read('database/planetscale/verification/production-admin-reviewed-columns.json'));
@@ -11,6 +12,9 @@ export const BASE_GRANTS = '65ae6c5e98cacafdd1de5fd58703bd5358a65b9f73781881ee35
 export const DEFINITION = '69769fb59964a84355d5cc24e8f6c1a23595076a3d1d5f39e45add3e58dff90e';
 const hex = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const hash = rows => createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+const repositoryUrl = 'https://github.com/'+REPOSITORY+'/';
+const custodyPath = /^pull\/([1-9][0-9]*)#(issuecomment|pullrequestreview)-([1-9][0-9]*)$/;
+const repoPath = url => typeof url==='string' && url.startsWith(repositoryUrl) ? url.slice(repositoryUrl.length) : '';
 
 export function validPrivateDelivery(pin, roleId) {
   return pin?.databaseId === '87dbkhprjh30' && pin.branchId === 'xwkb9quljkzd'
@@ -19,7 +23,7 @@ export function validPrivateDelivery(pin, roleId) {
     && pin.destination === 'production/LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL'
     && pin.privateIssuanceAndDeliveryAttested === true
     && hex(pin.attestationBodySha256)
-    && /^https:\/\/github\.com\/AsoraKK\/Lythaus\/pull\/[1-9][0-9]*#(?:issuecomment|pullrequestreview)-[1-9][0-9]*$/.test(pin.review ?? '');
+    && custodyPath.test(repoPath(pin.review));
 }
 
 const editQuery = `query CustodyRecord($id:ID!) {
@@ -48,10 +52,10 @@ async function readCustodyNode(env,id,fetchImpl=fetch) {
 // The protected capture pins the digest of the custodian's existing, human-reviewed affirmation.
 // Repository IDs, entity identity and edit state come independently from GitHub.
 export async function verifyPrivateCustody(env,pin,roleId,read=path=>githubRead(env,path),readNode=id=>readCustodyNode(env,id)) {
-  if (!validPrivateDelivery(pin,roleId) || env.GITHUB_REPOSITORY!=='AsoraKK/Lythaus' || env.GITHUB_REPOSITORY_ID!=='1010752912') return false;
-  const [,number,kind,id]=pin.review.match(/\/pull\/(\d+)#(issuecomment|pullrequestreview)-(\d+)$/);
-  const isReview=kind==='pullrequestreview', prUrl='https://github.com/AsoraKK/Lythaus/pull/'+number;
-  const api='https://api.github.com/repos/AsoraKK/Lythaus';
+  if (!validPrivateDelivery(pin,roleId) || env.GITHUB_REPOSITORY!==REPOSITORY || env.GITHUB_REPOSITORY_ID!=='1010752912') return false;
+  const [,number,kind,id]=custodyPath.exec(repoPath(pin.review));
+  const isReview=kind==='pullrequestreview', prUrl=repositoryUrl+'pull/'+number;
+  const api='https://api.github.com/repos/'+REPOSITORY;
   const [pr,record]=await Promise.all([read('/pulls/'+number),read(isReview?'/pulls/'+number+'/reviews/'+id:'/issues/comments/'+id)]);
   if (String(pr?.number)!==number || pr.html_url!==prUrl || pr.base?.repo?.id!==1010752912
     || String(record?.id)!==id || record.html_url!==pin.review || record.user?.id!==211295889 || record.user?.type!=='User'
@@ -76,7 +80,7 @@ export async function verifyPrivateCustody(env,pin,roleId,read=path=>githubRead(
 }
 
 function validSource(source) {
-  return /^https:\/\/github\.com\/AsoraKK\/Lythaus\/actions\/runs\/[1-9][0-9]+$/.test(source?.source ?? '')
+  return /^actions\/runs\/[1-9][0-9]+$/.test(repoPath(source?.source))
     && /^[a-f0-9]{40}$/.test(source.controlSha ?? '') && /^[1-9][0-9]*$/.test(source.jobId ?? '')
     && source.workflow === '.github/workflows/lythaus-new-core-secret-preflight.yml';
 }
@@ -107,7 +111,7 @@ export function sourceDigest(phase,identity,receipt) {
 
 export async function verifyInitialSources(env,receipt,read=path=>githubRead(env,path),beforeOnly=false) {
   if (!(beforeOnly ? validBeforeReceipt(receipt,receipt?.roleId) : validInitialReceipt(receipt,receipt?.roleId))
-    || env.GITHUB_REPOSITORY !== 'AsoraKK/Lythaus') return false;
+    || env.GITHUB_REPOSITORY !== REPOSITORY) return false;
   for (const phase of beforeOnly ? ['before'] : ['before','after']) {
     const expected = receipt[phase];
     const id = expected.source.split('/').at(-1), path = '/actions/runs/'+id;
