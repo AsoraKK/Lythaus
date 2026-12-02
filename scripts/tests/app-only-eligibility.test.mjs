@@ -130,8 +130,16 @@ test('the full-stack CI workflow preserves the browser regression and remains ou
   assert.ok(current.includes(addition + nextStep));
   const cutoverStep = '      - run: node --test scripts/tests/production-database-cutover.test.mjs\n';
   const diagnosticTest = '          scripts/tests/new-core-admin-diagnostic-target.test.mjs\n';
-  assert.equal(blobHash(current), 'c67393d574dffc9d9801f81b302258646d6c7757', 'exact integrated full-stack workflow');
-  const protectedMain = current.replace(cutoverStep, '').replace(diagnosticTest, '');
+  assert.equal(blobHash(current), 'b2e9016d0a71a390fc02cdd1d5320a58f6c32255', 'exact integrated full-stack workflow');
+  const fixtureStart = current.indexOf('      - name: Verify managed production role qualification on a disposable PostgreSQL 17 primary\n');
+  const fixtureEnd = current.indexOf('      - name: Prepare a disposable non-bootstrap postgres owner for managed-role tests\n');
+  assert.ok(fixtureStart >= 0 && fixtureEnd > fixtureStart);
+  const managedFixture = current.slice(fixtureStart, fixtureEnd);
+  assert.equal(blobHash(managedFixture), '553fea1862e7ab63243e6f1fcb54d38cd2801e8a', 'exact disposable PG17 step');
+  const previousCutoverWorkflow = current.replace(managedFixture, '')
+    .replace(' scripts/tests/new-core-managed-production-roles.test.mjs\n', '\n');
+  assert.equal(blobHash(previousCutoverWorkflow), 'c67393d574dffc9d9801f81b302258646d6c7757', 'exact prior cutover workflow');
+  const protectedMain = previousCutoverWorkflow.replace(cutoverStep, '').replace(diagnosticTest, '');
   assert.equal(blobHash(protectedMain), '156a34a9e57b959254bfb9fd7d73b271cdc882d2', 'exact protected-main workflow');
   // Reverse the 12 reviewed artifact-action upgrades and the synthetic step to
   // recover the exact archived QA workflow, including all step positions.
