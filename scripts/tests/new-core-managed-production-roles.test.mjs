@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { inspectManagedProductionRoles, inspectInitialProductionAdmin, inspectInitialPrivateDelivery, inspectInitialForecast } from '../ci/new-core-managed-production-roles.mjs';
-import { BASE_GRANTS, DEFINITION, GROUP, exactInitialCatalog, initialAdditions, isolatedSchemaForPhase, sourceDigest, validInitialReceipt, verifyInitialSources, verifyPrivateCustody } from '../ci/new-core-initial-admin-overlay.mjs';
+import { belongsToInspectionJob, inspectManagedProductionRoles, inspectInitialProductionAdmin, inspectInitialPrivateDelivery, inspectInitialForecast } from '../ci/new-core-managed-production-roles.mjs';
+import { BASE_GRANTS, DEFINITION, GROUP, exactInitialCatalog, initialAdditions, isolatedSchemaForPhase, readPreOverlayBaseline, sourceDigest, validInitialReceipt, verifyInitialSources, verifyPrivateCustody } from '../ci/new-core-initial-admin-overlay.mjs';
 import { TARGET } from '../ci/lythaus-new-core-isolation-review.mjs';
 import { branchQualifiedDatabaseTarget } from '../ci/planetscale-0021-target-identity.mjs';
 
@@ -257,4 +257,65 @@ test('displaced primary, SQL URLs, TLS, provider roles, fingerprints and authori
     const f=fixture(); change(f); const report=await inspectManagedProductionRoles(f.env,f.deps);
     assert.deepEqual(report,{passed:false,inputs:{}}); assert.equal(f.probe.reads,0);
   }
+});
+
+test('delivery rejects destination and provider drift before returning a receipt', async () => {
+  for (const change of [
+    f => { f.target.branchId = 'wrong'; }, f => { f.branch.id = 'wrong'; }, f => { f.database.id = 'wrong'; },
+    f => { f.records.values().next().value.inherited_roles = ['postgres']; },
+    f => { f.env[secrets[0]] = f.env[secrets[3]]; }, f => { f.probe.peer = false; },
+    f => { f.env[secrets[0]] = f.env[secrets[0]].replace('verify-full','disable'); },
+    f => { f.target.managedProductionRoles.lythaus_admin.roleId = '1rggg2c6gwtc'; },
+    f => { f.target.managedProductionRoles.lythaus_jobs = f.target.managedProductionRoles.lythaus_admin; },
+    f => { f.target.initialAdminGrantReceipt = {}; },
+  ]) {
+    const f = fixture();
+    f.target.managedProductionRoles.lythaus_admin.grantSha256 = null;
+    f.target.managedProductionRoles.lythaus_admin.graphSha256 = null;
+    f.deps.preOverlayBaseline = async () => ({});
+    change(f);
+    assert.deepEqual(await inspectInitialPrivateDelivery(f.env,f.deps),{
+      scope:'initial-admin-private-delivery',passed:false,inputs:{},
+    });
+  }
+});
+
+test('unissued main pins stop before GitHub, provider, secret and database access', async () => {
+  const calls = [];
+  const blocked = async () => { calls.push(true); throw Error('forbidden'); };
+  const report = await inspectInitialPrivateDelivery({}, {verifyCustody:blocked,fetchImpl:blocked,createClient:blocked});
+  assert.deepEqual(report,{scope:'initial-admin-private-delivery',passed:false,inputs:{}});
+  assert.deepEqual(calls,[]);
+});
+
+test('the baseline rejects a missing snapshot or a changed historical grant fingerprint',async () => {
+  const historical = {
+    async schemaDefinitionFingerprint() { return {sha256:DEFINITION}; },
+    async schemaGrantFingerprint(client) {
+      const {rows} = await client.query('fixture acl');
+      return {sha256:createHash('sha256').update(JSON.stringify(rows)).digest('hex')};
+    },
+  };
+  for (const snapshot of [false,true]) {
+    const client = {async query(sql) {
+      return {rows:sql === 'fixture acl' ? [{kind:'synthetic'}] : [{snapshot}]};
+    }};
+    await assert.rejects(readPreOverlayBaseline(client,historical),
+      snapshot ? /historical_grant_baseline_mismatch/ : /read_only_snapshot_required/);
+  }
+});
+
+test('only the protected delivery job can verify private delivery or emit its receipt', () => {
+  const jobs = {
+    'initial-production-admin-delivery':'inspect-initial-production-admin',
+    'initial-production-admin':'inspect-initial-production-admin-grants',
+    'initial-production-admin-forecast':'inspect-initial-production-admin-grants',
+    'managed-production-roles':'inspect-managed-production-roles',
+  };
+  for (const [operation,expected] of Object.entries(jobs)) {
+    for (const job of [...new Set(Object.values(jobs)),undefined,'verify-gate']) {
+      assert.equal(belongsToInspectionJob(operation,job),job === expected);
+    }
+  }
+  assert.equal(belongsToInspectionJob('unknown',undefined),false);
 });

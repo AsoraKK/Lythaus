@@ -130,7 +130,13 @@ test('inspection modes are dispatch-only and isolate their respective secret inp
   const legacy = workflow.jobs['inspect-existing-inputs'];
   const production = workflow.jobs['inspect-production-roles'];
   assert.deepEqual(refs(legacy), [...INPUTS]);
-  assert.equal(legacy.if, "inputs.inspection == 'schema-preflight'");
+  assert.equal(legacy.if, "inputs.inspection == 'schema-preflight' || inputs.inspection == ''");
+  const choice = workflow.on.workflow_dispatch.inputs.inspection;
+  assert.equal(choice.default,'schema-preflight');
+  assert.equal(choice.required,false);
+  assert.deepEqual(choice.options,['schema-preflight','installed-production-roles','managed-production-roles',
+    'initial-production-admin','initial-production-admin-delivery','initial-production-admin-forecast']);
+  assert.deepEqual(refs(workflow.jobs['verify-gate']),[]);
   assert.equal(production.if, "inputs.inspection == 'installed-production-roles'");
   assert.equal(production.needs, 'verify-gate');
   assert.equal(production.environment, 'production');
@@ -143,13 +149,24 @@ test('inspection modes are dispatch-only and isolate their respective secret inp
   assert.match(managed.steps.at(-2).run, /requireApproval: true/);
   assert.deepEqual(refs(managed), ['PLANETSCALE_API_TOKEN', ...['PRODUCTION_ADMIN', 'PRIVACY', 'RUNTIME', 'JOBS']
     .map(name => 'LYTHAUS_NEW_CORE_' + name + '_DATABASE_URL')]);
-  const initial = workflow.jobs['inspect-initial-production-admin'];
-  assert.equal(initial.if, "inputs.inspection == 'initial-production-admin' || inputs.inspection == 'initial-production-admin-delivery' || inputs.inspection == 'initial-production-admin-forecast'");
-  assert.equal(initial.needs,'verify-gate');
-  assert.deepEqual(initial.permissions,{contents:'read',actions:'read','pull-requests':'read'});
-  assert.equal(initial.environment,'production');
-  assert.match(initial.steps.at(-4).run,/requireApproval: true/);
-  assert.deepEqual(refs(initial),['PLANETSCALE_API_TOKEN','LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL']);
+  const delivery = workflow.jobs['inspect-initial-production-admin'];
+  assert.equal(delivery.if, "inputs.inspection == 'initial-production-admin-delivery'");
+  const grants = workflow.jobs['inspect-initial-production-admin-grants'];
+  assert.equal(grants.if, "inputs.inspection == 'initial-production-admin' || inputs.inspection == 'initial-production-admin-forecast'");
+  assert.deepEqual(Object.keys(workflow.jobs).sort(),['verify-gate','inspect-existing-inputs','inspect-production-roles',
+    'inspect-managed-production-roles','inspect-initial-production-admin','inspect-initial-production-admin-grants'].sort());
+  for (const job of [delivery,grants]) {
+    assert.equal(job.needs,'verify-gate');
+    assert.deepEqual(job.permissions,{contents:'read',actions:'read','pull-requests':'read'});
+    assert.equal(job.environment,'production');
+    assert.deepEqual(refs(job),['PLANETSCALE_API_TOKEN','LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL']);
+    assert.equal(job.steps.find(step=>refs(step).length)?.id,'inspect');
+    const review = job.steps.findIndex(step=>step.run?.includes('requireApproval: true'));
+    assert.ok(review >= 0 && review < job.steps.findIndex(step=>step.id==='inspect'));
+  }
+  assert.deepEqual(delivery.steps.slice(0,-1),grants.steps.slice(0,-1));
+  assert.match(delivery.steps.at(-1).name,/before SHA-256/);
+  assert.match(grants.steps.at(-1).name,/after SHA-256/);
   assert.doesNotMatch(text,/--apply-live|--provision|upload-artifact|secrets: inherit|environment_writer|PROVISIONER_DATABASE_URL/i);
 });
 

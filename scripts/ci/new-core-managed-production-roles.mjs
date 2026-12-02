@@ -173,6 +173,16 @@ export async function inspectInitialForecast(env,deps) {
   return {scope:'initial-admin-read-only-forecast',...await inspectRoles(env,'forecast',deps)};
 }
 
+export function belongsToInspectionJob(operation, job) {
+  switch (operation) {
+    case 'initial-production-admin-delivery': return job === 'inspect-initial-production-admin';
+    case 'managed-production-roles': return job === 'inspect-managed-production-roles';
+    case 'initial-production-admin':
+    case 'initial-production-admin-forecast': return job === 'inspect-initial-production-admin-grants';
+    default: return false;
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const env = process.env;
@@ -180,6 +190,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       'initial-production-admin':inspectInitialProductionAdmin,'initial-production-admin-delivery':inspectInitialPrivateDelivery,
       'initial-production-admin-forecast':inspectInitialForecast};
     requireEvidence(Object.hasOwn(operations,env.REQUESTED_INSPECTION)
+      && belongsToInspectionJob(env.REQUESTED_INSPECTION,env.GITHUB_JOB)
       && env.GITHUB_WORKFLOW_REF === env.GITHUB_REPOSITORY + '/.github/workflows/lythaus-new-core-secret-preflight.yml@refs/heads/main');
     await verifyExistingGate({env,requireApproval:true});
     const report = await operations[env.REQUESTED_INSPECTION](env);
