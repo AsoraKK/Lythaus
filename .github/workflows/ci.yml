@@ -88,7 +88,7 @@ jobs:
       - name: Validate read-only GitHub controls audit contract
         run: node --test scripts/tests/github-controls-audit.test.mjs
       - name: Validate the owner-reviewed new-core secret preflight without credentials
-        run: node --test scripts/tests/lythaus-new-core-secret-preflight.test.mjs
+        run: node --test scripts/tests/lythaus-new-core-secret-preflight.test.mjs scripts/tests/new-core-production-admin-stage-2.test.mjs
       - name: Validate schema-install control and receipt reuse without credentials
         run: node --test scripts/tests/lythaus-new-core-schema-install-control.test.mjs
       - name: Validate the isolated admin metadata inspector without credentials

@@ -5,7 +5,8 @@ import { githubRead } from './planetscale-native-restore-evidence.mjs';
 import { REPOSITORY } from './lythaus-new-core-schema-install-control.mjs';
 
 const read = path => readFileSync(new URL('../../' + path, import.meta.url),'utf8');
-const manifest = JSON.parse(read('database/planetscale/verification/production-admin-reviewed-columns.json'));
+export const initialAdminColumns = JSON.parse(read('database/planetscale/verification/production-admin-reviewed-columns.json'));
+const manifest = initialAdminColumns;
 export const globalInventorySql = read('database/planetscale/verification/new-core-initial-admin-acl.sql');
 export const BASE_GRANTS = '65ae6c5e98cacafdd1de5fd58703bd5358a65b9f73781881ee35383debbb4513';
 export const DEFINITION = '69769fb59964a84355d5cc24e8f6c1a23595076a3d1d5f39e45add3e58dff90e';
@@ -150,13 +151,14 @@ export function forecastHistoricalRaw(rows, grantors) {
   return hash([...byName.values()].sort((a,b) => compare(a.kind,b.kind) || compare(a.object_name,b.object_name)));
 }
 
-async function snapshotReaders(client,readers) {
+async function snapshotReaders(client,readers,readOnly=true) {
   readers ??= await loadVerifiedSchemaReaders();
-  const {rows:[session]} = await client.query(`SELECT current_setting('transaction_read_only')='on'
-    AND current_setting('transaction_isolation')='repeatable read' AND current_schemas(false)=ARRAY['pg_catalog']::name[] AS snapshot`);
+  const {rows:[session]} = await client.query(`SELECT current_setting('transaction_read_only')=$1
+    AND current_setting('transaction_isolation')='repeatable read' AND current_schemas(false)=ARRAY['pg_catalog']::name[] AS snapshot`,
+  [readOnly ? 'on' : 'off']);
   if (session?.snapshot !== true) throw Error('read_only_snapshot_required');
   // Historical readers own their transactions. Keep their pinned query text and
-  // hold this caller's original read-only snapshot across every fingerprint.
+  // hold this caller's original snapshot across every fingerprint.
   const inSnapshot = {query:(sql,params) => {
     if (['BEGIN READ ONLY','COMMIT','ROLLBACK'].includes(sql)) return Promise.resolve({rows:[]});
     return client.query(sql,params);
@@ -171,6 +173,11 @@ async function snapshotReaders(client,readers) {
   }});
   if (!rows || hash(rows) !== raw.sha256 || definition.sha256 !== DEFINITION) throw Error('catalog_source_drift');
   return {raw,rows};
+}
+
+export async function readStagedAdminCatalog(client,readers) {
+  const {raw} = await snapshotReaders(client,readers,false);
+  return {definitionSha256:DEFINITION,rawGrantSha256:raw.sha256};
 }
 
 export async function readPreOverlayBaseline(client,readers) {
