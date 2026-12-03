@@ -83,28 +83,35 @@ export function sourceDigest(phase,identity,receipt) {
     receipt.definitionSha256,receipt.rawGrantSha256,receipt.globalAclSha256]);
 }
 
-export async function verifyForecastSource(env, proposal, identity, read = path => githubRead(env,path)) {
+export async function verifyForecastSource(env, proposal, identity, read = path => githubRead(env,path), phase='before') {
   const before = proposal?.before;
-  const [,runId] = /^actions\/runs\/([1-9][0-9]+)$/.exec(repoPath(before?.source)) ?? [];
+  if (!['before','after'].includes(phase)) return false;
+  const receipt = proposal?.[phase];
+  const [,runId] = /^actions\/runs\/([1-9][0-9]+)$/.exec(repoPath(receipt?.source)) ?? [];
   const workflow = '.github/workflows/lythaus-new-core-secret-preflight.yml';
   if (env.GITHUB_REPOSITORY !== REPOSITORY || env.GITHUB_REPOSITORY_ID !== '1010752912'
     || proposal?.profile !== 'initialAdminOnly' || proposal.group !== manifest.group
     || !['databaseId','branchId','roleId'].every(key => proposal[key] === identity[key])
-    || !runId || runId === env.GITHUB_RUN_ID || !/^[1-9][0-9]*$/.test(before.jobId ?? '')
-    || !/^[a-f0-9]{40}$/.test(before.controlSha ?? '') || before.workflow !== workflow
+    || !runId || runId === env.GITHUB_RUN_ID || !/^[1-9][0-9]*$/.test(receipt.jobId ?? '')
+    || !/^[a-f0-9]{40}$/.test(receipt.controlSha ?? '') || receipt.workflow !== workflow
+    || !before
     || before.definitionSha256 !== DEFINITION || before.rawGrantSha256 !== BASE_GRANTS || !hex(before.globalAclSha256)) return false;
+  if (phase === 'after' && (receipt.source === before.source || receipt.definitionSha256 !== DEFINITION
+    || !hex(receipt.rawGrantSha256) || receipt.rawGrantSha256 === BASE_GRANTS
+    || !hex(receipt.globalAclSha256) || receipt.globalAclSha256 === before.globalAclSha256)) return false;
   const path = '/actions/runs/'+runId;
-  const [run, approvals, job] = await Promise.all([read(path),read(path+'/approvals'),read('/actions/jobs/'+before.jobId)]);
-  const marker = 'Reviewed initial Admin before SHA-256 '+sourceDigest('before',identity,before);
+  const [run, approvals, job] = await Promise.all([read(path),read(path+'/approvals'),read('/actions/jobs/'+receipt.jobId)]);
+  const marker = 'Reviewed initial Admin '+phase+' SHA-256 '+sourceDigest(phase,identity,receipt);
+  const operation = phase === 'before' ? 'delivery' : 'forecast';
   return String(run?.id) === runId && run.repository?.id === 1010752912 && run.path === workflow
-    && run.event === 'workflow_dispatch' && run.head_branch === 'main' && run.head_sha === before.controlSha
+    && run.event === 'workflow_dispatch' && run.head_branch === 'main' && run.head_sha === receipt.controlSha
     && run.run_attempt === 1 && run.status === 'completed' && run.conclusion === 'success'
     && run.actor?.id === 211295889 && run.triggering_actor?.id === 211295889
     && Array.isArray(approvals) && approvals.some(a => a.state === 'approved' && a.user?.id === 211295889
       && a.environments?.some(e => e.name === 'production' && e.id === 18972418184))
-    && String(job?.id) === before.jobId && String(job.run_id) === runId && job.run_attempt === 1
-    && job.head_sha === before.controlSha && job.status === 'completed' && job.conclusion === 'success'
-    && job.name === 'Inspect initial production Admin (initial-production-admin-delivery)'
+    && String(job?.id) === receipt.jobId && String(job.run_id) === runId && job.run_attempt === 1
+    && job.head_sha === receipt.controlSha && job.status === 'completed' && job.conclusion === 'success'
+    && job.name === 'Inspect initial production Admin (initial-production-admin-'+operation+')'
     && Array.isArray(job.steps) && job.steps.filter(step => step.name === marker && step.conclusion === 'success').length === 1;
 }
 

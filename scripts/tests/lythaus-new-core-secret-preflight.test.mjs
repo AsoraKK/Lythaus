@@ -129,18 +129,25 @@ test('workflow is dispatch-only, gated, limited to read permissions and injects 
   const delivery = workflow.jobs['inspect-initial-production-admin'];
   assert.deepEqual(Object.keys(workflow.jobs),['verify-gate','inspect-existing-inputs','inspect-initial-production-admin']);
   assert.deepEqual(workflow.on.workflow_dispatch.inputs.inspection.options,
-    ['schema-preflight','initial-production-admin-delivery','initial-production-admin-forecast']);
+    ['schema-preflight','initial-production-admin-delivery','initial-production-admin-forecast','initial-production-admin-migration-grantor']);
   assert.deepEqual(secretRefs(original),[...INPUTS]);
   assert.deepEqual(secretRefs(workflow.jobs['verify-gate']),[]);
-  assert.equal(delivery.if,"inputs.inspection == 'initial-production-admin-delivery' || inputs.inspection == 'initial-production-admin-forecast'");
+  assert.equal(delivery.if,"inputs.inspection == 'initial-production-admin-delivery' || inputs.inspection == 'initial-production-admin-forecast' || inputs.inspection == 'initial-production-admin-migration-grantor'");
   assert.equal(delivery.needs,'verify-gate');
   assert.equal(delivery.environment,'production');
   assert.deepEqual(delivery.permissions,{contents:'read',actions:'read','pull-requests':'read'});
-  assert.deepEqual(secretRefs(delivery),['PLANETSCALE_API_TOKEN','LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL']);
+  const authority=delivery.steps.find(step=>step.name==='Verify the existing migration grantor without applying privileges');
+  const admin=delivery.steps.find(step=>step.id==='inspect');
+  assert.equal(authority.if,"inputs.inspection == 'initial-production-admin-migration-grantor'");
+  assert.equal(admin.if,"inputs.inspection != 'initial-production-admin-migration-grantor'");
+  assert.deepEqual(secretRefs(admin),['PLANETSCALE_API_TOKEN','LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL']);
+  assert.deepEqual(secretRefs(authority),['PLANETSCALE_API_TOKEN','LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL']);
+  assert.deepEqual(delivery.steps.filter(step=>secretRefs(step).length),[admin,authority]);
   assert.equal(delivery.steps.find(step => step.name?.startsWith('Reviewed initial Admin after SHA-256')).if,
     "inputs.inspection == 'initial-production-admin-forecast' && success()");
   assert.equal(delivery.steps.find(step=>secretRefs(step).length)?.id,'inspect');
   const reviewStep = delivery.steps.findIndex(step=>step.run?.includes('requireApproval: true'));
   assert.ok(reviewStep >= 0 && reviewStep < delivery.steps.findIndex(step=>step.id==='inspect'));
+  assert.ok(reviewStep < delivery.steps.indexOf(authority));
   assert.doesNotMatch(text,/--apply-live|--provision|upload-artifact|secrets: inherit|environment_writer|PROVISIONER_DATABASE_URL/i);
 });

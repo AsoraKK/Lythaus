@@ -29,6 +29,15 @@
         "definitionSha256": "69769fb59964a84355d5cc24e8f6c1a23595076a3d1d5f39e45add3e58dff90e",
         "rawGrantSha256": "65ae6c5e98cacafdd1de5fd58703bd5358a65b9f73781881ee35383debbb4513",
         "globalAclSha256": "efcdc6151b54affcf1a5dd3aa0f2fcf9c1f369869a39404e7d72626218b44784"
+      },
+      "after": {
+        "source": "https://github.com/AsoraKK/Lythaus/actions/runs/47118248166",
+        "jobId": "144295127922",
+        "controlSha": "d2a42cf9ede46e8db1b1bb262f1dab2f21e2d386",
+        "workflow": ".github/workflows/lythaus-new-core-secret-preflight.yml",
+        "definitionSha256": "69769fb59964a84355d5cc24e8f6c1a23595076a3d1d5f39e45add3e58dff90e",
+        "rawGrantSha256": "697a9ce65e8bcd6761100d14d7bfa89c4c734db792884bc3fd619660a4c12181",
+        "globalAclSha256": "6bf74af03febe2e441c8889cebcbb7ba4b2fea8d063ad9c2691ecf2276155cea"
       }
     },
     "initialAdminGrantReceipt": null,
