@@ -3,6 +3,7 @@ import test from 'node:test';
 import { applyMigrationOwnedGrants, verifyStage2Control } from '../ci/new-core-production-admin-stage-2.mjs';
 import { destination } from '../ci/new-core-managed-production-roles.mjs';
 import { globalInventorySql, initialAdditions } from '../ci/new-core-initial-admin-overlay.mjs';
+import { REPOSITORY } from '../ci/lythaus-new-core-schema-install-control.mjs';
 
 const stage1Fingerprint = '4aa673663ea1f299cca6a1c232eab2ae6d6874feab1bb9b1ad0641ef01025ee1';
 const stage1Control = '24a311b389938ed90966368d519a99cc0de3dbb8';
@@ -14,13 +15,14 @@ const sha = 'a'.repeat(40);
 const created = '2026-12-03T22:55:00Z';
 const ownerId = 211295889;
 const runId = '47213587654';
+const ownerLogin = REPOSITORY.split('/')[0];
 
 function reviewFixture(mode) {
   const env = {GITHUB_ACTIONS:'true',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_RUN_ID:runId,GITHUB_RUN_ATTEMPT:'1',
-    GITHUB_REPOSITORY:'AsoraKK/Lythaus',GITHUB_REPOSITORY_ID:'1010752912',GITHUB_REF:'refs/heads/main',GITHUB_REF_PROTECTED:'true',
+    GITHUB_REPOSITORY:REPOSITORY,GITHUB_REPOSITORY_ID:'1010752912',GITHUB_REF:'refs/heads/main',GITHUB_REF_PROTECTED:'true',
     GITHUB_SHA:sha,GITHUB_WORKFLOW_SHA:sha,GITHUB_JOB:mode==='plan'?'verify-control':'stage-grants',
-    GITHUB_ACTOR:'AsoraKK',GITHUB_ACTOR_ID:String(ownerId),GITHUB_TRIGGERING_ACTOR:'AsoraKK',
-    GITHUB_WORKFLOW_REF:'AsoraKK/Lythaus/'+workflow+'@refs/heads/main',
+    GITHUB_ACTOR:ownerLogin,GITHUB_ACTOR_ID:String(ownerId),GITHUB_TRIGGERING_ACTOR:ownerLogin,
+    GITHUB_WORKFLOW_REF:REPOSITORY+'/'+workflow+'@refs/heads/main',
     REQUESTED_CONTROL_SHA:sha,REQUESTED_SCHEMA_SHA:'050b1d1a3e973b367c28eae9617840e5d4816573',
     REQUESTED_TARGET:'lythaus/lythaus-new-core/main',REQUESTED_STAGE_1_ACL:stage1Fingerprint,CONFIRM_STAGE_2:'true'};
   const common = {repository:{id:1010752912},event:'workflow_dispatch',head_branch:'main',run_attempt:1,
@@ -43,7 +45,7 @@ function reviewFixture(mode) {
     ['/environments/production/deployment-branch-policies?per_page=100',{total_count:1,branch_policies:[{type:'branch',name:'main'}]}],
     ['/actions/runs/'+runId+'/approvals',[{...approved,comment:expected}]],
   ]);
-  const fetchImpl = async url => new Response(JSON.stringify(gateRecords.get(url.split('/AsoraKK/Lythaus')[1])));
+  const fetchImpl = async url => new Response(JSON.stringify(gateRecords.get(url.split('/'+REPOSITORY)[1])));
   return {env,records,gateRecords,expected,deps:{read:async path => records.get(path),now:() => Date.parse(created)+60_000},fetchImpl};
 }
 
