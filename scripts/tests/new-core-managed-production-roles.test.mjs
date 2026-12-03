@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { inspectInitialForecast, inspectInitialPrivateDelivery } from '../ci/new-core-managed-production-roles.mjs';
+import { inspectInitialForecast, inspectInitialMigrationGrantor, inspectInitialPrivateDelivery } from '../ci/new-core-managed-production-roles.mjs';
 import { BASE_GRANTS, DEFINITION, forecastHistoricalRaw, initialAdditions, readPreOverlayBaseline, sourceDigest,
   verifyForecastSource, verifyPrivateCustody } from '../ci/new-core-initial-admin-overlay.mjs';
 import { TARGET } from '../ci/lythaus-new-core-isolation-review.mjs';
@@ -213,6 +213,55 @@ test('initial grant forecast permits only its exact ACL projection', () => {
   const source=['identity','moderation','system'].map(object_name => ({kind:'schema',object_name,privileges:'{lythaus_migrations=UC/lythaus_migrations}'}));
   assert.match(forecastHistoricalRaw(source,grantors),/^[a-f0-9]{64}$/);
   assert.throws(() => forecastHistoricalRaw(source.slice(1),grantors),/ambiguous_pre_overlay_acl/);
+});
+
+test('the existing migration grantor requires both receipts, exact split ownership and matching read-only fingerprints', async () => {
+  const f=fixture();
+  const pin=f.target.managedProductionRoles.lythaus_admin;
+  pin.grantSha256=null; pin.graphSha256=null;
+  const after={definitionSha256:DEFINITION,rawGrantSha256:'a'.repeat(64),globalAclSha256:'b'.repeat(64)};
+  f.target.initialAdminOverlayProposal={before:{},after};
+  const env={...f.env,LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL:'postgresql://lythaus_migrations.'+
+    TARGET.branch+':fixture@fixture.invalid/postgres?sslmode=verify-full'};
+  const expected={...after,databaseGrantor:'postgres',schemaGrantor:'lythaus_migrations',columnGrantor:'lythaus_migrations'};
+  const phases=[];
+  f.deps.verifySource=async (_env,_proposal,_identity,_read,phase='before')=>{
+    phases.push(phase);
+    return phase !== 'after';
+  };
+  assert.equal((await inspectInitialMigrationGrantor(env,f.deps)).passed,false);
+  assert.deepEqual(phases,['before','after']);
+  assert.equal(f.probe.requests,0);
+  const queries=[];
+  let scoped=true;
+  f.deps.verifySource=async ()=>true;
+  f.deps.readForecast=async ()=>expected;
+  f.deps.createClient=async config=>{
+    assert.equal(config.ssl.rejectUnauthorized,true);
+    return {on(){},async connect(){},async end(){},connection:{stream:{}},async query(sql) {
+      queries.push(sql);
+      if(sql.includes('AS scoped_migration_owner')) return {rows:[{primary_session:true,scoped_migration_owner:scoped}]};
+      assert.ok(['BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY','ROLLBACK'].includes(sql));
+      return {rows:[]};
+    }};
+  };
+  const receipt=await inspectInitialMigrationGrantor(env,f.deps);
+  assert.equal(receipt.passed,true);
+  assert.equal(receipt.owner,'lythaus_migrations');
+  assert.equal(receipt.forecastDigest,sourceDigest('after',receipt.identity,after));
+  assert.equal(queries[0],'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+  assert.equal(queries.at(-1),'ROLLBACK');
+  for (const change of [actual=>actual.schemaGrantor='postgres',actual=>actual.columnGrantor='other',
+    actual=>actual.globalAclSha256='c'.repeat(64)]) {
+    const drift=structuredClone(expected);
+    change(drift);
+    f.deps.readForecast=async ()=>drift;
+    assert.equal((await inspectInitialMigrationGrantor(env,f.deps)).passed,false);
+  }
+  f.deps.readForecast=async ()=>expected;
+  scoped=false;
+  assert.equal((await inspectInitialMigrationGrantor(env,f.deps)).passed,false);
+  assert.equal((await inspectInitialMigrationGrantor({...env,LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL:f.env[secrets[0]]},f.deps)).passed,false);
 });
 
 test('the baseline rejects a missing snapshot or a changed historical grant fingerprint',async () => {
