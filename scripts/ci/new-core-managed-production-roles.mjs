@@ -5,7 +5,7 @@ import { TARGET } from './lythaus-new-core-isolation-review.mjs';
 import { verifiedOriginIssuers } from './lythaus-new-core-admin-inputs.mjs';
 import { adminDatabaseConnectionConfig, branchQualifiedDatabaseTarget } from './planetscale-0021-target-identity.mjs';
 import { verifyExistingGate } from './lythaus-new-core-secret-preflight.mjs';
-import { readPreOverlayBaseline, sourceDigest, validPrivateDelivery, verifyPrivateCustody } from './new-core-initial-admin-overlay.mjs';
+import { readInitialGrantForecast, readPreOverlayBaseline, sourceDigest, validPrivateDelivery, verifyForecastSource, verifyPrivateCustody } from './new-core-initial-admin-overlay.mjs';
 import { APPLICATION_SCHEMAS } from './product-integrity-schema-contract.mjs';
 
 const read = file => readFileSync(new URL(file, import.meta.url), 'utf8');
@@ -54,15 +54,19 @@ function checkProviderRole(record, pin) {
   return username;
 }
 
-export async function inspectInitialPrivateDelivery(env,{
+async function inspectUnprivilegedAdmin(env, operation, {
   target = destination, fetchImpl = fetch, parseTarget = branchQualifiedDatabaseTarget,
   createClient = async config => new (await import('pg')).default.Client(config),
   verifyPeer = verifiedOriginIssuers, preOverlayBaseline = readPreOverlayBaseline, verifyCustody = verifyPrivateCustody,
+  verifyBefore = verifyForecastSource, readForecast = readInitialGrantForecast,
 } = {}) {
-  const scope = 'initial-admin-private-delivery';
+  const forecasting = operation === 'forecast';
+  const scope = forecasting ? 'initial-admin-read-only-forecast' : 'initial-admin-private-delivery';
   try {
     const pin = reviewedPin(target);
+    const identity = {roleId:pin.roleId,databaseId:target.databaseId,branchId:target.branchId};
     requireEvidence(await verifyCustody(env,target.initialAdminPrivateDelivery,pin.roleId));
+    if (forecasting) requireEvidence(await verifyBefore(env,target.initialAdminOverlayProposal,identity));
     const auth = planetScaleServiceTokenAuthorizationHeader(env.PLANETSCALE_API_TOKEN);
     const [db,branch] = await Promise.all(['','/branches/main'].map(path => readProvider(path,auth,fetchImpl)));
     requireEvidence(db.id === target.databaseId && db.name === target.database && db.kind === 'postgresql'
@@ -77,7 +81,7 @@ export async function inspectInitialPrivateDelivery(env,{
       options:'-c default_transaction_read_only=on -c search_path=pg_catalog',
       statement_timeout:15000, query_timeout:17000, connectionTimeoutMillis:10000});
     let connectionFailed = false;
-    let privateDelivery;
+    let observed;
     client.on('error', () => { connectionFailed = true; });
     try {
       await client.connect();
@@ -86,27 +90,35 @@ export async function inspectInitialPrivateDelivery(env,{
       const {rows} = await client.query(unprivilegedSession,[username,TARGET.branch,APPLICATION_SCHEMAS]);
       requireEvidence(rows.length === 1 && rows[0].primary_session === true
         && rows[0].clean_login === true && rows[0].no_application_authority === true);
-      const identity = {roleId:pin.roleId,databaseId:target.databaseId,branchId:target.branchId};
-      privateDelivery = {...identity,baseline:await preOverlayBaseline(client)};
+      observed = forecasting
+        ? {forecast:{...identity,expected:await readForecast(client,target.initialAdminOverlayProposal.before)}}
+        : {privateDelivery:{...identity,baseline:await preOverlayBaseline(client)}};
       await client.query('ROLLBACK');
     } finally { await client.end(); }
     requireEvidence(!connectionFailed);
-    return {scope,passed:true,inputs:{lythaus_admin:true},privateDelivery};
+    return {scope,passed:true,inputs:{lythaus_admin:true},...observed};
   } catch {
     return {scope,passed:false,inputs:{}};
   }
 }
 
+export const inspectInitialPrivateDelivery = (env, dependencies) => inspectUnprivilegedAdmin(env,'delivery',dependencies);
+export const inspectInitialForecast = (env, dependencies) => inspectUnprivilegedAdmin(env,'forecast',dependencies);
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const env = process.env;
-    requireEvidence(env.REQUESTED_INSPECTION === 'initial-production-admin-delivery'
+    const delivery = env.REQUESTED_INSPECTION === 'initial-production-admin-delivery';
+    requireEvidence((delivery || env.REQUESTED_INSPECTION === 'initial-production-admin-forecast')
+      && env.GITHUB_JOB === 'inspect-initial-production-admin'
       && env.GITHUB_WORKFLOW_REF === env.GITHUB_REPOSITORY + '/.github/workflows/lythaus-new-core-secret-preflight.yml@refs/heads/main');
     await verifyExistingGate({env,requireApproval:true});
-    const report = await inspectInitialPrivateDelivery(env);
+    const report = await (delivery ? inspectInitialPrivateDelivery(env) : inspectInitialForecast(env));
     if (report.passed) {
-      const observed = report.privateDelivery;
-      appendFileSync(env.GITHUB_OUTPUT,'before_digest='+sourceDigest('before',observed,observed.baseline)+'\n');
+      const phase = delivery ? 'before' : 'after';
+      const observed = delivery ? report.privateDelivery : report.forecast;
+      const pin = delivery ? observed.baseline : observed.expected;
+      appendFileSync(env.GITHUB_OUTPUT,phase+'_digest='+sourceDigest(phase,observed,pin)+'\n');
     }
     console.log(JSON.stringify(report));
     if (!report.passed) process.exitCode = 1;

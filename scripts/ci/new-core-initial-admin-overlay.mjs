@@ -5,6 +5,7 @@ import { githubRead } from './planetscale-native-restore-evidence.mjs';
 import { REPOSITORY } from './lythaus-new-core-schema-install-control.mjs';
 
 const read = path => readFileSync(new URL('../../' + path, import.meta.url),'utf8');
+const manifest = JSON.parse(read('database/planetscale/verification/production-admin-reviewed-columns.json'));
 export const globalInventorySql = read('database/planetscale/verification/new-core-initial-admin-acl.sql');
 export const BASE_GRANTS = '65ae6c5e98cacafdd1de5fd58703bd5358a65b9f73781881ee35383debbb4513';
 export const DEFINITION = '69769fb59964a84355d5cc24e8f6c1a23595076a3d1d5f39e45add3e58dff90e';
@@ -82,6 +83,66 @@ export function sourceDigest(phase,identity,receipt) {
     receipt.definitionSha256,receipt.rawGrantSha256,receipt.globalAclSha256]);
 }
 
+export async function verifyForecastSource(env, proposal, identity, read = path => githubRead(env,path)) {
+  const before = proposal?.before;
+  const [,runId] = /^actions\/runs\/([1-9][0-9]+)$/.exec(repoPath(before?.source)) ?? [];
+  const workflow = '.github/workflows/lythaus-new-core-secret-preflight.yml';
+  if (env.GITHUB_REPOSITORY !== REPOSITORY || env.GITHUB_REPOSITORY_ID !== '1010752912'
+    || proposal?.profile !== 'initialAdminOnly' || proposal.group !== manifest.group
+    || !['databaseId','branchId','roleId'].every(key => proposal[key] === identity[key])
+    || !runId || runId === env.GITHUB_RUN_ID || !/^[1-9][0-9]*$/.test(before.jobId ?? '')
+    || !/^[a-f0-9]{40}$/.test(before.controlSha ?? '') || before.workflow !== workflow
+    || before.definitionSha256 !== DEFINITION || before.rawGrantSha256 !== BASE_GRANTS || !hex(before.globalAclSha256)) return false;
+  const path = '/actions/runs/'+runId;
+  const [run, approvals, job] = await Promise.all([read(path),read(path+'/approvals'),read('/actions/jobs/'+before.jobId)]);
+  const marker = 'Reviewed initial Admin before SHA-256 '+sourceDigest('before',identity,before);
+  return String(run?.id) === runId && run.repository?.id === 1010752912 && run.path === workflow
+    && run.event === 'workflow_dispatch' && run.head_branch === 'main' && run.head_sha === before.controlSha
+    && run.run_attempt === 1 && run.status === 'completed' && run.conclusion === 'success'
+    && run.actor?.id === 211295889 && run.triggering_actor?.id === 211295889
+    && Array.isArray(approvals) && approvals.some(a => a.state === 'approved' && a.user?.id === 211295889
+      && a.environments?.some(e => e.name === 'production' && e.id === 18972418184))
+    && String(job?.id) === before.jobId && String(job.run_id) === runId && job.run_attempt === 1
+    && job.head_sha === before.controlSha && job.status === 'completed' && job.conclusion === 'success'
+    && job.name === 'Inspect initial production Admin (initial-production-admin-delivery)'
+    && Array.isArray(job.steps) && job.steps.filter(step => step.name === marker && step.conclusion === 'success').length === 1;
+}
+
+export function initialAdditions({databaseGrantor,schemaGrantor,columnGrantor}) {
+  const rows = [['database',manifest.database,databaseGrantor,manifest.group,'CONNECT',false]];
+  for (const schema of manifest.schemas) rows.push(['schema',schema,schemaGrantor,manifest.group,'USAGE',false]);
+  for (const [table, permissions] of Object.entries(manifest.initialAdminOnly)) {
+    for (const [privilege, columns] of Object.entries(permissions)) {
+      for (const column of columns) rows.push(['column',table+'.'+column,columnGrantor,manifest.group,privilege,false]);
+    }
+  }
+  return rows;
+}
+
+export function forecastHistoricalRaw(rows, grantors) {
+  const byName = new Map(rows.map(row => [row.kind+' '+row.object_name, row]));
+  if (byName.size !== rows.length) throw Error('ambiguous_pre_overlay_object');
+  const additions = new Map();
+  for (const [kind,name,grantor,,privilege] of initialAdditions(grantors)) {
+    if (kind === 'database') continue;
+    const key = kind+' '+name;
+    if (!additions.has(key)) additions.set(key,{kind,name,grantor,privileges:new Set()});
+    additions.get(key).privileges.add(privilege);
+  }
+  for (const [key,{kind,name,grantor,privileges}] of additions) {
+    const original = byName.get(key);
+    if ((!original && kind !== 'column') || (original && !/^\{.*\}$/.test(original.privileges))) throw Error('ambiguous_pre_overlay_acl');
+    // PostgreSQL's historical reader hashes aclitem arrays in their stored order.
+    const codes = [['INSERT','a'],['SELECT','r'],['UPDATE','w'],['USAGE','U']]
+      .filter(([privilege]) => privileges.has(privilege)).map(([,code]) => code).join('');
+    const item = manifest.group+'='+codes+'/'+grantor;
+    const old = original?.privileges ?? '{}';
+    byName.set(key,{kind,object_name:name,privileges:old === '{}' ? '{'+item+'}' : old.slice(0,-1)+','+item+'}'});
+  }
+  const compare = (a,b) => Buffer.compare(Buffer.from(a),Buffer.from(b));
+  return hash([...byName.values()].sort((a,b) => compare(a.kind,b.kind) || compare(a.object_name,b.object_name)));
+}
+
 async function snapshotReaders(client,readers) {
   readers ??= await loadVerifiedSchemaReaders();
   const {rows:[session]} = await client.query(`SELECT current_setting('transaction_read_only')='on'
@@ -112,4 +173,29 @@ export async function readPreOverlayBaseline(client,readers) {
   if (!hex(global?.full_sha256) || global.full_sha256 !== global.projected_sha256
     || !Array.isArray(global.additions) || global.additions.length) throw Error('pre_overlay_acl_mismatch');
   return {definitionSha256:DEFINITION,rawGrantSha256:BASE_GRANTS,globalAclSha256:global.full_sha256};
+}
+
+export async function readInitialGrantForecast(client, before, readers) {
+  const {raw,rows} = await snapshotReaders(client,readers);
+  if (raw.sha256 !== BASE_GRANTS || before?.definitionSha256 !== DEFINITION || before.rawGrantSha256 !== raw.sha256) {
+    throw Error('historical_grant_baseline_mismatch');
+  }
+  const {rows:[owners]} = await client.query(`SELECT
+      (SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname=current_database()) AS database_owner,
+      ARRAY(SELECT pg_get_userbyid(nspowner)::text FROM pg_namespace WHERE nspname=ANY($1::text[])) AS schema_owners,
+      ARRAY(SELECT pg_get_userbyid(c.relowner)::text FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname||'.'||c.relname=ANY($2::text[]) AND c.relkind IN ('r','p')) AS table_owners,
+      NOT EXISTS (SELECT FROM pg_roles WHERE rolname=$3) AS group_absent`,
+    [manifest.schemas,Object.keys(manifest.initialAdminOnly),manifest.group]);
+  const uniformOwner = (values, count) => Array.isArray(values) && values.length === count
+    && values.every(value => value === values[0]) && ['postgres','lythaus_migrations'].includes(values[0]);
+  if (owners?.database_owner !== 'postgres' || owners.group_absent !== true
+    || !uniformOwner(owners.schema_owners,manifest.schemas.length)
+    || !uniformOwner(owners.table_owners,Object.keys(manifest.initialAdminOnly).length)) throw Error('forecast_owner_or_existing_group');
+  const grantors = {databaseGrantor:owners.database_owner,schemaGrantor:owners.schema_owners[0],columnGrantor:owners.table_owners[0]};
+  const {rows:[global]} = await client.query(globalInventorySql,[JSON.stringify(initialAdditions(grantors))]);
+  if (!hex(global?.full_sha256) || global.full_sha256 !== before.globalAclSha256 || global.projected_sha256 !== global.full_sha256
+    || !Array.isArray(global.additions) || global.additions.length || !hex(global.forecast_sha256)
+    || global.forecast_sha256 === global.full_sha256) throw Error('forecast_baseline_drift');
+  return {...grantors,definitionSha256:DEFINITION,rawGrantSha256:forecastHistoricalRaw(rows,grantors),globalAclSha256:global.forecast_sha256};
 }

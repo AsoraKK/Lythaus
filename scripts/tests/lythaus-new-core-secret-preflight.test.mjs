@@ -128,14 +128,17 @@ test('workflow is dispatch-only, gated, limited to read permissions and injects 
   const original = workflow.jobs['inspect-existing-inputs'];
   const delivery = workflow.jobs['inspect-initial-production-admin'];
   assert.deepEqual(Object.keys(workflow.jobs),['verify-gate','inspect-existing-inputs','inspect-initial-production-admin']);
-  assert.deepEqual(workflow.on.workflow_dispatch.inputs.inspection.options,['schema-preflight','initial-production-admin-delivery']);
+  assert.deepEqual(workflow.on.workflow_dispatch.inputs.inspection.options,
+    ['schema-preflight','initial-production-admin-delivery','initial-production-admin-forecast']);
   assert.deepEqual(secretRefs(original),[...INPUTS]);
   assert.deepEqual(secretRefs(workflow.jobs['verify-gate']),[]);
-  assert.equal(delivery.if,"inputs.inspection == 'initial-production-admin-delivery'");
+  assert.equal(delivery.if,"inputs.inspection == 'initial-production-admin-delivery' || inputs.inspection == 'initial-production-admin-forecast'");
   assert.equal(delivery.needs,'verify-gate');
   assert.equal(delivery.environment,'production');
   assert.deepEqual(delivery.permissions,{contents:'read',actions:'read','pull-requests':'read'});
   assert.deepEqual(secretRefs(delivery),['PLANETSCALE_API_TOKEN','LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL']);
+  assert.equal(delivery.steps.find(step => step.name?.startsWith('Reviewed initial Admin after SHA-256')).if,
+    "inputs.inspection == 'initial-production-admin-forecast' && success()");
   assert.equal(delivery.steps.find(step=>secretRefs(step).length)?.id,'inspect');
   const reviewStep = delivery.steps.findIndex(step=>step.run?.includes('requireApproval: true'));
   assert.ok(reviewStep >= 0 && reviewStep < delivery.steps.findIndex(step=>step.id==='inspect'));

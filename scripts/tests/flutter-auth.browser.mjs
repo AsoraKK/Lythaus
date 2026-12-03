@@ -15,6 +15,42 @@ assert.match(await readFile(path.join(build,'flutter_bootstrap.js'),'utf8'), /"u
   'The canonical release must bundle its renderer; browser acceptance must not depend on an external CDN');
 const mime={'.html':'text/html','.css':'text/css','.js':'application/javascript','.json':'application/json','.wasm':'application/wasm','.ttf':'font/ttf','.otf':'font/otf','.png':'image/png'};
 const user={id:'018f0000-0000-7000-8000-000000000001',email:'synthetic@example.invalid',role:'user',tier:'bronze',subscription_tier:'free',reputation_score:0,created_at:'2026-08-01T00:00:00Z',last_login_at:'2026-08-01T00:00:00Z'};
+
+async function revealMobileProfileStatus(page, locator) {
+  const visible = locator.waitFor().then(() => true);
+  while (true) {
+    const nextWheel = new Promise(resolve => setTimeout(resolve, 150, false));
+    if (await Promise.race([visible, nextWheel])) return;
+    await page.mouse.wheel(0, 250);
+  }
+}
+
+for (const outcome of ['visible', 'delayed scroll', 'missing label']) {
+  test(`mobile profile status: ${outcome}`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const status = Promise.withResolvers();
+    let wheels = 0;
+    const page = { mouse: { async wheel(x, y) {
+      assert.deepEqual([x, y], [0, 250]);
+      if (++wheels === 12 && outcome === 'delayed scroll') status.resolve();
+    } } };
+    if (outcome === 'visible') status.resolve();
+    const revealed = revealMobileProfileStatus(page, { waitFor: () => status.promise });
+    const deadline = new Error('locator visibility deadline');
+    const checked = outcome === 'missing label'
+      ? assert.rejects(revealed, error => error === deadline)
+      : revealed;
+    for (let i = 0; i < 12; i++) {
+      await new Promise(resolve => setImmediate(resolve));
+      t.mock.timers.tick(150);
+    }
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(wheels, outcome === 'visible' ? 0 : 12);
+    if (outcome === 'missing label') status.reject(deadline);
+    await checked;
+  });
+}
+
 const scenarios=Object.entries({chromium,webkit}).flatMap(([name,engine])=>[1440,390].map(width=>({name,engine,width,ownerResponseDelayMs:0})));
 scenarios.push({name:'webkit',engine:webkit,width:390,ownerResponseDelayMs:2000});
 for(const {name,engine,width,ownerResponseDelayMs} of scenarios) {
@@ -134,11 +170,7 @@ for(const {name,engine,width,ownerResponseDelayMs} of scenarios) {
           page.locator('flt-semantics span').filter({hasText:/Reputation New, new, active/}),
           page.getByLabel(/^Monthly level unavailable/),
         ]){
-          for(let attempt=0;attempt<10&&!await readiness.isVisible();attempt++){
-            await page.mouse.wheel(0,250);
-            await page.waitForTimeout(150);
-          }
-          await readiness.waitFor();
+          await revealMobileProfileStatus(page,readiness);
         }
       }
       await settings.click();
