@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { inspectInitialPrivateDelivery } from '../ci/new-core-managed-production-roles.mjs';
-import { BASE_GRANTS, DEFINITION, readPreOverlayBaseline, verifyPrivateCustody } from '../ci/new-core-initial-admin-overlay.mjs';
+import { inspectInitialForecast, inspectInitialPrivateDelivery } from '../ci/new-core-managed-production-roles.mjs';
+import { BASE_GRANTS, DEFINITION, forecastHistoricalRaw, initialAdditions, readPreOverlayBaseline, sourceDigest,
+  verifyForecastSource, verifyPrivateCustody } from '../ci/new-core-initial-admin-overlay.mjs';
 import { TARGET } from '../ci/lythaus-new-core-isolation-review.mjs';
 import { branchQualifiedDatabaseTarget } from '../ci/planetscale-0021-target-identity.mjs';
 
@@ -151,6 +152,67 @@ test('unissued pins stop before GitHub, provider, secret and database access', a
   const report = await inspectInitialPrivateDelivery({}, {target,verifyCustody:blocked,fetchImpl:blocked,createClient:blocked});
   assert.deepEqual(report,{scope:'initial-admin-private-delivery',passed:false,inputs:{}});
   assert.deepEqual(calls,[]);
+});
+
+test('forecast verifies the delivery source before provider access and never emits a delivery receipt',async () => {
+  const f=fixture();
+  const pin=f.target.managedProductionRoles.lythaus_admin;
+  pin.grantSha256=null; pin.graphSha256=null;
+  const before={definitionSha256:DEFINITION,rawGrantSha256:BASE_GRANTS,globalAclSha256:'b'.repeat(64)};
+  f.target.initialAdminOverlayProposal={before};
+  const expected={definitionSha256:DEFINITION,rawGrantSha256:'c'.repeat(64),globalAclSha256:'d'.repeat(64)};
+  f.deps.verifyBefore=async () => false;
+  f.deps.preOverlayBaseline=async () => assert.fail('a forecast cannot emit a delivery receipt');
+  f.deps.readForecast=async (_, actual) => { assert.deepEqual(actual,before); return expected; };
+  assert.equal((await inspectInitialForecast(f.env,f.deps)).passed,false);
+  assert.equal(f.probe.requests,0);
+  assert.equal(f.probe.connections,0);
+  f.deps.verifyBefore=async () => true;
+  const result = await inspectInitialForecast(f.env,f.deps);
+  assert.deepEqual(result,{scope:'initial-admin-read-only-forecast',passed:true,inputs:{lythaus_admin:true},
+    forecast:{roleId:pin.roleId,databaseId:f.target.databaseId,branchId:TARGET.branch,expected}});
+  f.probe.delivery={no_application_authority:false};
+  assert.equal((await inspectInitialForecast(f.env,f.deps)).passed,false);
+});
+
+test('forecast binds the before receipt to the exact owner-approved delivery run, job and digests', async () => {
+  const env={GITHUB_REPOSITORY:'AsoraKK/Lythaus',GITHUB_REPOSITORY_ID:'1010752912',GITHUB_RUN_ID:'76543'};
+  const identity={databaseId:'87dbkhprjh30',branchId:TARGET.branch,roleId:'a00000000000'};
+  const before={source:'https://github.com/AsoraKK/Lythaus/actions/runs/12345',jobId:'54321',controlSha:'a'.repeat(40),
+    workflow:'.github/workflows/lythaus-new-core-secret-preflight.yml',
+    definitionSha256:DEFINITION,rawGrantSha256:BASE_GRANTS,globalAclSha256:'b'.repeat(64)};
+  const proposal={...identity,profile:'initialAdminOnly',group:'lythaus_production_admin',before};
+  const run={id:12345,repository:{id:1010752912},path:before.workflow,event:'workflow_dispatch',head_branch:'main',
+    head_sha:before.controlSha,run_attempt:1,status:'completed',conclusion:'success',actor:{id:211295889},triggering_actor:{id:211295889}};
+  const approvals=[{state:'approved',user:{id:211295889},environments:[{name:'production',id:18972418184}]}];
+  const job={id:54321,run_id:12345,run_attempt:1,head_sha:before.controlSha,status:'completed',conclusion:'success',
+    name:'Inspect initial production Admin (initial-production-admin-delivery)',
+    steps:[{name:'Reviewed initial Admin before SHA-256 '+sourceDigest('before',identity,before),conclusion:'success'}]};
+  const check=async (edit=()=>{}) => {
+    const f=structuredClone({proposal,run,approvals,job});
+    edit(f);
+    const paths={'/actions/runs/12345':f.run,'/actions/runs/12345/approvals':f.approvals,'/actions/jobs/54321':f.job};
+    return verifyForecastSource(env,f.proposal,identity,async path => paths[path]);
+  };
+  assert.equal(await check(),true);
+  for (const edit of [f=>f.proposal.branchId='wrong',f=>f.proposal.roleId='other',f=>f.run.run_attempt=2,
+    f=>f.job.head_sha='x'.repeat(40),f=>f.job.run_id=54321,f=>f.run.conclusion='failure',f=>f.approvals[0].state='rejected',
+    f=>f.approvals[0].environments[0].id=99,f=>f.proposal.before.globalAclSha256='f'.repeat(64),
+    f=>f.job.steps.push(f.job.steps[0])]) assert.equal(await check(edit),false);
+});
+
+test('initial grant forecast permits only its exact ACL projection', () => {
+  const grantors={databaseGrantor:'postgres',schemaGrantor:'lythaus_migrations',columnGrantor:'lythaus_migrations'};
+  const additions=initialAdditions(grantors);
+  assert.equal(additions.length,42);
+  assert.equal(new Set(additions.map(row => JSON.stringify(row))).size,42);
+  assert.ok(additions.every(row => row[3] === 'lythaus_production_admin' && row[5] === false));
+  assert.deepEqual(additions.filter(row => row[4] === 'INSERT' || row[4] === 'UPDATE')
+    .map(row => row[1]),['scope','subject_hash','window_started_at','request_count','expires_at','request_count']
+    .map(column => 'system.rate_limit_windows.'+column));
+  const source=['identity','moderation','system'].map(object_name => ({kind:'schema',object_name,privileges:'{lythaus_migrations=UC/lythaus_migrations}'}));
+  assert.match(forecastHistoricalRaw(source,grantors),/^[a-f0-9]{64}$/);
+  assert.throws(() => forecastHistoricalRaw(source.slice(1),grantors),/ambiguous_pre_overlay_acl/);
 });
 
 test('the baseline rejects a missing snapshot or a changed historical grant fingerprint',async () => {
