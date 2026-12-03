@@ -141,10 +141,14 @@ test('delivery rejects destination and provider drift before returning a receipt
   }
 });
 
-test('unissued main pins stop before GitHub, provider, secret and database access', async () => {
+test('unissued pins stop before GitHub, provider, secret and database access', async () => {
+  const {target} = fixture();
+  target.managedProductionRoles = Object.fromEntries(labels.map(label => [label, null]));
+  target.productionAdminDiagnostic.managedRoleId = null;
+  target.initialAdminPrivateDelivery = null;
   const calls = [];
   const blocked = async () => { calls.push(true); throw Error('forbidden'); };
-  const report = await inspectInitialPrivateDelivery({}, {verifyCustody:blocked,fetchImpl:blocked,createClient:blocked});
+  const report = await inspectInitialPrivateDelivery({}, {target,verifyCustody:blocked,fetchImpl:blocked,createClient:blocked});
   assert.deepEqual(report,{scope:'initial-admin-private-delivery',passed:false,inputs:{}});
   assert.deepEqual(calls,[]);
 });

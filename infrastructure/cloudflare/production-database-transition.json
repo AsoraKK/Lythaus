@@ -5,16 +5,30 @@
     "branchId": "xwkb9quljkzd",
     "originSha256": "30458dae9a257fc30c567ae95f44975fc766233fb11fc15d2542399bbdcd3558",
     "isolatedSchemaPhase": "clean-install",
-    "initialAdminPrivateDelivery": null,
+    "initialAdminPrivateDelivery": {
+      "databaseId": "87dbkhprjh30",
+      "branchId": "xwkb9quljkzd",
+      "roleId": "llz7lfnin3rf",
+      "custodianGitHubUserId": "211295889",
+      "destination": "production/LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL",
+      "privateIssuanceAndDeliveryAttested": true,
+      "attestationBodySha256": "c4c03cedbd6471a8c342f94b6d40023a6d27e01474bc805385137f3bea24170c",
+      "review": "https://github.com/AsoraKK/Lythaus/pull/1232#issuecomment-7351886097"
+    },
     "initialAdminGrantReceipt": null,
     "managedProductionRoles": {
-      "lythaus_admin": null,
+      "lythaus_admin": {
+        "roleId": "llz7lfnin3rf",
+        "providerName": "lythaus-production-admin",
+        "grantSha256": null,
+        "graphSha256": null
+      },
       "lythaus_privacy": null,
       "lythaus_runtime": null,
       "lythaus_jobs": null
     },
     "productionAdminDiagnostic": {
-      "managedRoleId": null
+      "managedRoleId": "llz7lfnin3rf"
     }
   }
 }
