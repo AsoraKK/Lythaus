@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { inspectDirectAdmin, inspectInitialForecast, inspectInitialMigrationGrantor, inspectInitialPrivateDelivery } from '../ci/new-core-managed-production-roles.mjs';
 import { BASE_GRANTS, DEFINITION, forecastHistoricalRaw, initialAdditions, readPreOverlayBaseline, sourceDigest,
@@ -9,6 +11,25 @@ import { branchQualifiedDatabaseTarget } from '../ci/planetscale-0021-target-ide
 
 const labels = ['lythaus_admin','lythaus_privacy','lythaus_runtime','lythaus_jobs'];
 const secrets = ['PRODUCTION_ADMIN','PRIVACY','RUNTIME','JOBS'].map(name => 'LYTHAUS_NEW_CORE_' + name + '_DATABASE_URL');
+
+test('the direct credential CLI loads the real catalog renderer and finishes its read-only inspection', () => {
+  const preload = new URL('./fixtures/direct-admin-cli.mjs',import.meta.url);
+  const entry = fileURLToPath(new URL('../ci/new-core-managed-production-roles.mjs',import.meta.url));
+  const child = spawnSync(process.execPath,['--experimental-test-module-mocks','--import',preload.href,entry],{
+    encoding:'utf8', timeout:10000, env:{
+      REQUESTED_INSPECTION:'post-stage-3-direct-admin', GITHUB_JOB:'inspect-initial-production-admin',
+      GITHUB_REPOSITORY:'AsoraKK/Lythaus',
+      GITHUB_WORKFLOW_REF:'AsoraKK/Lythaus/.github/workflows/lythaus-new-core-secret-preflight.yml@refs/heads/main',
+      PLANETSCALE_API_TOKEN:'fixture:id',
+      LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL:'postgresql://pscale_api_llz7lfnin3rf.xwkb9quljkzd:fixture@fixture.invalid/postgres?sslmode=verify-full',
+    },
+  });
+  assert.ifError(child.error);
+  assert.equal(child.status,0,child.stderr + child.stdout);
+  assert.deepEqual(JSON.parse(child.stdout),{scope:'post-stage-3-direct-admin',passed:true,inputs:{lythaus_admin:true},
+    identity:{roleId:'llz7lfnin3rf',databaseId:'87dbkhprjh30',branchId:'xwkb9quljkzd'}});
+});
+
 function fixture(adminRoleId = 'a00000000000') {
   const env = {PLANETSCALE_API_TOKEN:'fixture:fake'};
   const records = new Map();
@@ -81,6 +102,9 @@ test('direct Admin qualification reports only a public check name on failure', a
   f.probe.peer = false;
   assert.equal((await inspect()).failedCheck,'tls_peer');
   assert.equal(closed,Object.keys(flags).length+3);
+  f.deps.directChecks = async () => { throw Error('unavailable SQL source'); };
+  f.deps.createClient = () => assert.fail('opening a database session before SQL preparation');
+  assert.equal((await inspect()).failedCheck,'catalog_prepare');
   f.deps.verifyCustody = async () => false;
   const requests = f.probe.requests;
   assert.equal((await inspect()).failedCheck,'custody');

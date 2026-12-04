@@ -5,9 +5,22 @@ import { githubRead } from './planetscale-native-restore-evidence.mjs';
 import { REPOSITORY } from './lythaus-new-core-schema-install-control.mjs';
 
 const read = path => readFileSync(new URL('../../' + path, import.meta.url),'utf8');
+export const destination = JSON.parse(read('infrastructure/cloudflare/production-database-transition.json')).destination;
 export const initialAdminColumns = JSON.parse(read('database/planetscale/verification/production-admin-reviewed-columns.json'));
 const manifest = initialAdminColumns;
 export const globalInventorySql = read('database/planetscale/verification/new-core-initial-admin-acl.sql');
+export const enrollmentSql = `SELECT
+  (SELECT count(*) FROM identity.admin_memberships)=1
+  AND (SELECT count(*) FROM system.audit_events WHERE action='identity.first_admin_bootstrapped')=1
+  AND (SELECT count(*) FROM system.feature_flags WHERE flag_key='identity.first_admin_bootstrap_consumed' AND enabled)=1
+  AND EXISTS (SELECT FROM identity.admin_memberships m JOIN identity.users u ON u.id=m.user_id
+    WHERE m.role='administrator' AND m.active AND m.revoked_at IS NULL AND octet_length(m.access_subject_hmac)=32
+      AND u.status='locked' AND u.deleted_at IS NULL
+      AND NOT EXISTS (SELECT FROM identity.email_credentials WHERE user_id=u.id)
+      AND NOT EXISTS (SELECT FROM identity.provider_links WHERE user_id=u.id)
+      AND EXISTS (SELECT FROM system.audit_events WHERE action='identity.first_admin_bootstrapped'
+        AND actor_id=u.id AND target_type='admin_membership' AND target_id=u.id))
+  AS preserved`;
 export const BASE_GRANTS = '65ae6c5e98cacafdd1de5fd58703bd5358a65b9f73781881ee35383debbb4513';
 export const DEFINITION = '69769fb59964a84355d5cc24e8f6c1a23595076a3d1d5f39e45add3e58dff90e';
 const hex = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
