@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
+import { expect } from 'playwright/test';
 import { harness, newPage, enterText, screenshot, evidence } from './content-journey-browser-runtime.mjs';
 
 const runtime = await harness();
@@ -114,7 +115,7 @@ try {
     await button(page, 'Open composer').click();
     await text(page, 'Draft restored on this device.').waitFor();
     await input.click();
-    assert.equal(await input.inputValue(), body);
+    await expect(input).toHaveValue(body);
     assert.equal(await button(page, 'Post').isEnabled(), false);
     const stats = await page.evaluate(async id => (await fetch('/api/fixture/stats', {
       headers: { 'X-Synthetic-Case': id },

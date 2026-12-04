@@ -13,7 +13,7 @@ const REPO = new URL('https://github.com/AsoraKK/Lythaus/').pathname.slice(1, -1
 const OWNER_LOGIN = REPO.split('/')[0];
 const OWNER = 211295889;
 
-export function assertContext(env) {
+export function assertOwnerMainDispatch(env) {
   if (env.GITHUB_ACTIONS !== 'true' || env.GITHUB_EVENT_NAME !== 'workflow_dispatch'
     || env.GITHUB_REPOSITORY !== REPO || env.GITHUB_REPOSITORY_ID !== '1010752912'
     || env.GITHUB_REF !== 'refs/heads/main' || env.GITHUB_REF_PROTECTED !== 'true'
@@ -22,8 +22,13 @@ export function assertContext(env) {
     || !/^[a-f0-9]{40}$/.test(env.GITHUB_SHA ?? '')
     || env.REQUESTED_CONTROL_SHA !== env.GITHUB_SHA || env.REQUESTED_SCHEMA_SHA !== SCHEMA_SHA
     || env.REQUESTED_TARGET !== 'lythaus/lythaus-new-core/main'
-    || env.CONFIRM_READ_ONLY !== 'true' || env.RUNNER_DEBUG === '1'
+    || env.RUNNER_DEBUG === '1'
     || env.NODE_DEBUG || env.NODE_OPTIONS) throw new Error('preflight_context_blocked');
+}
+
+export function assertContext(env) {
+  assertOwnerMainDispatch(env);
+  if (env.CONFIRM_READ_ONLY !== 'true') throw new Error('preflight_context_blocked');
 }
 
 async function getJson(url, token, fetchImpl) {
@@ -38,11 +43,17 @@ async function getJson(url, token, fetchImpl) {
 
 export async function verifyExistingGate({ env, fetchImpl = fetch, requireApproval = false }) {
   assertContext(env);
+  return verifyProductionReviewGate({env, fetchImpl, requireApproval});
+}
+
+export async function verifyProductionReviewGate({ env, fetchImpl = fetch, requireApproval = false, approvalComment, environmentId }) {
+  assertOwnerMainDispatch(env);
   const base = `https://api.github.com/repos/${REPO}`;
   const gate = await getJson(`${base}/environments/production`, env.GH_TOKEN, fetchImpl);
   const rules = gate.protection_rules;
   const reviewers = rules?.filter((r) => r.type === 'required_reviewers');
-  if (gate.name !== 'production' || !Array.isArray(rules) || rules.length !== 2
+  if (gate.name !== 'production' || (environmentId !== undefined && gate.id !== environmentId)
+    || !Array.isArray(rules) || rules.length !== 2
     || reviewers.length !== 1 || reviewers[0].prevent_self_review !== false
     || reviewers[0].reviewers?.length !== 1 || reviewers[0].reviewers[0].type !== 'User'
     || reviewers[0].reviewers[0].reviewer?.id !== OWNER
@@ -57,7 +68,8 @@ export async function verifyExistingGate({ env, fetchImpl = fetch, requireApprov
     if (!/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ID ?? '')) throw new Error('approval_history_unavailable');
     const history = await getJson(`${base}/actions/runs/${env.GITHUB_RUN_ID}/approvals`, env.GH_TOKEN, fetchImpl);
     ownerApprovalRecorded = Array.isArray(history) && history.some((entry) => entry.state === 'approved'
-      && entry.user?.id === OWNER && entry.environments?.some((item) => item.id === gate.id));
+      && entry.user?.id === OWNER && entry.environments?.some((item) => item.id === gate.id)
+      && (approvalComment === undefined || entry.comment === approvalComment));
     if (!ownerApprovalRecorded) throw new Error('owner_review_not_recorded');
   }
   return { existing_owner_review_gate_verified: true, main_only: true,

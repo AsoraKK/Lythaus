@@ -9,7 +9,7 @@ import { readInitialGrantForecast, readPreOverlayBaseline, sourceDigest, validPr
 import { APPLICATION_SCHEMAS } from './product-integrity-schema-contract.mjs';
 
 const read = file => readFileSync(new URL(file, import.meta.url), 'utf8');
-const destination = JSON.parse(read('../../infrastructure/cloudflare/production-database-transition.json')).destination;
+export const destination = JSON.parse(read('../../infrastructure/cloudflare/production-database-transition.json')).destination;
 const unprivilegedSession = read('../../database/planetscale/verification/new-core-initial-admin-private-session.sql');
 const labels = ['lythaus_admin','lythaus_privacy','lythaus_runtime','lythaus_jobs'];
 const roleId = /^[a-z0-9]{12}$/;
@@ -17,7 +17,7 @@ function requireEvidence(condition) {
   if (!condition) throw new Error('managed_production_role_unverified');
 }
 
-function reviewedPin(target) {
+export function reviewedPin(target) {
   const pins = target.managedProductionRoles;
   requireEvidence(target.database === 'lythaus-new-core' && target.databaseId === '87dbkhprjh30'
     && target.branchId === TARGET.branch && target.originSha256 === TARGET.origin
@@ -43,7 +43,7 @@ async function readProvider(suffix, authorization, fetchImpl) {
   return response.json();
 }
 
-async function verifyProviderPrimary(target, authorization, fetchImpl) {
+export async function verifyProviderPrimary(target, authorization, fetchImpl) {
   const [db,branch] = await Promise.all(['','/branches/main'].map(path => readProvider(path,authorization,fetchImpl)));
   requireEvidence(db.id === target.databaseId && db.name === target.database && db.kind === 'postgresql'
     && branch.id === TARGET.branch && branch.name === 'main' && branch.production === true && branch.ready === true);
