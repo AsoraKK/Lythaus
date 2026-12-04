@@ -62,10 +62,11 @@ test('rejects duplicates, changed commitments, and mismatched post-create settin
   assert.throws(() => verifyInventory([{...isolated,origin_connection_limit:15}]));
   for (const drift of [{mtls:{...config.mtls,sslmode:'require'}},{caching:{disabled:false}},
     {origin:{...config.origin,port:6432}},{origin_connection_limit:6},{name:'different'}]) {
-    assert.throws(() => verifyReadback({...config,...drift},[isolated,config],before));
-    assert.throws(() => verifyReadback(config,[isolated,{...config,...drift}],before));
+    assert.throws(() => verifyReadback(id,{...config,...drift},[isolated,config],before));
+    assert.throws(() => verifyReadback(id,config,[isolated,{...config,...drift}],before));
   }
-  assert.throws(() => verifyReadback(config,[isolated,config],[]));
+  assert.throws(() => verifyReadback(id,config,[isolated,config],[]));
+  assert.throws(() => verifyReadback('e'.repeat(32),config,[isolated,config],before));
 });
 
 test('read-only client uses only the approved CA and qualified login, decoding the password once',() => {

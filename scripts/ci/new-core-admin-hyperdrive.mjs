@@ -152,7 +152,7 @@ export async function createOnce({api,password,before,baseline,recheck,report,on
     for (const candidate of candidates) {
       check(/^[a-f0-9]{32}$/.test(candidate.id),'ambiguous_candidate_id');
       const detail = (await api.get('/hyperdrive/configs/'+candidate.id)).result;
-      verifyReadback(detail,rows,before);
+      verifyReadback(candidate.id,detail,rows,before);
       report('Unacknowledged matching candidate observed by GET: '+candidate.id+'. Reconcile the provider audit.');
     }
     throw new CheckFailure('create_outcome_unconfirmed_do_not_retry');
@@ -160,7 +160,7 @@ export async function createOnce({api,password,before,baseline,recheck,report,on
   report('Cloudflare acknowledged configuration '+id+'.');
   const readback = async () => {
     const [detail,listed] = await Promise.all([api.get('/hyperdrive/configs/'+id),connectorInventory(api)]);
-    verifyReadback(detail.result,listed,before);
+    verifyReadback(id,detail.result,listed,before);
   };
   await readback();
   const after = await scan(api,id);

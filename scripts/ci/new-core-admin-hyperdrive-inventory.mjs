@@ -94,9 +94,8 @@ export function verifyInventory(rows, createdId) {
   return ids.sort();
 }
 export const connectorInventory = api => list(api,'/hyperdrive/configs',100);
-export function verifyReadback(detail, listed, before) {
-  const id = detail?.id;
-  check(validId(id) && detail.name === name && exactConfig(detail,login,5),'connector_readback_mismatch');
+export function verifyReadback(id, detail, listed, before) {
+  check(validId(id) && detail?.id === id && detail.name === name && exactConfig(detail,login,5),'connector_readback_mismatch');
   const ids = verifyInventory(listed,id).filter(item => item !== id);
   check(!before.includes(id) && JSON.stringify(ids) === JSON.stringify(before),'connector_inventory_drift');
 }
