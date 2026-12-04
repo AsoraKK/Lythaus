@@ -61,6 +61,11 @@ function checkProviderRole(record, pin) {
   return username;
 }
 
+export async function readReviewedProviderLogin(pin, authorization, fetchImpl) {
+  const record = await readProvider('/branches/main/roles/' + pin.roleId,authorization,fetchImpl);
+  return checkProviderRole(record,pin);
+}
+
 async function inspectAdminCredential(env, operation, {
   target = destination, fetchImpl = fetch, parseTarget = branchQualifiedDatabaseTarget,
   createClient = async config => new (await import('pg')).default.Client(config),
@@ -83,8 +88,7 @@ async function inspectAdminCredential(env, operation, {
     const auth = planetScaleServiceTokenAuthorizationHeader(env.PLANETSCALE_API_TOKEN);
     await verifyProviderPrimary(target,auth,fetchImpl);
     const raw = env.LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL;
-    const record = await readProvider('/branches/main/roles/' + pin.roleId,auth,fetchImpl);
-    const username = checkProviderRole(record,pin);
+    const username = await readReviewedProviderLogin(pin,auth,fetchImpl);
     step = 'connection_target';
     const parsed = parseTarget(raw);
     requireEvidence(Boolean(new URL(raw).password) && parsed.role === username && parsed.branchId === TARGET.branch

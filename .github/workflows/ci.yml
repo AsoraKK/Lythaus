@@ -89,6 +89,8 @@ jobs:
         run: node --test scripts/tests/github-controls-audit.test.mjs
       - name: Validate the owner-reviewed new-core secret preflight without credentials
         run: node --test scripts/tests/lythaus-new-core-secret-preflight.test.mjs
+      - name: Test the protected unbound Admin connector with disposable fixtures
+        run: node --test scripts/tests/new-core-admin-hyperdrive.test.mjs
       - name: Validate schema-install control and receipt reuse without credentials
         run: node --test scripts/tests/lythaus-new-core-schema-install-control.test.mjs
       - name: Validate the isolated admin metadata inspector without credentials
