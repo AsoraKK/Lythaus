@@ -103,7 +103,7 @@ const graphSql = `SELECT NOT (rolcanlogin OR rolinherit OR rolsuper OR rolcreate
   AND NOT EXISTS (SELECT FROM pg_db_role_setting WHERE setrole=r.oid)
   AS exact FROM pg_roles r WHERE rolname=$1`;
 
-const enrollmentSql = `SELECT
+export const enrollmentSql = `SELECT
   (SELECT count(*) FROM identity.admin_memberships)=1
   AND (SELECT count(*) FROM system.audit_events WHERE action='identity.first_admin_bootstrapped')=1
   AND (SELECT count(*) FROM system.feature_flags WHERE flag_key='identity.first_admin_bootstrap_consumed' AND enabled)=1

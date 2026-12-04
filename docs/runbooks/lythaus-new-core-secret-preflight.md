@@ -138,3 +138,5 @@ The repository owner reviews the `production` environment job with the exact com
 The migration credential must authenticate as `lythaus_migrations` over verified TLS to the exact new-core primary. One transaction checks the Stage 1 ACL, group graph and current enrollment, applies the three schema grants and 38 column privileges, and checks the full reviewed ACL fingerprints before commit. The production Admin login still has zero application privileges.
 
 `STAGE_2_COMMITTED` is the success receipt. `stage2_commit_outcome_unknown` requires a read-only catalogue reconciliation before any retry. Compare the staged ACL `6bf74af03febe2e441c8889cebcbb7ba4b2fea8d063ad9c2691ecf2276155cea` and historical grants `697a9ce65e8bcd6761100d14d7bfa89c4c734db792884bc3fd619660a4c12181`, check the group is still unattached, and preserve the administrator, consumed latch and audit event. A Stage 3 decision may follow a separately reviewed read-back of that state.
+
+The [Stage 3 membership procedure](new-core-production-admin-stage-3.md) uses the existing console grantor and requires separate approval for the exact packet and UTC window.
