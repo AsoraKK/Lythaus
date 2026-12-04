@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -55,6 +55,12 @@ try {
   const {migrations} = loadApprovedMigrations({root:path.resolve('worker-source')});
   for (const migration of migrations) await root.query(migration.contents.toString('utf8'));
   await root.query('SET search_path=pg_catalog');
+  if (process.argv.includes('--stage-3')) {
+    const grantFile = readFileSync('database/planetscale/grants/roles.sql','utf8');
+    const fn = grantFile.match(/CREATE OR REPLACE FUNCTION identity\.bootstrap_first_administrator\([\s\S]*?\$\$;/);
+    assert.ok(fn,'canonical bootstrap function required for the closed-enrollment test');
+    await root.query(fn[0]);
+  }
   await root.query('CREATE ROLE '+login+' LOGIN NOINHERIT VALID UNTIL \'infinity\'');
   for (const schema of APPLICATION_SCHEMAS) await root.query('REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA '+schema+' FROM PUBLIC');
   for (const schema of ['identity','system','moderation']) {
@@ -101,6 +107,10 @@ try {
   } finally { await candidate.end(); }
   console.log(JSON.stringify({PostgreSQL:'17',migrations:migrations.length,transactionCommitted:true,
     exactAclReconciled:true,injectedFailureRolledBack:true,replayRejected:true,candidateUnprivileged:true}));
+  if (process.argv.includes('--stage-3')) {
+    const {rehearseMembership} = await import('./new-core-production-admin-stage-3.pg17.mjs');
+    await rehearseMembership({root,client,before,after});
+  }
 } finally {
   await root.end().catch(()=>{});
   if (started) execute('pg_ctl',['-D',data,'-m','fast','-w','stop']);
