@@ -31,7 +31,7 @@ async function historicalDigest(reader) {
 }
 
 // The output is SQL for review. This module opens no network or database connection.
-export async function membershipChecks() {
+export async function membershipChecks({ directSession = false } = {}) {
   // Stage 2 commit receipt, run 47296820202, job 144918361562.
   if (proposal.roleId !== 'llz7lfnin3rf' || proposal.group !== group ||
       proposal.databaseId !== '87dbkhprjh30' || proposal.branchId !== 'xwkb9quljkzd' ||
@@ -41,6 +41,22 @@ export async function membershipChecks() {
   }
   const readers = await loadVerifiedSchemaReaders();
   const globalAcl = globalInventorySql.trim().replaceAll('\r\n','\n').replace(/;$/, '').replace('$1', "'[]'");
+  // The application login may read only its reviewed columns. The independent
+  // operator readback also verifies the complete private enrollment records.
+  const extraCte = directSession ? '' : `,
+    enrollment AS (${enrollmentSql})`;
+  const sessionChecks = directSession ? `current_user=session_user AND current_user=c.rolname
+      AND current_setting('transaction_read_only')='on'
+      AND current_setting('transaction_isolation')='repeatable read' AS authenticated_session,
+    (SELECT count(*)=1 AND count(*) FILTER (WHERE m.role='administrator' AND m.active
+      AND m.revoked_at IS NULL AND octet_length(m.access_subject_hmac)=32
+      AND u.status='locked' AND u.deleted_at IS NULL)=1
+      FROM identity.admin_memberships m LEFT JOIN identity.users u ON u.id=m.user_id) AS membership_read`
+    : `enrollment.preserved AS enrollment,
+    (SELECT encode(sha256(convert_to(jsonb_build_array(to_jsonb(m),to_jsonb(u),to_jsonb(f),to_jsonb(a))::text,'UTF8')),'hex')
+      FROM identity.admin_memberships m JOIN identity.users u ON u.id=m.user_id
+      JOIN system.audit_events a ON a.actor_id=u.id AND a.target_id=u.id AND a.action='identity.first_admin_bootstrapped'
+      CROSS JOIN system.feature_flags f WHERE f.flag_key='identity.first_admin_bootstrap_consumed') AS enrollment_digest`;
   return `WITH acl AS (${globalAcl}),
     historical AS (${await historicalDigest(readers.schemaGrantFingerprint)}),
     definition AS (${await historicalDigest(readers.schemaDefinitionFingerprint)}),
@@ -54,8 +70,7 @@ export async function membershipChecks() {
       JOIN pg_attribute a ON t.oid=a.attrelid AND a.attnum>0 AND NOT a.attisdropped
       CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','REFERENCES']) privilege
       WHERE t.relkind IN ('r','p','v','m','f') AND has_column_privilege(c.oid,t.oid,a.attnum,privilege)
-    ), allowed AS (SELECT entry->>1 AS col, entry->>4 AS privilege FROM expected WHERE entry->>0='column' AND $1),
-    enrollment AS (${enrollmentSql})
+    ), allowed AS (SELECT entry->>1 AS col, entry->>4 AS privilege FROM expected WHERE entry->>0='column' AND $1)${extraCte}
   SELECT current_database()='postgres' AND NOT pg_is_in_recovery()
       AND current_setting('server_version_num')::int/10000=17
       AND 'xwkb9quljkzd'=ANY(regexp_split_to_array(current_setting('cluster_name'),'[^a-z0-9]+'))
@@ -90,12 +105,8 @@ export async function membershipChecks() {
       AND NOT EXISTS (SELECT FROM app WHERE $1 AND app.nspname IN (SELECT entry->>1 FROM expected WHERE entry->>0='schema')
         AND NOT has_schema_privilege(c.oid,app.oid,'USAGE'))
       AS privilege_boundary,
-    enrollment.preserved AS enrollment,
-    (SELECT encode(sha256(convert_to(jsonb_build_array(to_jsonb(m),to_jsonb(u),to_jsonb(f),to_jsonb(a))::text,'UTF8')),'hex')
-      FROM identity.admin_memberships m JOIN identity.users u ON u.id=m.user_id
-      JOIN system.audit_events a ON a.actor_id=u.id AND a.target_id=u.id AND a.action='identity.first_admin_bootstrapped'
-      CROSS JOIN system.feature_flags f WHERE f.flag_key='identity.first_admin_bootstrap_consumed') AS enrollment_digest
-  FROM acl,historical,definition,candidate c,grp g,enrollment`;
+    ${sessionChecks}
+  FROM acl,historical,definition,candidate c,grp g${directSession ? '' : ',enrollment'}`;
 }
 
 export async function renderMembershipPacket(mode, start) {

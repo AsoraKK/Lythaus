@@ -130,10 +130,10 @@ test('workflow is dispatch-only, gated, limited to read permissions and injects 
   const delivery = workflow.jobs['inspect-initial-production-admin'];
   assert.deepEqual(Object.keys(workflow.jobs),['verify-gate','inspect-existing-inputs','inspect-initial-production-admin']);
   assert.deepEqual(workflow.on.workflow_dispatch.inputs.inspection.options,
-    ['schema-preflight','initial-production-admin-delivery','initial-production-admin-forecast','initial-production-admin-migration-grantor']);
+    ['schema-preflight','initial-production-admin-delivery','initial-production-admin-forecast','initial-production-admin-migration-grantor','post-stage-3-direct-admin']);
   assert.deepEqual(secretRefs(original),[...INPUTS]);
   assert.deepEqual(secretRefs(workflow.jobs['verify-gate']),[]);
-  assert.equal(delivery.if,"inputs.inspection == 'initial-production-admin-delivery' || inputs.inspection == 'initial-production-admin-forecast' || inputs.inspection == 'initial-production-admin-migration-grantor'");
+  assert.equal(delivery.if,"inputs.inspection == 'initial-production-admin-delivery' || inputs.inspection == 'initial-production-admin-forecast' || inputs.inspection == 'initial-production-admin-migration-grantor' || inputs.inspection == 'post-stage-3-direct-admin'");
   assert.equal(delivery.needs,'verify-gate');
   assert.equal(delivery.environment,'production');
   assert.deepEqual(delivery.permissions,{contents:'read',actions:'read','pull-requests':'read'});

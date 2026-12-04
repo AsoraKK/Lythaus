@@ -44,6 +44,16 @@ If the response is lost, the window expires, or commit is uncertain, stop. Use f
 - The single active administrator still resolves to its locked, credentialless principal. There is one consumed latch and one matching completion event. The digest compares the full membership, principal, latch and completion event without returning their contents.
 - Fresh authentication with the existing protected application credential, Hyperdrive qualification, signed production identity and the production browser session are separate acceptance steps.
 
+## Direct credential qualification after Stage 3
+
+The 4 December 2026 operator receipt records one submission at 10:17:40 UTC, a final `COMMIT`, and a separate primary readback at 10:18:16 UTC. The active administrator, consumed latch and completion event matched the preflight. The approved SQL SHA-256 was `ee56eb11961b628bf12742e4c14b5b6e3178b1bdf405f8f5bd3379f369a22372`.
+
+After the direct checker is merged, use the [existing protected preflight workflow](https://github.com/AsoraKK/Lythaus/actions/workflows/lythaus-new-core-secret-preflight.yml) on `main`. Supply its exact reviewed merge SHA as `control_sha`, `schema_sha=050b1d1a3e973b367c28eae9617840e5d4816573`, `target=lythaus/lythaus-new-core/main`, `confirm_read_only=true`, and `inspection=post-stage-3-direct-admin`. The existing owner dispatch and production environment review apply.
+
+The protected job authenticates with the existing production Admin URL, verifies the TLS peer and primary, and checks the session identity, Stage 2 catalog fingerprints, Stage 3 membership options, effective columns and restricted privileges. It reads the administrator membership and samples up to one moderation case. Only check status and public identifiers leave the job. A successful direct result qualifies the database credential. A dedicated production Hyperdrive, a Worker read through that connector, and the signed production identity comparison require separate evidence.
+
+On 4 December the [account Hyperdrive inventory](https://dash.cloudflare.com/e5b7ae46e04698f507b7e4b3d4ef1af0/workers/hyperdrive) contained six configurations. Only the isolated configuration `7e39fc4a286147988ed12df7a6322616` used the new-core branch, and none used `pscale_api_llz7lfnin3rf`. Before any separately approved creation, recheck the inventory for a dedicated production configuration, use the protected credential and verified origin CA, require hostname verification and disabled caching, and verify a request through the actual Worker before production sign-in. Preserve the isolated connector for its existing Worker.
+
 ## Rehearsal evidence
 
 On 4 December 2026 the read-only before check passed on the actual new-core primary. The following local command exercised the exact membership statement on disposable PostgreSQL 17.12 with 22 pinned migrations, synthetic identity state and the canonical bootstrap function. Set `PG_STAGE2_BIN` to the local PostgreSQL 17 binary directory. The harness creates and tears down its own loopback cluster.

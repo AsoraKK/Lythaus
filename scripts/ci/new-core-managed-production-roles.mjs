@@ -60,54 +60,82 @@ function checkProviderRole(record, pin) {
   return username;
 }
 
-async function inspectUnprivilegedAdmin(env, operation, {
+async function inspectAdminCredential(env, operation, {
   target = destination, fetchImpl = fetch, parseTarget = branchQualifiedDatabaseTarget,
   createClient = async config => new (await import('pg')).default.Client(config),
   verifyPeer = verifiedOriginIssuers, preOverlayBaseline = readPreOverlayBaseline, verifyCustody = verifyPrivateCustody,
   verifyBefore = verifyForecastSource, readForecast = readInitialGrantForecast,
+  directChecks = async () => (await import('./new-core-production-admin-stage-3.mjs')).membershipChecks({directSession:true}),
 } = {}) {
   const forecasting = operation === 'forecast';
-  const scope = forecasting ? 'initial-admin-read-only-forecast' : 'initial-admin-private-delivery';
+  const direct = operation === 'direct';
+  const scope = {delivery:'initial-admin-private-delivery', forecast:'initial-admin-read-only-forecast',
+    direct:'post-stage-3-direct-admin'}[operation];
+  let step = 'custody';
   try {
     const pin = reviewedPin(target);
+    if (direct) requireEvidence(pin.roleId === 'llz7lfnin3rf');
     const identity = {roleId:pin.roleId,databaseId:target.databaseId,branchId:target.branchId};
     requireEvidence(await verifyCustody(env,target.initialAdminPrivateDelivery,pin.roleId));
     if (forecasting) requireEvidence(await verifyBefore(env,target.initialAdminOverlayProposal,identity));
+    step = 'provider';
     const auth = planetScaleServiceTokenAuthorizationHeader(env.PLANETSCALE_API_TOKEN);
     await verifyProviderPrimary(target,auth,fetchImpl);
     const raw = env.LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL;
     const record = await readProvider('/branches/main/roles/' + pin.roleId,auth,fetchImpl);
     const username = checkProviderRole(record,pin);
+    step = 'connection_target';
     const parsed = parseTarget(raw);
     requireEvidence(Boolean(new URL(raw).password) && parsed.role === username && parsed.branchId === TARGET.branch
       && parsed.sqlDatabaseName === 'postgres' && parsed.originFingerprint === TARGET.origin && parsed.origin.port === 5432);
     const client = await createClient({...adminDatabaseConnectionConfig(raw),
-      options:'-c default_transaction_read_only=on -c search_path=pg_catalog',
+      options:'-c default_transaction_read_only=on -c search_path=pg_catalog' + (direct ? ' -c row_security=off -c timezone=UTC' : ''),
       statement_timeout:15000, query_timeout:17000, connectionTimeoutMillis:10000});
     let connectionFailed = false;
     let observed;
     client.on('error', () => { connectionFailed = true; });
     try {
+      step = 'authentication';
       await client.connect();
+      step = 'tls_peer';
       verifyPeer(client.connection.stream,parsed.origin.host);
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-      const {rows} = await client.query(unprivilegedSession,[username,TARGET.branch,APPLICATION_SCHEMAS]);
-      requireEvidence(rows.length === 1 && rows[0].primary_session === true
-        && rows[0].clean_login === true && rows[0].no_application_authority === true);
-      observed = forecasting
-        ? {forecast:{...identity,expected:await readForecast(client,target.initialAdminOverlayProposal.before)}}
-        : {privateDelivery:{...identity,baseline:await preOverlayBaseline(client)}};
+      if (direct) {
+        step = 'catalog';
+        const checks = await directChecks();
+        const {rows} = await client.query(checks.replaceAll('$1','true'));
+        requireEvidence(rows.length === 1);
+        for (const name of ['target','authenticated_session','roles','membership','staged_fingerprints',
+          'exact_column_access','privilege_boundary','membership_read']) {
+          step = name;
+          requireEvidence(rows[0][name] === true);
+        }
+        step = 'moderation_read';
+        const read = await client.query(`SELECT count(*)<=1 AND count(id)=count(*) AS readable FROM
+          (SELECT id,state FROM moderation.cases ORDER BY created_at DESC,id DESC LIMIT 1) sample`);
+        requireEvidence(read.rows.length === 1 && read.rows[0].readable === true);
+        observed = {identity};
+      } else {
+        const {rows} = await client.query(unprivilegedSession,[username,TARGET.branch,APPLICATION_SCHEMAS]);
+        requireEvidence(rows.length === 1 && rows[0].primary_session === true
+          && rows[0].clean_login === true && rows[0].no_application_authority === true);
+        observed = forecasting
+          ? {forecast:{...identity,expected:await readForecast(client,target.initialAdminOverlayProposal.before)}}
+          : {privateDelivery:{...identity,baseline:await preOverlayBaseline(client)}};
+      }
+      step = 'session_close';
       await client.query('ROLLBACK');
     } finally { await client.end(); }
     requireEvidence(!connectionFailed);
     return {scope,passed:true,inputs:{lythaus_admin:true},...observed};
   } catch {
-    return {scope,passed:false,inputs:{}};
+    return {scope,passed:false,inputs:{},...(direct && {failedCheck:step})};
   }
 }
 
-export const inspectInitialPrivateDelivery = (env, dependencies) => inspectUnprivilegedAdmin(env,'delivery',dependencies);
-export const inspectInitialForecast = (env, dependencies) => inspectUnprivilegedAdmin(env,'forecast',dependencies);
+export const inspectInitialPrivateDelivery = (env, dependencies) => inspectAdminCredential(env,'delivery',dependencies);
+export const inspectInitialForecast = (env, dependencies) => inspectAdminCredential(env,'forecast',dependencies);
+export const inspectDirectAdmin = (env, dependencies) => inspectAdminCredential(env,'direct',dependencies);
 
 export async function inspectInitialMigrationGrantor(env,{
   target = destination, fetchImpl = fetch, parseTarget = branchQualifiedDatabaseTarget,
@@ -165,13 +193,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const env = process.env;
     const delivery = env.REQUESTED_INSPECTION === 'initial-production-admin-delivery';
     const migrationGrantor = env.REQUESTED_INSPECTION === 'initial-production-admin-migration-grantor';
-    requireEvidence((delivery || migrationGrantor || env.REQUESTED_INSPECTION === 'initial-production-admin-forecast')
+    const direct = env.REQUESTED_INSPECTION === 'post-stage-3-direct-admin';
+    requireEvidence((delivery || migrationGrantor || direct || env.REQUESTED_INSPECTION === 'initial-production-admin-forecast')
       && env.GITHUB_JOB === 'inspect-initial-production-admin'
       && env.GITHUB_WORKFLOW_REF === env.GITHUB_REPOSITORY + '/.github/workflows/lythaus-new-core-secret-preflight.yml@refs/heads/main');
     await verifyExistingGate({env,requireApproval:true});
-    const report = await (migrationGrantor ? inspectInitialMigrationGrantor(env)
+    const report = await (direct ? inspectDirectAdmin(env) : migrationGrantor ? inspectInitialMigrationGrantor(env)
       : delivery ? inspectInitialPrivateDelivery(env) : inspectInitialForecast(env));
-    if (report.passed && !migrationGrantor) {
+    if (report.passed && !migrationGrantor && !direct) {
       const phase = delivery ? 'before' : 'after';
       const observed = delivery ? report.privateDelivery : report.forecast;
       const pin = delivery ? observed.baseline : observed.expected;

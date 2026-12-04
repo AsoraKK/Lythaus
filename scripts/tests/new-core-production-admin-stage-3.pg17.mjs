@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { destination } from '../ci/new-core-managed-production-roles.mjs';
-import { membershipGrant, renderMembershipPacket } from '../ci/new-core-production-admin-stage-3.mjs';
+import { membershipChecks, membershipGrant, renderMembershipPacket } from '../ci/new-core-production-admin-stage-3.mjs';
 
 const login = 'pscale_api_llz7lfnin3rf';
 const group = 'lythaus_production_admin';
@@ -66,6 +66,7 @@ export async function rehearseMembership({root,client,before,after}) {
     try { await assert.rejects(run(localize(packet)),/stage3_conflict/); }
     finally { await root.query('ROLLBACK'); }
     const staged = localize(packet);
+    const directSql = localize((await membershipChecks({directSession:true})).replaceAll('$1','true'));
     const guard = 'IF clock_timestamp()>=starts';
     assert.equal(staged.split(guard).length,2);
     await assert.rejects(run(staged.replace(guard,"RAISE EXCEPTION 'fixture_after_grant'; "+guard)),/fixture_after_grant/);
@@ -82,6 +83,14 @@ export async function rehearseMembership({root,client,before,after}) {
     assert.deepEqual(finalGraph.filter(x=>x.parent===group && x.member===login),[newEdge]);
     assert.deepEqual(finalGraph.filter(x=>!(x.parent===group && x.member===login)),originalGraph);
     assert.equal((await candidate.query('SELECT current_user')).rows[0].current_user,login);
+    await candidate.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    try {
+      const {rows} = await candidate.query(directSql);
+      assert.equal(rows.length,1);
+      assert.equal(Object.keys(rows[0]).length,8);
+      assert.ok(Object.values(rows[0]).every(flag => flag === true), JSON.stringify(rows[0]));
+      assert.equal((await root.query(directSql)).rows[0].authenticated_session,false);
+    } finally { await candidate.query('ROLLBACK'); }
     assert.deepEqual((await candidate.query('SELECT role,active FROM identity.admin_memberships')).rows,[{role:'administrator',active:true}]);
     await candidate.query('SELECT id,content_type,state FROM moderation.cases LIMIT 1');
     await candidate.query('BEGIN');
