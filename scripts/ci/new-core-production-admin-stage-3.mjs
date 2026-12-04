@@ -1,12 +1,8 @@
 import { pathToFileURL } from 'node:url';
 import { APPLICATION_SCHEMAS } from './product-integrity-schema-contract.mjs';
 import { loadVerifiedSchemaReaders } from './lythaus-new-core-admin-inputs.mjs';
-import { globalInventorySql, initialAdditions } from './new-core-initial-admin-overlay.mjs';
-import { destination } from './new-core-managed-production-roles.mjs';
-import { enrollmentSql } from './new-core-production-admin-stage-2.mjs';
+import { destination, enrollmentSql, globalInventorySql, initialAdditions } from './new-core-initial-admin-overlay.mjs';
 
-const proposal = destination.initialAdminOverlayProposal;
-const staged = proposal.after;
 const group = 'lythaus_production_admin';
 const login = 'pscale_api_llz7lfnin3rf';
 export const membershipGrant = 'GRANT lythaus_production_admin TO pscale_api_llz7lfnin3rf WITH INHERIT TRUE, SET FALSE, ADMIN FALSE GRANTED BY postgres;';
@@ -32,10 +28,12 @@ async function historicalDigest(reader) {
 
 // The output is SQL for review. This module opens no network or database connection.
 export async function membershipChecks({ directSession = false } = {}) {
+  const proposal = destination.initialAdminOverlayProposal;
+  const staged = proposal?.after;
   // Stage 2 commit receipt, run 47296820202, job 144918361562.
-  if (proposal.roleId !== 'llz7lfnin3rf' || proposal.group !== group ||
+  if (proposal?.roleId !== 'llz7lfnin3rf' || proposal.group !== group ||
       proposal.databaseId !== '87dbkhprjh30' || proposal.branchId !== 'xwkb9quljkzd' ||
-      staged.globalAclSha256 !== '6bf74af03febe2e441c8889cebcbb7ba4b2fea8d063ad9c2691ecf2276155cea' ||
+      staged?.globalAclSha256 !== '6bf74af03febe2e441c8889cebcbb7ba4b2fea8d063ad9c2691ecf2276155cea' ||
       staged.rawGrantSha256 !== '697a9ce65e8bcd6761100d14d7bfa89c4c734db792884bc3fd619660a4c12181') {
     throw Error('stage2_receipt_mismatch');
   }

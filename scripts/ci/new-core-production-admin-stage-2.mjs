@@ -8,10 +8,11 @@ import { adminDatabaseConnectionConfig, branchQualifiedDatabaseTarget } from './
 import { githubRead } from './planetscale-native-restore-evidence.mjs';
 import { APPLICATION_SCHEMAS } from './product-integrity-schema-contract.mjs';
 import {
-  globalInventorySql, initialAdditions, initialAdminColumns, readStagedAdminCatalog,
+  destination, enrollmentSql, globalInventorySql, initialAdditions, initialAdminColumns, readStagedAdminCatalog,
   verifyForecastSource, verifyPrivateCustody,
 } from './new-core-initial-admin-overlay.mjs';
-import { destination, reviewedPin, verifyProviderPrimary } from './new-core-managed-production-roles.mjs';
+import { reviewedPin, verifyProviderPrimary } from './new-core-managed-production-roles.mjs';
+export { enrollmentSql };
 
 const workflow = '.github/workflows/new-core-production-admin-stage-2.yml';
 const preflight = '.github/workflows/lythaus-new-core-secret-preflight.yml';
@@ -102,19 +103,6 @@ const graphSql = `SELECT NOT (rolcanlogin OR rolinherit OR rolsuper OR rolcreate
   AND NOT EXISTS (SELECT FROM pg_shdepend WHERE refclassid='pg_authid'::regclass AND refobjid=r.oid AND deptype='o')
   AND NOT EXISTS (SELECT FROM pg_db_role_setting WHERE setrole=r.oid)
   AS exact FROM pg_roles r WHERE rolname=$1`;
-
-export const enrollmentSql = `SELECT
-  (SELECT count(*) FROM identity.admin_memberships)=1
-  AND (SELECT count(*) FROM system.audit_events WHERE action='identity.first_admin_bootstrapped')=1
-  AND (SELECT count(*) FROM system.feature_flags WHERE flag_key='identity.first_admin_bootstrap_consumed' AND enabled)=1
-  AND EXISTS (SELECT FROM identity.admin_memberships m JOIN identity.users u ON u.id=m.user_id
-    WHERE m.role='administrator' AND m.active AND m.revoked_at IS NULL AND octet_length(m.access_subject_hmac)=32
-      AND u.status='locked' AND u.deleted_at IS NULL
-      AND NOT EXISTS (SELECT FROM identity.email_credentials WHERE user_id=u.id)
-      AND NOT EXISTS (SELECT FROM identity.provider_links WHERE user_id=u.id)
-      AND EXISTS (SELECT FROM system.audit_events WHERE action='identity.first_admin_bootstrapped'
-        AND actor_id=u.id AND target_type='admin_membership' AND target_id=u.id))
-  AS preserved`;
 
 function ident(name) {
   requireStage(/^[a-z][a-z0-9_]*$/.test(name),'stage2_invalid_identifier');

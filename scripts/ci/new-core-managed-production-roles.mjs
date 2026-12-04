@@ -5,11 +5,12 @@ import { TARGET } from './lythaus-new-core-isolation-review.mjs';
 import { verifiedOriginIssuers } from './lythaus-new-core-admin-inputs.mjs';
 import { adminDatabaseConnectionConfig, branchQualifiedDatabaseTarget } from './planetscale-0021-target-identity.mjs';
 import { verifyExistingGate } from './lythaus-new-core-secret-preflight.mjs';
-import { readInitialGrantForecast, readPreOverlayBaseline, sourceDigest, validPrivateDelivery, verifyForecastSource, verifyPrivateCustody } from './new-core-initial-admin-overlay.mjs';
+import { destination, readInitialGrantForecast, readPreOverlayBaseline, sourceDigest, validPrivateDelivery, verifyForecastSource, verifyPrivateCustody } from './new-core-initial-admin-overlay.mjs';
+import { membershipChecks } from './new-core-production-admin-stage-3.mjs';
 import { APPLICATION_SCHEMAS } from './product-integrity-schema-contract.mjs';
 
 const read = file => readFileSync(new URL(file, import.meta.url), 'utf8');
-export const destination = JSON.parse(read('../../infrastructure/cloudflare/production-database-transition.json')).destination;
+export { destination };
 const unprivilegedSession = read('../../database/planetscale/verification/new-core-initial-admin-private-session.sql');
 const labels = ['lythaus_admin','lythaus_privacy','lythaus_runtime','lythaus_jobs'];
 const roleId = /^[a-z0-9]{12}$/;
@@ -65,7 +66,7 @@ async function inspectAdminCredential(env, operation, {
   createClient = async config => new (await import('pg')).default.Client(config),
   verifyPeer = verifiedOriginIssuers, preOverlayBaseline = readPreOverlayBaseline, verifyCustody = verifyPrivateCustody,
   verifyBefore = verifyForecastSource, readForecast = readInitialGrantForecast,
-  directChecks = async () => (await import('./new-core-production-admin-stage-3.mjs')).membershipChecks({directSession:true}),
+  directChecks = () => membershipChecks({directSession:true}),
 } = {}) {
   const forecasting = operation === 'forecast';
   const direct = operation === 'direct';
@@ -88,6 +89,12 @@ async function inspectAdminCredential(env, operation, {
     const parsed = parseTarget(raw);
     requireEvidence(Boolean(new URL(raw).password) && parsed.role === username && parsed.branchId === TARGET.branch
       && parsed.sqlDatabaseName === 'postgres' && parsed.originFingerprint === TARGET.origin && parsed.origin.port === 5432);
+    let catalogQuery;
+    if (direct) {
+      step = 'catalog_prepare';
+      catalogQuery = (await directChecks()).replaceAll('$1','true');
+    }
+    step = 'authentication';
     const client = await createClient({...adminDatabaseConnectionConfig(raw),
       options:'-c default_transaction_read_only=on -c search_path=pg_catalog' + (direct ? ' -c row_security=off -c timezone=UTC' : ''),
       statement_timeout:15000, query_timeout:17000, connectionTimeoutMillis:10000});
@@ -95,15 +102,13 @@ async function inspectAdminCredential(env, operation, {
     let observed;
     client.on('error', () => { connectionFailed = true; });
     try {
-      step = 'authentication';
       await client.connect();
       step = 'tls_peer';
       verifyPeer(client.connection.stream,parsed.origin.host);
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
       if (direct) {
         step = 'catalog';
-        const checks = await directChecks();
-        const {rows} = await client.query(checks.replaceAll('$1','true'));
+        const {rows} = await client.query(catalogQuery);
         requireEvidence(rows.length === 1);
         for (const name of ['target','authenticated_session','roles','membership','staged_fingerprints',
           'exact_column_access','privilege_boundary','membership_read']) {
