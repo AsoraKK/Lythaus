@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { inspectInitialForecast, inspectInitialMigrationGrantor, inspectInitialPrivateDelivery } from '../ci/new-core-managed-production-roles.mjs';
+import { inspectDirectAdmin, inspectInitialForecast, inspectInitialMigrationGrantor, inspectInitialPrivateDelivery } from '../ci/new-core-managed-production-roles.mjs';
 import { BASE_GRANTS, DEFINITION, forecastHistoricalRaw, initialAdditions, readPreOverlayBaseline, sourceDigest,
   verifyForecastSource, verifyPrivateCustody } from '../ci/new-core-initial-admin-overlay.mjs';
 import { TARGET } from '../ci/lythaus-new-core-isolation-review.mjs';
@@ -9,19 +9,19 @@ import { branchQualifiedDatabaseTarget } from '../ci/planetscale-0021-target-ide
 
 const labels = ['lythaus_admin','lythaus_privacy','lythaus_runtime','lythaus_jobs'];
 const secrets = ['PRODUCTION_ADMIN','PRIVACY','RUNTIME','JOBS'].map(name => 'LYTHAUS_NEW_CORE_' + name + '_DATABASE_URL');
-function fixture() {
+function fixture(adminRoleId = 'a00000000000') {
   const env = {PLANETSCALE_API_TOKEN:'fixture:fake'};
   const records = new Map();
   const target = {database:'lythaus-new-core',databaseId:'87dbkhprjh30',branchId:TARGET.branch,originSha256:TARGET.origin,
-    productionAdminDiagnostic:{managedRoleId:'a00000000000'},managedProductionRoles:{},isolatedSchemaPhase:'clean-install',
-    initialAdminGrantReceipt:null,initialAdminPrivateDelivery:{databaseId:'87dbkhprjh30',branchId:TARGET.branch,roleId:'a00000000000',
+    productionAdminDiagnostic:{managedRoleId:adminRoleId},managedProductionRoles:{},isolatedSchemaPhase:'clean-install',
+    initialAdminGrantReceipt:null,initialAdminPrivateDelivery:{databaseId:'87dbkhprjh30',branchId:TARGET.branch,roleId:adminRoleId,
       custodianGitHubUserId:'211295889',destination:'production/LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL',
       privateIssuanceAndDeliveryAttested:true,attestationBodySha256:'a'.repeat(64),review:'https://github.com/AsoraKK/Lythaus/pull/1#pullrequestreview-123'}};
   const probe = {requests:0, connections:0, reads:0, peer:true, receipt:true, inventory:{}, contract:{}, target:true};
   const database = {id:target.databaseId,name:target.database,kind:'postgresql'};
   const branch = {id:TARGET.branch,name:'main',production:true,ready:true};
   for (const [index,label] of labels.entries()) {
-    const roleId = 'a0000000000' + index;
+    const roleId = index === 0 ? adminRoleId : 'a0000000000' + index;
     const pin = {roleId,providerName:'fixture-' + label,graphSha256:'1'.repeat(64),grantSha256:'2'.repeat(64)};
     const login = 'pscale_api_' + roleId;
     target.managedProductionRoles[label] = pin;
@@ -47,6 +47,46 @@ function fixture() {
   }};
   return {env,deps,target,probe,records,branch,database};
 }
+test('direct Admin qualification reports only a public check name on failure', async () => {
+  const f = fixture('llz7lfnin3rf');
+  const pin = f.target.managedProductionRoles.lythaus_admin;
+  pin.graphSha256 = pin.grantSha256 = null;
+  const flags = Object.fromEntries(['target','authenticated_session','roles','membership','staged_fingerprints',
+    'exact_column_access','privilege_boundary','membership_read'].map(name => [name,true]));
+  f.deps.directChecks = async () => 'fixture check';
+  let moderation = true;
+  let closed = 0;
+  f.deps.createClient = async config => {
+    assert.equal(config.ssl.rejectUnauthorized,true);
+    assert.match(config.options,/default_transaction_read_only=on/);
+    return {on(){}, async connect(){}, async end(){closed++;}, connection:{stream:{}}, async query(sql) {
+      if (sql === 'fixture check') return {rows:[flags]};
+      if (sql.includes('FROM moderation.cases')) {
+        if (!moderation) throw Error('sensitive driver detail');
+        return {rows:[{readable:true}]};
+      }
+      assert.ok(['BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY','ROLLBACK'].includes(sql));
+      return {rows:[]};
+    }};
+  };
+  const inspect = () => inspectDirectAdmin(f.env,f.deps);
+  assert.equal((await inspect()).passed,true);
+  for (const key of Object.keys(flags)) {
+    flags[key] = false;
+    assert.deepEqual(await inspect(),{scope:'post-stage-3-direct-admin',passed:false,inputs:{},failedCheck:key});
+    flags[key] = true;
+  }
+  moderation = false;
+  assert.equal((await inspect()).failedCheck,'moderation_read');
+  f.probe.peer = false;
+  assert.equal((await inspect()).failedCheck,'tls_peer');
+  assert.equal(closed,Object.keys(flags).length+3);
+  f.deps.verifyCustody = async () => false;
+  const requests = f.probe.requests;
+  assert.equal((await inspect()).failedCheck,'custody');
+  assert.equal(f.probe.requests,requests);
+});
+
 test('private delivery requires custody evidence, a primary zero-authority session and untouched baseline',async () => {
   const f=fixture(), pin=f.target.managedProductionRoles.lythaus_admin;
   pin.grantSha256=null; pin.graphSha256=null;
