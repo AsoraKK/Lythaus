@@ -170,10 +170,11 @@ test('prior admitted write step and competing cutover queue each stop a new oper
 
 test('dispatch gate ties approvals to its run, current source, receipt and 30-minute window',async () => {
   const sha = 'c'.repeat(40), path = '.github/workflows/new-core-production-admin-hyperdrive.yml';
-  const repo = ['AsoraKK','Lythaus'].join('/');
+  const repo = 'AsoraKK/Lythaus';
+  const owner = repo.split('/')[0];
   const env = {GITHUB_ACTIONS:'true',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_REPOSITORY:repo,GITHUB_REPOSITORY_ID:'1010752912',
-    GITHUB_REF:'refs/heads/main',GITHUB_REF_PROTECTED:'true',GITHUB_RUN_ATTEMPT:'1',GITHUB_ACTOR:'AsoraKK',GITHUB_ACTOR_ID:'211295889',
-    GITHUB_TRIGGERING_ACTOR:'AsoraKK',GITHUB_SHA:sha,REQUESTED_CONTROL_SHA:sha,REQUESTED_SCHEMA_SHA:'050b1d1a3e973b367c28eae9617840e5d4816573',
+    GITHUB_REF:'refs/heads/main',GITHUB_REF_PROTECTED:'true',GITHUB_RUN_ATTEMPT:'1',GITHUB_ACTOR:owner,GITHUB_ACTOR_ID:'211295889',
+    GITHUB_TRIGGERING_ACTOR:owner,GITHUB_SHA:sha,REQUESTED_CONTROL_SHA:sha,REQUESTED_SCHEMA_SHA:'050b1d1a3e973b367c28eae9617840e5d4816573',
     REQUESTED_TARGET:'lythaus/lythaus-new-core/main',CONFIRM_CREATE:'true',GITHUB_RUN_ID:'5',GITHUB_WORKFLOW_SHA:sha,
     GITHUB_WORKFLOW_REF:repo+'/'+path+'@refs/heads/main',GITHUB_JOB:'create'};
   const time = Date.now(), prior = '2d638ac289a0521abc25aedf5c0ae671fcc4d19e';
