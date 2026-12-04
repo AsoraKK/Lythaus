@@ -1,5 +1,22 @@
 # Production Admin identity on new-core
 
+## Production Admin credential and connector, 4 December 2026
+
+At 12:57 UTC, the owner-approved `post-stage-3-direct-admin` job passed on protected main `2d638ac289a0521abc25aedf5c0ae671fcc4d19e`, attempt 1. The protected production credential authenticated over hostname-verified TLS to the new-core primary, database `87dbkhprjh30`, branch `xwkb9quljkzd`, logical database `postgres`, provider role `llz7lfnin3rf`. The read-only transaction verified the SQL session identity, group membership, staged privilege fingerprints, exact column access, privilege restrictions, existing administrator membership read and moderation case-list sample read. This qualifies the initial Admin profile. The signed production subject comparison and Worker-path checks below remain open. [Protected job and receipt](https://github.com/AsoraKK/Lythaus/actions/runs/47338939759/job/145061542492) · [Reviewed checker](https://github.com/AsoraKK/Lythaus/blob/2d638ac289a0521abc25aedf5c0ae671fcc4d19e/scripts/ci/new-core-managed-production-roles.mjs)
+
+The subsequent Cloudflare inventory returned all six Hyperdrive configurations. Zero matched the production login or the proposed name `lythaus-new-core-production-admin`. The only observed new-core connector was the reserved isolated connector `7e39fc4a286147988ed12df7a6322616`. Both production scripts served 100% on the versions below. [Account Hyperdrive inventory](https://dash.cloudflare.com/e5b7ae46e04698f507b7e4b3d4ef1af0/workers/hyperdrive)
+
+| Script | Serving version | Live `DB_ADMIN_FRESH` |
+| --- | --- | --- |
+| `lythaus-admin-api-development` | `14f1b832-5f0e-45a3-a031-7fe775d53109` | `6bfbb0eab42642e8ad294dbf59294ed3` |
+| `lythaus-auth-acceptance-coordinator-development` | `53692f33-6de6-45cc-8b72-08e14c6998a6` | `6bfbb0eab42642e8ad294dbf59294ed3` |
+
+For the next separate review, scope the operation to creating one **unbound** connector with the proposed name in account `e5b7ae46e04698f507b7e4b3d4ef1af0`. Keep the connection URL in the protected job using `production/LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL`. Pin the reviewed primary origin fingerprint `30458dae9a257fc30c567ae95f44975fc766233fb11fc15d2542399bbdcd3558`, PostgreSQL port 5432 and the exact branch-qualified login. Verify the account CA `a8f4efa8-595d-4a9b-ac9d-2e05f3c60d96` against the origin certificate chain, require `verify-full` and disable query caching. Before live approval, qualify the protected writer's account-level `Hyperdrive Write` permission and size the origin pool against new-core connection headroom. Six configurations leave room for a seventh under either published plan. The isolated connector's observed pool limit of 15 describes only that configuration. [Cloudflare configuration and origin limits](https://developers.cloudflare.com/hyperdrive/platform/limits/)
+
+For the one-user diagnostic, propose an origin connection limit of 5, the minimum in Cloudflare's create API. Confirm capacity alongside the existing pool, other clients and reserved database slots before approving that value. Cloudflare describes this limit as soft. Full production load needs its own sizing. [Create Hyperdrive configuration](https://developers.cloudflare.com/api/resources/hyperdrive/subresources/configs/methods/create/)
+
+At execution, reconcile current inventory and both serving bindings first. Stop on any existing match or unexplained drift. A successful create needs a provider-assigned ID and readback of origin, login, TLS, CA, cache and pool settings. If the create response is lost, read back provider state before considering another request. Recheck both serving bindings after creation. A separately reviewed publication of the signed diagnostic is required before requesting a browser sign-in. The coordinator has a broader SQL contract with separate qualification.
+
 ## Readiness
 
 **BLOCKED pending a signed comparison against new-core using the production Admin identity key and UI audience.** The requested production entry point is `https://admin.lythaus.co/flags`. Keep its current Pages project, API routes, Access applications and identity provider settings. The isolated control runs record the [managed connection switch](https://github.com/AsoraKK/Lythaus/actions/runs/46232057147), [zero-traffic stage](https://github.com/AsoraKK/Lythaus/actions/runs/46252544626) and [owner authorization for enrollment](https://github.com/AsoraKK/Lythaus/actions/runs/46264701093).
