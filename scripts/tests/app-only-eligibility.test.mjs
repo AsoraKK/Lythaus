@@ -145,6 +145,12 @@ test('the full-stack CI workflow preserves the browser regression and remains ou
   const nextStep = '      - name: Build live reload gate Flutter fixture\n';
   const blobHash = input => execFileSync('git', ['hash-object', '--stdin'], { input, encoding: 'utf8' }).trim();
   assert.ok(current.includes(addition + nextStep));
+  const cutoverPolicyStep = '      - name: Test the one-cutover policy and its evidence reader\n'
+    + '        run: node --test scripts/tests/one-cutover-recovery*.test.mjs\n';
+  assert.equal(current.split(cutoverPolicyStep).length - 1, 1);
+  assert.equal(blobHash(current), 'ead23e8b8c584c4afd51d0559dcf52a57cc34acc');
+  const protectedWorkflow = current.replace(cutoverPolicyStep, '');
+  assert.equal(blobHash(protectedWorkflow), '156a34a9e57b959254bfb9fd7d73b271cdc882d2');
   // Reverse the 12 reviewed artifact-action upgrades and the synthetic step to
   // recover the exact archived QA workflow, including all step positions.
   const currentAction = 'uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9';
@@ -155,7 +161,7 @@ test('the full-stack CI workflow preserves the browser regression and remains ou
   const priorRehearsal = '      - name: Verify the exact full Admin module for isolated staging\n'
     + '        run: bash scripts/ci/build-isolated-enrollment-module.sh\n';
   assert.equal(current.split(auditedRehearsal).length - 1, 1);
-  const archivedQa = current.replace(auditedRehearsal, priorRehearsal)
+  const archivedQa = protectedWorkflow.replace(auditedRehearsal, priorRehearsal)
     .replaceAll(currentAction, priorAction).replace(addition, '');
   assert.equal(blobHash(archivedQa), '2b9440cc882d47c2e9fe14b8f549742c251840a7');
   assert.equal(blobHash(predecessor.replace(nextStep, addition + nextStep)), REVIEWED_APP_INPUTS['.github/workflows/ci.yml'][2]);
