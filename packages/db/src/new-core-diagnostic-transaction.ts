@@ -37,7 +37,11 @@ export async function diagnosticReadOnlyTransaction<T>(
   binding: DiagnosticHyperdriveBinding,
   work: (client: Client) => Promise<T>,
 ): Promise<T> {
-  const client = new Client(diagnosticNativeClientConfig(binding));
+  const client = new Client({
+    ...diagnosticNativeClientConfig(binding),
+    connectionTimeoutMillis: 3000,
+    query_timeout: 5000,
+  });
   let begun = false;
   let connectionFailed = false;
   const onError = () => { connectionFailed = true; };
@@ -47,6 +51,7 @@ export async function diagnosticReadOnlyTransaction<T>(
     const started = await client.query('BEGIN READ ONLY');
     if (started.command !== 'BEGIN') throw new Error('subject_diagnostic_transaction_failed');
     begun = true;
+    await client.query("SET LOCAL transaction_timeout = '8s'");
     const result = await work(client);
     if (connectionFailed) throw new Error('subject_diagnostic_transaction_failed');
     const committed = await client.query('COMMIT');

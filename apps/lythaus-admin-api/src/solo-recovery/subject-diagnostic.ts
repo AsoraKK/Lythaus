@@ -26,6 +26,10 @@ export const SUBJECT_DIAGNOSTIC_SESSION_SQL = `SELECT current_database() AS data
        NOT pg_catalog.pg_is_in_recovery() AND $1 = ANY(pg_catalog.regexp_split_to_array(
          current_setting('cluster_name'), '[^a-z0-9]+')) AS branch_primary`;
 
+export const SUBJECT_DIAGNOSTIC_LOCK_SQL = `SELECT pg_catalog.pg_try_advisory_xact_lock(
+  pg_catalog.hashtextextended('lythaus:new-core:production-admin-identity-diagnostic', 0)
+) AS acquired`;
+
 interface Env {
   WORKER_VERSION?: { id?: string; tag?: string };
   DB_ADMIN_NEW_CORE_DIAGNOSTIC?: DiagnosticHyperdriveBinding;
@@ -81,9 +85,9 @@ function unavailable(): Response {
   });
 }
 
-function resultResponse(value: Record<string, unknown>): Response {
+function resultResponse(value: Record<string, unknown>, verified: boolean): Response {
   return new Response(JSON.stringify(value), {
-    status: 200,
+    status: verified ? 200 : 403,
     headers: {
       'content-type': 'application/json',
       'cache-control': 'private, no-store',
@@ -116,6 +120,9 @@ export async function handleSubjectDiagnostic(request: Request, env: Env, deps: 
 
     if (policy.databaseTarget.branchId !== 'xwkb9quljkzd' || policy.origin !== 'https://admin.lythaus.co'
       || policy.databaseTarget.originFingerprint !== '30458dae9a257fc30c567ae95f44975fc766233fb11fc15d2542399bbdcd3558') return unavailable();
+    const encoder = new TextEncoder();
+    if (await sha256Hex(encoder.encode(policy.accessIssuer)) !== '3f706c248a4d0dc0950dd428a993ab52eddc52ae0e93e42376a9a11b3386bdd8'
+      || await sha256Hex(encoder.encode(policy.accessAudience)) !== 'd67cf2f89905b88266223d562aa75e9a51477b035cefdd3990f880b7d10549d8') return unavailable();
     const identity = await verifiedHumanAccessIdentity(request, {
       ACCESS_JWKS_URL: env.ACCESS_JWKS_URL,
       ACCESS_AUDIENCES: env.ACCESS_AUDIENCES,
@@ -126,7 +133,8 @@ export async function handleSubjectDiagnostic(request: Request, env: Env, deps: 
     const humanPin = await sha256Hex(new TextEncoder().encode(
       `lythaus:diagnostic-human:v1:${sourceCommit}:${identity.email.toLowerCase()}`,
     ));
-    if (humanPin !== env.ADMIN_SUBJECT_DIAGNOSTIC_HUMAN_PIN) return unavailable();
+    const deadline = Math.min(identity.expiresAt, policy.expiresAt * 1000);
+    if (humanPin !== env.ADMIN_SUBJECT_DIAGNOSTIC_HUMAN_PIN || deadline - Date.now() < 15000) return unavailable();
 
     const binding = env.DB_ADMIN_NEW_CORE_DIAGNOSTIC;
     if (!binding) return unavailable();
@@ -144,11 +152,15 @@ export async function handleSubjectDiagnostic(request: Request, env: Env, deps: 
         throw new Error('subject_diagnostic_database_identity_invalid');
       }
       const role = username;
-      if (!/^pscale_api_[a-z0-9]{12}$/.test(role)) {
+      if (role !== 'pscale_api_llz7lfnin3rf') {
         throw new Error('subject_diagnostic_database_identity_invalid');
       }
       if (await sha256Hex(new TextEncoder().encode('lythaus-admin-diagnostic-role:v1:' + role)) !== policy.databaseTarget.roleFingerprint) {
         throw new Error('subject_diagnostic_database_identity_invalid');
+      }
+      const lock = await client.query<{ acquired: boolean }>(SUBJECT_DIAGNOSTIC_LOCK_SQL);
+      if (lock.rowCount !== 1 || lock.rows[0]?.acquired !== true || Date.now() >= deadline) {
+        throw new Error('subject_diagnostic_unavailable');
       }
       const rows = await client.query<DatabaseRow>(SUBJECT_DIAGNOSTIC_SQL);
       if (rows.rows.length > 1 || rows.rowCount !== rows.rows.length) throw new Error('subject_diagnostic_membership_ambiguous');
@@ -163,8 +175,11 @@ export async function handleSubjectDiagnostic(request: Request, env: Env, deps: 
 
     if (!subjectDiagnosticPolicyLive(policy) || identity.expiresAt <= Date.now()) return unavailable();
     const matched = membership !== null && membership.binding_checksum === checksum;
+    const verified = matched && membership.active === true && membership.revoked === false
+      && membership.role === 'administrator' && membership.bootstrap_principal === true
+      && membership.principal_status === 'locked' && membership.principal_deleted === false;
     return resultResponse({
-      status: 'verified',
+      status: verified ? 'verified' : 'unmatched',
       correlationId: crypto.randomUUID(),
       workerVersionId: version.id,
       sourceCommit,
@@ -181,7 +196,7 @@ export async function handleSubjectDiagnostic(request: Request, env: Env, deps: 
       membershipRevoked: membership?.revoked ?? null,
       principalLocked: membership?.principal_status === 'locked',
       principalDeleted: membership?.principal_deleted ?? null,
-    });
+    }, verified);
   } catch {
     return unavailable();
   }

@@ -2,20 +2,23 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test, { mock } from 'node:test';
 import * as jose from 'jose';
+import { issuer, managedRole, uiAudience } from './fixtures/production-identity-pins.mjs';
 
 let databaseFixture;
 const transactionTrace = [];
 class FixturePostgresClient {
-  constructor(options) { assert.deepEqual(options, { host: 'a'.repeat(32) + '.workers.alt', port: 5432, user: 'fixture', password: 'synthetic', database: 'postgres', ssl: false }); }
+  constructor(options) { assert.deepEqual(options, { host: 'a'.repeat(32) + '.workers.alt', port: 5432, user: 'fixture', password: 'synthetic', database: 'postgres', ssl: false, connectionTimeoutMillis: 3000, query_timeout: 5000 }); }
   on() {}
   removeListener() {}
   async connect() {}
   async end() {}
   async query(statement, values) {
-    transactionTrace.push({ statement, values });
+    transactionTrace.push({ client: this, statement, values });
     if (statement === 'BEGIN READ ONLY') return { command: 'BEGIN' };
     if (statement === 'COMMIT') return { command: 'COMMIT' };
     if (statement === 'ROLLBACK') return { command: 'ROLLBACK' };
+    if (statement === "SET LOCAL transaction_timeout = '8s'") return { command: 'SET' };
+    if (statement === SUBJECT_DIAGNOSTIC_LOCK_SQL) return { rowCount: 1, rows: [{ acquired: true }] };
     if (statement === 'SET TRANSACTION READ ONLY') return { command: 'SET', rowCount: null, rows: [] };
     if (statement.startsWith('SELECT current_database()')) {
       return { rowCount: 1, rows: [databaseFixture.session] };
@@ -33,12 +36,12 @@ const keys = await jose.generateKeyPair('RS256');
 const wrong = await jose.generateKeyPair('RS256');
 const jwks = jose.createLocalJWKSet({ keys: [{ ...await jose.exportJWK(keys.publicKey), kid: 'fixture' }] });
 mock.module('jose', { cache: true, namedExports: { ...jose, createRemoteJWKSet: url => {
-  assert.equal(url.href, 'https://fixture.cloudflareaccess.com/cdn-cgi/access/certs');
+  assert.equal(url.href, issuer + '/cdn-cgi/access/certs');
   return jwks;
 } } });
 mock.method(globalThis, 'fetch', async () => { throw new Error('external_network_forbidden'); });
 
-const { handleSubjectDiagnostic, SUBJECT_DIAGNOSTIC_PATH, SUBJECT_DIAGNOSTIC_SQL, SUBJECT_DIAGNOSTIC_SESSION_SQL } = await import('../src/solo-recovery/subject-diagnostic.ts');
+const { handleSubjectDiagnostic, SUBJECT_DIAGNOSTIC_PATH, SUBJECT_DIAGNOSTIC_SQL, SUBJECT_DIAGNOSTIC_SESSION_SQL, SUBJECT_DIAGNOSTIC_LOCK_SQL } = await import('../src/solo-recovery/subject-diagnostic.ts');
 const { SUBJECT_DIAGNOSTIC_MAX_WINDOW_SECONDS, validateSubjectDiagnosticPolicy } = await import('../src/solo-recovery/diagnostic-policy.ts');
 const { hmacLookup } = await import('../../../packages/security/src/index.ts');
 
@@ -48,18 +51,18 @@ function original(overrides = {}) {
     binding_checksum: checksum(Buffer.from(hmacLookup('synthetic-subject-a', 'synthetic-key-only'), 'base64')),
     revoked: false, bootstrap_principal: true, ...overrides };
 }
-function fixture({ row = original(), session = {}, expectedBinding = 'DB_ADMIN_NEW_CORE_DIAGNOSTIC' } = {}) {
+function fixture({ row = original(), session = {}, expectedBinding = 'DB_ADMIN_NEW_CORE_DIAGNOSTIC', takeLock = () => true } = {}) {
   const now = Math.floor(Date.now() / 1000);
   const sourceCommit = 'a'.repeat(40);
   const origin = 'https://admin.lythaus.co';
-  const role = 'pscale_api_123456abcdef';
+  const role = managedRole;
   const policy = {
     origin,
     sourceSha: sourceCommit,
-    accessIssuer: 'https://fixture.cloudflareaccess.com',
-    accessAudience: 'fixture-ui',
+    accessIssuer: issuer,
+    accessAudience: uiAudience,
     notBefore: now - 30,
-    expiresAt: now + 300,
+    expiresAt: now + 270,
     databaseTarget: {
       branchId: 'xwkb9quljkzd', databaseName: 'postgres', originFingerprint: '30458dae9a257fc30c567ae95f44975fc766233fb11fc15d2542399bbdcd3558',
       roleFingerprint: checksum('lythaus-admin-diagnostic-role:v1:' + role),
@@ -71,8 +74,8 @@ function fixture({ row = original(), session = {}, expectedBinding = 'DB_ADMIN_N
     ACCESS_SUBJECT_HMAC_KEY: 'synthetic-key-only',
     ADMIN_SUBJECT_DIAGNOSTIC_HUMAN_PIN: checksum(`lythaus:diagnostic-human:v1:${sourceCommit}:operator@example.invalid`),
     ACCESS_JWKS_URL: policy.accessIssuer + '/cdn-cgi/access/certs',
-    ACCESS_TEAM_DOMAIN: 'fixture.cloudflareaccess.com',
-    ACCESS_AUDIENCES: 'fixture-ui,fixture-api',
+    ACCESS_TEAM_DOMAIN: new URL(issuer).host,
+    ACCESS_AUDIENCES: uiAudience + ',fixture-api',
     EXPECTED_HOSTNAMES: 'admin.lythaus.co',
   };
   const subject = 'synthetic-subject-a';
@@ -83,6 +86,7 @@ function fixture({ row = original(), session = {}, expectedBinding = 'DB_ADMIN_N
     assert.equal(binding, env[expectedBinding]);
     const client = { async query(statement, values) {
       sql.push({ statement, values });
+      if (statement === SUBJECT_DIAGNOSTIC_LOCK_SQL) return { rowCount: 1, rows: [{ acquired: await takeLock() }] };
       if (statement === 'SET TRANSACTION READ ONLY') return { command: 'SET', rowCount: null, rows: [] };
       if (statement.startsWith('SELECT current_database()')) return { rowCount: 1, rows: [dbSession] };
       if (statement === SUBJECT_DIAGNOSTIC_SQL) return { rowCount: Array.isArray(row) ? row.length : row ? 1 : 0, rows: Array.isArray(row) ? row : row ? [row] : [] };
@@ -91,7 +95,7 @@ function fixture({ row = original(), session = {}, expectedBinding = 'DB_ADMIN_N
     return work(client);
   };
   const sign = (patch = {}, key = keys.privateKey) => new jose.SignJWT({
-    iss: policy.accessIssuer, aud: ['fixture-ui'], sub: subject, email, type: 'app', iat: now, nbf: now - 5, exp: now + 120, ...patch,
+    iss: policy.accessIssuer, aud: [uiAudience], sub: subject, email, type: 'app', iat: now, nbf: now - 5, exp: now + 120, ...patch,
   }).setProtectedHeader({ alg: 'RS256', kid: 'fixture' }).sign(key);
   const request = async (patch = {}, { path = SUBJECT_DIAGNOSTIC_PATH, host = 'admin.lythaus.co', key = keys.privateKey, headers = {} } = {}) => new Request(
     origin.replace('admin.lythaus.co', host) + path,
@@ -108,34 +112,41 @@ test('compiled diagnostic policy is disabled by default', async () => {
   assert.deepEqual(f.sql, []);
 });
 
-test('policy allows a finite three-hour workflow window and rejects longer windows', () => {
+test('policy accepts at most five minutes', () => {
   const f = fixture();
   const bounded = validateSubjectDiagnosticPolicy({
     ...f.policy,
     expiresAt: f.policy.notBefore + SUBJECT_DIAGNOSTIC_MAX_WINDOW_SECONDS,
   });
-  assert.equal(bounded.expiresAt - bounded.notBefore, 3 * 60 * 60);
+  assert.equal(bounded.expiresAt - bounded.notBefore, 300);
   assert.throws(() => validateSubjectDiagnosticPolicy({
     ...f.policy,
     expiresAt: f.policy.notBefore + SUBJECT_DIAGNOSTIC_MAX_WINDOW_SECONDS + 1,
   }), /subject_diagnostic_policy_invalid/);
 });
 
-test('the same valid human assertion can repeat read-only diagnostics within the policy window', async () => {
-  const f = fixture();
-  const policy = validateSubjectDiagnosticPolicy({
-    ...f.policy,
-    expiresAt: f.policy.notBefore + SUBJECT_DIAGNOSTIC_MAX_WINDOW_SECONDS,
-  });
+test('two overlapping requests only admit one membership lookup', async () => {
+  const locked = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let busy = false;
+  const f = fixture({ takeLock: async () => {
+    if (busy) return false;
+    busy = true;
+    locked.resolve();
+    await release.promise;
+    return true;
+  } });
+  const policy = f.policy;
   const request = await f.request();
-  const responses = await Promise.all([
-    handleSubjectDiagnostic(request, f.env, { policy, run: f.run }),
-    handleSubjectDiagnostic(request, f.env, { policy, run: f.run }),
-  ]);
-
-  assert.deepEqual(responses.map(response => response.status), [200, 200]);
+  const first = handleSubjectDiagnostic(request, f.env, { policy, run: f.run });
+  await locked.promise;
+  try {
+    const second = await handleSubjectDiagnostic(request, f.env, { policy, run: f.run });
+    assert.equal(second.status, 404);
+  } finally { release.resolve(); }
+  assert.equal((await first).status, 200);
   assert.ok(f.sql.every(entry => /^(?:SET TRANSACTION READ ONLY|SELECT)\b/.test(entry.statement)));
-  assert.equal(f.sql.filter(entry => entry.statement === SUBJECT_DIAGNOSTIC_SQL).length, 2);
+  assert.equal(f.sql.filter(entry => entry.statement === SUBJECT_DIAGNOSTIC_SQL).length, 1);
 });
 
 test('strict signed identity gets only a no-store read-only subject comparison', async () => {
@@ -162,10 +173,11 @@ test('strict signed identity gets only a no-store read-only subject comparison',
   assert.deepEqual(f.sql.map(entry => entry.statement), [
     'SET TRANSACTION READ ONLY',
     SUBJECT_DIAGNOSTIC_SESSION_SQL,
+    SUBJECT_DIAGNOSTIC_LOCK_SQL,
     SUBJECT_DIAGNOSTIC_SQL,
   ]);
   assert.ok(f.sql.every(entry => /^(?:SET TRANSACTION READ ONLY|SELECT)\b/.test(entry.statement)));
-  assert.deepEqual(f.sql.map(entry => entry.values), [undefined, [f.policy.databaseTarget.branchId], undefined]);
+  assert.deepEqual(f.sql.map(entry => entry.values), [undefined, [f.policy.databaseTarget.branchId], undefined, undefined]);
   const returned = JSON.stringify(body);
   assert.equal(returned.includes(assertion), false);
   assert.equal(returned.includes(f.email), false);
@@ -181,17 +193,18 @@ test('default database runner uses one explicit read-only transaction with no wr
   const f = fixture();
   databaseFixture = {
     row: original(),
-    session: { database_name: 'postgres', current_user: 'pscale_api_123456abcdef', session_user: 'pscale_api_123456abcdef', transaction_read_only: 'on', branch_primary: true },
+    session: { database_name: 'postgres', current_user: managedRole, session_user: managedRole, transaction_read_only: 'on', branch_primary: true },
   };
   transactionTrace.length = 0;
   const response = await handleSubjectDiagnostic(await f.request(), f.env, { policy: f.policy });
   assert.equal(response.status, 200);
   assert.deepEqual(transactionTrace.map(item => item.statement), [
-    'BEGIN READ ONLY', 'SET TRANSACTION READ ONLY',
+    'BEGIN READ ONLY', "SET LOCAL transaction_timeout = '8s'", 'SET TRANSACTION READ ONLY',
     SUBJECT_DIAGNOSTIC_SESSION_SQL,
+    SUBJECT_DIAGNOSTIC_LOCK_SQL,
     SUBJECT_DIAGNOSTIC_SQL, 'COMMIT',
   ]);
-  assert.ok(transactionTrace.every(item => /^(?:BEGIN|COMMIT|SET TRANSACTION READ ONLY|SELECT)\b/.test(item.statement)));
+  assert.equal(new Set(transactionTrace.map(item => item.client)).size, 1);
   assert.equal(transactionTrace.filter(item => item.statement === 'COMMIT').length, 1);
 });
 
@@ -206,7 +219,7 @@ for (const [name, patch, key] of [
   ['wrong issuer', { iss: 'https://wrong.example.invalid' }],
   ['different signed human', { email: 'another@example.invalid' }],
   ['wrong audience', { aud: ['fixture-api'] }],
-  ['multiple audiences', { aud: ['fixture-api', 'fixture-ui'] }],
+  ['multiple audiences', { aud: ['fixture-api', uiAudience] }],
   ['service token', { type: 'service', common_name: 'synthetic-service' }],
   ['wrong signature', {}, wrong.privateKey],
 ]) {
@@ -230,8 +243,9 @@ test('missing runtime HMAC key is rejected before database access', async () => 
 test('changed subject reports the original membership state without sending identity to SQL', async () => {
   const f = fixture();
   const response = await handleSubjectDiagnostic(await f.request({ sub: 'changed-subject' }), f.env, { policy: f.policy, run: f.run });
-  assert.equal(response.status, 200);
+  assert.equal(response.status, 403);
   const body = await response.json();
+  assert.equal(body.status, 'unmatched');
   assert.equal(body.subjectBindingMatches, false);
   assert.equal(body.activeMembershipMatches, false);
   assert.equal(body.membershipCount, 1);
@@ -276,11 +290,11 @@ test('duplicate subject matches and unexpected SQL fail closed', async () => {
 });
 
 test('signed new-core comparison reads only its dedicated native binding and pinned SQL session', async () => {
-  const role = 'pscale_api_123456abcdef';
+  const role = managedRole;
   const name = 'DB_ADMIN_NEW_CORE_DIAGNOSTIC';
   for (const [change, status] of [
     ['valid', 200], ['missing', 404], ['legacy', 404], ['host', 404], ['origin-digest', 404],
-    ['branch', 404], ['session-role', 404], ['subject', 200], ['audience', 404],
+    ['branch', 404], ['session-role', 404], ['subject', 403], ['audience', 404],
   ]) {
     const f = fixture({ expectedBinding: name, session: { current_user: role,
       session_user: change === 'session-role' ? 'another' : role, branch_primary: change !== 'branch' } });
@@ -303,7 +317,7 @@ test('signed new-core comparison reads only its dedicated native binding and pin
       { policy: f.policy, run: f.run });
     assert.equal(response.status, status, change);
     assert.equal(ordinaryReads, 0, change);
-    if (status === 200) {
+    if (status === 200 || status === 403) {
       const body = await response.json();
       assert.equal(body.activeMembershipMatches, change === 'valid');
       assert.deepEqual(f.sql[1].values, ['xwkb9quljkzd']);
@@ -324,13 +338,22 @@ test('key drift and a deleted membership stay distinct from a successful match',
 });
 
 test('wrong policy target or window never touches either database binding', async () => {
-  for (const change of ['branch', 'origin', 'expired', 'source', 'human']) {
+  for (const change of ['branch', 'origin', 'expired', 'source', 'human', 'issuer', 'audience']) {
     const f = fixture();
     if (change === 'branch') f.policy.databaseTarget.branchId = 'otherbranch';
     if (change === 'origin') f.policy.origin = 'https://other.example.invalid';
     if (change === 'expired') f.policy.expiresAt = f.policy.notBefore + 1;
     if (change === 'source') f.env.WORKER_VERSION.tag = 'b'.repeat(40);
     if (change === 'human') f.env.ADMIN_SUBJECT_DIAGNOSTIC_HUMAN_PIN = '0'.repeat(64);
+    if (change === 'issuer') {
+      f.env.ACCESS_TEAM_DOMAIN = 'other.cloudflareaccess.com';
+      f.policy.accessIssuer = 'https://' + f.env.ACCESS_TEAM_DOMAIN;
+      f.env.ACCESS_JWKS_URL = f.policy.accessIssuer + '/cdn-cgi/access/certs';
+    }
+    if (change === 'audience') {
+      f.policy.accessAudience = 'alternative-ui';
+      f.env.ACCESS_AUDIENCES = 'alternative-ui';
+    }
     let reads = 0;
     for (const name of ['DB_ADMIN_FRESH', 'DB_ADMIN_NEW_CORE_DIAGNOSTIC']) {
       Object.defineProperty(f.env, name, { get() { reads++; throw new Error('unexpected_binding'); } });
@@ -341,13 +364,32 @@ test('wrong policy target or window never touches either database binding', asyn
   }
 });
 
+test('a matching policy fingerprint cannot substitute another managed login', async () => {
+  const other = 'pscale_api_123456abcdef';
+  const f = fixture({ session: { current_user: other, session_user: other } });
+  f.policy.databaseTarget.roleFingerprint = checksum('lythaus-admin-diagnostic-role:v1:' + other);
+  const response = await handleSubjectDiagnostic(await f.request(), f.env, { policy: f.policy, run: f.run });
+  assert.equal(response.status, 404);
+  assert.ok(f.sql.every(query => query.statement !== SUBJECT_DIAGNOSTIC_SQL));
+});
+
 test('the default native runner rolls back an unverified primary before it can read membership', async () => {
   const f = fixture();
-  databaseFixture = { row: original(), session: { database_name: 'postgres', current_user: 'pscale_api_123456abcdef',
-    session_user: 'pscale_api_123456abcdef', transaction_read_only: 'on', branch_primary: false } };
+  databaseFixture = { row: original(), session: { database_name: 'postgres', current_user: managedRole,
+    session_user: managedRole, transaction_read_only: 'on', branch_primary: false } };
   transactionTrace.length = 0;
   const result = await handleSubjectDiagnostic(await f.request(), f.env, { policy: f.policy });
   assert.equal(result.status, 404);
   assert.deepEqual(transactionTrace.map(item => item.statement),
-    ['BEGIN READ ONLY', 'SET TRANSACTION READ ONLY', SUBJECT_DIAGNOSTIC_SESSION_SQL, 'ROLLBACK']);
+    ['BEGIN READ ONLY', "SET LOCAL transaction_timeout = '8s'", 'SET TRANSACTION READ ONLY', SUBJECT_DIAGNOSTIC_SESSION_SQL, 'ROLLBACK']);
+});
+
+test('missing assertion and insufficient remaining time stop before SQL', async () => {
+  const f = fixture();
+  const request = await f.request();
+  request.headers.delete('cf-access-jwt-assertion');
+  assert.equal((await handleSubjectDiagnostic(request, f.env, { policy: f.policy, run: f.run })).status, 404);
+  const late = { ...f.policy, expiresAt: Math.floor(Date.now() / 1000) + 10 };
+  assert.equal((await handleSubjectDiagnostic(await f.request(), f.env, { policy: late, run: f.run })).status, 404);
+  assert.equal(f.sql.length, 0);
 });

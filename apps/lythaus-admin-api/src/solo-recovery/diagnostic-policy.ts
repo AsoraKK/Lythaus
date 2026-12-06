@@ -1,9 +1,5 @@
 export const SUBJECT_DIAGNOSTIC_PATH = '/api/admin/recovery/subject-diagnostic';
-// 35m candidate job + 45m Keeper window + 20m resumed preflight/provider path +
-// 35m resumed worker job = 135m; 180m leaves 45m slack. Production environment
-// approval and runner queue time are unbounded, so an expired candidate stays inert.
-// The diagnostic is repeatable while live; it does not use a replay latch.
-export const SUBJECT_DIAGNOSTIC_MAX_WINDOW_SECONDS = 3 * 60 * 60;
+export const SUBJECT_DIAGNOSTIC_MAX_WINDOW_SECONDS = 5 * 60;
 
 export interface SubjectDiagnosticPolicy {
   origin: string;
