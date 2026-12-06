@@ -168,6 +168,53 @@ test('prior admitted write step and competing cutover queue each stop a new oper
   }
 });
 
+function changingRunList(scope, pages) {
+  const requests = [], waits = [];
+  const read = async path => {
+    if (path.includes('/jobs?')) return {total_count:0,jobs:[]};
+    const selected = scope === 'history' ? path.includes('/workflows/') : path.includes('status='+scope+'&');
+    if (!selected) return {total_count:0,workflow_runs:[]};
+    requests.push(Number(new URLSearchParams(path.split('?')[1]).get('page')));
+    assert.ok(pages.length,'unexpected inventory read');
+    return pages.shift();
+  };
+  return {requests,waits,run:() => checkOtherRuns('6',read,async ms => { waits.push(ms); })};
+}
+
+test('an inconsistent active list restarts from page one and still detects a competing release',async () => {
+  const empty = {total_count:1,workflow_runs:[]};
+  const competing = {id:8,path:'.github/workflows/production-release.yml'};
+  for (const rows of [[],[competing]]) {
+    const f = changingRunList('waiting',[empty,{total_count:rows.length,workflow_runs:rows}]);
+    if (rows.length) await assert.rejects(f.run,/competing_operation/);
+    else await f.run();
+    assert.deepEqual(f.requests,[1,1]); assert.equal(f.waits.length,1);
+  }
+});
+
+test('partial history, duplicate IDs and changing totals cannot certify a complete inventory',async () => {
+  const runs = [{id:6},{id:7}];
+  const first = {total_count:3,workflow_runs:runs};
+  for (const last of [{total_count:3,workflow_runs:[]},{total_count:3,workflow_runs:[runs[0]]},
+    {total_count:2,workflow_runs:[]},{total_count:3,workflow_runs:[{id:8},{id:9}]}]) {
+    const f = changingRunList('history',[first,last,first,last,first,last]);
+    await assert.rejects(f.run,/github_inventory_incomplete.*history.*page=2.*total=.*received=/);
+    assert.deepEqual(f.requests,[1,2,1,2,1,2]); assert.equal(f.waits.length,2);
+  }
+  const ok = changingRunList('history',[first,{total_count:3,workflow_runs:[{id:8}]}]);
+  await ok.run(); assert.deepEqual(ok.requests,[1,2]); assert.deepEqual(ok.waits,[]);
+});
+
+test('malformed inventory and transport failures stop immediately',async () => {
+  const malformed = changingRunList('queued',[{total_count:'1',workflow_runs:[]}]);
+  await assert.rejects(malformed.run,/github_inventory_invalid.*queued/);
+  assert.deepEqual(malformed.requests,[1]); assert.deepEqual(malformed.waits,[]);
+  let calls = 0;
+  await assert.rejects(() => checkOtherRuns('6',async () => { calls++; throw Error('fixture transport failure'); }),
+    /fixture transport failure/);
+  assert.equal(calls,1);
+});
+
 test('dispatch gate ties approvals to its run, current source, receipt and 30-minute window',async () => {
   const sha = 'c'.repeat(40), path = '.github/workflows/new-core-production-admin-hyperdrive.yml';
   const repo = 'AsoraKK/Lythaus';
@@ -198,6 +245,25 @@ test('dispatch gate ties approvals to its run, current source, receipt and 30-mi
   await assert.rejects(() => control({...env,GITHUB_RUN_ATTEMPT:'2'},'create',read,gate));
   await assert.rejects(() => control({...env,REQUESTED_CONTROL_SHA:prior},'create',read,gate));
   await assert.rejects(() => control(env,'create',read,async () => ({existing_owner_review_gate_verified:true})));
+  const planEnv = {...env,GITHUB_JOB:'plan'};
+  const planGate = async args => {
+    assert.equal(args.requireApproval,false);
+    return {existing_owner_review_gate_verified:true};
+  };
+  for (const competing of [false,true]) {
+    const scopes = [];
+    const planRead = async suffix => {
+      if (!suffix.includes('per_page=25')) return read(suffix);
+      const scope = new URLSearchParams(suffix.split('?')[1]).get('status') ?? 'history';
+      scopes.push(scope);
+      const rows = scope === 'waiting' && competing ? [{id:9,path:'.github/workflows/production-release.yml'}] : [];
+      return {total_count:rows.length,workflow_runs:rows};
+    };
+    const plan = () => control(planEnv,'plan',planRead,planGate,() => time);
+    if (competing) await assert.rejects(plan,/competing_operation/);
+    else assert.match((await plan()).comment,/ run 5$/);
+    assert.deepEqual(scopes.sort(),['history','in_progress','pending','queued','requested','waiting']);
+  }
   const workflow = readFileSync(new URL('../../'+path,import.meta.url),'utf8');
   assert.equal((workflow.match(/secrets\.CLOUDFLARE_API_TOKEN/g) ?? []).length,1);
   assert.ok(workflow.includes('environment: production') && workflow.includes('needs: plan'));

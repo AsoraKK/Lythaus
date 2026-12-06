@@ -47,25 +47,39 @@ export async function control(env, mode, read = path => githubRead(env,path), ga
     && job.conclusion === 'success' && job.steps?.some(s => s.name === 'Verify only the reviewed initial Admin credential and ACL receipts'
       && s.conclusion === 'success'), 'direct_receipt_changed');
   check(approval.existing_owner_review_gate_verified && (plan || approval.owner_approval_recorded),'approval_missing');
+  if (plan) await checkOtherRuns(env.GITHUB_RUN_ID,read);
   return {comment,deadline};
 }
 
-async function allRuns(read, endpoint) {
-  const rows = [];
-  let total;
-  for (let page = 1; ; page++) {
-    const data = await read(endpoint + (endpoint.includes('?') ? '&' : '?') + 'per_page=25&page='+page);
-    check(Array.isArray(data.workflow_runs) && Number.isSafeInteger(data.total_count) && data.total_count >= 0
-      && (total === undefined || data.total_count === total),'github_inventory_changed');
-    total = data.total_count;
-    rows.push(...data.workflow_runs);
-    if (rows.length === total) return rows;
-    check(data.workflow_runs.length > 0 && rows.length < total,'github_inventory_incomplete');
+async function allRuns(read, scope, wait) {
+  const endpoint = scope === 'history' ? '/actions/workflows/new-core-production-admin-hyperdrive.yml/runs?'
+    : '/actions/runs?status='+scope+'&';
+  for (let attempt = 1; ; attempt++) {
+    const rows = new Map();
+    let total;
+    for (let page = 1; ; page++) {
+      const data = await read(endpoint+'per_page=25&page='+page);
+      check(Array.isArray(data?.workflow_runs) && Number.isSafeInteger(data.total_count) && data.total_count >= 0
+        && data.workflow_runs.every(r => Number.isSafeInteger(r?.id) && r.id > 0),'github_inventory_invalid '+scope);
+      total ??= data.total_count;
+      const countBefore = rows.size;
+      for (const row of data.workflow_runs) rows.set(row.id,row);
+      const consistent = total === data.total_count && rows.size === countBefore+data.workflow_runs.length;
+      if (consistent && rows.size === total) return [...rows.values()];
+      if (consistent && rows.size < total && data.workflow_runs.length > 0) continue;
+      // GitHub queries are live. Discard the entire partial list before reading page one again.
+      const mismatch = 'github_inventory_incomplete '+scope+' page='+page+' total='+data.total_count
+        +' initial='+total+' received='+data.workflow_runs.length+' unique='+rows.size;
+      check(attempt < 3,mismatch);
+      console.info(mismatch+'; restarting list after attempt '+attempt);
+      break;
+    }
+    await wait(attempt*5000);
   }
 }
 
-export async function checkOtherRuns(runId, read) {
-  const history = await allRuns(read,'/actions/workflows/new-core-production-admin-hyperdrive.yml/runs');
+export async function checkOtherRuns(runId, read, wait = delay) {
+  const history = await allRuns(read,'history',wait);
   for (const run of history.filter(r => String(r.id) !== runId)) {
     const {jobs,total_count:total} = await read('/actions/runs/'+run.id+'/jobs?filter=all&per_page=100');
     check(Array.isArray(jobs) && jobs.length === total && jobs.every(j => Array.isArray(j.steps)
@@ -74,7 +88,7 @@ export async function checkOtherRuns(runId, read) {
     'previous_create_attempt_reconcile_first');
   }
   const active = await Promise.all(['in_progress','queued','pending','waiting','requested']
-    .map(status => allRuns(read,'/actions/runs?status='+status)));
+    .map(status => allRuns(read,status,wait)));
   for (const run of active.flat()) {
     if (String(run.id) === runId || run.path === '.github/workflows/planetscale-account-audit.yml'
       || (run.id === 46168974843 && run.path === '.github/workflows/new-core-isolated-setup.yml' && run.run_attempt === 1
@@ -181,11 +195,12 @@ async function main(env,mode) {
     report('Window closes '+new Date(gate.deadline).toISOString()+'.');
     return;
   }
-  let phase = 'provider identity and CA';
+  let phase = 'GitHub run inventory';
   let attempted = false;
   try {
     const read = suffix => githubRead(env,suffix);
     await checkOtherRuns(env.GITHUB_RUN_ID,read);
+    phase = 'provider identity and CA';
     const token = env.CLOUDFLARE_API_TOKEN;
     const api = cloudflare(token);
     const authority = async () => check(await checkTokenPermission(token,fetch,writer) === 'token_metadata','writer_policy_unverified');
