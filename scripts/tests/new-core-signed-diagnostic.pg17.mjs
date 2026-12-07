@@ -35,7 +35,9 @@ class LocalTransport extends pg.Client {
   constructor(config) {
     assert.equal(config.host, nativeHost);
     assert.equal(config.user, 'synthetic-proxy');
-    super({ ...config, ...local, database: db, user: login });
+    const activityFixture = config.database === 'lythaus_diag_1243_fixture';
+    super({ ...config, ...local, database: activityFixture ? config.database : db,
+      user: activityFixture ? 'fixture_1243_reader' : login });
     this.trace = [];
     requests.push(this.trace);
   }
@@ -44,7 +46,7 @@ class LocalTransport extends pg.Client {
     return super.query(sql, ...args);
   }
 }
-mock.module('pg', { namedExports: { Client: LocalTransport } });
+mock.module('pg', { namedExports: { Client: LocalTransport, DatabaseError: pg.DatabaseError } });
 const keys = await jose.generateKeyPair('RS256');
 const keySet = jose.createLocalJWKSet({ keys: [{ ...await jose.exportJWK(keys.publicKey), kid: 'fixture' }] });
 mock.module('jose', { namedExports: { ...jose, createRemoteJWKSet(url) {
@@ -138,6 +140,25 @@ try {
   assert.deepEqual(unexpected, ['DB_ADMIN_NEW_CORE_DIAGNOSTIC']);
   assert.equal(requests.length, 0);
   console.log('PASS signed owner, missing assertion, signed nonmember, wrong database, binding isolation, concurrent exclusion and exact single-session read-only SQL');
+  if (process.argv.includes('--bounded-window')) {
+    const { rehearseBoundedWindow } = await import('./fixtures/admin-window/bounded-postgres.mjs');
+    await rehearseBoundedWindow({ Client: pg.Client, local, login, root, sessionSql: SUBJECT_DIAGNOSTIC_SESSION_SQL,
+      lockSql: SUBJECT_DIAGNOSTIC_LOCK_SQL, memberSql: SUBJECT_DIAGNOSTIC_SQL });
+    await root.query('CREATE ROLE fixture_1243_reader LOGIN');
+    await root.query('CREATE DATABASE lythaus_diag_1243_fixture');
+    const { default: activity } = await import('./fixtures/admin-window/pool-target.mjs');
+    const activityEnv = { RUN_ID:'fixture-1243-1-1', START:now - 1, END:now + 299,
+      WORKER_VERSION:{ id:'fixture' }, FIXTURE_POOL:native };
+    const health = new Request('https://fixture.internal/health');
+    assert.equal((await activity.fetch(health, activityEnv)).status, 503);
+    assert.equal(requests.length, 0);
+    activityEnv.FIXTURE_POOL = Object.assign(Object.create(native), {database:'lythaus_diag_1243_fixture'});
+    assert.equal((await activity.fetch(health, activityEnv)).status, 200);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0][0], 'BEGIN READ ONLY');
+    assert.equal(requests[0].at(-1), 'COMMIT');
+    console.log('PASS private hosted pool activity fixture through disposable PostgreSQL role, database and transaction');
+  }
 } finally {
   await root.end().catch(() => {});
   if (running) exec('pg_ctl', ['-D', data, '-m', 'fast', '-w', 'stop']);
