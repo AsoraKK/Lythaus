@@ -5,7 +5,7 @@
   "type": "module",
   "dependencies": {
     "@noble/hashes": "^2.4.0",
-    "jose": "^6.2.12"
+    "jose": "^6.2.19"
   },
   "exports": {
     ".": "./src/index.ts"
