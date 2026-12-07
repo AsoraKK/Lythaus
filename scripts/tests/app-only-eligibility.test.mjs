@@ -143,7 +143,7 @@ test('the full-stack ws fix preserves both prior locks apart from the audited de
 
 test('the full-stack CI workflow preserves the browser regression and remains outside app-only qualification', () => {
   const predecessor = execFileSync('git', ['show', '68a1828881f32f98b3a11cefc327bdebfed66a4f:.github/workflows/ci.yml'], { encoding: 'utf8' });
-  const current = readFileSync('.github/workflows/ci.yml', 'utf8');
+  const current = readFileSync('.github/workflows/ci.yml', 'utf8').replaceAll('\r\n','\n');
   const addition = '      - name: Verify app-only browser acceptance against a synthetic API\n'
     + '        env:\n          APP_ONLY_AUTH_SYNTHETIC_ARTIFACT: ${{ github.workspace }}/build/web\n'
     + '        run: node --test --test-timeout=120000 scripts/tests/app-only-auth.browser.mjs\n';
@@ -152,12 +152,14 @@ test('the full-stack CI workflow preserves the browser regression and remains ou
   assert.ok(current.includes(addition + nextStep));
   const cutoverStep = '      - run: node --test scripts/tests/production-database-cutover.test.mjs\n';
   const diagnosticTest = '          scripts/tests/new-core-admin-diagnostic-target.test.mjs\n';
-  assert.equal(blobHash(current), '9de9674580ca8c905beacb4f05053c7f0ab15a94', 'exact integrated full-stack workflow');
+  assert.equal(blobHash(current), 'c97a13ef94f42f54a7d9ef9a10d5dfa8a688c2e7', 'exact integrated full-stack workflow');
   const fixtureStart = current.indexOf('      - name: Verify managed production role qualification on a disposable PostgreSQL 17 primary\n');
   const fixtureEnd = current.indexOf('      - name: Prepare a disposable non-bootstrap postgres owner for managed-role tests\n');
   assert.ok(fixtureStart >= 0 && fixtureEnd > fixtureStart);
   const managedFixture = current.slice(fixtureStart, fixtureEnd);
-  assert.equal(blobHash(managedFixture), '966f0837cee25ec7649adfb046d9ac6bc150592a', 'exact disposable PG17 step');
+  assert.equal(blobHash(managedFixture), 'd4cb6a1733e0669dcaec3086b88b1dfc4464859f', 'exact disposable PG17 step');
+  assert.ok(managedFixture.includes('run_fixture postgres scripts/tests/new-core-managed-role-inventory.pg17.mjs\n'));
+  assert.ok(managedFixture.includes('run_fixture fixture_root scripts/tests/new-core-production-service-memberships.pg17.mjs\n'));
   const previousCutoverWorkflow = current.replace(managedFixture, '')
     .replace(' scripts/tests/new-core-managed-production-roles.test.mjs\n', '\n');
   assert.equal(blobHash(previousCutoverWorkflow), 'c67393d574dffc9d9801f81b302258646d6c7757', 'exact prior cutover workflow');
