@@ -126,3 +126,17 @@ as part of this read-only workflow.
 Sources: [GitHub manual dispatch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow),
 [deployment review and bypass](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments),
 [secret precedence](https://docs.github.com/en/actions/reference/security/secrets).
+
+### Production Admin Stage 2
+
+The separate `new-core-production-admin-stage-2.yml` workflow stages the initial Admin privilege profile on the credentialless `lythaus_production_admin` group. The initial Admin profile is limited to the reviewed diagnostic and read path. Production connectors and traffic retain their existing protected release steps.
+
+Before dispatch, confirm there is no competing schema, ACL, identity or cutover operation. Dispatch from protected `main` with the current reviewed `control_sha`, target `lythaus/lythaus-new-core/main`, `confirm_stage_2=true`, and `stage_1_acl_sha256=4aa673663ea1f299cca6a1c232eab2ae6d6874feab1bb9b1ad0641ef01025ee1`. The pinned read-only grantor receipt is run `47213485902`, job `144636827559`.
+
+The repository owner reviews the `production` environment job with the exact comment generated in the current run summary. The comment binds the control SHA, run ID and Stage 1 fingerprint. The run expires 30 minutes after dispatch. If the window closes, inspect any landed changes before requesting a fresh operation.
+
+The migration credential must authenticate as `lythaus_migrations` over verified TLS to the exact new-core primary. One transaction checks the Stage 1 ACL, group graph and current enrollment, applies the three schema grants and 38 column privileges, and checks the full reviewed ACL fingerprints before commit. The production Admin login still has zero application privileges.
+
+`STAGE_2_COMMITTED` is the success receipt. `stage2_commit_outcome_unknown` requires a read-only catalogue reconciliation before any retry. Compare the staged ACL `6bf74af03febe2e441c8889cebcbb7ba4b2fea8d063ad9c2691ecf2276155cea` and historical grants `697a9ce65e8bcd6761100d14d7bfa89c4c734db792884bc3fd619660a4c12181`, check the group is still unattached, and preserve the administrator, consumed latch and audit event. A Stage 3 decision may follow a separately reviewed read-back of that state.
+
+The [Stage 3 membership procedure](new-core-production-admin-stage-3.md) uses the existing console grantor and requires separate approval for the exact packet and UTC window.

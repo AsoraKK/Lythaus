@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import './new-core-managed-production-roles.test.mjs';
+import './new-core-production-admin-stage-2.test.mjs';
+import './new-core-admin-hyperdrive.test.mjs';
 import fs from 'node:fs';
 import test from 'node:test';
 import YAML from 'yaml';
+import './new-core-cutover-managed-roles.test.mjs';
 import { inspectProductionRoles } from '../ci/new-core-production-role-check.mjs';
 import { TARGET } from '../ci/lythaus-new-core-isolation-review.mjs';
 import { branchQualifiedDatabaseTarget } from '../ci/planetscale-0021-target-identity.mjs';
@@ -119,6 +123,41 @@ test('a successful combined report contains no input values or SQL identities',a
   const serialized=JSON.stringify(result);for(const secret of Object.values(env)) assert.equal(serialized.includes(secret),false);
   assert.doesNotMatch(serialized,/psdb\.cloud|synthetic-private-password|synthetic-value/);
 });
+test('workflow is dispatch-only, gated, limited to read permissions and injects only the three named inputs',()=>{
+  const text=fs.readFileSync('.github/workflows/lythaus-new-core-secret-preflight.yml','utf8');
+  const workflow=YAML.parse(text);
+  assert.deepEqual(Object.keys(workflow.on),['workflow_dispatch']);
+  assert.deepEqual(workflow.permissions,{contents:'read',actions:'read'});
+  assert.equal(workflow.jobs['inspect-existing-inputs'].needs,'verify-gate');
+  assert.equal(workflow.jobs['inspect-existing-inputs'].environment.name,'production');
+  const secretRefs = job => [...JSON.stringify(job).matchAll(/secrets\.([A-Z0-9_]+)/g)].map(match=>match[1]);
+  const original = workflow.jobs['inspect-existing-inputs'];
+  const delivery = workflow.jobs['inspect-initial-production-admin'];
+  assert.deepEqual(Object.keys(workflow.jobs),['verify-gate','inspect-existing-inputs','inspect-production-roles','inspect-managed-production-roles','inspect-initial-production-admin','inspect-initial-production-admin-grants']);
+  assert.deepEqual(workflow.on.workflow_dispatch.inputs.inspection.options,
+    ['schema-preflight','installed-production-roles','managed-production-roles','initial-production-admin','initial-production-admin-delivery','initial-production-admin-forecast','initial-production-admin-migration-grantor','post-stage-3-direct-admin']);
+  assert.deepEqual(secretRefs(original),[...INPUTS]);
+  assert.deepEqual(secretRefs(workflow.jobs['verify-gate']),[]);
+  assert.equal(delivery.if,"inputs.inspection == 'initial-production-admin-delivery' || inputs.inspection == 'initial-production-admin-forecast' || inputs.inspection == 'initial-production-admin-migration-grantor' || inputs.inspection == 'post-stage-3-direct-admin'");
+  assert.equal(delivery.needs,'verify-gate');
+  assert.equal(delivery.environment,'production');
+  assert.deepEqual(delivery.permissions,{contents:'read',actions:'read','pull-requests':'read'});
+  const authority=delivery.steps.find(step=>step.name==='Verify the existing migration grantor without applying privileges');
+  const admin=delivery.steps.find(step=>step.id==='inspect');
+  assert.equal(authority.if,"inputs.inspection == 'initial-production-admin-migration-grantor'");
+  assert.equal(admin.if,"inputs.inspection != 'initial-production-admin-migration-grantor'");
+  assert.deepEqual(secretRefs(admin),['PLANETSCALE_API_TOKEN','LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL']);
+  assert.deepEqual(secretRefs(authority),['PLANETSCALE_API_TOKEN','LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL']);
+  assert.deepEqual(delivery.steps.filter(step=>secretRefs(step).length),[admin,authority]);
+  assert.equal(delivery.steps.find(step => step.name?.startsWith('Reviewed initial Admin after SHA-256')).if,
+    "inputs.inspection == 'initial-production-admin-forecast' && success()");
+  assert.equal(delivery.steps.find(step=>secretRefs(step).length)?.id,'inspect');
+  const reviewStep = delivery.steps.findIndex(step=>step.run?.includes('requireApproval: true'));
+  assert.ok(reviewStep >= 0 && reviewStep < delivery.steps.findIndex(step=>step.id==='inspect'));
+  assert.ok(reviewStep < delivery.steps.indexOf(authority));
+  assert.doesNotMatch(text,/--apply-live|--provision|upload-artifact|secrets: inherit|environment_writer|PROVISIONER_DATABASE_URL/i);
+});
+
 test('inspection modes are dispatch-only and isolate their respective secret inputs',()=>{
   const text=fs.readFileSync('.github/workflows/lythaus-new-core-secret-preflight.yml','utf8');
   const workflow=YAML.parse(text);
@@ -135,7 +174,7 @@ test('inspection modes are dispatch-only and isolate their respective secret inp
   assert.equal(choice.default,'schema-preflight');
   assert.equal(choice.required,false);
   assert.deepEqual(choice.options,['schema-preflight','installed-production-roles','managed-production-roles',
-    'initial-production-admin','initial-production-admin-delivery','initial-production-admin-forecast']);
+    'initial-production-admin','initial-production-admin-delivery','initial-production-admin-forecast','initial-production-admin-migration-grantor','post-stage-3-direct-admin']);
   assert.deepEqual(refs(workflow.jobs['verify-gate']),[]);
   assert.equal(production.if, "inputs.inspection == 'installed-production-roles'");
   assert.equal(production.needs, 'verify-gate');
@@ -149,13 +188,12 @@ test('inspection modes are dispatch-only and isolate their respective secret inp
   assert.match(managed.steps.at(-2).run, /requireApproval: true/);
   assert.deepEqual(refs(managed), ['PLANETSCALE_API_TOKEN', ...['PRODUCTION_ADMIN', 'PRIVACY', 'RUNTIME', 'JOBS']
     .map(name => 'LYTHAUS_NEW_CORE_' + name + '_DATABASE_URL')]);
-  const delivery = workflow.jobs['inspect-initial-production-admin'];
-  assert.equal(delivery.if, "inputs.inspection == 'initial-production-admin-delivery'");
   const grants = workflow.jobs['inspect-initial-production-admin-grants'];
-  assert.equal(grants.if, "inputs.inspection == 'initial-production-admin' || inputs.inspection == 'initial-production-admin-forecast'");
+  assert.equal(grants.if, "inputs.inspection == 'initial-production-admin'");
   assert.deepEqual(Object.keys(workflow.jobs).sort(),['verify-gate','inspect-existing-inputs','inspect-production-roles',
     'inspect-managed-production-roles','inspect-initial-production-admin','inspect-initial-production-admin-grants'].sort());
-  for (const job of [delivery,grants]) {
+  {
+    const job = grants;
     assert.equal(job.needs,'verify-gate');
     assert.deepEqual(job.permissions,{contents:'read',actions:'read','pull-requests':'read'});
     assert.equal(job.environment,'production');
@@ -164,10 +202,6 @@ test('inspection modes are dispatch-only and isolate their respective secret inp
     const review = job.steps.findIndex(step=>step.run?.includes('requireApproval: true'));
     assert.ok(review >= 0 && review < job.steps.findIndex(step=>step.id==='inspect'));
   }
-  assert.deepEqual(delivery.steps.slice(0,-1),grants.steps.slice(0,-1));
-  assert.match(delivery.steps.at(-1).name,/before SHA-256/);
-  assert.match(grants.steps.at(-1).name,/after SHA-256/);
-  assert.doesNotMatch(text,/--apply-live|--provision|upload-artifact|secrets: inherit|environment_writer|PROVISIONER_DATABASE_URL/i);
 });
 
 function productionFixture({ changeRow = {}, connectError = false, receipt = true, wrongPeer = false } = {}) {

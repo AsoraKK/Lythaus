@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import pg from 'pg';
-import { verifyProductionClass } from '../ci/new-core-managed-production-roles.mjs';
+import { verifyProductionClass } from '../ci/new-core-cutover-managed-roles.mjs';
 
 const address = new URL(process.env.SYNTHETIC_PG_URL);
 assert.equal(address.hostname, '127.0.0.1');

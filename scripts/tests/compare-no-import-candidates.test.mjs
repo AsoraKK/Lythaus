@@ -51,7 +51,8 @@ test('compares six role-specific replacements only and reports secret values out
   const {plan,review,observed} = fixture();
   assert.deepEqual(compareNoImportCandidates(review,observed,plan),{
     status:'CANDIDATE_PROJECTIONS_CONSISTENT', workers:4, databaseBindings:6, secretValuesCompared:false});
-  assert.throws(()=>compareNoImportCandidates(review,observed),/managed_role_pin/);
+  plan.destination.managedProductionRoles.lythaus_runtime = null;
+  assert.throws(()=>compareNoImportCandidates(review,observed,plan),/managed_role_pin/);
 });
 
 const jobs = 'lythaus-jobs-development';

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import pg from 'pg';
 import ts from 'typescript';
-import { exactInitialCatalog, forecastHistoricalRaw, globalInventorySql, initialAdditions, projectHistoricalRaw } from '../ci/new-core-initial-admin-overlay.mjs';
+import { exactInitialCatalog, forecastHistoricalRaw, globalInventorySql, initialAdditions, projectHistoricalRaw } from '../ci/new-core-cutover-acl-projection.mjs';
 import { loadVerifiedSchemaReaders } from '../ci/lythaus-new-core-admin-inputs.mjs';
 
 const root = new URL('../../', import.meta.url);

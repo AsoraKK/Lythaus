@@ -32,7 +32,7 @@ export async function readManagedRole({token,roleId,fetchImpl=fetch}) {
     page.data.every(row => typeof row.name === 'string' && row.name !== 'lythaus-isolated-admin'), 'existing_managed_role_or_incomplete_inventory');
 }
 
-export async function checkTokenPermission(token, fetchImpl=fetch) {
+export async function checkTokenPermission(token, fetchImpl=fetch, expectedWriter) {
   const headers = {authorization:'Bearer ' + token,accept:'application/json'};
   const get = async path => {
     const url = cf + path;
@@ -48,6 +48,7 @@ export async function checkTokenPermission(token, fetchImpl=fetch) {
     const active = row => row.status === 'active' && (row.not_before == null || Date.parse(row.not_before) <= Date.now()) &&
       (row.expires_on == null || Date.parse(row.expires_on) > Date.now());
     check(active(verified) && /^[a-f0-9]{32}$/.test(verified.id),'token_inactive');
+    if (expectedWriter) check(verified.id === expectedWriter.id, 'token_identity_changed');
     const details = await get(path + '/' + verified.id);
     if (!details) return 'owner_attested';
     check(details.id === verified.id && active(details) && Array.isArray(details.policies), 'token_metadata_unverified');
@@ -62,7 +63,8 @@ export async function checkTokenPermission(token, fetchImpl=fetch) {
       check(policy.effect === 'deny' && (unrelated || otherPermissions),'token_policy_denies_or_ambiguous');
     }
     const allows = details.policies.filter(p => p.effect === 'allow' && p.permission_groups?.some(g =>
-      g.name === 'Hyperdrive Write' || g.name === 'Hyperdrive Edit') && resources.some(key => p.resources?.[key] === '*'));
+      ['Hyperdrive Write','Hyperdrive Edit'].includes(g.name) && (!expectedWriter || g.id === expectedWriter.permission))
+      && resources.some(key => p.resources?.[key] === '*'));
     // An explicit complete policy inventory with no Hyperdrive permission contradicts approval.
     if (details.policies.every(p => Array.isArray(p.permission_groups) && p.permission_groups.every(g => typeof g.name === 'string')))
       check(allows.length > 0, 'token_hyperdrive_write_missing');

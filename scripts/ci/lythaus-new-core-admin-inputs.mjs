@@ -138,7 +138,7 @@ async function inspectDatabase(raw, role, deps) {
     }
     if (!isAdmin || managed) {
       if (managed) {
-        const {isolatedSchemaForPhase} = await import('./new-core-initial-admin-overlay.mjs');
+        const {isolatedSchemaForPhase} = await import('./new-core-cutover-acl-projection.mjs');
         const transition = JSON.parse(readFileSync(new URL('../../infrastructure/cloudflare/production-database-transition.json',import.meta.url),'utf8'));
         report.receiptFingerprintsMatch = await isolatedSchemaForPhase(client,transition.destination,deps.fingerprintReaders,installedSchemaMatchesReceipt);
       } else {
