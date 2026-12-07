@@ -1,0 +1,23 @@
+-- Dependency of the terminal reputation-balance step. Install only under the
+-- separately reviewed new-core owner operation. Its owner needs to read and row-lock identity.users.
+BEGIN;
+
+CREATE FUNCTION trust.lock_reputation_subject(p_subject_id pg_catalog.uuid)
+RETURNS TABLE(status pg_catalog.text)
+LANGUAGE plpgsql VOLATILE STRICT SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $lock$
+BEGIN
+  IF pg_catalog.current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION USING ERRCODE = '25000', MESSAGE = 'reputation_lock_isolation_unsupported';
+  END IF;
+  RETURN QUERY SELECT users.status FROM identity.users AS users
+  WHERE users.id = p_subject_id
+  FOR UPDATE OF users;
+END;
+$lock$;
+
+REVOKE ALL ON FUNCTION trust.lock_reputation_subject(pg_catalog.uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION trust.lock_reputation_subject(pg_catalog.uuid) TO lythaus_jobs;
+
+COMMIT;

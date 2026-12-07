@@ -2089,6 +2089,22 @@ export default {
   },
 };
 
+class ErasureBlocked extends Error {
+  readonly activityEventId: string;
+  constructor(activityEventId: string) {
+    super('privacy_deletion_blocked');
+    this.activityEventId = activityEventId;
+  }
+}
+
+type ErasureStep = (name: string, action: () => Promise<string | boolean | number>) => Promise<void>;
+
+async function checkHoldAfterSubjectLock(client: DatabaseClient, subjectId: string): Promise<void> {
+  // The caller holds FOR UPDATE on identity.users. Read holds in a new statement after taking that lock.
+  const hold = await client.query<{ active: boolean }>('SELECT privacy.alpha_subject_has_hold($1) AS active', [subjectId]);
+  if (hold.rows[0]?.active !== false) throw new Error('privacy_deletion_on_hold');
+}
+
 export class AccountDeleteWorkflow extends WorkflowEntrypoint<Env, { subjectId: string; requestId: string }> {
   async run(event: WorkflowEvent<{ subjectId: string; requestId: string }>, step: WorkflowStep): Promise<{ subjectId: string; state: string }> {
     const subjectId = event.payload.subjectId;
@@ -2117,7 +2133,7 @@ export class AccountDeleteWorkflow extends WorkflowEntrypoint<Env, { subjectId: 
       return true;
     });
 
-    const hold = await step.do('evaluate-legal-holds', async () => transaction(this.env.DB_PRIVACY_FRESH, async (client) => {
+    const evaluateHolds = () => transaction(this.env.DB_PRIVACY_FRESH, async (client) => {
       const result = await client.query<{ id: string }>(`SELECT id FROM privacy.legal_holds WHERE subject_id = $1 AND active`, [subjectId]);
       const plan = legalHoldPlan(result.rows[0]?.id);
       if (plan.state !== 'blocked') return { ...plan, activityEventId: null };
@@ -2139,38 +2155,68 @@ export class AccountDeleteWorkflow extends WorkflowEntrypoint<Env, { subjectId: 
         createdAt: new Date().toISOString(),
       });
       return { ...plan, activityEventId: activity.id };
-    }));
-    if (hold.state === 'blocked') {
+    });
+    const finishBlocked = async (activityEventId: string) => {
       await step.do('record-legal-hold-outcome', async () => {
         await transaction(this.env.DB_JOBS_FRESH, (client) => insertPreferenceAwareNotification(client, {
           recipientId: subjectId, notificationType: 'privacy.deletion_blocked', entityId: requestId,
           sourceEventId: requestId, policyVersion: ACTIVITY_POLICY_VERSION,
-          preferenceClass: 'always', activityEventId: hold.activityEventId,
+          preferenceClass: 'always', activityEventId,
         }));
         return true;
       });
       return { subjectId, state: 'blocked' };
+    };
+    const hold = await step.do('evaluate-legal-holds', evaluateHolds);
+    if (hold.state === 'blocked') return finishBlocked(hold.activityEventId);
+
+    const runStep: ErasureStep = async (name, action) => {
+      const outcome = await step.do(name, async () => {
+        try {
+          const hold = await query<{ active: boolean }>(this.env.DB_PRIVACY_FRESH,
+            'SELECT privacy.alpha_subject_has_hold($1) AS active', [subjectId]);
+          if (hold.rows[0]?.active !== false) throw new Error('privacy_deletion_on_hold');
+          return await action();
+        } catch (error) {
+          if (!(error instanceof Error) || error.message !== 'privacy_deletion_on_hold') throw error;
+          const latest = await evaluateHolds();
+          if (latest.state !== 'blocked') throw error;
+          return { blockedActivityId: latest.activityEventId };
+        }
+      });
+      if (typeof outcome === 'object') throw new ErasureBlocked(outcome.blockedActivityId);
+    };
+    try {
+      return await this.eraseUnheldSubject(subjectId, requestId, runStep, step);
+    } catch (error) {
+      if (error instanceof ErasureBlocked) return finishBlocked(error.activityEventId);
+      throw error;
     }
+  }
 
-    await step.do('purge-account-activity-for-deletion', () => activityMeasurementPrivacyDelete(this.env.DB_PRIVACY_FRESH, requestId, subjectId));
+  private async eraseUnheldSubject(subjectId: string, requestId: string, runStep: ErasureStep, step: WorkflowStep) {
+    await runStep('purge-account-activity-for-deletion', () => activityMeasurementPrivacyDelete(this.env.DB_PRIVACY_FRESH, requestId, subjectId));
 
-    await step.do('purge-support-feedback-for-deletion', async () => {
+    await runStep('purge-support-feedback-for-deletion', async () => {
       await purgeSupportFeedbackForPrivacy(this.env, requestId);
       await recordDeletedSupportLocation(this.env, subjectId);
       return true;
     });
 
     if (this.env.AUTHENTICITY_BETA_STORAGE_ENABLED === 'true') {
-      await step.do('tombstone-private-beta',async()=>{await tombstoneBetaCases(this.env.DB_JOBS_FRESH,subjectId); return true;});
+      await runStep('tombstone-private-beta',async()=>{await tombstoneBetaCases(this.env.DB_JOBS_FRESH,subjectId); return true;});
       await step.sleep('wait-private-beta-upload-expiry','16 minutes');
-      await step.do('purge-private-beta',async()=>{
+      await runStep('purge-private-beta',async()=>{
         const remaining=await purgeBetaMedia(this.env.DB_JOBS_FRESH,this.env.MEDIA_QUARANTINE,subjectId);
         if (remaining>0) throw new Error('beta_purge_pending');
         return true;
       });
     }
-    await step.do('redact-authoritative-content', async () => {
+    await runStep('redact-authoritative-content', async () => {
       await transaction(this.env.DB_JOBS_FRESH, async (client) => {
+        const subject = await client.query('SELECT status FROM trust.lock_reputation_subject($1::uuid)', [subjectId]);
+        if (subject.rowCount !== 1) throw new Error('privacy_subject_not_found');
+        await checkHoldAfterSubjectLock(client, subjectId);
         await client.query(`UPDATE content.comments SET body = '[deleted]', moderation_state = 'blocked' WHERE author_id = $1`, [subjectId]);
         await client.query(`UPDATE content.posts SET body = '[deleted]', visibility = 'private', moderation_state = 'blocked', published_at = NULL, updated_at = now() WHERE author_id = $1`, [subjectId]);
         await client.query(
@@ -2243,6 +2289,7 @@ export class AccountDeleteWorkflow extends WorkflowEntrypoint<Env, { subjectId: 
         const subject = await client.query<{ id: string }>(
           `SELECT id FROM identity.users WHERE id = $1 FOR UPDATE`, [subjectId]);
         if (!subject.rows[0]) throw new Error('privacy_subject_not_found');
+        await checkHoldAfterSubjectLock(client, subjectId);
         await client.query(`DELETE FROM identity.auth_sessions WHERE user_id = $1`, [subjectId]);
         await client.query(`DELETE FROM identity.refresh_token_families WHERE user_id = $1`, [subjectId]);
         await client.query(`DELETE FROM identity.provider_links WHERE user_id = $1`, [subjectId]);
@@ -2268,22 +2315,23 @@ export class AccountDeleteWorkflow extends WorkflowEntrypoint<Env, { subjectId: 
       return true;
     });
 
-    await step.do('purge-terminal-reputation-balance', async () => {
+    await runStep('purge-terminal-reputation-balance', async () => {
       await transaction(this.env.DB_JOBS_FRESH, async (client) => {
         const subject = await client.query<{ status: string }>(
           `SELECT status FROM trust.lock_reputation_subject($1::pg_catalog.uuid)`, [subjectId]);
         if (subject.rows[0]?.status !== 'deleted') throw new Error('privacy_subject_not_terminal');
+        await checkHoldAfterSubjectLock(client, subjectId);
         await client.query(`DELETE FROM trust.reputation_balances WHERE user_id = $1`, [subjectId]);
       });
       return true;
     });
 
-    await step.do('reset-presentation-preferences', async () => {
+    await runStep('reset-presentation-preferences', async () => {
       await transaction(this.env.DB_PRIVACY_FRESH, client => resetPresentationPreferences(client, subjectId));
       return true;
     });
 
-    await step.do('fence-standard-media-sessions-for-deletion', async () => {
+    await runStep('fence-standard-media-sessions-for-deletion', async () => {
       await transaction(this.env.DB_JOBS_FRESH, async (client) => {
         await client.query(`UPDATE media.upload_sessions SET status = 'expired'
           WHERE user_id = $1 AND purpose = 'standard' AND status IN ('pending', 'queued')`, [subjectId]);
@@ -2291,7 +2339,7 @@ export class AccountDeleteWorkflow extends WorkflowEntrypoint<Env, { subjectId: 
       return true;
     });
 
-    await step.do('purge-media-and-mark-locator', async () => {
+    await runStep('purge-media-and-mark-locator', async () => {
       if (!this.env.MEDIA_APPROVED || !this.env.MEDIA_QUARANTINE) throw new Error('media_purge_not_configured');
       if (!this.env.PRIVATE_EXPORTS) throw new Error('private_exports_not_configured');
       const objects = await query<{ id: string; object_key: string; sha256: string | null }>(this.env.DB_JOBS_FRESH, `SELECT id, object_key, sha256 FROM media.objects WHERE owner_id = $1 AND deleted_at IS NULL`, [subjectId]);
@@ -2355,17 +2403,19 @@ export class AccountDeleteWorkflow extends WorkflowEntrypoint<Env, { subjectId: 
       return objects.rows.length + uploads.rows.length + deletedExports;
     });
 
-    await step.do('verify-support-deletion-locations', async () => {
+    await runStep('verify-support-deletion-locations', async () => {
       const pending = await transaction(this.env.DB_PRIVACY_FRESH, client => reconcileSupportPrivacyDeletionLocations(client, subjectId));
       if (pending > 0) throw new Error('support_privacy_deletion_pending');
       return true;
     });
 
-    await step.do('complete-request-and-tombstone', async () => {
+    await runStep('complete-request-and-tombstone', async () => {
       const evidence = new TextEncoder().encode(`${subjectId}:${requestId}:${new Date().toISOString()}`);
       const digest = await crypto.subtle.digest('SHA-256', evidence);
       const evidenceHash = Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, '0')).join('');
       await transaction(this.env.DB_PRIVACY_FRESH, async (client) => {
+        await client.query('SELECT id FROM identity.users WHERE id = $1 FOR UPDATE', [subjectId]);
+        await checkHoldAfterSubjectLock(client, subjectId);
         if (await reconcileSupportPrivacyDeletionLocations(client, subjectId) > 0) throw new Error('support_privacy_deletion_pending');
         await client.query(`INSERT INTO privacy.deletion_tombstones (subject_id, evidence_hash) VALUES ($1, $2) ON CONFLICT (subject_id) DO UPDATE SET completed_at = now(), evidence_hash = EXCLUDED.evidence_hash`, [subjectId, evidenceHash]);
         await client.query(
