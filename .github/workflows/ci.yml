@@ -134,7 +134,7 @@ jobs:
           trap 'docker stop "$fixture" >/dev/null' EXIT
           port=$(docker port "$fixture" 5432/tcp | cut -d: -f2)
           ready() { docker exec "$fixture" pg_isready -h 127.0.0.1 -U fixture_root -d postgres >/dev/null; }
-          for attempt in {1..30}; do
+          for _ in {1..30}; do
             if ready; then break; fi
             sleep 1
           done
