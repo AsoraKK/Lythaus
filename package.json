@@ -127,7 +127,7 @@
   },
   "devDependencies": {
     "@openapitools/openapi-generator-cli": "^2.41.0",
-    "@redocly/cli": "^2.84.0",
+    "@redocly/cli": "^2.87.0",
     "@stoplight/spectral-cli": "6.17.1",
     "@types/jest": "^30.0.0",
     "@types/pg": "^8.23.1",
