@@ -1,0 +1,20 @@
+query DisposableAdminPool($account: string!, $id: string!, $start: Time!, $end: Time!) {
+  viewer {
+    accounts(filter: {accountTag: $account}) {
+      pool: hyperdrivePoolSizesAdaptiveGroups(
+        limit: 10000
+        filter: {configId: $id, datetime_geq: $start, datetime_leq: $end}
+      ) {
+        dimensions { configId coloCode datetimeMinute }
+        max { waitingClients }
+      }
+      activity: hyperdriveQueriesAdaptiveGroups(
+        limit: 10000
+        filter: {configId: $id, datetime_geq: $start, datetime_leq: $end}
+      ) {
+        dimensions { configId coloCode datetimeMinute }
+        count
+      }
+    }
+  }
+}

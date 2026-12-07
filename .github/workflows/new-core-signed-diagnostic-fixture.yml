@@ -2,7 +2,7 @@ name: Signed Admin identity fixture
 
 on:
   pull_request:
-    branches: [codex/serving-admin-subject-probe-20261202]
+    branches: [codex/serving-admin-subject-probe-20261202, codex/admin-owner-window-proposal]
 
 permissions:
   contents: read
@@ -21,6 +21,8 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: node node_modules/typescript/bin/tsc -p tsconfig.native.json --noEmit
       - run: node --experimental-strip-types --experimental-test-module-mocks --test apps/lythaus-admin-api/tests/*.test.mjs
+      - name: Rehearse disposable Worker admission, restoration and telemetry classification
+        run: node --experimental-strip-types --test scripts/tests/new-core-admin-owner-window.proposal.mjs scripts/tests/admin-window-disposable.workerd.mjs scripts/tests/admin-window-analytics.test.mjs
       - name: Run signed request through the standalone Worker against disposable Postgres
         run: |
           docker run --rm --network none --user postgres \
@@ -29,4 +31,4 @@ jobs:
             --workdir /work --env PG_STAGE2_BIN=/usr/lib/postgresql/17/bin \
             --entrypoint /usr/local/bin/node \
             postgres:17@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f \
-            --experimental-strip-types --experimental-test-module-mocks scripts/tests/new-core-signed-diagnostic.pg17.mjs
+            --experimental-strip-types --experimental-test-module-mocks scripts/tests/new-core-signed-diagnostic.pg17.mjs --bounded-window
