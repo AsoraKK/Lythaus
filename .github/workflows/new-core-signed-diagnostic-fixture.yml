@@ -2,7 +2,7 @@ name: Signed Admin identity fixture
 
 on:
   pull_request:
-    branches: [codex/serving-admin-subject-probe-20261202, codex/admin-owner-window-proposal]
+    branches: [codex/serving-admin-subject-probe-20261202, codex/admin-owner-window-proposal, codex/admin-disposable-window-gate]
 
 permissions:
   contents: read
