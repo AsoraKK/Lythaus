@@ -257,7 +257,7 @@ test('only an acknowledged owner-reviewed first full upload at this release can 
     workerId:'1'.repeat(32),versionId:'55555555-5555-4555-8555-555555555555',servingVersionId:transition.destination.isolatedAdminVersions.servingVersionId,
     previousDeploymentId:transition.destination.isolatedAdminVersions.servingDeploymentId,subjectKeySourceVersionId:transition.destination.isolatedAdminVersions.servingVersionId,
     servingTrafficPercent:100,moduleSha256:'a'.repeat(64),assetsSha256:'b'.repeat(64)};
-  const archive = execFileSync('python3',['-I','-c',`import io,sys,zipfile
+  const archive = execFileSync(process.platform === 'win32' ? 'python.exe' : 'python3',['-I','-c',`import io,sys,zipfile
 out=io.BytesIO()
 with zipfile.ZipFile(out,'w') as z: z.writestr('first-full-admin.json',sys.stdin.buffer.read())
 sys.stdout.buffer.write(out.getvalue())`],{input:JSON.stringify(receipt)});

@@ -22,7 +22,7 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as z:
         raise ValueError()
     sys.stdout.buffer.write(z.read(files[0]))`;
   try {
-    return JSON.parse(execFileSync('python3',['-I','-c',program],{input:bytes,maxBuffer:4096,
+    return JSON.parse(execFileSync(process.platform === 'win32' ? 'python.exe' : 'python3',['-I','-c',program],{input:bytes,maxBuffer:4096,
       timeout:5000,stdio:['pipe','pipe','ignore']}));
   } catch { throw new Error('first full Admin stage receipt archive is invalid'); }
 }

@@ -136,20 +136,25 @@ jobs:
           JS
           export POSTGRES_PASSWORD
           POSTGRES_PASSWORD=$(openssl rand -hex 24)
-          fixture=$(docker run --detach --rm --network host --env POSTGRES_PASSWORD --env PGPORT="$port" \
-            postgres:17@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f \
-            -c listen_addresses=127.0.0.1 -c port="$port" -c cluster_name=fixture-xwkb9quljkzd)
-          trap 'docker stop "$fixture" >/dev/null' EXIT
-          ready() {
-            docker exec "$fixture" sh -c 'test "$(head -n 1 "$PGDATA/postmaster.pid" 2>/dev/null)" = 1 &&
-              pg_isready -q -h 127.0.0.1 -p "$PGPORT" -U postgres -d postgres'
-          }
-          for ((i=0; i<30; i++)); do
-            if ready; then break; fi
-            sleep 1
-          done
-          ready
-          SYNTHETIC_PG_URL="postgresql://postgres:${POSTGRES_PASSWORD}@127.0.0.1:$port/postgres" node scripts/tests/new-core-managed-role-inventory.pg17.mjs
+          run_fixture() (
+            export POSTGRES_USER="$1"
+            fixture=$(docker run --detach --rm --network host --env POSTGRES_USER --env POSTGRES_PASSWORD --env PGPORT="$port" \
+              postgres:17@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f \
+              -c listen_addresses=127.0.0.1 -c port="$port" -c cluster_name=fixture-xwkb9quljkzd)
+            trap 'docker stop "$fixture" >/dev/null' EXIT
+            ready() {
+              docker exec "$fixture" sh -c 'test "$(head -n 1 "$PGDATA/postmaster.pid" 2>/dev/null)" = 1 &&
+                pg_isready -q -h 127.0.0.1 -p "$PGPORT" -U "$POSTGRES_USER" -d postgres'
+            }
+            for ((i=0; i<30; i++)); do
+              if ready; then break; fi
+              sleep 1
+            done
+            ready
+            SYNTHETIC_PG_URL="postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@127.0.0.1:$port/postgres" node "$2"
+          )
+          run_fixture postgres scripts/tests/new-core-managed-role-inventory.pg17.mjs
+          run_fixture fixture_root scripts/tests/new-core-production-service-memberships.pg17.mjs
       - name: Prepare a disposable non-bootstrap postgres owner for managed-role tests
         run: |
           node --input-type=module <<'JS'

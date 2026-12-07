@@ -69,7 +69,7 @@ test('the rollback CLI cannot authorize a source repoint without a snapshot and 
 });
 
 test('production and owner activation workflows enforce the authority checks before each restore', () => {
-  const read = file => readFileSync(new URL('../../.github/workflows/' + file,import.meta.url),'utf8');
+  const read = file => readFileSync(new URL('../../.github/workflows/' + file,import.meta.url),'utf8').replaceAll('\r\n','\n');
   const release = read('production-release.yml'), workers = read('native-workers-deploy.yml'), owner = read('native-workers-owner-testing-activate.yml');
   assert.match(release,/inputs\.release_mode != 'app_only'\n\s+run: node scripts\/ci\/verify-cloudflare-hyperdrive-targets\.mjs --ordinary-release-target/);
   assert.ok(workers.indexOf('--ordinary-release-target') >= 0 && workers.indexOf('--ordinary-release-target') < workers.indexOf('wrangler@'));

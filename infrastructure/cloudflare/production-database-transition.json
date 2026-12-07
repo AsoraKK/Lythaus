@@ -72,9 +72,24 @@
         "grantSha256": null,
         "graphSha256": null
       },
-      "lythaus_privacy": null,
-      "lythaus_runtime": null,
-      "lythaus_jobs": null
+      "lythaus_privacy": {
+        "roleId": "vh7k6gc2ep8n",
+        "providerName": "lythaus-production-privacy",
+        "grantSha256": null,
+        "graphSha256": null
+      },
+      "lythaus_runtime": {
+        "roleId": "ewk14m4mlqyx",
+        "providerName": "lythaus-production-runtime",
+        "grantSha256": null,
+        "graphSha256": null
+      },
+      "lythaus_jobs": {
+        "roleId": "hmrt4jathnoj",
+        "providerName": "lythaus-production-jobs",
+        "grantSha256": null,
+        "graphSha256": null
+      }
     },
     "productionAdminDiagnostic": {
       "uiIssuerSha256": "3f706c248a4d0dc0950dd428a993ab52eddc52ae0e93e42376a9a11b3386bdd8",
