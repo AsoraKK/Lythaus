@@ -21,6 +21,8 @@ try {
   const catalog = read('new-core-managed-production-contract.sql');
   await root.query(`CREATE ROLE postgres CREATEROLE NOINHERIT; ALTER DATABASE postgres OWNER TO postgres;
     SET ROLE postgres; CREATE SCHEMA identity; CREATE SCHEMA system; CREATE SCHEMA privacy;
+    CREATE TYPE public.fixture_state AS ENUM ('active');
+    CREATE FUNCTION public.fixture_active(public.fixture_state) RETURNS boolean LANGUAGE sql AS 'SELECT true';
     CREATE TABLE identity.users(id int,status text,deleted_at timestamptz);
     CREATE TABLE identity.admin_memberships(user_id int,role text,active boolean,revoked_at timestamptz,access_subject_hmac bytea);
     CREATE TABLE identity.email_credentials(user_id int); CREATE TABLE identity.provider_links(user_id int);
@@ -35,8 +37,13 @@ try {
     const login='pscale_api_'+p.roleId;
     await root.query(`CREATE ROLE ${p.group} NOLOGIN NOINHERIT; CREATE ROLE ${login} LOGIN NOINHERIT`);
     const values=[login,p.group,'xwkb9quljkzd'];
+    await root.query('SET search_path=pg_catalog,public');
+    const {rows:[publicPath]}=await root.query(catalog,values);
+    await root.query('SET search_path=pg_catalog');
     const {rows:[before]}=await root.query(catalog,values);
     assert.equal(before.class_boundary,true);
+    assert.notEqual(publicPath.grant_sha256,before.grant_sha256);
+    assert.equal(publicPath.graph_sha256,before.graph_sha256);
     const edge=`GRANT ${p.group} TO ${login} WITH INHERIT TRUE, SET FALSE, ADMIN FALSE GRANTED BY postgres`;
     await root.query('BEGIN');
     await root.query(edge);
@@ -44,7 +51,7 @@ try {
     assert.equal(after.candidate_boundary && after.class_boundary,true);
     assert.equal(before.grant_sha256,after.grant_sha256);
     await root.query('ROLLBACK');
-    pins.push([p,before,after]);
+    pins.push([p,before,after,publicPath]);
   }
   const exact=renderServiceMemberships('transaction');
   const invoke=async packet => {
@@ -63,6 +70,13 @@ try {
   const fixture=useFixturePins(exact);
   const afterCheck=useFixturePins(serviceMembershipChecks(true));
   const beforeCheck=useFixturePins(serviceMembershipChecks(false));
+  const publicPins=(text)=>pins.reduce((sql,[,before,,publicPath])=>
+    sql.replaceAll(before.grant_sha256,publicPath.grant_sha256),text);
+  await root.query('SET search_path=pg_catalog,public');
+  assert.equal((await root.query(publicPins(beforeCheck))).rows[0].accepted,false);
+  await assert.rejects(invoke(publicPins(fixture)),/service_role_before_drift/);
+  assert.equal(await edges(),0);
+  await root.query('SET search_path=pg_catalog');
   assert.equal((await root.query(beforeCheck)).rows[0].accepted,true);
   assert.equal((await root.query(afterCheck)).rows[0].accepted,false);
   await assert.rejects(invoke(fixture.replaceAll(pins.at(-1)[2].graph_sha256,'0'.repeat(64))),/service_role_after_drift/);

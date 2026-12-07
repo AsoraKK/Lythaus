@@ -40,6 +40,7 @@ export function serviceMembershipChecks(after) {
       FROM proposed p JOIN pg_roles c ON c.rolname=p.login JOIN pg_roles g ON g.rolname=p.grp
       CROSS JOIN LATERAL (${catalog}) x
     ) SELECT current_database()='postgres' AND NOT pg_is_in_recovery()
+        AND current_setting('search_path')='pg_catalog'
         AND current_setting('server_version_num')::int / 10000=17
         AND 'xwkb9quljkzd'=ANY(regexp_split_to_array(current_setting('cluster_name'),'[^a-z0-9]+'))
         AND count(*)=3 AND count(*) FILTER (WHERE accepted)=3

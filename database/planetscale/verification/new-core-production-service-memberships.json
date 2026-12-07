@@ -2,21 +2,21 @@
   {
     "group": "lythaus_jobs",
     "roleId": "hmrt4jathnoj",
-    "classAclSha256": "09987b9b50c427895e71a2a32ea85972b91e1b1bdf84a5b48162306df7ec1497",
+    "classAclSha256": "f49cec80056f86f1afc8a198add52ef87201b17a22dfc6b6e2c75d547a0a3d1d",
     "beforeGraphSha256": "93e55126ebc07ce0a282c2145b4f1e964be1dc4b25c70ff608a8736bf0001598",
     "forecastGraphSha256": "1edb6045dd9c78283bdc5996c2a486d3d2cc9304937267eb1db6cc0d17a9b771"
   },
   {
     "group": "lythaus_privacy",
     "roleId": "vh7k6gc2ep8n",
-    "classAclSha256": "fb5956de2085375579eb2066b1f9ad2a5ef4dcedbfd56f849ddd304e916a7fcf",
+    "classAclSha256": "a196cb586b2a86317e0a2dc537c4640af9cfb98c90379a681b2a266f46b8dcd2",
     "beforeGraphSha256": "f02f615e21f6e8e6126ee65b1fe751ab2ebd3959a062c04be58ef0a65d2d0079",
     "forecastGraphSha256": "df821e4e9656851b080c857f8c63cbee3420b557ede2e6f362bf54e49f4608d1"
   },
   {
     "group": "lythaus_runtime",
     "roleId": "ewk14m4mlqyx",
-    "classAclSha256": "9ea887ff05baf280c5ac537757fbabcac39887ba1c9eeaff9a6237c781718a87",
+    "classAclSha256": "f6187743eb3750f3888d7d676ad8382d4fc9d98ee8af2738549867ac6e671442",
     "beforeGraphSha256": "cf862366eac6a62bf72d883026b434055be2694fc33416bfbaa49124d53f83cd",
     "forecastGraphSha256": "dcbaac7659193021c8751631d03fead37197aa9af93b50a5e243e9549ac69e8c"
   }
