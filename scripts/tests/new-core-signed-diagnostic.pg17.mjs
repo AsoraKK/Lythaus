@@ -31,19 +31,22 @@ const accessKey = randomBytes(32).toString('hex');
 const nativeHost = 'a'.repeat(32) + '.workers.alt';
 const requests = [];
 let db = 'postgres';
+let originFault;
 class LocalTransport extends pg.Client {
   constructor(config) {
     assert.equal(config.host, nativeHost);
     assert.equal(config.user, 'synthetic-proxy');
     const activityFixture = config.database === 'lythaus_diag_1243_fixture';
-    super({ ...config, ...local, database: activityFixture ? config.database : db,
+    super({ ...config, ...local, ...(activityFixture && originFault ? {port: originFault.port} : {}),
+      database: activityFixture ? config.database : db,
       user: activityFixture ? 'fixture_1243_reader' : login });
+    this.originFault = activityFixture ? originFault : undefined;
     this.trace = [];
     requests.push(this.trace);
   }
   query(sql, ...args) {
     this.trace.push(sql);
-    return super.query(sql, ...args);
+    return super.query(this.originFault ? this.originFault.onQuery(sql) : sql, ...args);
   }
 }
 mock.module('pg', { namedExports: { Client: LocalTransport, DatabaseError: pg.DatabaseError } });
@@ -89,7 +92,7 @@ let running = false;
 try {
   exec('initdb', ['-D', data, '-U', 'fixture_owner', '-A', 'trust', '--no-locale', '--encoding=UTF8']);
   exec('pg_ctl', ['-D', data, '-l', path.join(tmp, 'server.log'), '-w', '-o',
-    '-h 127.0.0.1 -p ' + port + ' -c cluster_name=xwkb9quljkzd -c log_min_messages=panic -c log_min_error_statement=panic', 'start'], 'ignore');
+    '-h 127.0.0.1 -p ' + port + ' -c cluster_name=xwkb9quljkzd -c max_connections=25 -c superuser_reserved_connections=3 -c reserved_connections=0 -c log_min_messages=panic -c log_min_error_statement=panic', 'start'], 'ignore');
   running = true;
   await root.connect();
   await root.query(`CREATE ROLE ${login} LOGIN;
@@ -155,9 +158,13 @@ try {
     activityEnv.FIXTURE_POOL = Object.assign(Object.create(native), {database:'lythaus_diag_1243_fixture'});
     assert.equal((await activity.fetch(health, activityEnv)).status, 200);
     assert.equal(requests.length, 1);
-    assert.equal(requests[0][0], 'BEGIN READ ONLY');
-    assert.equal(requests[0].at(-1), 'COMMIT');
+    assert.equal(requests[0].length, 1);
+    assert.match(requests[0][0], /^SET TRANSACTION READ ONLY;/);
     console.log('PASS private hosted pool activity fixture through disposable PostgreSQL role, database and transaction');
+    const { rehearseOriginDeadlines } = await import('./fixtures/admin-window/origin-deadlines.mjs');
+    await rehearseOriginDeadlines({ root, local, activity, binding: activityEnv.FIXTURE_POOL,
+      setFault(fault) { originFault = fault; },
+    });
   }
 } finally {
   await root.end().catch(() => {});
