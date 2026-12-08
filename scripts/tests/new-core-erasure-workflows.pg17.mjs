@@ -14,6 +14,7 @@ import { loadJobsModule } from '../../apps/lythaus-jobs/tests/helpers/load-jobs-
 import publicApi from '../../apps/lythaus-public-api/src/index.ts';
 import { runObjectRace } from './helpers/new-core-erasure-r2.mjs';
 import { inspectRetainedExportInventory } from '../ci/inspect-retained-export-inventory.mjs';
+import { exerciseServingJobs } from './helpers/exact-serving-jobs.mjs';
 
 const target = new URL(process.env.PLANETSCALE_PG17_TEST_DATABASE_URL);
 assert.equal(target.hostname, '127.0.0.1');
@@ -424,6 +425,14 @@ test('four-pool serving intake, real export workflow and deferred storage cleanu
     await Promise.allSettled([racingExport]);
   }
 });
+if (process.env.FOUR_POOL_REVIEW_JOBS_WORKTREE) {
+  test('four-pool exact serving Jobs schedule, source fence and signed export', async t => {
+    const storage = await retainedExportBucket(t);
+    const owner = await subject();
+    const token = await signAccessToken({userId:owner.id,privateKeyPem:signingKey,keyId});
+    await exerciseServingJobs({sql,value,env,token,owner,storage});
+  });
+}
 test('completed retained export disposition needs matching receipt and absence before account erasure resumes',async t=>{
   const actor=await subject(), outsider=await subject();
   const bucket=await retainedExportBucket(t);
