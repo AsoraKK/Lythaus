@@ -21,7 +21,7 @@ export async function nativePostgresActivityFixture(connectionString, kind, bind
     external: ['cloudflare:workers'],
     banner: { js: "import { createRequire } from 'node:module'; const require = createRequire('file:///fixture.mjs');" },
     plugins: [{ name: 'activity-disposable-pg-transport', setup(builder) {
-      builder.onLoad({ filter: /packages\/db\/src\/index\.ts$/ }, args => {
+      builder.onLoad({ filter: /packages[\\/]db[\\/]src[\\/]index\.ts$/ }, args => {
         const original = readFileSync(args.path, 'utf8');
         const start = original.indexOf('export async function query<'), end = original.indexOf('export function assertVerifyFull(');
         assert.ok(start > 0 && end > start);
