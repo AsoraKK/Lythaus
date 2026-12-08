@@ -61,6 +61,16 @@ export async function applyHoldRequest(client, id) {
     }
   });
 }
+export async function overdueReconciliation(client) {
+  const {rows} = await client.query(`SELECT id,
+    CASE phase WHEN 'cleaning' THEN 'private_purge' WHEN 'admitted' THEN 'source_delete' ELSE 'private_upload' END AS operation
+    FROM recovery_trial.intents WHERE
+      (phase='cleaning' AND cleanup_started_at <= clock_timestamp() - interval '5 minutes') OR
+      (phase='admitted' AND delete_started_at <= clock_timestamp() - interval '5 minutes') OR
+      (phase='copying' AND put_started_at <= clock_timestamp() - interval '5 minutes')
+    ORDER BY id`);
+  return rows;
+}
 function verify(snapshot, row, pin) {
   if (snapshot.metadata?.intent !== row.id || snapshot.metadata?.sourceVersion !== row.source_version ||
       snapshot.size !== row.size || snapshot.sha !== row.sha || !pin || snapshot.version !== pin) {
@@ -100,23 +110,25 @@ export async function erase(client, id, {source, vault, verifier, deleteOriginal
     let archived = await vault.head(id);
     if (!archived) {
       if (row.copy_version || !current) throw new Error('pinned_recovery_copy_missing');
+      if (row.put_started_at) throw new Error('private_upload_outcome_unknown');
       const original = await snapshot(await source.get(row.source_key));
       if (original.version !== row.source_version || original.sha !== row.sha || original.size !== row.size) {
         throw new Error('source_receipt_mismatch');
       }
       await checkpoint('before-copy');
+      await client.query('UPDATE recovery_trial.intents SET put_started_at=clock_timestamp() WHERE id=$1',[id]);
       archived = await vault.put(id, original.bytes, {
         onlyIf:new Headers({'If-None-Match':'*'}), sha256:row.sha,
         customMetadata:{intent:id,sourceVersion:row.source_version},
       });
       await checkpoint('after-copy');
       if (!archived?.version) throw new Error('recovery_put_unconfirmed');
-    }
+    } else if (!row.copy_version && !row.put_started_at) throw new Error('unattributed_recovery_copy');
     const copyVersion = row.copy_version ?? archived.version;
     await checkpoint('before-verification');
     verify(await snapshot(await verifier.get(id)), row, copyVersion);
     if (!row.copy_version) {
-      await client.query('UPDATE recovery_trial.intents SET copy_version=$2 WHERE id=$1', [id,copyVersion]);
+      await client.query('UPDATE recovery_trial.intents SET copy_version=$2,put_started_at=NULL WHERE id=$1', [id,copyVersion]);
       row = await entry(client,id);
     }
     if (current) {
@@ -126,7 +138,8 @@ export async function erase(client, id, {source, vault, verifier, deleteOriginal
       if ((await source.head(row.source_key))?.version !== row.source_version) throw new Error('source_version_changed');
       const admitted = await subjectTransaction(client, row.subject, async () => {
         if (await stickyHold(client,row)) return false;
-        await client.query("UPDATE recovery_trial.intents SET phase='admitted' WHERE id=$1", [id]);
+        await client.query(`UPDATE recovery_trial.intents SET phase='admitted',
+          delete_started_at=coalesce(delete_started_at,clock_timestamp()) WHERE id=$1`, [id]);
         return true;
       });
       if (!admitted) return 'held';
@@ -135,7 +148,7 @@ export async function erase(client, id, {source, vault, verifier, deleteOriginal
     if (await source.head(row.source_key)) throw new Error('original_removal_unconfirmed');
     await subjectTransaction(client,row.subject,async () => {
       await stickyHold(client,row);
-      await client.query("UPDATE recovery_trial.intents SET phase='removed', resolved_at=clock_timestamp() WHERE id=$1", [id]);
+      await client.query("UPDATE recovery_trial.intents SET phase='removed', delete_started_at=NULL,resolved_at=clock_timestamp() WHERE id=$1", [id]);
     });
     return (await entry(client,id)).held ? 'held' : 'removed';
   });
@@ -167,15 +180,18 @@ export async function cleanup(client, id, {source, vault, verifier, checkpoint =
       if (copy) {
         // An abandoned failed copy may be cleaned only with a positively attributed object.
         if (row.phase === 'copying' && !row.copy_version) {
-          if (copy.customMetadata?.intent !== id || copy.customMetadata?.sourceVersion !== row.source_version || !copy.version) {
+          if (!row.put_started_at || copy.customMetadata?.intent !== id ||
+              copy.customMetadata?.sourceVersion !== row.source_version || !copy.version) {
             throw new Error('unknown_recovery_copy');
           }
           await client.query('UPDATE recovery_trial.intents SET copy_version=$2 WHERE id=$1', [id,copy.version]);
         } else verify(await snapshot(copy),row,row.copy_version);
       } else if (row.phase === 'removed' || row.copy_version) throw new Error('pinned_recovery_copy_missing');
+      else if (row.put_started_at) return 'reconcile_pending_upload';
       const admitted = await subjectTransaction(client,row.subject,async () => {
         if (await stickyHold(client,row)) return false;
-        await client.query("UPDATE recovery_trial.intents SET abandoned=(phase='copying'),phase='cleaning' WHERE id=$1", [id]);
+        await client.query(`UPDATE recovery_trial.intents SET abandoned=(phase='copying'),
+          phase='cleaning',cleanup_started_at=clock_timestamp() WHERE id=$1`, [id]);
         return true;
       });
       if (!admitted) return 'held';
@@ -190,7 +206,8 @@ export async function cleanup(client, id, {source, vault, verifier, checkpoint =
     }
     if (await verifier.head(id)) throw new Error('cleanup_unconfirmed');
     await client.query(`UPDATE recovery_trial.intents SET phase=CASE WHEN abandoned THEN 'abandoned' ELSE 'cleaned' END,
-      subject=NULL,source_key=NULL,source_version=NULL,copy_version=NULL,sha=NULL,size=NULL WHERE id=$1`, [id]);
+      subject=NULL,source_key=NULL,source_version=NULL,copy_version=NULL,sha=NULL,size=NULL,
+      put_started_at=NULL,delete_started_at=NULL,cleanup_started_at=NULL WHERE id=$1`, [id]);
     return (await entry(client,id)).phase;
   });
 }
@@ -205,6 +222,7 @@ export async function installJournal(client) {
     CREATE TABLE recovery_trial.intents(
       id uuid PRIMARY KEY, source_key text UNIQUE, subject uuid REFERENCES identity.users(id),
       source_version text, copy_version text, size integer, sha text, held boolean NOT NULL DEFAULT false,
+      put_started_at timestamptz, delete_started_at timestamptz, cleanup_started_at timestamptz,
       abandoned boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
       resolved_at timestamptz, phase text NOT NULL DEFAULT 'fresh' CHECK
         (phase IN ('fresh','copying','admitted','removed','cleaning','cleaned','abandoned')));
