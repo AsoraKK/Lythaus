@@ -252,12 +252,33 @@ test('release-scope evidence: news and rewards routes exercise the deferred perm
     assert.equal(featureDenials.get(relation),'42501',path+' '+response.status+' '+await response.text());
   }
 });
-test('scheduled Jobs outbox delivery keeps the row and dispatches it once',async()=>{
-  const id=uuidv7(),sent=[];
+test('unbound scheduled Jobs skips physical recovery scans, releases expired quota and delivers unrelated work once',async()=>{
+  const id=uuidv7(),sent=[],actor=await subject(),upload=uuidv7(),caseId=uuidv7();
   await sql("INSERT INTO system.outbox_events(id,event_type,aggregate_type,aggregate_id,payload) VALUES($1,'fixture.delivery','fixture',$1,'{}')",[id]);
+  await sql("INSERT INTO media.upload_sessions(id,user_id,object_key,content_type,expected_bytes,checksum_sha256,expires_at) VALUES($1,$2,$3,'image/png',1,$4,now()-interval '1 hour')",
+    [upload,actor.id,`quarantine/${actor.id}/${upload}/g1`,'a'.repeat(64)]);
+  await sql('INSERT INTO media.storage_ledger(user_id,bytes_reserved) VALUES($1,1)', [actor.id]);
+  await sql("INSERT INTO moderation.cases(id,content_type,content_id,policy_version,source_event_id) VALUES($1,'image',$1,'fixture',$1)", [caseId]);
+  await sql(`INSERT INTO moderation.authenticity_alpha(case_id,owner_id,content_kind,content_type,input_hash,original_key,state,consent_version,expires_at)
+    VALUES($1,$2,'image','image/png',$3,$4,'uploading','fixture',now()-interval '1 hour')`,[caseId,actor.id,'a'.repeat(64),`alpha-original/${actor.id}/${caseId}/g1`]);
   const queue={async send(event){if(event.eventId===id)sent.push(id);}};
-  const bindings={...env,AUDIT_QUEUE:queue};
-  for(let pass=0;pass<2;pass++) await jobs.default.scheduled({},bindings);
+  function bounded(group) {
+    const url=new URL(binding(group).connectionString);
+    url.searchParams.set('options','-c lock_timeout=1s');
+    return {connectionString:url.href};
+  }
+  const bindings={...env,AUDIT_QUEUE:queue,DB_JOBS_FRESH:bounded('lythaus_jobs'),DB_PRIVACY_FRESH:bounded('lythaus_privacy')};
+  await sql('BEGIN');
+  try {
+    await sql('LOCK TABLE privacy.export_manifests,moderation.authenticity_alpha,moderation.authenticity_beta IN ACCESS EXCLUSIVE MODE');
+    await jobs.default.scheduled({},bindings);
+  } finally { await sql('ROLLBACK'); }
+  assert.deepEqual((await sql('SELECT status,quarantine_deleted_at FROM media.upload_sessions WHERE id=$1',[upload])).rows[0],
+    {status:'expired',quarantine_deleted_at:null});
+  assert.equal(await value('SELECT bytes_reserved::int FROM media.storage_ledger WHERE user_id=$1',[actor.id]),0);
+  await jobs.default.scheduled({},{...bindings,AUTHENTICITY_ALPHA_ENABLED:'true',AUTHENTICITY_BETA_STORAGE_ENABLED:'true'});
+  assert.deepEqual((await sql('SELECT state,purge_state,purged_at FROM moderation.authenticity_alpha WHERE case_id=$1',[caseId])).rows[0],
+    {state:'expired',purge_state:'pending',purged_at:null});
   assert.equal(await value('SELECT dispatched_at IS NOT NULL FROM system.outbox_events WHERE id=$1',[id]),true);
   assert.deepEqual(sent,[id]);
 });

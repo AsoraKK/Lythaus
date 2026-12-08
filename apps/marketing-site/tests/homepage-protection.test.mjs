@@ -41,7 +41,7 @@ const allocatedJobsDiagnosticFiles = new Map([
   // Exact comment hooks independently reviewed at 211f0e064b501ec6ed680c891ee36bd3e38d8a41.
   // PR #1127 adds independently reviewed, default-off feedback and privacy hooks.
   // The proposed cutover erasure changes share this entrypoint with the existing diagnostic.
-  ['apps/lythaus-jobs/src/index.ts', '7128517a0a49ab996c5cc9eea97a169259047be7'],
+  ['apps/lythaus-jobs/src/index.ts', '1719a19c42478f070ba0271967556213bccd2da7'],
   // Ordinary links retain their token/password form while invitations require the matching address.
   ['apps/lythaus-public-api/src/index.ts', '4c5426f5016648154e1b47dde71c7d49e45e6942'],
   ['apps/lythaus-jobs/src/reputation-session-diagnostic.ts', '058811914e95c404369a31d696c834b4d43d77f8'],
@@ -1431,7 +1431,7 @@ test('erasure allocations require the exact Jobs and beta purge bytes and reject
   const currentJobs = git('hash-object', `--path=${jobs}`, jobs);
   assertAllocatedJobsDiagnosticFile(jobs, currentJobs);
   assertBetaPurgeAllocation(betaPurgeFile, upstreamBeta, beta);
-  for (const previous of [oldJobs, beforeObjectHoldChecks, '465365fb372afb867ceda8af739068a5bee6ce38']) {
+  for (const previous of [oldJobs, beforeObjectHoldChecks, '465365fb372afb867ceda8af739068a5bee6ce38', '7128517a0a49ab996c5cc9eea97a169259047be7']) {
     assert.throws(() => assertAllocatedJobsDiagnosticFile(jobs, previous), assert.AssertionError);
   }
   assert.throws(() => assertBetaPurgeAllocation(betaPurgeFile, upstreamBeta, upstreamBeta), assert.AssertionError);

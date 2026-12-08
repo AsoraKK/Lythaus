@@ -1964,11 +1964,11 @@ export async function reconcileExpiredStandardMediaSessions(env: Env): Promise<v
     `SELECT id, user_id FROM media.upload_sessions
       WHERE purpose = 'standard' AND (
         (status IN ('pending', 'queued') AND expires_at <= clock_timestamp()) OR
-        (status IN ('approved', 'rejected', 'expired', 'cancelled')
+        ($2::boolean AND status IN ('approved', 'rejected', 'expired', 'cancelled')
           AND quarantine_deleted_at IS NULL
           AND expires_at <= clock_timestamp() - interval '15 minutes')
       )
-      ORDER BY expires_at, id LIMIT $1`, [STANDARD_MEDIA_CLEANUP_BATCH_SIZE]);
+      ORDER BY expires_at, id LIMIT $1`, [STANDARD_MEDIA_CLEANUP_BATCH_SIZE, Boolean(env.ERASURE_RECOVERY)]);
   for (const candidate of due.rows) {
     try {
       const cleanup = await transaction<{ quarantineKey: string; orphanDerivativeKey: string | null } | null>(env.DB_JOBS_FRESH, async client => {
@@ -2006,6 +2006,7 @@ export async function reconcileExpiredStandardMediaSessions(env: Env): Promise<v
           || !row.cleanup_pending || !row.cleanup_due) {
           return null;
         }
+        if (!env.ERASURE_RECOVERY) return null;
         let orphanDerivativeKey: string | null = null;
         if (terminalStatus !== 'approved') {
           const derivativeKey = row.object_key.endsWith('/g1')
@@ -2043,6 +2044,7 @@ export async function reconcileExpiredStandardMediaSessions(env: Env): Promise<v
 }
 
 export async function reconcileExpiredExports(env: Env): Promise<void> {
+  if (!env.ERASURE_RECOVERY) return;
   type ExpiredExport = { id: string; request_id: string; subject_id: string; object_key: string };
   let cursor: string | null = null;
   for (;;) {

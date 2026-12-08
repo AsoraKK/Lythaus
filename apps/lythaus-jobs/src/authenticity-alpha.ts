@@ -1,4 +1,4 @@
-import { purgeAlphaMedia, query, reconcileBudgetReservation, scheduleAlphaPurge, transaction, type HyperdriveBinding } from '@lythaus/db';
+import { query, reconcileBudgetReservation, scheduleAlphaPurge, transaction, type HyperdriveBinding } from '@lythaus/db';
 import type { EnvBindings } from '@lythaus/cloudflare-env';
 import type { deleteRecoverySource } from '@lythaus/media/private-recovery';
 import { uuidv7 } from '@lythaus/security';
@@ -324,5 +324,4 @@ export async function expireAlphaWork(env: AlphaEnv) {
     }
   }
   await query(env.DB_JOBS_FRESH, "UPDATE moderation.authenticity_alpha SET state='failed',lease_token=NULL,lease_until=NULL,failure_code='RETRY_EXHAUSTED',updated_at=now() WHERE attempts>=3 AND state IN ('queued','analyzing') AND (lease_until IS NULL OR lease_until<now())");
-  return purgeAlphaMedia(env.DB_JOBS_FRESH, env.MEDIA_QUARANTINE, null, env.ERASURE_RECOVERY);
 }
