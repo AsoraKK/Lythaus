@@ -181,4 +181,3 @@ test('two destination-isolated databases exercise late queue delivery, callback 
     finally { await source.query('DROP DATABASE ' + name); }
   }
 });
-

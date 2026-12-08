@@ -155,6 +155,8 @@ jobs:
           )
           run_fixture postgres scripts/tests/new-core-managed-role-inventory.pg17.mjs
           run_fixture fixture_root scripts/tests/new-core-production-service-memberships.pg17.mjs
+      - name: Rehearse source binding rollback and reconcile the three connector plans
+        run: node --experimental-strip-types --test scripts/tests/plan-new-core-service-connectors.test.mjs scripts/tests/no-import-switch-control.test.mjs scripts/tests/production-first-cutover-safety.test.mjs
       - name: Verify new-core service workflows against the recorded grants on disposable PG17
         run: node scripts/ci/run-new-core-erasure-pg17.mjs
       - name: Prepare a disposable non-bootstrap postgres owner for managed-role tests
