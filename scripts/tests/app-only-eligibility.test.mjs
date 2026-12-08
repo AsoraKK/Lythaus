@@ -57,10 +57,15 @@ test('full-stack recovery and focus changes stay outside the reviewed app-only i
       ['scripts/tests/flutter-auth.browser.mjs', '465a16a277b069612dce18529ace9d897aa22828', '57493139d5d9f247b69c271f1ff3975a8561f87f'],
       ['scripts/tests/flutter-auth.browser.mjs', 'acb42105796a23b568fe5918136fd343e6adda82', '465a16a277b069612dce18529ace9d897aa22828'],
     ];
+    const recoveryTrees = [
+      ['lib/features/authenticity', '580709ab135b740dee9a1da5821d5d36565f6539', 'ce1e7efdf2635a918381321b714562946acf1aa1'],
+      ['test/features/authenticity', '29be37bfeb066ae980d8e8a21fb8a2b22c4f1fb5', '0febc72aad98c705a7f7c6bdf19b399c59390cf8'],
+      ['lib/generated/api_client', 'ccf1e6ce41200e2dc9c4552311efb7adb1d48281', '2f30b4068fec744e51dbd7a2a7f1601b5d65ebdf'],
+    ];
     git('read-tree', 'HEAD');
     git('add', '--', 'lib/core/config/web_release_reload_gate.dart',
       'test/core/config/web_release_reload_gate_test.dart',
-      ...fullStackChanges.map(([file]) => file));
+      ...fullStackChanges.map(([file]) => file), ...recoveryTrees.map(([dir]) => dir));
     const candidateTree = git('write-tree');
     for (const name of ['lib', 'test', 'scripts/tests/flutter-auth.browser.mjs']) {
       const entries = structuredClone(REVIEWED_APP_INPUTS);
@@ -68,6 +73,11 @@ test('full-stack recovery and focus changes stay outside the reviewed app-only i
       assert.throws(() => assertReviewedEntries(entries), /reviewed app input/, name);
     }
     // Restore only the exact prior identities in the temporary index.
+    for (const [dir, prior, candidate] of recoveryTrees) {
+      assert.equal(git('rev-parse', `${candidateTree}:${dir}`), candidate, dir);
+      git('rm', '--cached', '-r', '-q', '--', dir);
+      git('read-tree', `--prefix=${dir}/`, prior);
+    }
     // A fresh squash checkout may lack their contents, but a Git tree records hashes.
     for (const [file, prior, current] of fullStackChanges) {
       assert.equal(git('ls-files', '--stage', '--', file), `100644 ${current} 0\t${file}`);

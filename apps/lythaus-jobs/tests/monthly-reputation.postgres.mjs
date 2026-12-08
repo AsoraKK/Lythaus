@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { after, before, mock, test } from 'node:test';
 import pg from 'pg';
+import { fixtureHost, localFixtureDns } from '../../../packages/db/tests/transaction-socket-fixture.mjs';
 import * as database from '@lythaus/db';
 import { uuidv7 } from '@lythaus/security';
 import { calculateMonthlyReputation, MONTHLY_REPUTATION_POLICY_VERSION, MONTHLY_REPUTATION_CATALOGUE_HASH, nextReputationMonth } from '@lythaus/contracts';
@@ -15,12 +16,15 @@ import {
   MONTHLY_REPUTATION_REQUEST_EVENT, MONTHLY_REPUTATION_SHADOW_FLAG, MONTHLY_REPUTATION_PAUSED,
 } from '../../../packages/db/src/monthly-reputation.ts';
 
-const connectionString = process.env.PLANETSCALE_PG17_TEST_DATABASE_URL;
-const target = new URL(connectionString ?? 'file:///missing');
+const target = new URL(process.env.PLANETSCALE_PG17_TEST_DATABASE_URL ?? 'file:///missing');
 if (!['127.0.0.1', 'localhost'].includes(target.hostname)
   || !(target.pathname === '/lythaus_monthly_test' || (process.env.GITHUB_ACTIONS === 'true' && target.pathname === '/postgres'))) {
   throw new Error('Monthly reputation tests require an explicitly local disposable PostgreSQL database');
 }
+target.hostname = '127.0.0.1';
+const connectionString = target.href;
+const restoreDns = localFixtureDns();
+after(restoreDns);
 
 const statements = [];
 async function transact(work, role) {
@@ -47,6 +51,7 @@ async function transact(work, role) {
 const sql = (text, values) => transact(client => client.query(text, values));
 mock.module('@lythaus/db', { namedExports: { ...database,
   query: (binding, text, values) => {
+    if (binding === privacyBinding) return transact(client => client.query(text, values), 'lythaus_privacy');
     assert.equal(binding, freshBinding);
     return transact(client => client.query(text, values), 'lythaus_jobs');
   },
@@ -65,8 +70,15 @@ const platform = registerHooks({ resolve(specifier, context, nextResolve) {
 } });
 const { default: jobsWorker } = await import('../src/index.ts');
 platform.deregister();
-const freshBinding = Object.freeze({ connectionString: 'local-fixture-binding' });
-const privacyBinding = Object.freeze({ connectionString: 'local-privacy-fixture-binding' });
+function localBinding(role) {
+  const local = new URL(target);
+  local.hostname = fixtureHost;
+  local.searchParams.set('sslmode','disable');
+  local.searchParams.set('options','-c role=' + role);
+  return Object.freeze({ connectionString:local.href });
+}
+const freshBinding = localBinding('lythaus_jobs');
+const privacyBinding = localBinding('lythaus_privacy');
 const env = { DB_JOBS_FRESH: freshBinding, DB_PRIVACY_FRESH: privacyBinding };
 const userId = uuidv7();
 const otherId = uuidv7();

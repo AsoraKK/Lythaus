@@ -45,7 +45,6 @@ class PrivateAlphaApi {
     String suffix, {
     String method = 'GET',
     Map<String, dynamic>? data,
-    bool preferProtectedUpload = false,
   }) async {
     final token = await _token();
     if (token == null) {
@@ -53,7 +52,8 @@ class PrivateAlphaApi {
     }
     final url = Uri.parse(_dio.options.baseUrl).replace(
       path: '/api/authenticity/alpha/cases$suffix',
-      queryParameters: preferProtectedUpload
+      queryParameters:
+          suffix.isEmpty && method == 'POST' && data?['contentType'] != null
           ? {'uploadTransport': 'protected-v1'}
           : null,
       fragment: null,
@@ -106,7 +106,6 @@ class PrivateAlphaApi {
     final created = await request(
       '',
       method: 'POST',
-      preferProtectedUpload: true,
       data: {
         'contentKind': text == null ? 'image' : 'text_image',
         if (text != null) 'text': text,

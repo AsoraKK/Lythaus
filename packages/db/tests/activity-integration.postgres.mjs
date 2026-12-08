@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { before, after, test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import pg from 'pg';
 import { generateKeyPair, exportJWK, exportPKCS8 } from 'jose';
 import { createAccessIssuer } from '../../../scripts/tests/fixtures/cloudflare-access-assertions.mjs';
@@ -151,7 +151,13 @@ test('native export includes subject dates, retention preserves holds, and delet
   assert.equal((await call(actorA,'POST',renderBody(state),'/api/analytics/activity')).status,200);
   const params=await privacyRequest(actorA,'export'), result=await workflow.run('export',params);
   assert.equal(result.status,'complete',JSON.stringify(result));
-  const passport=JSON.parse(await (await (await workflow.bucket('PRIVATE_EXPORTS')).get(`exports/${actorA}/${params.requestId}.json`)).text());
+  const manifest = await sql('SELECT object_key, package_hash FROM privacy.export_manifests WHERE request_id=$1', [params.requestId]);
+  assert.equal(manifest.rowCount, 1, 'The completed export must publish exactly one manifest');
+  const object = await (await workflow.bucket('PRIVATE_EXPORTS')).get(manifest.rows[0].object_key);
+  assert.ok(object, 'The published manifest must resolve to a private export object');
+  const bytes = Buffer.from(await object.arrayBuffer());
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), manifest.rows[0].package_hash);
+  const passport = JSON.parse(bytes.toString('utf8'));
   assert.deepEqual(passport.accountActivityMeasurement.activeDates,[new Date().toISOString().slice(0,10)]);
   assert.equal(passport.profile.id, actorA);
   await sql(`INSERT INTO privacy.account_active_days(user_id,active_day,consent_id,expires_at)
