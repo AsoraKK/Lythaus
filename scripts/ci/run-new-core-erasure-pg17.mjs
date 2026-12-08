@@ -163,6 +163,7 @@ async function rehearsal(port, password, reduced) {
     test('--test-name-pattern=legacy mailbox setup preserves', 'apps/lythaus-public-api/tests/auth-journey.postgres.mjs');
     test('scripts/tests/new-core-erasure-workflows.pg17.mjs');
     test('scripts/tests/new-core-existing-read-routes.pg17.mjs');
+    test('--test-timeout=90000', 'scripts/tests/new-core-private-erasure-recovery.pg17.mjs');
     for (const group of groupNames) {
       assert.deepEqual(await grantEntries(config, group, logins[group]), candidate[group]);
     }
