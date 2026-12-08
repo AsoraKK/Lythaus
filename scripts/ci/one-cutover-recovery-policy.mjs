@@ -23,10 +23,14 @@ const restoreChecks = [
   'protected_field_read_and_lookup_verified', 'required_application_key_versions_recovered',
   'required_object_versions_sizes_and_hashes_verified', 'legal_hold_inventory_and_dependencies_preserved',
 ];
-const projectionChecks = [
-  'historical_actor_ids_and_exact_action_keys_preserved', 'locked_legacy_actor', 'legacy_sign_in_surfaces_empty',
-  'existing_signed_admin_binding_preserved', 'locked_credentialless_bootstrap_principal',
-  'new_core_latch_and_completion_preserved', 'no_queued_work_lost_duplicated_or_dispatched',
+const restoredStateChecks = [
+  'restored_schema_and_effective_grants_match',
+  'restored_admin_membership_locked_credentialless_audit_principal_and_closed_bootstrap',
+  'required_application_keys_recovered_and_required_object_versions_hash_verified',
+  'protected_reads_or_evidenced_empty_inventory', 'subject_mapping_key_version_verified',
+  'readable_using_qualified_scoped_role_and_verified_tls',
+  'no_serving_bindings_queues_cron_email_cleanup_or_external_dispatch',
+  'required_objects_and_hold_dependencies_recoverable',
 ];
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -60,8 +64,8 @@ function canonicalJson(value) {
   return JSON.stringify(value);
 }
 
-export function oneCutoverRehearsalBytes({ storage, restores, projection, objectives, operatorId }) {
-  return Buffer.from(canonicalJson({ storage, restores, projection, objectives, operatorId }));
+export function oneCutoverRehearsalBytes({ workflowRunNumber, windowStart, windowEnd, transitionSha256, native, storage, restores, reconciliation, objectives, operatorId }) {
+  return Buffer.from(canonicalJson({ workflowRunNumber, windowStart, windowEnd, transitionSha256, native, storage, restores, reconciliation, objectives, operatorId }));
 }
 
 export function oneCutoverRehearsalDigest(packet) {
@@ -69,7 +73,7 @@ export function oneCutoverRehearsalDigest(packet) {
 }
 
 export function oneCutoverEvidenceReviewComment(packetSha256) {
-  return 'I independently verified the native restore and both real-data R2 restores, operational projection, legal holds, key recovery and measured RPO/RTO for Lythaus cutover packet SHA256 ' + packetSha256 + '.';
+  return 'I independently verified both new-core restores for the no-import cutover, including existing Admin, legal holds, key and object recovery, and measured RPO/RTO for packet SHA256 ' + packetSha256 + '.';
 }
 
 export function oneCutoverApprovalComments({ releaseSha, runId, windowStart, windowEnd, packetSha256 }) {
@@ -85,7 +89,7 @@ function checkNative(a, pin, now) {
   requireCheck(a?.ok === false && sameSet(a.blockers, nativeBlockers) && proof?.ok === false && sameSet(proof.blockers, nativeBlockers)
     && sameSet(proof.verifiedScope, nativeScope) && sameSet(proof.unresolvedGates, [INDEPENDENT_RECOVERY_SCOPE])
     && proof.independentRecovery?.exception === null && proof.independentRecovery.status === 'BLOCKED', 'additional_native_gate');
-  requireCheck(fields(pin, 'backupId recordSha256 artifactSha256 restoredBranchId') && a.branch?.id === source.branchId
+  requireCheck(fields(pin, 'backupId recordSha256 artifactSha256 restoredBranchId') && a.branch?.id === destination.branchId
     && a.branch.name === source.branch && a.backup?.protected === true
     && pid(pin?.backupId) && pin.backupId === a.backup.id && pin.backupId === proof.selectedBackupId
     && pid(pin.restoredBranchId) && pin.restoredBranchId === proof.restoredBranch?.id
@@ -108,7 +112,7 @@ function checkStorage(s) {
 
 function checkRestore(r, target, objectives, now) {
   const allowedFields = 'target dataClass nativeBackupId nativeBackupProtected nativeBackupCompletedAt nativeBackupExpiresAt restoredBranchId '
-    + 'objectKey containsHeldOrUnclassified ciphertextBytes retrievedBytes ciphertextSha256 retrievedSha256 manifestSha256 dumpSha256 '
+    + 'objectKey objectVersion retrievedVersion containsHeldOrUnclassified ciphertextBytes retrievedBytes ciphertextSha256 retrievedSha256 manifestSha256 dumpSha256 '
     + 'decryptedDumpSha256 snapshotInventorySha256 restoredInventorySha256 tablesVerified foreignKeysVerified migrationsVerified '
     + 'unexplainedDifferences missingRequiredObjects missingKeyVersions outboundDispatches snapshotAt recoveryReferenceAt restoreStartedAt '
     + 'restoreFinishedAt verifiedChecks sourceActiveHolds restoredActiveHolds requiredObjectVersions verifiedObjectVersions '
@@ -117,6 +121,7 @@ function checkRestore(r, target, objectives, now) {
     && pid(r.restoredBranchId) && ![source.branchId, destination.branchId].includes(r.restoredBranchId)
     && pid(r.nativeBackupId) && r.nativeBackupProtected === true && now < stamp(r.nativeBackupExpiresAt)
     && typeof r.objectKey === 'string' && /^(?:held|routine)\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_.-]+)*$/.test(r.objectKey)
+    && typeof r.objectVersion === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(r.objectVersion) && r.objectVersion === r.retrievedVersion
     && !r.objectKey.split('/').some(part => part === '.' || part === '..' || part === 'synthetic')
     && typeof r.containsHeldOrUnclassified === 'boolean' && (!r.containsHeldOrUnclassified || r.objectKey.startsWith('held/'))
     && count(r.sourceActiveHolds) && r.sourceActiveHolds === r.restoredActiveHolds
@@ -139,26 +144,61 @@ function checkRestore(r, target, objectives, now) {
   return finished;
 }
 
-function checkProjection(p, minimumHolds) {
-  const allowedFields = 'historicalModerationDecisions historicalEnforcementEvents historicalOutboxEvents historicalTrustEvents '
-    + 'legacyCredentials legacySessions legacyMemberships totalMemberships activeAdministrators consumedLatches '
-    + 'completionEvents activeHolds heldDependenciesMissing unexplainedDifferences outboundDispatches verifiedChecks';
-  requireCheck(fields(p, allowedFields) && p.historicalModerationDecisions === 1 && p.historicalEnforcementEvents === 1 && p.historicalOutboxEvents === 1
-    && p.historicalTrustEvents === 2 && p.legacyCredentials === 0 && p.legacySessions === 0 && p.legacyMemberships === 0
-    && p.totalMemberships === 1 && p.activeAdministrators === 1 && p.consumedLatches === 1 && p.completionEvents === 1
-    && count(p.activeHolds) && p.activeHolds >= minimumHolds && p.heldDependenciesMissing === 0 && p.unexplainedDifferences === 0 && p.outboundDispatches === 0
-    && sameSet(p.verifiedChecks, projectionChecks), 'projection_or_legal_hold');
+function checkRestoredState(state) {
+  const keys = 'target verifiedChecks totalMemberships activeAdministrators consumedLatches completionEvents '
+    + 'unexplainedDifferences missingObjects missingKeys externalDispatches requiredKeys recoveredKeys '
+    + 'requiredObjects recoveredObjects protectedFieldsPresent protectedFieldReads inventorySha256 '
+    + 'schemaSha256 aclSha256 objectVersionsSha256 keyVersionsSha256';
+  requireCheck(fields(state, keys) && targetMatches(state.target, destination) && sameSet(state.verifiedChecks, restoredStateChecks)
+    && state.totalMemberships === 1 && state.activeAdministrators === 1 && state.consumedLatches === 1 && state.completionEvents === 1
+    && state.unexplainedDifferences === 0 && state.missingObjects === 0 && state.missingKeys === 0 && state.externalDispatches === 0
+    && positive(state.requiredKeys) && state.requiredKeys === state.recoveredKeys
+    && count(state.requiredObjects) && state.requiredObjects === state.recoveredObjects && count(state.protectedFieldsPresent)
+    && count(state.protectedFieldReads) && state.protectedFieldReads <= state.protectedFieldsPresent
+    && (state.protectedFieldsPresent === 0 || state.protectedFieldReads > 0)
+    && [state.inventorySha256,state.schemaSha256,state.aclSha256,state.objectVersionsSha256,state.keyVersionsSha256].every(hex), 'restored_state');
+}
+
+function checkPair(p, assessment, now) {
+  requireCheck(fields(p.restores, 'native r2') && fields(p.restores.native, 'restoredBranchId snapshotAt restoreStartedAt restoreFinishedAt state')
+    && fields(p.restores.r2, 'archive state'), 'restore_pair');
+  const native = p.restores.native, logical = p.restores.r2.archive;
+  const endLogical = checkRestore(logical, destination, p.objectives, now);
+  const completed = stamp(assessment.backup.completedAt);
+  const snapshot = stamp(native.snapshotAt), start = stamp(native.restoreStartedAt), end = stamp(native.restoreFinishedAt);
+  const reference = stamp(logical.recoveryReferenceAt);
+  requireCheck(native.restoredBranchId === p.native.restoredBranchId && native.restoredBranchId !== logical.restoredBranchId
+    && logical.nativeBackupId === p.native.backupId && stamp(logical.nativeBackupCompletedAt) === completed
+    && stamp(logical.nativeBackupExpiresAt) === stamp(assessment.backup.expiresAt)
+    && snapshot >= now - MAX_NATIVE_RECOVERY_EVIDENCE_AGE_MS && snapshot <= completed && completed <= start
+    && snapshot <= reference && reference <= start && start < end && end <= now
+    && (reference - snapshot) / 1000 <= p.objectives.maxRpoSeconds
+    && (end - start) / 1000 <= p.objectives.maxRtoSeconds, 'native_restore_time_or_pair');
+  checkRestoredState(native.state);
+  checkRestoredState(p.restores.r2.state);
+  requireCheck(logical.snapshotInventorySha256 === p.restores.r2.state.inventorySha256
+    && logical.requiredKeyVersions === p.restores.r2.state.requiredKeys
+    && logical.requiredObjectVersions === p.restores.r2.state.requiredObjects
+    && logical.protectedFieldReads === p.restores.r2.state.protectedFieldReads, 'manifest_restore_mismatch');
+  const rec = p.reconciliation;
+  requireCheck(fields(rec, 'method evidenceSha256 nativePointSha256 logicalPointSha256 cutoff unappliedCommits oldCoreImported sourceHoldCustodySha256')
+    && ['verified-write-fence','complete-transaction-record'].includes(rec.method) && hex(rec.evidenceSha256)
+    && hex(rec.nativePointSha256) && hex(rec.logicalPointSha256) && hex(rec.sourceHoldCustodySha256)
+    && stamp(rec.cutoff) === reference && rec.unappliedCommits === 0 && rec.oldCoreImported === false
+    && (rec.method !== 'verified-write-fence' || canonicalJson(native.state) === canonicalJson(p.restores.r2.state)), 'point_reconciliation');
+  return Math.max(end, endLogical);
 }
 
 function verify({ context:c, nativeAssessment, packet, packetSha256, approvals, evidenceReview, now }) {
   requireCheck(c?.repository === repo && c.ref === 'refs/heads/main' && c.workflowRef === workflowRef && c.eventName === 'workflow_dispatch'
-    && c.workflowId === '340239562' && c.runNumber === '134' && c.runAttempt === '1' && gid(c.runId)
+    && c.workflowId === '340239562' && gid(c.runNumber) && c.runAttempt === '1' && gid(c.runId)
     && typeof c.releaseSha === 'string' && /^[a-f0-9]{40}$/.test(c.releaseSha), 'canonical_run');
   requireCheck(packet instanceof Uint8Array && packet.byteLength > 0 && packet.byteLength <= 128 * 1024
     && hex(packetSha256) && hash(packet) === packetSha256, 'packet_digest');
   const p = JSON.parse(new TextDecoder('utf-8', {fatal:true}).decode(packet));
-  requireCheck(fields(p, 'schemaVersion operation releaseSha runId runAttempt windowStart windowEnd native rehearsal transitionSha256 operatorId reviewerId storage restores projection objectives')
-    && p.schemaVersion === 'lythaus-one-cutover-recovery-v1' && p.operation === 'lythaus-core-to-lythaus-new-core'
+  requireCheck(fields(p, 'schemaVersion operation releaseSha runId runAttempt windowStart windowEnd workflowRunNumber native rehearsal transitionSha256 operatorId reviewerId storage restores reconciliation objectives')
+    && p.schemaVersion === 'lythaus-one-cutover-recovery-v2' && p.operation === 'clean-no-import-new-core'
+    && p.workflowRunNumber === c.runNumber
     && p.releaseSha === c.releaseSha && p.runId === c.runId && p.runAttempt === '1'
     && shaPair(c.transitionSha256, p.transitionSha256), 'release_or_transition_mismatch');
   const start = stamp(p.windowStart), end = stamp(p.windowEnd);
@@ -171,17 +211,11 @@ function verify({ context:c, nativeAssessment, packet, packetSha256, approvals, 
   requireCheck(fields(p.objectives, 'maxRpoSeconds maxRtoSeconds') && positive(p.objectives.maxRpoSeconds) && positive(p.objectives.maxRtoSeconds)
     && positive(p.operatorId) && positive(p.reviewerId) && p.operatorId !== p.reviewerId && p.reviewerId !== owner, 'reviewer_or_objectives');
   checkStorage(p.storage);
-  requireCheck(fields(p.restores, 'source destination'), 'r2_restore_pair');
-  const a = p.restores.source, b = p.restores.destination;
-  const aFinished = checkRestore(a, source, p.objectives, now), bFinished = checkRestore(b, destination, p.objectives, now);
-  requireCheck(a.nativeBackupId === p.native.backupId && stamp(a.nativeBackupCompletedAt) === stamp(nativeAssessment.backup.completedAt)
-    && stamp(a.nativeBackupExpiresAt) === stamp(nativeAssessment.backup.expiresAt)
-    && a.nativeBackupId !== b.nativeBackupId && a.restoredBranchId !== b.restoredBranchId
-    && a.objectKey !== b.objectKey && a.ciphertextSha256 !== b.ciphertextSha256, 'r2_restore_pair');
-  requireCheck(positive(a.sourceActiveHolds) && positive(a.requiredKeyVersions) && positive(a.protectedFieldReads), 'source_hold_and_protected_read');
-  checkProjection(p.projection, Math.max(a.sourceActiveHolds,b.sourceActiveHolds));
+  requireCheck(end <= stamp(nativeAssessment.backup.expiresAt), 'checkpoint_expires_during_window');
+  const restored = checkPair(p, nativeAssessment, now);
+  requireCheck(stamp(p.restores.native.restoreFinishedAt) <= stamp(nativeAssessment.restoreEvidence.verifiedAt), 'native_readback_time');
   const reviewed = stamp(evidenceReview?.reviewedAt);
-  requireCheck(positive(evidenceReview?.id) && evidenceReview.reviewerId === p.reviewerId && reviewed >= Math.max(aFinished,bFinished,nativeReviewed)
+  requireCheck(positive(evidenceReview?.id) && evidenceReview.reviewerId === p.reviewerId && reviewed >= Math.max(restored,nativeReviewed)
     && reviewed <= now && evidenceReview.comment === oneCutoverEvidenceReviewComment(packetSha256), 'independent_evidence_review');
   const texts = oneCutoverApprovalComments({...p,packetSha256});
   requireCheck(Array.isArray(approvals) && approvals.length === 2 && approvals.every(a => positive(a?.id) && a.ownerId === owner

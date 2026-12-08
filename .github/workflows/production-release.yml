@@ -70,7 +70,7 @@ concurrency:
 jobs:
   cutover_review_text:
     name: Print one-cutover review statements
-    if: github.repository_id == '1010752912' && github.ref == 'refs/heads/main' && github.ref_protected && github.sha == inputs.release_sha && github.run_number == 134 && github.run_attempt == 1 && inputs.release_mode == 'force_auth_critical'
+    if: github.repository_id == '1010752912' && github.ref == 'refs/heads/main' && github.ref_protected && github.sha == inputs.release_sha && github.run_attempt == 1 && inputs.release_mode == 'force_auth_critical'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -88,7 +88,7 @@ jobs:
           pr_url=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" | jq -er --arg sha "$GITHUB_SHA" '[.[] | select(.merged_at != null and .base.ref == "main" and .merge_commit_sha == $sha)] | if length == 1 then .[0].html_url else error("release PR ambiguous") end')
           statements=$(node scripts/ci/one-cutover-recovery-inputs.mjs --review-text)
           {
-            echo "Independence remains unverified. Review the real restore receipts before recording any decision on $pr_url."
+            echo "Independent recovery remains unverified. Review both new-core restore receipts before recording any decision on $pr_url."
             echo
             jq -r '.evidence, "", .risk, "", .cutover' <<< "$statements"
           } >> "$GITHUB_STEP_SUMMARY"

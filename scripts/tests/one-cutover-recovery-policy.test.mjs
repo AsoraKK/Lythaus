@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assessOneCutoverRecovery } from '../ci/one-cutover-recovery-policy.mjs';
+import { assessOneCutoverRecovery, oneCutoverRehearsalDigest } from '../ci/one-cutover-recovery-policy.mjs';
 import { destination, fixture, hash, independent, owner, source, time } from './fixtures/one-cutover-recovery.mjs';
 
 function noGo(input, label) {
@@ -32,6 +32,15 @@ test('a different SHA, branch, workflow, release slot, rerun, or UTC window cann
     p => {delete p.rehearsal.controlSha;},p => {p.transitionSha256=hash('other release');}]) noGo(fixture(change));
 });
 
+test('a successful rehearsal cannot carry its signed artifact forward to a different release slot or window', () => {
+  const p=JSON.parse(fixture().packet);
+  const receipt=oneCutoverRehearsalDigest(p);
+  for (const canonical of [
+    {...p,workflowRunNumber:'135'}, {...p,windowEnd:time('11:20')}, {...p,windowStart:time('09:01')},
+    {...p,transitionSha256:hash('unreviewed connection change')},
+  ]) assert.notEqual(oneCutoverRehearsalDigest(canonical),receipt);
+});
+
 test('native backup, restore, scope, review and artifact checks remain mandatory', () => {
   for (const change of [
     (p,n) => {n.backup.protected=false;},(p,n) => {n.backup.expires_at=time('09:50');},
@@ -42,30 +51,41 @@ test('native backup, restore, scope, review and artifact checks remain mandatory
   ]) noGo(fixture(change));
 });
 
-test('real distinct restore results must cover retrieval, decrypt, protected objects, application reads and holds', () => {
-  for (const target of ['source','destination']) {
-    const p = JSON.parse(fixture().packet);
-    for (const check of p.restores[target].verifiedChecks) {
-      noGo(fixture(q => {q.restores[target].verifiedChecks=q.restores[target].verifiedChecks.filter(item => item !== check);}),check);
+test('both distinct new-core restores must establish readable and contained destination state', () => {
+  for (const lane of ['native','r2']) {
+    for (const check of JSON.parse(fixture().packet).restores[lane].state.verifiedChecks) {
+      noGo(fixture(p => {p.restores[lane].state.verifiedChecks=p.restores[lane].state.verifiedChecks.filter(item => item !== check);}),check);
     }
-    for (const edit of [
-      r => {r.dataClass='synthetic';},r => {r.target={...r.target,databaseId:'incorrect'};},r => {r.restoredBranchId=source.branchId;},
-      r => {r.retrievedBytes--;},r => {r.decryptedDumpSha256=hash('wrong');},r => {r.retrievedSha256=hash('wrong');},
-      r => {r.restoredInventorySha256=hash('wrong');},r => {r.foreignKeysVerified=0;},r => {r.missingRequiredObjects++;},
-      r => {r.missingKeyVersions++;},r => {r.outboundDispatches++;},r => {r.objectKey='routine/mixed.age';},
-      r => {r.objectKey='held/synthetic/fixture.age';},r => {r.verifiedObjectVersions--;},r => {r.recoveredKeyVersions--;},
-      r => {r.restoredActiveHolds++;},r => {r.unapprovedExportContents='fixture';},
-      r => {r.nativeBackupProtected=false;},r => {r.nativeBackupCompletedAt='2026-11-29T08:00:00Z';},
-      r => {r.nativeBackupExpiresAt=time('10:00');},r => {r.restoreFinishedAt=time('10:01');},
-      r => {r.recoveryReferenceAt=time('08:06');},r => {r.restoreFinishedAt=time('08:16');},
-    ]) noGo(fixture(q => edit(q.restores[target])));
+    for (const change of [s => {s.target=source;},s => {s.activeAdministrators=0;},s => {s.totalMemberships=2;},
+      s => {s.completionEvents=2;},s => {s.consumedLatches=0;},s => {s.externalDispatches=1;},
+      s => {s.missingObjects=1;},s => {s.recoveredKeys=0;},s => {s.protectedFieldReads=0;},
+      s => {s.unexplainedDifferences=1;}]) noGo(fixture(p => change(p.restores[lane].state)));
   }
-  for (const edit of [p => {p.restores.destination.restoredBranchId=p.restores.source.restoredBranchId;},
+  for (const check of JSON.parse(fixture().packet).restores.r2.archive.verifiedChecks)
+    noGo(fixture(p => {p.restores.r2.archive.verifiedChecks=p.restores.r2.archive.verifiedChecks.filter(i => i!==check);}),check);
+  for (const edit of [
+    r => {r.dataClass='synthetic';},r => {r.target=source;},r => {r.restoredBranchId=source.branchId;},
+    r => {r.retrievedVersion='another-version';},r => {r.retrievedBytes--;}, r => {r.decryptedDumpSha256=hash('wrong');},r => {r.retrievedSha256=hash('wrong');},
+    r => {r.restoredInventorySha256=hash('wrong');},r => {r.foreignKeysVerified=0;},r => {r.missingRequiredObjects++;},
+    r => {r.missingKeyVersions++;},r => {r.outboundDispatches++;},r => {r.objectKey='routine/mixed.age';},
+    r => {r.objectKey='held/synthetic/fixture.age';},r => {r.verifiedObjectVersions--;},r => {r.recoveredKeyVersions--;},
+    r => {r.restoredActiveHolds++;},r => {r.unapprovedExportContents='fixture';},r => {r.nativeBackupProtected=false;},
+    r => {r.nativeBackupCompletedAt='2026-11-29T08:00:00Z';},r => {r.nativeBackupExpiresAt=time('10:00');},
+    r => {r.restoreFinishedAt=time('10:01');},r => {r.recoveryReferenceAt=time('08:06');},
+    r => {r.restoreFinishedAt=time('08:16');},
+  ]) noGo(fixture(p => edit(p.restores.r2.archive)));
+  for (const edit of [
+    p => {p.operation='lythaus-core-to-lythaus-new-core';}, p => {p.schemaVersion='lythaus-one-cutover-recovery-v1';},
+    p => {p.restores.source=p.restores.r2;}, p => {p.workflowRunNumber='133';},
+    p => {p.restores.r2.archive.restoredBranchId=p.restores.native.restoredBranchId;},
     p => {p.storage.bucket='other';},p => {p.storage.routineLockDays=34;},p => {p.storage.heldLock='35 days';},
-    p => {p.storage.verifiedChecks.pop();},p => {p.storage.servingBindings=1;},p => {p.projection.heldDependenciesMissing=1;},
-    p => {p.projection.activeHolds=0;},p => {p.restores.source.protectedFieldReads=0;},
-    p => {p.projection.legacyMemberships=1;},p => {p.projection.verifiedChecks.pop();},p => {p.projection.completionEvents=2;},
-    p => {p.projection.historicalTrustEvents=1;},p => {p.objectives.maxRpoSeconds='300';}]) noGo(fixture(edit));
+    p => {p.storage.verifiedChecks.pop();},p => {p.storage.servingBindings=1;},
+    p => {p.restores.native.state.schemaSha256=hash('changed-under-fence');},
+    p => {p.restores.native.snapshotAt=time('07:58');},p => {p.restores.native.restoreFinishedAt=time('08:16');},
+    p => {p.reconciliation.oldCoreImported=true;},p => {p.reconciliation.unappliedCommits=1;},
+    p => {p.reconciliation.method='unknown';},p => {p.reconciliation.cutoff=time('08:01');},
+    p => {p.reconciliation.sourceHoldCustodySha256='';},p => {p.objectives.maxRpoSeconds='300';},
+  ]) noGo(fixture(edit));
 });
 
 test('requires independent evidence review and distinct owner decisions within the window bound to the exact bytes', () => {

@@ -23,7 +23,7 @@ test('a proposed decision never changes the release gate or authorizes a deploym
   assert.deepEqual(render.permissions, {contents:'read','pull-requests':'read'});
   assert.equal(render.environment, undefined);
   assert.equal(render.outputs, undefined);
-  assert.match(render.if, /github.run_number == 134/);
+  assert.match(render.steps.at(-1).run, /--review-text/);
   assert.match(render.if, /github.run_attempt == 1/);
   for (const job of Object.values(release.jobs)) assert.doesNotMatch(JSON.stringify(job.needs ?? []), /cutover_review_text/);
   const gate = release.jobs.preflight.steps.find(s => s.id === 'recovery');

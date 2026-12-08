@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
+import { read0021RestoreEvidenceRecord } from './planetscale-0021-restore-evidence-loader.mjs';
+import { assessPlanetScaleBackupEvidence } from './planetscale-0021-only-contract.mjs';
 import { githubRead } from './planetscale-native-restore-evidence.mjs';
 import { githubArtifactDownloader } from './planetscale-native-restore-cleanup-artifact-transport.mjs';
 import { planetScaleServiceTokenAuthorizationHeader } from '../planetscale/service-token-auth.mjs';
@@ -18,12 +20,13 @@ const id = value => /^[1-9]\d{0,15}$/.test(String(value)) && Number.isSafeIntege
 const sha = value => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
 const check = (ok, reason) => { if (!ok) throw new Error('one_cutover_' + reason); };
 
-export function boundReleasePacket(releaseSha, runId) {
+export function boundReleasePacket(releaseSha, runId, runNumber) {
   check(sha(releaseSha) && id(runId), 'packet_binding');
   const bytes = execFileSync('git', ['show', releaseSha + ':infrastructure/cloudflare/one-cutover-recovery.packet.json'],
     {maxBuffer:49152, stdio:['ignore','pipe','ignore']});
   const template = JSON.parse(bytes);
-  check(!Object.hasOwn(template,'releaseSha') && !Object.hasOwn(template,'runId'), 'template_prebound');
+  check(!Object.hasOwn(template,'releaseSha') && !Object.hasOwn(template,'runId') && template.operation === 'clean-no-import-new-core'
+    && id(runNumber) && template.workflowRunNumber === runNumber, 'template_prebound');
   return Buffer.from(JSON.stringify({...template, releaseSha, runId}));
 }
 
@@ -75,32 +78,27 @@ async function checkedTransition(releaseSha) {
   return digest(bytes);
 }
 
-export async function verifyCheckpoints(env, restores, fetchImpl = fetch, now = Date.now()) {
+export async function readNewCoreNativeAssessment(env, packet, {fetchImpl = fetch, evidence = read0021RestoreEvidenceRecord, now = Date.now()} = {}) {
   const authorization = planetScaleServiceTokenAuthorizationHeader(env.PLANETSCALE_API_TOKEN ?? '');
-  async function verify(name, dbId, branchId, receipt) {
-    if (!/^[a-z0-9]{12}$/.test(receipt.nativeBackupId)) return false;
-    const base = 'https://api.planetscale.com/v1/organizations/lythaus/databases/' + name;
-    const [db, branch, backup] = await Promise.all(['', '/branches/main', '/branches/main/backups/' + receipt.nativeBackupId].map(async path => {
-      const response = await fetchImpl(base + path, {method:'GET', redirect:'error', headers:{Authorization:authorization,Accept:'application/json'},
-        signal:AbortSignal.timeout(15000)});
-      check(response.ok, 'checkpoint_provider_read');
-      return response.json();
-    }));
-    return db.id === dbId && db.name === name && db.kind === 'postgresql' && branch.id === branchId && branch.name === 'main'
-      && branch.production === true && branch.ready === true && branch.state === 'ready' && branch.deletion_protected === true && !branch.deleted_at
-      && backup.id === receipt.nativeBackupId && backup.state === 'success' && backup.protected === true && !backup.deleted_at
-      && backup.database_branch?.id === branchId && backup.database_branch.name === 'main' && !backup.database_branch.deleted_at
-      && Date.parse(backup.completed_at) === Date.parse(receipt.nativeBackupCompletedAt)
-      && Date.parse(backup.expires_at) === Date.parse(receipt.nativeBackupExpiresAt) && now < Date.parse(backup.expires_at);
-  }
-  const checks = await Promise.all([verify('lythaus-core','hzhe0cbn6rxi','vqa2g2xc9wsl',restores.source),
-    verify('lythaus-new-core','87dbkhprjh30','xwkb9quljkzd',restores.destination)]);
-  return checks.every(Boolean);
+  const backupId = packet.native?.backupId;
+  check(typeof backupId === 'string' && /^[a-z0-9]{12}$/.test(backupId), 'checkpoint_id');
+  const base = 'https://api.planetscale.com/v1/organizations/lythaus/databases/lythaus-new-core';
+  const [db, branch, backup] = await Promise.all(['','/branches/main','/branches/main/backups/' + backupId].map(async path => {
+    const response = await fetchImpl(base + path, {method:'GET', redirect:'error', headers:{Authorization:authorization,Accept:'application/json'},
+      signal:AbortSignal.timeout(15000)});
+    check(response.ok, 'checkpoint_provider_read');
+    return response.json();
+  }));
+  check(db.id === '87dbkhprjh30' && db.name === 'lythaus-new-core' && db.kind === 'postgresql'
+    && branch.id === 'xwkb9quljkzd' && backup.id === backupId && backup.database_branch?.id === branch.id, 'checkpoint_identity');
+  const input = evidence(backupId, process.cwd());
+  return assessPlanetScaleBackupEvidence({branch, backup, backupId, restoreEvidenceRecord:input.record,
+    restoreEvidenceRecordPath:input.recordPath, restoreEvidenceArtifact:input.evidenceArtifact, now});
 }
 
-export async function collectDecision(env, nativeAssessment, {
+export async function collectDecision(env, {
   read = suffix => githubRead(env, suffix), download = githubArtifactDownloader(env),
-  transition = checkedTransition, member = readArtifactMember, packetBytes, now, checkpoints = verifyCheckpoints,
+  transition = checkedTransition, member = readArtifactMember, packetBytes, now, checkpoint = readNewCoreNativeAssessment,
 } = {}) {
   const releaseSha = env.RELEASE_SHA;
   const runId = env.GITHUB_RUN_ID;
@@ -109,12 +107,12 @@ export async function collectDecision(env, nativeAssessment, {
     && env.GITHUB_WORKFLOW_REF === repository + '/' + releaseWorkflow + '@refs/heads/main'
     && sha(releaseSha) && env.GITHUB_WORKFLOW_SHA === releaseSha && env.GITHUB_SHA === releaseSha
     && env.GITHUB_ACTOR_ID === String(ownerId) && env.GITHUB_ACTOR === env.GITHUB_TRIGGERING_ACTOR
-    && env.GITHUB_RUN_NUMBER === '134' && env.GITHUB_RUN_ATTEMPT === '1' && id(runId)
+    && id(env.GITHUB_RUN_NUMBER) && env.GITHUB_RUN_ATTEMPT === '1' && id(runId)
     && env.CUTOVER_MODE === 'force_auth_critical' && env.REQUIRE_ADMIN_REBIND_BACKUP_CAPABILITY !== 'true', 'workflow_context');
-  const packet = packetBytes ?? boundReleasePacket(releaseSha, runId);
+  const packet = packetBytes ?? boundReleasePacket(releaseSha, runId, env.GITHUB_RUN_NUMBER);
   const packetSha256 = digest(packet);
   const p = JSON.parse(packet);
-  check(p.releaseSha === releaseSha && p.runId === runId && id(p.rehearsal?.runId) && id(p.rehearsal?.artifactId)
+  check(p.releaseSha === releaseSha && p.runId === runId && p.workflowRunNumber === env.GITHUB_RUN_NUMBER && id(p.rehearsal?.runId) && id(p.rehearsal?.artifactId)
     && sha(p.rehearsal.controlSha) && id(env.CUTOVER_RELEASE_PR) && id(p.reviewerId), 'reference_ids');
   const statements = oneCutoverApprovalComments({...p,packetSha256});
 
@@ -128,7 +126,7 @@ export async function collectDecision(env, nativeAssessment, {
   check(protection.object?.sha === releaseSha && active.id === Number(runId) && active.workflow_id === 340239562
     && active.repository?.id === repositoryId && active.head_repository?.id === repositoryId && active.head_sha === releaseSha
     && active.path === releaseWorkflow && active.event === 'workflow_dispatch' && active.head_branch === 'main'
-    && active.run_number === 134 && active.run_attempt === 1 && active.actor?.id === ownerId && active.status === 'in_progress', 'active_run');
+    && active.run_number === Number(p.workflowRunNumber) && active.run_attempt === 1 && active.actor?.id === ownerId && active.status === 'in_progress', 'active_run');
   check(pr.number === Number(env.CUTOVER_RELEASE_PR) && pr.merged === true && pr.merge_commit_sha === releaseSha
     && pr.base?.ref === 'main' && pr.base.repo?.id === repositoryId, 'release_pr');
   const reviews = history.filter(r => r.environments?.some(e => e.id === environmentId && e.name === 'production'));
@@ -153,9 +151,18 @@ export async function collectDecision(env, nativeAssessment, {
       && item.issue_url === 'https://api.github.com/repos/' + repository + '/issues/' + pr.number, 'comment_provenance');
   }
   check(Date.parse(evidence.created_at) >= Math.max(Date.parse(active.created_at), Date.parse(prior.updated_at))
-    && Object.values(p.restores).every(r => Date.parse(prior.run_started_at) <= Date.parse(r.restoreStartedAt)
+    && [p.restores.native, p.restores.r2.archive].every(r => Date.parse(prior.run_started_at) <= Date.parse(r.restoreStartedAt)
       && Date.parse(r.restoreFinishedAt) <= Date.parse(prior.updated_at)), 'review_before_rehearsal');
-  check(await checkpoints(env, p.restores), 'checkpoint_changed');
+  const nativeAssessment = await checkpoint(env, p);
+  check(nativeAssessment?.branch?.id === 'xwkb9quljkzd', 'checkpoint_changed');
+  const files = lineage.files;
+  const allowed = new Set(['infrastructure/cloudflare/one-cutover-recovery.packet.json',
+    'docs/evidence/production-cutover/0021-restore-evidence/' + p.native.backupId + '.json',
+    nativeAssessment.restoreEvidence?.evidenceArtifact?.path]);
+  check(lineage.status === 'ahead' && Array.isArray(files) && files.length > 0 && files.length <= 3
+    && files.some(file => file.filename === 'infrastructure/cloudflare/one-cutover-recovery.packet.json')
+    && files.every(file => file.status === 'added' && typeof file.filename === 'string' && allowed.has(file.filename)),
+    'release_changed_since_rehearsal');
   const approvals = [risk,cutover].map(item => ({id:item.id,ownerId:item.user.id,environmentId,state:'approved',
     comment:item.body,approvedAt:item.created_at}));
   return assessOneCutoverRecovery({context:{repository,ref:env.GITHUB_REF,workflowRef:env.GITHUB_WORKFLOW_REF,
@@ -164,8 +171,8 @@ export async function collectDecision(env, nativeAssessment, {
     evidenceReview:{id:evidence.id,reviewerId:evidence.user.id,reviewedAt:evidence.created_at,comment:evidence.body}});
 }
 
-export async function decisionReport(env, nativeAssessment) {
-  try { return await collectDecision(env, nativeAssessment); } catch (error) {
+export async function decisionReport(env) {
+  try { return await collectDecision(env); } catch (error) {
     const blocker = /^one_cutover_[a-z_]+$/.test(error?.message || '') ? error.message : 'one_cutover_evidence_unavailable';
     return {ok:false,status:'NO_GO',independentRecoveryStatus:'UNVERIFIED',blockers:[blocker]};
   }
@@ -173,7 +180,7 @@ export async function decisionReport(env, nativeAssessment) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.argv.length !== 3 || process.argv[2] !== '--review-text') throw new Error('expected --review-text');
-  const bytes = boundReleasePacket(process.env.GITHUB_SHA, process.env.GITHUB_RUN_ID);
+  const bytes = boundReleasePacket(process.env.GITHUB_SHA, process.env.GITHUB_RUN_ID, process.env.GITHUB_RUN_NUMBER);
   const packetSha256 = digest(bytes);
   const p = JSON.parse(bytes);
   check([p.windowStart,p.windowEnd].every(t => typeof t === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(t)), 'window');

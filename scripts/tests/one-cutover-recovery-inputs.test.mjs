@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import test from 'node:test';
-import { collectDecision, readArtifactMember, verifyCheckpoints } from '../ci/one-cutover-recovery-inputs.mjs';
+import { collectDecision, readArtifactMember, readNewCoreNativeAssessment } from '../ci/one-cutover-recovery-inputs.mjs';
 import { oneCutoverRehearsalBytes } from '../ci/one-cutover-recovery-policy.mjs';
-import { context, environmentId, fixture, hash, independent, owner, repository, time } from './fixtures/one-cutover-recovery.mjs';
+import { context, environmentId, fixture, hash, independent, owner, repository, time, nativeInputs } from './fixtures/one-cutover-recovery.mjs';
 
 const repoId = 1010752912;
 const prNumber = 702;
@@ -50,7 +50,8 @@ function githubFixture() {
   const history = [{ state:'approved', user:{id:owner}, environments:[{id:environmentId, name:'production'}] }];
   const pr = { number:prNumber, merged:true, merge_commit_sha:p.releaseSha, base:{ref:'main', repo:{id:repoId}} };
   const ref = { object:{sha:p.releaseSha} };
-  const lineage = { status:'ahead', merge_base_commit:{sha:prior.head_sha} };
+  const lineage = { status:'ahead', merge_base_commit:{sha:prior.head_sha},
+    files:[{status:'added', filename:'infrastructure/cloudflare/one-cutover-recovery.packet.json'}] };
   function comment(id, authorId, text, at, association) {
     return { id, user:{id:authorId, type:'User'}, body:text, created_at:at, updated_at:at,
       issue_url:'https://api.github.com/repos/' + repository + '/issues/' + prNumber, author_association:association };
@@ -79,14 +80,14 @@ function githubFixture() {
       assert.equal(sha, p.releaseSha);
       return context.transitionSha256;
     },
-    checkpoints:async () => true,
+    checkpoint:async () => f.nativeAssessment,
     packetBytes:f.packet, now:f.now,
   };
   return { env, assessment:f.nativeAssessment, options, active, prior, ref, pr, history, artifact, lineage,
     pages, reviewer, risk:approvals[0], cutover:approvals[1] };
 }
 
-const decide = state => collectDecision(state.env, state.assessment, state.options);
+const decide = state => collectDecision(state.env, state.options);
 
 test('a paginated, owner-approved release and reviewed GitHub archive produce a run-specific decision', async () => {
   const s = githubFixture();
@@ -134,6 +135,8 @@ test('requires successful real rehearsal, exact artifact origin, current backup 
     ['failed producer', s => { s.prior.conclusion = 'failure'; }],
     ['retried producer', s => { s.prior.run_attempt = 2; }],
     ['unrelated source lineage', s => { s.lineage.status = 'diverged'; }],
+    ['application edit after rehearsal', s => {s.lineage.files.push({status:'modified', filename:'apps/lythaus-jobs/src/index.ts'});}],
+    ['reused release packet', s => {s.lineage.files[0].status='modified';}],
     ['different merge base', s => { s.lineage.merge_base_commit.sha = 'b'.repeat(40); }],
     ['artifact expired', s => { s.artifact.expired = true; }],
     ['artifact from other run', s => { s.artifact.workflow_run.id++; }],
@@ -142,7 +145,7 @@ test('requires successful real rehearsal, exact artifact origin, current backup 
     ['artifact metadata digest', s => { s.artifact.digest = 'sha256:' + hash('other zip'); }],
     ['downloaded zip digest', s => { s.options.download = async () => Buffer.from('different bytes'); }],
     ['receipt digest', s => { s.options.member = () => Buffer.concat([evidence, Buffer.from('\n')]); }],
-    ['provider checkpoint unavailable', s => { s.options.checkpoints = async () => false; }],
+    ['provider checkpoint unavailable', s => { s.options.checkpoint = async () => null; }],
   ];
   for (const [label, change] of invalid) {
     const s = githubFixture();
@@ -198,50 +201,33 @@ test('the archived evidence must contain one bounded file at the expected path',
   assert.throws(() => readArtifactMember(Buffer.from('invalid archive')));
 });
 
-test('both protected native checkpoints must resolve on the exact branch and agree with the rehearsal', async () => {
-  const f = fixture();
-  const { restores } = JSON.parse(f.packet);
-  const prefix = 'https://api.planetscale.com/v1/organizations/lythaus/databases/';
-  const syntheticAuth = {PLANETSCALE_API_TOKEN:'fixture-id:fixture-value'};
-  async function verify(change = () => {}) {
-    const resources = new Map();
-    for (const receipt of Object.values(restores)) {
-      const {database, databaseId, branchId} = receipt.target;
-      const branch = {id:branchId, name:'main', production:true, ready:true, state:'ready', deletion_protected:true, deleted_at:null};
-      const db = {id:databaseId, name:database, kind:'postgresql'};
-      const backup = {id:receipt.nativeBackupId, state:'success', protected:true, deleted_at:null,
-        database_branch:{id:branchId, name:'main', deleted_at:null}, completed_at:receipt.nativeBackupCompletedAt,
-        expires_at:receipt.nativeBackupExpiresAt};
-      change({db, branch, backup}, receipt.target);
-      resources.set(prefix + database, db);
-      resources.set(prefix + database + '/branches/main', branch);
-      resources.set(prefix + database + '/branches/main/backups/' + receipt.nativeBackupId, backup);
-    }
-    const visited = new Set();
-    async function provider(url, request) {
-      assert.equal(request.method, 'GET');
-      assert.equal(request.redirect, 'error');
-      assert.equal(request.headers.Authorization, syntheticAuth.PLANETSCALE_API_TOKEN);
-      assert.ok(resources.has(url));
-      visited.add(url);
-      return {ok:true, json:async () => resources.get(url)};
-    }
-    const result = await verifyCheckpoints(syntheticAuth, restores, provider, f.now);
-    assert.deepEqual(visited, new Set(resources.keys()));
-    return result;
+test('the authenticated reader requests only new-core metadata and requires a protected new-core recovery point', async () => {
+  const f=fixture(), packet=JSON.parse(f.packet);
+  const base='https://api.planetscale.com/v1/organizations/lythaus/databases/lythaus-new-core';
+  const env={PLANETSCALE_API_TOKEN:'fixture-id:fixture-value'};
+  async function read(change = () => {}) {
+    const raw=nativeInputs();
+    const db={id:'87dbkhprjh30',name:'lythaus-new-core',kind:'postgresql'};
+    change(raw,db);
+    const paths=new Map([[base,db],[base+'/branches/main',raw.branch],[base+'/branches/main/backups/'+raw.backupId,raw.backup]]);
+    const visited=new Set();
+    const assessment=await readNewCoreNativeAssessment(env,packet,{now:f.now,fetchImpl:async (url,request)=>{
+      assert.equal(request.method,'GET');
+      assert.equal(request.redirect,'error');
+      assert.equal(request.headers.Authorization,env.PLANETSCALE_API_TOKEN);
+      assert.ok(paths.has(url));visited.add(url);
+      return {ok:true,json:async()=>paths.get(url)};
+    },evidence:(id)=>{
+      assert.equal(id,raw.backupId);return {record:raw.restoreEvidenceRecord,evidenceArtifact:raw.restoreEvidenceArtifact};
+    }});
+    assert.deepEqual(visited,new Set(paths.keys()));return assessment;
   }
-  assert.equal(await verify(), true);
-  for (const target of Object.values(restores)) {
-    for (const change of [
-      r => { r.db.id += 'x'; }, r => { r.branch.deletion_protected = false; }, r => { r.branch.id += 'x'; },
-      r => { r.backup.id += 'x'; }, r => { r.backup.database_branch.id += 'x'; },
-      r => { r.backup.protected = false; }, r => { r.backup.state = 'pending'; },
-      r => { r.backup.expires_at = time('09:59'); }, r => { r.backup.completed_at = time('06:11'); },
-    ]) {
-      assert.equal(await verify((row, scope) => {
-        if (scope.databaseId === target.target.databaseId) change(row);
-      }), false);
-    }
-  }
-  await assert.rejects(verifyCheckpoints(syntheticAuth, restores, async () => ({ok:false}), f.now), /checkpoint_provider_read/);
+  assert.deepEqual((await read()).blockers,f.nativeAssessment.blockers);
+  for (const change of [
+    n=>{n.branch.deletion_protected=false;},n=>{n.backup.protected=false;},n=>{n.backup.state='pending';},
+    n=>{n.backup.expires_at=time('09:59');},n=>{n.restoreEvidenceRecord.sourceBranch.id='vqa2g2xc9wsl';},
+  ]) assert.ok((await read(change)).blockers.length>f.nativeAssessment.blockers.length);
+  for (const change of [(n,d)=>{d.id='hzhe0cbn6rxi';},n=>{n.branch.id='vqa2g2xc9wsl';},
+    n=>{n.backup.database_branch.id='vqa2g2xc9wsl';}]) await assert.rejects(read(change),/checkpoint_identity/);
+  await assert.rejects(readNewCoreNativeAssessment(env,packet,{fetchImpl:async()=>({ok:false})}),/checkpoint_provider_read/);
 });

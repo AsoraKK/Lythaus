@@ -20,13 +20,13 @@ function nativeInputs() {
   const artifact = { path:'docs/evidence/production-cutover/0021-restore-evidence/artifacts/fixture.json',
     bytes:Buffer.from('fixture native evidence') };
   artifact.sha256 = hash(artifact.bytes);
-  const branch = { id:source.branchId, name:'main', kind:'postgresql', state:'ready', ready:true, production:true,
+  const branch = { id:destination.branchId, name:'main', kind:'postgresql', state:'ready', ready:true, production:true,
     deleted_at:null, deletion_protected:true };
-  const backup = { id:'oldbackup123', state:'success', created_at:time('06:00'), completed_at:time('06:10'),
+  const backup = { id:'newbackup123', state:'success', created_at:time('06:00'), completed_at:time('08:00'),
     expires_at:expiry, protected:true, deleted_at:null, database_branch:{id:branch.id,name:'main',deleted_at:null} };
   const record = { schemaVersion:'lythaus-0021-restore-evidence-v1', sourceBranch:{id:branch.id,name:'main'},
-    selectedBackupId:backup.id, restoredBranch:{id:'nativetgt123',state:'ready',createdAt:time('06:20')},
-    verifiedAt:time('07:00'), review:{reviewedBy:'fixture',reference:'synthetic review',reviewedAt:time('07:30')},
+    selectedBackupId:backup.id, restoredBranch:{id:'nativetgt123',state:'ready',createdAt:time('08:06')},
+    verifiedAt:time('08:10'), review:{reviewedBy:'fixture',reference:'synthetic review',reviewedAt:time('08:40')},
     evidenceSha256:artifact.sha256,artifactPath:artifact.path,verifiedScope:REQUIRED_0021_RESTORE_SCOPE.filter(s => s !== independent),
     unresolvedGates:[independent] };
   record.recordSha256 = hash0021RestoreEvidenceRecord(record);
@@ -35,8 +35,8 @@ function nativeInputs() {
 
 function restored(target, label) {
   return { target, dataClass:'real-production-data', nativeBackupId:label + 'backup123', nativeBackupProtected:true,
-    nativeBackupCompletedAt:time('06:10'), nativeBackupExpiresAt:expiry, restoredBranchId:label + 'branch123',
-    objectKey:'held/' + label + '/fixture.age', containsHeldOrUnclassified:true, ciphertextBytes:1000, retrievedBytes:1000,
+    nativeBackupCompletedAt:time('08:00'), nativeBackupExpiresAt:expiry, restoredBranchId:label + 'branch123',
+    objectKey:'held/' + label + '/fixture.age', objectVersion:'test-object-version', retrievedVersion:'test-object-version', containsHeldOrUnclassified:true, ciphertextBytes:1000, retrievedBytes:1000,
     ciphertextSha256:hash(label + '-cipher'), retrievedSha256:hash(label + '-cipher'), manifestSha256:hash(label + '-manifest'),
     dumpSha256:hash(label + '-dump'), decryptedDumpSha256:hash(label + '-dump'),
     snapshotInventorySha256:hash(label + '-snapshot'), restoredInventorySha256:hash(label + '-snapshot'),
@@ -54,7 +54,18 @@ function restored(target, label) {
 
 function fixture(change = () => {}) {
   const native = nativeInputs();
-  const p = { schemaVersion:'lythaus-one-cutover-recovery-v1', operation:'lythaus-core-to-lythaus-new-core', releaseSha:context.releaseSha,
+  const archive = restored(destination, 'new');
+  const state = {target:destination, verifiedChecks:[
+    'restored_schema_and_effective_grants_match','restored_admin_membership_locked_credentialless_audit_principal_and_closed_bootstrap',
+    'required_application_keys_recovered_and_required_object_versions_hash_verified','protected_reads_or_evidenced_empty_inventory',
+    'subject_mapping_key_version_verified','readable_using_qualified_scoped_role_and_verified_tls',
+    'no_serving_bindings_queues_cron_email_cleanup_or_external_dispatch','required_objects_and_hold_dependencies_recoverable'],
+    totalMemberships:1,activeAdministrators:1,consumedLatches:1,completionEvents:1,unexplainedDifferences:0,
+    missingObjects:0,missingKeys:0,externalDispatches:0,requiredKeys:1,recoveredKeys:1,requiredObjects:2,recoveredObjects:2,
+    protectedFieldsPresent:1,protectedFieldReads:1,inventorySha256:archive.snapshotInventorySha256,
+    schemaSha256:hash('schema'),aclSha256:hash('grants'),objectVersionsSha256:hash('objects'),keyVersionsSha256:hash('key-versions')};
+  const p = { schemaVersion:'lythaus-one-cutover-recovery-v2', operation:'clean-no-import-new-core',
+    workflowRunNumber:context.runNumber, releaseSha:context.releaseSha,
     runId:context.runId, runAttempt:'1', windowStart:time('09:00'), windowEnd:time('11:00'),
     transitionSha256:context.transitionSha256, operatorId:owner, reviewerId:1234567,
     native:{ backupId:native.backupId, restoredBranchId:native.restoreEvidenceRecord.restoredBranch.id,
@@ -65,14 +76,13 @@ function fixture(change = () => {}) {
       routineLockDays:35,heldLock:'indefinite',verifiedChecks:['verified_separate_decryption_key_custody',
         'recoverable_versioned_application_keys','separate_scoped_upload_and_read_verified',
         'anonymous_read_denied','held_objects_excluded_from_expiry'] },
-    restores:{source:restored(source,'old'),destination:restored(destination,'new')},
+    restores:{native:{restoredBranchId:native.restoreEvidenceRecord.restoredBranch.id, snapshotAt:time('07:59'),
+      restoreStartedAt:time('08:05'),restoreFinishedAt:time('08:10'),state:structuredClone(state)},
+      r2:{archive,state:structuredClone(state)}},
     objectives:{maxRpoSeconds:300,maxRtoSeconds:600},
-    projection:{historicalModerationDecisions:1,historicalEnforcementEvents:1,historicalOutboxEvents:1,historicalTrustEvents:2,
-      legacyCredentials:0,legacySessions:0,legacyMemberships:0,totalMemberships:1,activeAdministrators:1,consumedLatches:1,
-      completionEvents:1,activeHolds:1,heldDependenciesMissing:0,unexplainedDifferences:0,outboundDispatches:0,
-      verifiedChecks:['historical_actor_ids_and_exact_action_keys_preserved','locked_legacy_actor','legacy_sign_in_surfaces_empty',
-        'existing_signed_admin_binding_preserved','locked_credentialless_bootstrap_principal','new_core_latch_and_completion_preserved',
-        'no_queued_work_lost_duplicated_or_dispatched'] } };
+    reconciliation:{method:'verified-write-fence',evidenceSha256:hash('fence'),nativePointSha256:hash('PIT'),
+      logicalPointSha256:hash('snapshot'),cutoff:time('08:04'),unappliedCommits:0,oldCoreImported:false,
+      sourceHoldCustodySha256:hash('hold and version inventory')} };
   change(p,native);
   p.rehearsal.evidenceSha256 = oneCutoverRehearsalDigest(p);
   const packet = Buffer.from(JSON.stringify(p)), packetSha256 = hash(packet);
@@ -83,4 +93,4 @@ function fixture(change = () => {}) {
     approvals:[approve(101,comments.risk,time('09:05')), approve(102,comments.cutover,time('09:10'))] };
 }
 
-export { context, destination, environmentId, fixture, hash, independent, owner, repository, source, time };
+export { context, destination, environmentId, fixture, hash, independent, owner, repository, source, time, nativeInputs };
