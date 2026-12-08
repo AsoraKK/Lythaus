@@ -11,6 +11,7 @@ import { exportJWK, exportPKCS8, generateKeyPair } from 'jose';
 import { signAccessToken, uuidv7 } from '@lythaus/security';
 import { fixtureHost, localFixtureDns } from '../../packages/db/tests/transaction-socket-fixture.mjs';
 import { loadJobsModule } from '../../apps/lythaus-jobs/tests/helpers/load-jobs-module.mjs';
+import { sourceReference } from '../../apps/lythaus-erasure-recovery/src/protocol.ts';
 import publicApi from '../../apps/lythaus-public-api/src/index.ts';
 import { runObjectRace } from './helpers/new-core-erasure-r2.mjs';
 import { inspectRetainedExportInventory } from '../ci/inspect-retained-export-inventory.mjs';
@@ -148,13 +149,16 @@ test('four-pool export retries preserve ordinary history and reject mixed retain
   });
   const insert = (id,key,hash,offset) => sql(`INSERT INTO privacy.export_manifests(id,request_id,object_key,package_hash,expires_at)
     VALUES($1,$2,$3,$4,clock_timestamp()+$5::integer*interval '1 day')`,[id,requestId,key,hash,offset]);
-  const latestId=uuidv7(), latestKey=`exports/${subjectId}/${requestId}/legacy.json`, latestHash='b'.repeat(64);
-  await insert(uuidv7(),canonical,'a'.repeat(64),1);
+  const latestId=uuidv7(), latestKey=canonical, latestHash='b'.repeat(64);
+  await insert(uuidv7(),`exports/${subjectId}/${requestId}.json`,'a'.repeat(64),1);
   await insert(latestId,latestKey,latestHash,2);
   const lookups=[];
   const bindings={...env,ERASURE_RECOVERY:{async fetch(request) {
     assert.equal(new URL(request.url).pathname,'/lookup');
-    lookups.push(request.headers.get('x-source-key'));
+    const ref = sourceReference('jobs','lookup',{bucket:request.headers.get('x-source-bucket'),
+      key:request.headers.get('x-source-key'),subjectId:request.headers.get('x-source-subject')});
+    assert.equal(ref.generation,requestId);
+    lookups.push(ref.key);
     return Response.json({version:'ordinary-fixture',sha256:latestHash});
   }}};
   const run = () => new jobs.AccountExportWorkflow({},bindings).run({instanceId:uuidv7(),payload:{requestId,subjectId}},
