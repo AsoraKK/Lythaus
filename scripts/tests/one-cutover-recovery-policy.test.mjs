@@ -51,6 +51,34 @@ test('native backup, restore, scope, review and artifact checks remain mandatory
   ]) noGo(fixture(change));
 });
 
+test('an evidenced empty encrypted inventory requires recovered keys and an honest zero read count',()=>{
+  const empty = p => {
+    for (const lane of ['native','r2']) {
+      p.restores[lane].state.protectedFieldsPresent=0;
+      p.restores[lane].state.protectedFieldReads=0;
+    }
+    p.restores.r2.archive.protectedFieldReads=0;
+  };
+  assert.equal(assessOneCutoverRecovery(fixture(empty)).ok,true);
+  noGo(fixture(p=>{empty(p);p.restores.r2.archive.protectedFieldReads=1;}));
+  noGo(fixture(p=>{empty(p);p.restores.native.state.recoveredKeys=0;}));
+  noGo(fixture(p=>{empty(p);p.restores.native.state.protectedFieldsPresent=1;}));
+});
+
+test('zero allowed recovery-point age requires measured zero on both actual snapshots',()=>{
+  const at = time('08:00');
+  const zero = p => {
+    p.objectives.maxRpoSeconds=0;
+    p.reconciliation.cutoff=at;
+    p.restores.native.snapshotAt=at;
+    p.restores.r2.archive.snapshotAt=at;
+    p.restores.r2.archive.recoveryReferenceAt=at;
+  };
+  assert.equal(assessOneCutoverRecovery(fixture(zero)).ok,true);
+  noGo(fixture(p=>{zero(p);p.restores.native.snapshotAt=time('07:59');}));
+  noGo(fixture(p=>{zero(p);p.objectives.maxRpoSeconds=-1;}));
+});
+
 test('both distinct new-core restores must establish readable and contained destination state', () => {
   for (const lane of ['native','r2']) {
     for (const check of JSON.parse(fixture().packet).restores[lane].state.verifiedChecks) {

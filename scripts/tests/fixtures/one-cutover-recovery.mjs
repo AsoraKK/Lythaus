@@ -48,7 +48,7 @@ function restored(target, label) {
       'source_primary_and_verified_tls','read_only_consistent_logical_snapshot','disposable_target_identity_verified',
       'no_serving_bindings_mail_jobs_or_external_dispatch','retrieved_from_private_r2','decrypted_after_retrieval',
       'manifest_dump_and_all_relation_fingerprints_verified','constraints_sequences_and_queued_work_verified',
-      'protected_field_read_and_lookup_verified','required_application_key_versions_recovered',
+      'protected_field_read_and_lookup_or_verified_empty_inventory','required_application_key_versions_recovered',
       'required_object_versions_sizes_and_hashes_verified','legal_hold_inventory_and_dependencies_preserved'] };
 }
 

@@ -20,7 +20,7 @@ const restoreChecks = [
   'source_primary_and_verified_tls', 'read_only_consistent_logical_snapshot', 'disposable_target_identity_verified',
   'no_serving_bindings_mail_jobs_or_external_dispatch', 'retrieved_from_private_r2', 'decrypted_after_retrieval',
   'manifest_dump_and_all_relation_fingerprints_verified', 'constraints_sequences_and_queued_work_verified',
-  'protected_field_read_and_lookup_verified', 'required_application_key_versions_recovered',
+  'protected_field_read_and_lookup_or_verified_empty_inventory', 'required_application_key_versions_recovered',
   'required_object_versions_sizes_and_hashes_verified', 'legal_hold_inventory_and_dependencies_preserved',
 ];
 const restoredStateChecks = [
@@ -208,7 +208,7 @@ function verify({ context:c, nativeAssessment, packet, packetSha256, approvals, 
     && typeof p.rehearsal.controlSha === 'string' && /^[a-f0-9]{40}$/.test(p.rehearsal.controlSha)
     && p.rehearsal.runId !== c.runId && gid(p.rehearsal.artifactId) && hex(p.rehearsal.artifactSha256)
     && p.rehearsal.evidenceSha256 === oneCutoverRehearsalDigest(p), 'rehearsal_binding');
-  requireCheck(fields(p.objectives, 'maxRpoSeconds maxRtoSeconds') && positive(p.objectives.maxRpoSeconds) && positive(p.objectives.maxRtoSeconds)
+  requireCheck(fields(p.objectives, 'maxRpoSeconds maxRtoSeconds') && count(p.objectives.maxRpoSeconds) && positive(p.objectives.maxRtoSeconds)
     && positive(p.operatorId) && positive(p.reviewerId) && p.operatorId !== p.reviewerId && p.reviewerId !== owner, 'reviewer_or_objectives');
   checkStorage(p.storage);
   requireCheck(end <= stamp(nativeAssessment.backup.expiresAt), 'checkpoint_expires_during_window');
