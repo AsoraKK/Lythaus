@@ -40,10 +40,10 @@ const allocatedJobsDiagnosticFiles = new Map([
   // Proposed PR1063 text allocation; subject-lock support remains separately gated.
   // Exact comment hooks independently reviewed at 211f0e064b501ec6ed680c891ee36bd3e38d8a41.
   // PR #1127 adds independently reviewed, default-off feedback and privacy hooks.
-  // This combined draft includes generation-specific recovery and deferred monthly error propagation.
-  ['apps/lythaus-jobs/src/index.ts', '9a0ea08fd9a9d47235373923d7d37453c6d87a57'],
-  // Ordinary links retain their token/password form while invitations require the matching address.
-  ['apps/lythaus-public-api/src/index.ts', '4c5426f5016648154e1b47dde71c7d49e45e6942'],
+  // Draft-only queue ownership, generation-specific exports and deferred monthly error propagation.
+  ['apps/lythaus-jobs/src/index.ts', '8a77b911853e18e3c18501133e6dbc4819570be6'],
+  // The retained private download verifies its generation and bytes.
+  ['apps/lythaus-public-api/src/index.ts', '759cc43fe0e72d9c457c6063b6a202a34df847cd'],
   ['apps/lythaus-jobs/src/reputation-session-diagnostic.ts', '058811914e95c404369a31d696c834b4d43d77f8'],
   ['apps/lythaus-public-api/src/jobs-reputation-session-bridge.ts', 'be480beb3c083c9ce4c7edc9310781c42987db31'],
   ['packages/contracts/src/jobs-reputation-session.ts', 'eb501f6cfa74188b6b3a280507b2f17575893e27'],
@@ -1362,6 +1362,7 @@ test('allocated Jobs pins reject altered historical and unrelated source paths',
     assert.throws(() => assertAllocatedJobsDiagnosticFile(filename, changed), assert.AssertionError);
     if (filename === 'apps/lythaus-public-api/src/index.ts') {
       for (const previousPublicApiBlob of [
+        '4c5426f5016648154e1b47dde71c7d49e45e6942',
         '9fc28f5402dc45f225cfad71c36980bf063d4d19',
         '36635cfd97bcedcb047bfed4f3c2de3b95a4e70d',
         '5ca637b72d241d89df5178bec6f0f730aafe41cd',
@@ -1370,6 +1371,9 @@ test('allocated Jobs pins reject altered historical and unrelated source paths',
         assert.notEqual(previousPublicApiBlob, expected, 'Only the exact combined API revision is allocated');
         assert.throws(() => assertAllocatedJobsDiagnosticFile(filename, previousPublicApiBlob), assert.AssertionError);
       }
+    }
+    if (filename === 'apps/lythaus-jobs/src/index.ts') {
+      assert.throws(() => assertAllocatedJobsDiagnosticFile(filename, '9a0ea08fd9a9d47235373923d7d37453c6d87a57'), assert.AssertionError);
     }
     if (filename.endsWith('/index.ts')) {
       assert.throws(() => assertAllocatedJobsDiagnosticFile(filename, git('rev-parse', `4b32a00cde7a940ec7fcc4134368bda80d78f699:${filename}`)), assert.AssertionError);

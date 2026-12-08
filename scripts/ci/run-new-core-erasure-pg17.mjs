@@ -195,6 +195,11 @@ async function rehearsal(port, password, reduced, containerId) {
     }
   } finally { await root?.end(); }
 }
+if (!fourPoolOnly) {
+  execFileSync(process.execPath, ['--experimental-strip-types', '--test',
+    'scripts/tests/plan-new-core-service-connectors.test.mjs', 'scripts/tests/no-import-switch-control.test.mjs',
+    'scripts/tests/production-first-cutover-safety.test.mjs'], {stdio:'inherit', windowsHide:true});
+}
 for (const reduced of fourPoolOnly ? [false] : [false, true]) {
   const password = secret();
   await disposableServer(password, (port, containerId) => rehearsal(port, password, reduced, containerId));

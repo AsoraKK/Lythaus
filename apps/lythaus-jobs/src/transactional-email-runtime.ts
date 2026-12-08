@@ -6,6 +6,7 @@ import { logEvent } from '@lythaus/observability';
 import { TRANSACTIONAL_EMAIL_DISPATCH_TYPE, verifyTransactionalEmailDispatchMessage } from '../../../packages/security/src/transactional-email-dispatch.ts';
 
 export interface TransactionalEmailRelayEnv extends EnvBindings {
+  CLEAN_CUTOVER_QUEUE_ADMISSION?: 'destination-outbox';
   DB_JOBS_FRESH: HyperdriveBinding;
   SUPPORT_REPLY_TO_EMAIL?: string;
 }

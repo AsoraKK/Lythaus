@@ -10,7 +10,7 @@ import { json, logEvent } from '@lythaus/observability';
 import { constantTimeEqual, decryptField, uuidv7 } from '@lythaus/security';
 import { buildPrivacyDataPassport, decryptPrivatePassportIdentity, ensureWorkflowCreate, isCurrentContentModerationRevision, isCurrentProfileModerationRevision, legalHoldPlan, lockedAppealVote, moderationReputationSignal, parseContentModerationRevision, parseProfileModerationRevision, privacyRequestLifecyclePlan, queueRouteForEvent, reconcilePrivacyRequestPayload, reputationActivity, retentionCleanupPlan, reviewerReplacementPlan, securityAuditRetentionPlan, type PrivacyRequestPayload, type WorkflowCreateBinding } from './runtime-policy.ts';
 import { exportContributionFeedback, purgeContributionFeedback } from './contribution-feedback-privacy.ts';
-import { EMAIL_LIFECYCLE_QUEUE, handleTransactionalEmailLifecycleWebhook, processEmailLifecycleQueue, readTransactionalEmailDeliveryEvidence, relayTransactionalEmailOutbox } from './transactional-email-runtime.ts';
+import { EMAIL_LIFECYCLE_QUEUE, handleTransactionalEmailLifecycleWebhook, processEmailLifecycleQueue, readTransactionalEmailDeliveryEvidence, relayTransactionalEmailOutbox, type TransactionalEmailRelayEnv } from './transactional-email-runtime.ts';
 import { WorkflowEntrypoint } from 'cloudflare:workers';
 import { deferRetainedExportErasure, lockExportPublication, prepareExportPublication } from './privacy-export-storage.ts';
 import { deleteRecoverySource, findRecoverySource, writeRecoverySource } from '@lythaus/media/private-recovery';
@@ -41,7 +41,7 @@ import { createTextReviewEvidence } from '../../../packages/authenticity/src/tex
 import { recordTextReviewDecisionEvidence } from './text-review-evidence.ts';
 import { lockActiveTextReviewAuthor, readTextReviewSnapshot } from './text-review-runtime.ts';
 
-interface Env extends EnvBindings {
+interface Env extends TransactionalEmailRelayEnv {
   PRIVATE_EXPORT_RETAIN_ORIGINALS?: string;
   ERASURE_RECOVERY?: Parameters<typeof deleteRecoverySource>[0];
   WORKER_VERSION: NonNullable<EnvBindings['WORKER_VERSION']>;
