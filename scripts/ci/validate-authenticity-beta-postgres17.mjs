@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { uuidv7 } from '../../packages/authenticity/src/uuid.ts';
 import { BETA_VERSION, SAFE_CHECKPOINT, SAFE_PREPROCESSING } from '../../packages/authenticity/src/beta.ts';
 import { generateForensicFeatureBundleV1 } from '../../packages/authenticity/src/forensics.ts';
+import { fixtureRecoveryTransport } from '../../packages/media/tests/fixture-recovery-transport.mjs';
 import { createInsufficientEvidenceRecommendation } from '../../packages/authenticity/src/judge.ts';
 import { classifyMigrationState, assertCompleteMigrationPostconditions } from './planetscale-migration-reconciliation.mjs';
 
@@ -21,7 +22,7 @@ const sql=async(binding,text,values=[])=>{const client=await connect(binding.rol
 const transaction=async(binding,work)=>{const client=await connect(binding.role);try{await client.query('BEGIN');const value=await work(client);await client.query('COMMIT');return value;}catch(error){await client.query('ROLLBACK');throw error;}finally{await client.end();}};
 let reserve;
 mock.module('@lythaus/db',{cache:true,namedExports:{query:sql,transaction,reserveBudget:(...args)=>reserve(...args)}});
-mock.module('@lythaus/media',{cache:true,namedExports:{createPresignedPutUrl:async()=>({url:'https://fixture.r2.cloudflarestorage.com/upload',expiresAt:new Date(Date.now()+600000).toISOString()})}});
+mock.module('@lythaus/media',{cache:true,namedExports:{...await import('@lythaus/media'),createPresignedPutUrl:async()=>({url:'https://fixture.r2.cloudflarestorage.com/upload',expiresAt:new Date(Date.now()+600000).toISOString()})}});
 let safetyCalls=0,safeCalls=0,adviceCalls=0,safetyResult='ALLOW',duringInference;
 mock.module(new URL('../../packages/authenticity/src/openai-moderation.ts',import.meta.url),{cache:true,namedExports:{createOpenAIModerationProvider:()=>({analyseImage:async()=>{safetyCalls++;return {provider:'explicit-ci-fixture',result:safetyResult,modelVersion:'protocol-only',executionMs:1,costEstimateUsd:0,reasonCodes:[]};}})}});
 reserve=(await import('../../packages/db/src/budget.ts')).reserveBudget;
@@ -34,9 +35,9 @@ class ProtocolBucket {
   objects=new Map();
   async put(key,bytes,options={}) {
     if(options.onlyIf && this.objects.has(key)) return null;
-    const value=Uint8Array.from(bytes);this.objects.set(key,{bytes:value,etag:createHash('sha256').update(value).digest('hex')});return this.head(key);
+    const value=Uint8Array.from(bytes);this.objects.set(key,{bytes:value,version:uuidv7(),etag:createHash('sha256').update(value).digest('hex')});return this.head(key);
   }
-  async head(key){const value=this.objects.get(key);return value?{size:value.bytes.length,httpEtag:`"${value.etag}"`}:null;}
+  async head(key){const value=this.objects.get(key);return value?{size:value.bytes.length,version:value.version,httpEtag:`"${value.etag}"`}:null;}
   async get(key){const value=this.objects.get(key);return value?{...await this.head(key),body:new Response(value.bytes).body}:null;}
   async delete(keys){for(const key of Array.isArray(keys)?keys:[keys])this.objects.delete(key);}
 }
@@ -51,11 +52,19 @@ const env={DB_APP_FRESH:{role:'lythaus_runtime'},DB_JOBS_FRESH:{role:'lythaus_jo
   if(duringInference) await duringInference(binding.caseId);
   return Response.json({result:{...binding,schemaVersion:BETA_VERSION,checkpoint:SAFE_CHECKPOINT,preprocessing:SAFE_PREPROCESSING,preprocessingHash:config.preprocessingHash,runtimeDigest:config.runtimeDigest,status:'OK',score:1,facts:{mime:'image/png',width:256,height:256,frames:1,mode:'RGB',sourceHistory:'UNKNOWN'},timings:{decodeMs:1,inferenceMs:1,peakRssBytes:1},forensics}});
 }};}}};
+env.ERASURE_RECOVERY=fixtureRecoveryTransport(()=>bucket);
 const request=(suffix='',method='GET',body)=>new Request(`https://api.example.test/api/authenticity/cases${suffix}`,{method,...(body?{headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{})});
 const api=(suffix='',method='GET',body,user=owner)=>handleBetaApi(request(suffix,method,body),env,user);
 const submission={contentType:'image/png',size:bytes.length,checksumSha256:hash,consentVersion:BETA_VERSION,trainingConsent:false};
-async function create(){const response=await api('','POST',submission);assert.equal(response.status,201,JSON.stringify(await response.clone().json()));return (await response.json()).caseId;}
-async function upload(id){await bucket.put(`quarantine/${owner}/${id}`,bytes);const response=await api(`/${id}/finalise`,'POST');assert.equal(response.status,202,JSON.stringify(await response.clone().json()));}
+async function create(managed=true){const response=await api(managed?'?uploadTransport=protected-v1':'','POST',submission);assert.equal(response.status,201,JSON.stringify(await response.clone().json()));return (await response.json()).caseId;}
+const putBytes=id=>handleBetaApi(new Request(`https://api.example.test/api/authenticity/cases/${id}/bytes`,{method:'PUT',headers:{'content-type':'image/png'},body:bytes}),env,owner);
+async function upload(id,managed=true){
+  if(managed) assert.equal((await putBytes(id)).status,201);
+  else await bucket.put(`quarantine/${owner}/${id}`,bytes);
+  const response=await api(`/${id}/finalise`,'POST');
+  assert.equal(response.status,202,JSON.stringify(await response.clone().json()));
+  if(!managed) assert.equal((await response.json()).sourceCleanup,'pending');
+}
 async function event(id){return (await sql({},`SELECT id,payload FROM system.outbox_events WHERE aggregate_id=$1 ORDER BY created_at DESC LIMIT 1`,[id])).rows[0];}
 async function processCase(id){const e=await event(id);await processBetaEvent(env,e.id,e.payload);return e;}
 const admin=await connect();
@@ -84,7 +93,7 @@ try {
   assert.equal((await api('','POST',{...submission,trainingConsent:true})).status,400);
   assert.equal((await api('','GET',undefined,uuidv7())).status,404);
   assert.equal((await api('/http://169.254.169.254/latest/meta-data','POST',{})).status,404);
-  const first=await create();await upload(first);
+  const first=await create(false);await upload(first,false);
   assert.equal((await api(`/${first}`,'GET',undefined,stranger)).status,404);
   await processBetaEvent(env,uuidv7(),{caseId:first,revision:1});assert.equal(safeCalls,0);
   config.adviserEnabled=false;
@@ -108,7 +117,7 @@ try {
   assert.equal((await (await api(`/${first}`)).json()).reviews.length,1);
   const denied=await handleAdminBeta(new Request('https://admin.example.test/api/admin/authenticity/cases'),env,{...actor,role:'support'});assert.equal(denied.status,403);
   const second=await create();await upload(second);
-  const original=`beta-original/${owner}/${second}/1`;await bucket.put(original,new Uint8Array([1,2,3]));await processCase(second);assert.equal(safeCalls,1);
+  const original=`beta-original/${owner}/${second}/g1`;await bucket.put(original,new Uint8Array([1,2,3]));await processCase(second);assert.equal(safeCalls,1);
   assert.equal((await (await api(`/${second}`)).json()).status,'failed');
   await bucket.put(original,bytes);
   const retry=await handleAdminBeta(new Request(`https://admin.example.test/api/admin/authenticity/cases/${second}/retry`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({message:'Restore protocol fixture object.'})}),env,{...actor,role:'operations'});assert.equal(retry.status,202);
@@ -117,10 +126,14 @@ try {
   duringInference=async id=>assert.equal((await api(`/${id}`,'DELETE')).status,200);
   await processCase(third);assert.equal((await api(`/${third}`)).status,404);assert.equal(adviceCalls,1);
   const tombstone=(await admin.query(`SELECT result,revision,state FROM moderation.authenticity_beta WHERE case_id=$1`,[third])).rows[0];assert.equal(tombstone.result,null);assert.equal(tombstone.state,'deleted');assert.equal(tombstone.revision,2);
-  await bucket.put(`quarantine/${owner}/${third}`,bytes);
-  await purgeBetaMedia(env.DB_JOBS_FRESH,bucket,owner);assert.equal(bucket.objects.has(`quarantine/${owner}/${third}`),false);
+  assert.ok([404,409].includes((await putBytes(third)).status));
+  const legacyKey=`quarantine/${owner}/${first}`;
+  await bucket.put(legacyKey,bytes);
+  await purgeBetaMedia(env.DB_JOBS_FRESH,bucket,owner,env.ERASURE_RECOVERY);
+  assert.equal(bucket.objects.has(`quarantine/${owner}/${third}/g1`),false);
+  assert.equal(bucket.objects.has(legacyKey),true);
   await admin.query(`UPDATE media.upload_sessions SET expires_at=now()-interval '20 minutes' WHERE id=$1`,[third]);await admin.query(`UPDATE moderation.authenticity_beta SET deleted_at=now()-interval '20 minutes' WHERE case_id=$1`,[third]);
-  assert.equal(await purgeBetaMedia(env.DB_JOBS_FRESH,bucket,owner),0);
+  assert.equal(await purgeBetaMedia(env.DB_JOBS_FRESH,bucket,owner,env.ERASURE_RECOVERY),0);
   assert.equal((await api('','POST',submission)).status,429);
   const rejected=(await admin.query(`SELECT count(*) AS n FROM system.cost_budget_reservations WHERE operation='authenticity_beta_case' AND status='rejected' AND actual_cost_usd IS NULL`)).rows[0];
   assert.equal(Number(rejected.n),1);

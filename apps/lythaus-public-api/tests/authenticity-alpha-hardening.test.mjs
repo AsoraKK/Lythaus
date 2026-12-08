@@ -66,6 +66,7 @@ mock.module('@lythaus/db', { cache: true, namedExports: {
 } });
 
 mock.module('@lythaus/media', { cache: true, namedExports: {
+  ...await import('@lythaus/media'),
   createPresignedPutUrl: async () => ({ url: 'https://upload.example/alpha', expiresAt: future.toISOString() }),
 } });
 mock.module('@lythaus/security', { cache: true, namedExports: { uuidv7: () => CASE_ID } });

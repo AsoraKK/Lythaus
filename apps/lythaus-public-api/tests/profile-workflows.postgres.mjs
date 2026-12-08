@@ -73,7 +73,7 @@ async function assertNoCompletion(params) {
   assert.equal(row.completed_at, null);
   assert.equal((await sql("SELECT count(*)::integer AS count FROM privacy.request_events WHERE request_id=$1 AND event_type='completed'", [params.requestId])).rows[0].count, 0);
 }
-const key = params => `exports/${params.subjectId}/${params.requestId}.json`;
+const key = params => `exports/${params.subjectId}/${params.requestId}/g1.json`;
 const saved = { left: true, swipe: false, version: 7 };
 const defaults = { left: false, swipe: true, version: 1 };
 
@@ -114,14 +114,14 @@ test('native full export and delete use private preferences, R2, canonical grant
 
   const mediaId = uuidv7();
   const uploadId = uuidv7();
-  const mediaKey = `synthetic/${subjectId}/approved`;
-  const uploadKey = `synthetic/${subjectId}/quarantine`;
-  await sql("INSERT INTO media.objects(id,owner_id,object_key,content_type,byte_size,state) VALUES($1,$2,$3,'image/png',1,'approved')", [mediaId, subjectId, mediaKey]);
-  await sql("INSERT INTO media.upload_sessions(id,user_id,object_key,content_type,expected_bytes,checksum_sha256,expires_at) VALUES($1,$2,$3,'image/png',1,$4,now()-interval '1 hour')", [uploadId, subjectId, uploadKey, 'a'.repeat(64)]);
+  const mediaKey = `approved/${subjectId}/${uploadId}/g1.webp`;
+  const uploadKey = `quarantine/${subjectId}/${uploadId}/g1`;
+  await sql("INSERT INTO media.objects(id,owner_id,object_key,content_type,byte_size,state) VALUES($1,$2,$3,'image/webp',$4,'approved')", [mediaId, subjectId, mediaKey, Buffer.byteLength('Synthetic media')]);
+  await sql("INSERT INTO media.upload_sessions(id,user_id,object_key,content_type,expected_bytes,checksum_sha256,expires_at) VALUES($1,$2,$3,'image/png',$4,$5,now()+interval '1 hour')", [uploadId, subjectId, uploadKey, Buffer.byteLength('Synthetic upload'), createHash('sha256').update('Synthetic upload').digest('hex')]);
   const approved = await fixture.bucket('MEDIA_APPROVED');
   const quarantine = await fixture.bucket('MEDIA_QUARANTINE');
-  await approved.put(mediaKey, 'Synthetic media');
-  await quarantine.put(uploadKey, 'Synthetic upload');
+  await fixture.seedPrivateSource({subjectId,bucket:'approved',key:mediaKey},'Synthetic media');
+  await fixture.seedPrivateSource({subjectId,bucket:'quarantine',key:uploadKey},'Synthetic upload');
   const deleted = await request(subjectId, 'delete');
   const stepStart = fixture.steps.length;
   await completed('delete', deleted);
@@ -145,7 +145,7 @@ test('native full export and delete use private preferences, R2, canonical grant
   assert.equal(allSuccessfulSteps[balancePurgeIndex + 1], 'reset-presentation-preferences');
   const successfulSteps = allSuccessfulSteps.filter(name => name !== 'purge-terminal-reputation-balance');
   assert.deepEqual(successfulSteps, ['resolve-request', 'lock-account-and-revoke-sessions', 'evaluate-legal-holds',
-    'purge-account-activity-for-deletion', 'purge-support-feedback-for-deletion', 'tombstone-private-beta', 'wait-private-beta-upload-expiry', 'purge-private-beta',
+    'purge-account-activity-for-deletion', 'purge-support-feedback-for-deletion', 'purge-private-alpha', 'check-private-beta',
     'redact-authoritative-content', 'reset-presentation-preferences', 'fence-standard-media-sessions-for-deletion',
     'purge-media-and-mark-locator',
     'verify-support-deletion-locations', 'complete-request-and-tombstone']);
@@ -171,8 +171,11 @@ test('native complete workflows preserve wholly absent schema compatibility', as
 });
 
 test('incomplete storage stops completion and permits repaired same-request re-execution', async () => {
-  await storage('incomplete');
+  await storage('ready');
   const subjectId = await subject();
+  const previous = await request(subjectId, 'export');
+  await completed('export', previous);
+  await storage('incomplete');
   const exportSubjectId = await subject();
   await sql('UPDATE identity.users SET presentation_left_handed=true WHERE id=$1', [subjectId]);
   await sql('UPDATE identity.users SET presentation_left_handed=true WHERE id=$1', [exportSubjectId]);
@@ -185,14 +188,14 @@ test('incomplete storage stops completion and permits repaired same-request re-e
   assert.equal(await exports.get(key(exported)), null);
   assert.equal((await sql('SELECT count(*)::integer AS count FROM privacy.export_manifests WHERE request_id=$1', [exported.requestId])).rows[0].count, 0);
   const deleted = await request(subjectId, 'delete');
-  await exports.put(`exports/${subjectId}/existing.json`, 'Synthetic retained until completed purge');
+  assert.ok(await exports.get(key(previous)));
   const deleteStatus = await fixture.run('delete', deleted);
   assert.equal(deleteStatus.status, 'errored', JSON.stringify(deleteStatus));
   assert.match(JSON.stringify(deleteStatus.error), /presentation_preferences_storage_incomplete/);
   await assertNoCompletion(deleted);
   assert.equal((await sql('SELECT presentation_left_handed FROM identity.users WHERE id=$1', [subjectId])).rows[0].presentation_left_handed, true);
   assert.equal((await sql('SELECT count(*)::integer AS count FROM privacy.deletion_tombstones WHERE subject_id=$1', [subjectId])).rows[0].count, 0);
-  assert.ok(await exports.get(`exports/${subjectId}/existing.json`));
+  assert.ok(await exports.get(key(previous)));
   assert.equal((await sql('SELECT status FROM identity.users WHERE id=$1', [subjectId])).rows[0].status, 'deleted');
   await storage('ready');
   await savePreferences(subjectId);
@@ -202,7 +205,7 @@ test('incomplete storage stops completion and permits repaired same-request re-e
   assert.equal((await (await exports.get(key(exported))).json()).profile.presentation_preferences.version, 7);
   await completed('delete', deleted);
   assert.deepEqual(await preferences(subjectId), defaults);
-  assert.equal(await exports.get(`exports/${subjectId}/existing.json`), null);
+  assert.equal(await exports.get(key(previous)), null);
 });
 
 test('legal hold blocks the native deletion before preference reset and R2 purge', async () => {

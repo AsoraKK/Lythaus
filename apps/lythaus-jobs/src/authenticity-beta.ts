@@ -1,7 +1,8 @@
 import { query, transaction, type HyperdriveBinding } from '@lythaus/db';
 import type { EnvBindings } from '@lythaus/cloudflare-env';
+import { deleteRecoverySource, writeRecoverySource } from '@lythaus/media/private-recovery';
 import { uuidv7 } from '@lythaus/security';
-import { BETA_ADVISER, BETA_ADVISER_ROLE, BETA_LIMITS, BETA_VERSION, SAFE_CHECKPOINT, SAFE_PREPROCESSING, assertSafeResult, betaEvidenceCurrent, betaResultCurrent, betaAdviceEligible, betaAdviceRequest, betaReuseKey, compileBetaResult, parseBetaAdvice, readBoundedBytes, type BetaResult, type SafeResult } from '../../../packages/authenticity/src/beta.ts';
+import { BETA_ADVISER, BETA_ADVISER_ROLE, BETA_LIMITS, BETA_VERSION, SAFE_CHECKPOINT, SAFE_PREPROCESSING, assertSafeResult, betaDisplayStorageKey, betaEvidenceCurrent, betaResultCurrent, betaAdviceEligible, betaAdviceRequest, betaReuseKey, compileBetaResult, parseBetaAdvice, readBoundedBytes, type BetaResult, type SafeResult } from '../../../packages/authenticity/src/beta.ts';
 import { measuredAlphaBudget, readBetaConfig } from '../../../packages/authenticity/src/beta-config.ts';
 import { sha256Hex } from '../../../packages/authenticity/src/forensics.ts';
 import { validateMediaPayload } from '../../../packages/authenticity/src/media-intake.ts';
@@ -9,7 +10,7 @@ import { createOpenAIModerationProvider } from '../../../packages/authenticity/s
 import type { ModerationAnalysis } from '../../../packages/authenticity/src/moderation.ts';
 import { assertUuidV7, type UUIDv7 } from '../../../packages/authenticity/src/uuid.ts';
 
-type Env = EnvBindings & { DB_JOBS_FRESH: HyperdriveBinding };
+type Env = EnvBindings & { DB_JOBS_FRESH: HyperdriveBinding; ERASURE_RECOVERY?: Parameters<typeof deleteRecoverySource>[0] };
 interface CaseRow { case_id: UUIDv7; owner_id: string; revision: number; original_key: string; original_etag: string; input_hash: string; content_type: string; byte_size: string; lease_token: string; result: BetaResult | null }
 interface StepRow { id: string; state: string; output: unknown; reuse_key: string }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -136,10 +137,16 @@ export async function processBetaEvent(env: Env, eventId: string, payload: unkno
             if (!/^[A-Za-z0-9+/=]+$/.test(received.display) || received.display.length>6*1024*1024) throw new Error('beta_display_invalid');
             const display = Uint8Array.from(atob(received.display),c=>c.charCodeAt(0));
             if (display.length>BETA_LIMITS.displayBytes || ![137,80,78,71,13,10,26,10].every((v,i)=>display[i]===v)) throw new Error('beta_display_invalid');
-            const key = `beta-display/${row.owner_id}/${row.case_id}.png`;
+            if (!row.original_key.endsWith('/g1')) throw new Error('beta_original_generation_unverified');
+            const key = betaDisplayStorageKey(row.owner_id,row.case_id,row.original_key,runId);
+            if (!key) throw new Error('beta_display_generation_unverified');
+            const source = {bucket:'quarantine' as const, subjectId:row.owner_id, key};
             await current(env,row);
-            await env.MEDIA_QUARANTINE!.put(key,display,{httpMetadata:{contentType:'image/png'}});
-            try { await current(env,row); } catch (error) { await env.MEDIA_QUARANTINE!.delete(key); throw error; }
+            await writeRecoverySource(env.ERASURE_RECOVERY,source,display,'image/png');
+            try { await current(env,row); } catch (error) {
+              if (await deleteRecoverySource(env.ERASURE_RECOVERY,source) === 'held') throw new Error('privacy_deletion_on_hold');
+              throw error;
+            }
             await transaction(env.DB_JOBS_FRESH,async client=>{
               const locked=await client.query<{storage_reserved_bytes:string;display_bytes:string}>(`SELECT storage_reserved_bytes,display_bytes FROM moderation.authenticity_beta WHERE ${fence} FOR UPDATE`,[row.case_id,row.revision,row.lease_token]);
               if (!locked.rows[0]) throw new Error('beta_stale');

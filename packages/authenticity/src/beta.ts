@@ -21,6 +21,15 @@ export type BetaState = 'uploading' | 'queued' | 'analyzing' | 'complete' | 'inc
 export type SafeStatus = 'OK' | 'TIMEOUT' | 'DECODE_FAILURE' | 'UNSUPPORTED' | 'CHECKSUM_MISMATCH' | 'UNAVAILABLE' | 'INVALID_OUTPUT' | 'BLOCKED_RIGHTS' | 'BLOCKED_RUNTIME';
 export type SourceHistory = 'UNKNOWN' | 'DOCUMENTED_LOSSLESS' | 'KNOWN_DEGRADED';
 export interface BetaBinding { caseId: string; runId: string; inputHash: string; revision: number }
+export function betaDisplayStorageKey(ownerId: string, caseId: string, originalKey: string, runId?: string | null): string | null {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  if (!uuid.test(ownerId) || !uuid.test(caseId)) return null;
+  const source = `beta-original/${ownerId}/${caseId}`;
+  if (originalKey === `${source}/1`) return `beta-display/${ownerId}/${caseId}.png`;
+  if (originalKey !== `${source}/g1` || !runId || !uuid.test(runId)) return null;
+  if ([ownerId, caseId, runId].some(id => id[14] !== '7' || id !== id.toLowerCase())) return null;
+  return `beta-display/${ownerId}/${caseId}/${runId}/g1.png`;
+}
 export interface BetaImageFacts { mime: string; width: number; height: number; frames: number; mode: string; sourceHistory: SourceHistory }
 export interface SafeResult extends BetaBinding {
   schemaVersion: typeof BETA_VERSION;

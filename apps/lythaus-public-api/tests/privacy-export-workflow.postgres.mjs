@@ -53,7 +53,7 @@ async function request(accountState = 'active', requestState = 'received', type 
   await control.query('INSERT INTO privacy.requests(id,subject_id,request_type,state) VALUES($1,$2,$3,$4)', [requestId, subjectId, type, requestState]);
   return { subjectId, requestId };
 }
-const key = params => `exports/${params.subjectId}/${params.requestId}.json`;
+const key = params => `exports/${params.subjectId}/${params.requestId}/g1.json`;
 async function assertUnpublished(params) {
   assert.equal(await (await fixture.bucket('PRIVATE_EXPORTS')).get(key(params)), null);
   assert.equal((await control.query('SELECT id FROM privacy.export_manifests WHERE request_id=$1', [params.requestId])).rowCount, 0);
@@ -137,11 +137,11 @@ test('account deletion waits for publication and then removes the private artifa
   const deleteRequest = { subjectId: params.subjectId, requestId: uuidv7() };
   await control.query("INSERT INTO privacy.requests(id,subject_id,request_type) VALUES($1,$2,'delete')", [deleteRequest.requestId, params.subjectId]);
   const accountLocked = Promise.withResolvers(), releasePublication = Promise.withResolvers();
-  let paused = false;
+  let publicationChecks = 0;
   const racing = await nativePostgresPrivacyWorkflowFixture(local.toString(), {
     afterQuery: async input => {
-      if (!paused && input.text.includes('SELECT status, deleted_at FROM identity.users')) {
-        paused = true; accountLocked.resolve();
+      if (input.text.includes('SELECT status, deleted_at FROM identity.users') && ++publicationChecks === 2) {
+        accountLocked.resolve();
         await releasePublication.promise;
       }
     },
@@ -194,10 +194,11 @@ test('a fresh-instance retry of an expired manifest does not renew download auth
   const original = (await control.query(`SELECT manifest.expires_at,request.completed_at
     FROM privacy.export_manifests manifest JOIN privacy.requests request ON request.id=manifest.request_id
     WHERE request.id=$1`, [params.requestId])).rows[0];
-  await (await fixture.bucket('PRIVATE_EXPORTS')).delete(key(params));
+  await fixture.expireExports();
+  assert.equal(await (await fixture.bucket('PRIVATE_EXPORTS')).get(key(params)), null);
   const retry = await fixture.run('export', params);
   assert.equal(retry.status, 'complete', JSON.stringify(retry));
-  assert.ok(await (await fixture.bucket('PRIVATE_EXPORTS')).get(key(params)));
+  assert.equal(await (await fixture.bucket('PRIVATE_EXPORTS')).get(key(params)), null);
   const repeated = (await control.query(`SELECT manifest.expires_at,request.completed_at
     FROM privacy.export_manifests manifest JOIN privacy.requests request ON request.id=manifest.request_id
     WHERE request.id=$1`, [params.requestId])).rows[0];
@@ -207,6 +208,48 @@ test('a fresh-instance retry of an expired manifest does not renew download auth
     WHERE request.id=$1 AND request.subject_id=$2 AND request.request_type='export'
       AND request.state='completed' AND manifest.expires_at>now()`, [params.requestId, params.subjectId])).rowCount, 0);
   assert.equal((await control.query("SELECT id FROM privacy.request_events WHERE request_id=$1 AND event_type='completed'", [params.requestId])).rowCount, 1);
+});
+
+test('expiry preserves held and replaced export generations while erasing an unrelated eligible export once', async () => {
+  const held = await request(), changed = await request(), ordinary = await request();
+  const bucket = await fixture.bucket('PRIVATE_EXPORTS');
+  for (const params of [held, changed, ordinary]) assert.equal((await fixture.run('export', params)).status, 'complete');
+  const heldVersion = (await bucket.head(key(held))).version;
+  await control.query("INSERT INTO privacy.legal_holds(id,subject_id,reason) VALUES($1,$2,'Synthetic expiry hold')", [uuidv7(),held.subjectId]);
+  const replacement = await bucket.put(key(changed), 'synthetic different generation');
+  assert.equal((await fixture.run('export', changed)).status,'errored');
+  await control.query("UPDATE privacy.export_manifests SET expires_at=now()-interval '1 minute' WHERE request_id=ANY($1::uuid[])",
+    [[held.requestId, changed.requestId, ordinary.requestId]]);
+  await Promise.all([fixture.expireExports(),fixture.expireExports()]);
+  assert.equal((await bucket.head(key(held))).version, heldVersion);
+  assert.equal((await bucket.head(key(changed))).version, replacement.version);
+  assert.equal(await bucket.head(key(ordinary)), null);
+  const events = await control.query(`SELECT request_id FROM privacy.request_events
+    WHERE event_type='export_object_purged' AND request_id=ANY($1::uuid[])`, [[held.requestId, changed.requestId, ordinary.requestId]]);
+  assert.deepEqual(events.rows.map(row=>row.request_id),[ordinary.requestId]);
+});
+
+test('account erasure cleans the two Alpha generations while ingress is disabled and leaves another account intact', async () => {
+  const target = await request('active','received','delete'), other = await request('active','received','delete');
+  const bucket = await fixture.bucket('MEDIA_QUARANTINE');
+  async function seed(params) {
+    const {subjectId} = params, sessionId = uuidv7(), caseId = uuidv7(), body = 'synthetic private alpha bytes';
+    const staging = `quarantine/${subjectId}/${sessionId}/g1`, original = `alpha-original/${subjectId}/${caseId}/g1`;
+    const digest = createHash('sha256').update(body).digest('hex');
+    await control.query(`INSERT INTO media.upload_sessions(id,user_id,object_key,content_type,expected_bytes,checksum_sha256,expires_at,purpose)
+      VALUES($1,$2,$3,'image/png',$4,$5,now()+interval '1 hour','authenticity_alpha')`,[sessionId,subjectId,staging,Buffer.byteLength(body),digest]);
+    await control.query("INSERT INTO moderation.cases(id,content_type,content_id,policy_version,source_event_id) VALUES($1,'image',$1,'fixture',$1)",[caseId]);
+    await control.query(`INSERT INTO moderation.authenticity_alpha(case_id,owner_id,content_kind,content_type,input_hash,upload_session_id,original_key,state,consent_version,expires_at)
+      VALUES($1,$2,'image','image/png',$3,$4,$5,'uploading','fixture',now()+interval '1 hour')`,[caseId,subjectId,digest,sessionId,original]);
+    for(const key of [staging,original]) await fixture.seedPrivateSource({subjectId,bucket:'quarantine',key},body);
+    return {caseId, keys:[staging,original]};
+  }
+  const erased = await seed(target), preserved = await seed(other);
+  const outcome = await fixture.run('delete',target);
+  assert.equal(outcome.status,'complete',outcome.error?.message);
+  assert.equal((await control.query('SELECT purge_state FROM moderation.authenticity_alpha WHERE case_id=$1',[erased.caseId])).rows[0].purge_state,'completed');
+  for(const key of erased.keys) assert.equal(await bucket.head(key),null);
+  for(const key of preserved.keys) assert.ok(await bucket.head(key));
 });
 
 test('overlapping fresh instances serialize publication with a support passport for the same request', async () => {

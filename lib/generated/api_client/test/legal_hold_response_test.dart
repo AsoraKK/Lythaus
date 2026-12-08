@@ -22,5 +22,10 @@ void main() {
       // TODO
     });
 
+    // LegalHoldResponseRecoveryCopies recoveryCopies
+    test('to test the property `recoveryCopies`', () async {
+      // TODO
+    });
+
   });
 }

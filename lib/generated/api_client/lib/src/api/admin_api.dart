@@ -1669,7 +1669,7 @@ class AdminApi {
   }
 
   /// List active and released legal holds
-  ///
+  /// Each item includes protected, pending and irrecoverable recovery-copy counts when available. The recoveryCopies field is null when the counts are unavailable.
   ///
   /// Parameters:
   /// * [cancelToken] - A [CancelToken] that can be used to cancel the operation
