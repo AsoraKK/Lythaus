@@ -1,0 +1,9 @@
+BEGIN;
+
+GRANT USAGE ON SCHEMA editorial TO lythaus_runtime;
+GRANT SELECT (id, title, post_id, published_at)
+  ON editorial.publications TO lythaus_runtime;
+GRANT SELECT (id, user_id, reward_id, reward_level, reward_title, redeemed_at, status)
+  ON trust.reward_redemptions TO lythaus_runtime;
+
+COMMIT;

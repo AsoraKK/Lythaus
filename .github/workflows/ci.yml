@@ -125,6 +125,8 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci --ignore-scripts --no-audit
+      - name: Verify new-core service workflows against the recorded grants on disposable PG17
+        run: node scripts/ci/run-new-core-erasure-pg17.mjs
       - name: Prepare a disposable non-bootstrap postgres owner for managed-role tests
         run: |
           node --input-type=module <<'JS'

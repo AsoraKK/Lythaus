@@ -138,15 +138,21 @@ async function recordDeletedSupportLocation(env: Env, subjectId: string): Promis
     DO UPDATE SET deletion_state='retained',last_verified_at=now()`, [subjectId]);
 }
 
-async function deleteR2Prefix(bucket: NonNullable<EnvBindings['PRIVATE_EXPORTS']>, prefix: string): Promise<number> {
+async function deleteUnheldObject(bucket: NonNullable<EnvBindings['MEDIA_APPROVED']>, key: string, requireNoHold: () => Promise<void>): Promise<void> {
+  if (await bucket.head(key) === null) return;
+  await requireNoHold();
+  await bucket.delete(key);
+}
+
+async function deleteR2Prefix(bucket: NonNullable<EnvBindings['PRIVATE_EXPORTS']>, prefix: string, requireNoHold: () => Promise<void>): Promise<number> {
   let cursor: string | undefined;
   let deleted = 0;
   do {
     const listed = await bucket.list({ prefix, cursor, limit: 1_000 });
-    const keys = listed.objects.map((object) => object.key);
-    if (keys.length > 0) {
-      await bucket.delete(keys);
-      deleted += keys.length;
+    for (const object of listed.objects) {
+      await requireNoHold();
+      await bucket.delete(object.key);
+      deleted++;
     }
     cursor = listed.truncated ? listed.cursor : undefined;
   } while (cursor);
@@ -2099,6 +2105,11 @@ class ErasureBlocked extends Error {
 
 type ErasureStep = (name: string, action: () => Promise<string | boolean | number>) => Promise<void>;
 
+async function requireNoAccountHold(binding: HyperdriveBinding, subjectId: string): Promise<void> {
+  const hold = await query<{ active: boolean }>(binding, 'SELECT privacy.alpha_subject_has_hold($1) AS active', [subjectId]);
+  if (hold.rows[0]?.active !== false) throw new Error('privacy_deletion_on_hold');
+}
+
 async function checkHoldAfterSubjectLock(client: DatabaseClient, subjectId: string): Promise<void> {
   // The caller holds FOR UPDATE on identity.users. Read holds in a new statement after taking that lock.
   const hold = await client.query<{ active: boolean }>('SELECT privacy.alpha_subject_has_hold($1) AS active', [subjectId]);
@@ -2173,9 +2184,7 @@ export class AccountDeleteWorkflow extends WorkflowEntrypoint<Env, { subjectId: 
     const runStep: ErasureStep = async (name, action) => {
       const outcome = await step.do(name, async () => {
         try {
-          const hold = await query<{ active: boolean }>(this.env.DB_PRIVACY_FRESH,
-            'SELECT privacy.alpha_subject_has_hold($1) AS active', [subjectId]);
-          if (hold.rows[0]?.active !== false) throw new Error('privacy_deletion_on_hold');
+          await requireNoAccountHold(this.env.DB_PRIVACY_FRESH, subjectId);
           return await action();
         } catch (error) {
           if (!(error instanceof Error) || error.message !== 'privacy_deletion_on_hold') throw error;
@@ -2208,7 +2217,10 @@ export class AccountDeleteWorkflow extends WorkflowEntrypoint<Env, { subjectId: 
       await step.sleep('wait-private-beta-upload-expiry','16 minutes');
       await runStep('purge-private-beta',async()=>{
         const remaining=await purgeBetaMedia(this.env.DB_JOBS_FRESH,this.env.MEDIA_QUARANTINE,subjectId);
-        if (remaining>0) throw new Error('beta_purge_pending');
+        if (remaining>0) {
+          await requireNoAccountHold(this.env.DB_PRIVACY_FRESH, subjectId);
+          throw new Error('beta_purge_pending');
+        }
         return true;
       });
     }
@@ -2342,16 +2354,19 @@ export class AccountDeleteWorkflow extends WorkflowEntrypoint<Env, { subjectId: 
     await runStep('purge-media-and-mark-locator', async () => {
       if (!this.env.MEDIA_APPROVED || !this.env.MEDIA_QUARANTINE) throw new Error('media_purge_not_configured');
       if (!this.env.PRIVATE_EXPORTS) throw new Error('private_exports_not_configured');
+      const requireNoHold = () => requireNoAccountHold(this.env.DB_PRIVACY_FRESH, subjectId);
       const objects = await query<{ id: string; object_key: string; sha256: string | null }>(this.env.DB_JOBS_FRESH, `SELECT id, object_key, sha256 FROM media.objects WHERE owner_id = $1 AND deleted_at IS NULL`, [subjectId]);
-      for (const object of objects.rows) await this.env.MEDIA_APPROVED.delete(object.object_key);
+      for (const object of objects.rows) await deleteUnheldObject(this.env.MEDIA_APPROVED, object.object_key, requireNoHold);
       const uploads = await query<{ id: string; object_key: string }>(this.env.DB_JOBS_FRESH,
         `SELECT id, object_key FROM media.upload_sessions WHERE user_id = $1 AND purpose = 'standard'`, [subjectId]);
       for (const upload of uploads.rows) {
-        await this.env.MEDIA_QUARANTINE.delete(upload.object_key);
-        await this.env.MEDIA_APPROVED.delete(`approved/${subjectId}/${upload.id}.webp`);
+        await deleteUnheldObject(this.env.MEDIA_QUARANTINE, upload.object_key, requireNoHold);
+        await deleteUnheldObject(this.env.MEDIA_APPROVED, `approved/${subjectId}/${upload.id}.webp`, requireNoHold);
       }
-      const deletedExports = await deleteR2Prefix(this.env.PRIVATE_EXPORTS, `exports/${subjectId}/`);
+      const deletedExports = await deleteR2Prefix(this.env.PRIVATE_EXPORTS, `exports/${subjectId}/`, requireNoHold);
       await transaction(this.env.DB_JOBS_FRESH, async (client) => {
+        await client.query('SELECT status FROM trust.lock_reputation_subject($1::uuid)', [subjectId]);
+        await checkHoldAfterSubjectLock(client, subjectId);
         for (const object of objects.rows) {
           await client.query(
             `INSERT INTO media.deletion_events (id, object_id, owner_id, reason_code, completed_at, evidence_hash)
@@ -2363,11 +2378,14 @@ export class AccountDeleteWorkflow extends WorkflowEntrypoint<Env, { subjectId: 
             [uuidv7(), object.id, subjectId, object.sha256],
           );
         }
-        await client.query(`UPDATE media.objects SET state = 'deleted', deleted_at = COALESCE(deleted_at, now()) WHERE owner_id = $1`, [subjectId]);
+        await client.query(`UPDATE media.objects SET state = 'deleted', deleted_at = COALESCE(deleted_at, now())
+          WHERE owner_id = $1 AND id = ANY($2::uuid[])`, [subjectId, objects.rows.map(object => object.id)]);
         await client.query(`UPDATE media.upload_sessions SET status = 'expired' WHERE user_id = $1 AND status IN ('pending', 'queued')`, [subjectId]);
         await client.query(`DELETE FROM media.storage_ledger WHERE user_id = $1`, [subjectId]);
       });
       await transaction(this.env.DB_PRIVACY_FRESH, async (client) => {
+        await client.query('SELECT id FROM identity.users WHERE id = $1 FOR UPDATE', [subjectId]);
+        await checkHoldAfterSubjectLock(client, subjectId);
         await client.query(
           `DELETE FROM privacy.export_manifests manifest
             USING privacy.requests privacy_request
@@ -2830,8 +2848,11 @@ export class RetentionCleanupWorkflow extends WorkflowEntrypoint<Env, { runId: s
             `SELECT id, object_key, byte_size FROM media.objects WHERE owner_id = $1 AND created_at < now() - $2::interval AND deleted_at IS NULL`,
             [candidate.user_id, candidate.retention_period]);
           if (!this.env.MEDIA_APPROVED) throw new Error('media_purge_not_configured');
-          for (const object of objects.rows) await this.env.MEDIA_APPROVED.delete(object.object_key);
+          const requireNoHold = () => requireNoAccountHold(this.env.DB_PRIVACY_FRESH, candidate.user_id);
+          for (const object of objects.rows) await deleteUnheldObject(this.env.MEDIA_APPROVED, object.object_key, requireNoHold);
           const deletedMedia = await transaction(this.env.DB_JOBS_FRESH, async (client) => {
+            await client.query('SELECT status FROM trust.lock_reputation_subject($1::uuid)', [candidate.user_id]);
+            await checkHoldAfterSubjectLock(client, candidate.user_id);
             let deletedCount = 0;
             for (const object of objects.rows) {
               const updated = await client.query(

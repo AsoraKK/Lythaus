@@ -40,7 +40,8 @@ const allocatedJobsDiagnosticFiles = new Map([
   // Proposed PR1063 text allocation; subject-lock support remains separately gated.
   // Exact comment hooks independently reviewed at 211f0e064b501ec6ed680c891ee36bd3e38d8a41.
   // PR #1127 adds independently reviewed, default-off feedback and privacy hooks.
-  ['apps/lythaus-jobs/src/index.ts', '1145049fc3d6d1f5afbf9754c4f8d949245caa70'],
+  // The proposed cutover erasure changes share this entrypoint with the existing diagnostic.
+  ['apps/lythaus-jobs/src/index.ts', '465365fb372afb867ceda8af739068a5bee6ce38'],
   // Ordinary links retain their token/password form while invitations require the matching address.
   ['apps/lythaus-public-api/src/index.ts', '9fc28f5402dc45f225cfad71c36980bf063d4d19'],
   ['apps/lythaus-jobs/src/reputation-session-diagnostic.ts', '058811914e95c404369a31d696c834b4d43d77f8'],
@@ -55,6 +56,12 @@ const allocatedJobsDiagnosticFiles = new Map([
 function assertAllocatedJobsDiagnosticFile(filename, blob) {
   assert.ok(allocatedJobsDiagnosticFiles.has(filename), 'The Jobs exception covers only the allocated diagnostic source and tests');
   assert.equal(blob, allocatedJobsDiagnosticFiles.get(filename), 'Jobs diagnostic bytes must match the exact allocated review revision');
+}
+const betaPurgeFile = 'packages/db/src/authenticity-beta.ts';
+function assertBetaPurgeAllocation(filename, upstreamBlob, candidateBlob) {
+  assert.equal(filename, betaPurgeFile);
+  assert.equal(upstreamBlob, 'adbc622e9806d9a30f6ff5af5ebb7bd97d58bf5b', 'Beta purge must start from the frozen upstream bytes');
+  assert.equal(candidateBlob, 'd245452f21c47f1792eda50e2a5274cb41cc56e8', 'Beta purge must match the exact proposed per-object hold checks');
 }
 function assertOnlyAllocatedJobsDiagnosticRegistration(before, after) {
   const script = 'test:native-architecture';
@@ -667,6 +674,10 @@ export function assertHomepageFrozen() {
       continue;
     }
     const expected = metadata.split(' ')[2];
+    if (filename === betaPurgeFile) {
+      assertBetaPurgeAllocation(filename, expected, git('hash-object', `--path=${filename}`, filename));
+      continue;
+    }
     if (filename === 'apps/marketing-site/public/sitemap.xml') {
       const original = git('show', `${baselineSha}:${filename}`);
       const addition = '  <url><loc>https://lythaus.co/help</loc><priority>0.6</priority></url>\n';
@@ -1390,6 +1401,36 @@ test('comment entrypoint allocations reject predecessor blobs and unauthorized v
       assert.notEqual(altered, current);
       assert.throws(() => assertAllocatedJobsDiagnosticFile(filename, altered), assert.AssertionError);
     }
+  }
+});
+
+test('erasure allocations require the exact Jobs and beta purge bytes and reject removed hold checks', () => {
+  const jobs = 'apps/lythaus-jobs/src/index.ts';
+  const oldJobs = '1145049fc3d6d1f5afbf9754c4f8d949245caa70';
+  const beforeObjectHoldChecks = '3d918aa649de2a1f73752be32c3f3c570dbe92d6';
+  const upstreamBeta = git('rev-parse', `${upstreamBaselineSha}:${betaPurgeFile}`);
+  const beta = git('hash-object', `--path=${betaPurgeFile}`, betaPurgeFile);
+  const currentJobs = git('hash-object', `--path=${jobs}`, jobs);
+  assertAllocatedJobsDiagnosticFile(jobs, currentJobs);
+  assertBetaPurgeAllocation(betaPurgeFile, upstreamBeta, beta);
+  for (const previous of [oldJobs, beforeObjectHoldChecks]) {
+    assert.throws(() => assertAllocatedJobsDiagnosticFile(jobs, previous), assert.AssertionError);
+  }
+  assert.throws(() => assertBetaPurgeAllocation(betaPurgeFile, upstreamBeta, upstreamBeta), assert.AssertionError);
+  assert.throws(() => assertBetaPurgeAllocation(betaPurgeFile, beta, beta), assert.AssertionError);
+  assert.throws(() => assertBetaPurgeAllocation(jobs, upstreamBeta, beta), assert.AssertionError);
+  assert.throws(() => assertAllocatedJobsDiagnosticFile(betaPurgeFile, beta), assert.AssertionError);
+  for (const [filename, hook, validate] of [
+    [jobs, 'await requireNoHold();', blob => assertAllocatedJobsDiagnosticFile(jobs, blob)],
+    [betaPurgeFile, 'if (hold.rows[0]?.active !== false) continue purgeCase;',
+      blob => assertBetaPurgeAllocation(betaPurgeFile, upstreamBeta, blob)],
+  ]) {
+    const source = readFileSync(path.join(root, filename), 'utf8');
+    assert.ok(source.includes(hook));
+    const mutated = execFileSync('git', ['hash-object', `--path=${filename}`, '--stdin'], {
+      cwd: root, encoding: 'utf8', input: source.replace(hook, ''),
+    }).trim();
+    assert.throws(() => validate(mutated), assert.AssertionError);
   }
 });
 

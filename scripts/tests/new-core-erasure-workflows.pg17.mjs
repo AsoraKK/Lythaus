@@ -7,6 +7,7 @@ import { signAccessToken, uuidv7 } from '@lythaus/security';
 import { fixtureHost, localFixtureDns } from '../../packages/db/tests/transaction-socket-fixture.mjs';
 import { loadJobsModule } from '../../apps/lythaus-jobs/tests/helpers/load-jobs-module.mjs';
 import publicApi from '../../apps/lythaus-public-api/src/index.ts';
+import { runObjectRace } from './helpers/new-core-erasure-r2.mjs';
 
 const target = new URL(process.env.PLANETSCALE_PG17_TEST_DATABASE_URL);
 assert.equal(target.hostname, '127.0.0.1');
@@ -95,6 +96,20 @@ test('only Privacy can introduce deleted status on insert or update',async()=>{
   }
   assert.equal((await snapshot(account)).account.status,'active');
 });
+for (const scenario of [
+  {kind:'approved', holdAt:'intake'},
+  {kind:'approved', holdAt:'received'},
+  {kind:'quarantine', holdAt:'received'},
+  {kind:'export', holdAt:'applied', loseReply:true},
+  {kind:'approved', loseReply:true},
+  {kind:'beta', holdAt:'received'},
+  {kind:'beta', holdAt:'applied', loseReply:true},
+  {kind:'approved', holdAt:'received', retention:true},
+]) {
+  test('workerd R2 account erasure ' + JSON.stringify(scenario), async () => {
+    await runObjectRace({...scenario, sql, value, subject, jobs, env});
+  });
+}
 async function erase(actor, beforeStep=async()=>{}) {
   const requestId=uuidv7();
   await sql("INSERT INTO privacy.requests(id,subject_id,request_type) VALUES($1,$2,'delete')",[requestId,actor.id]);
@@ -105,6 +120,7 @@ async function erase(actor, beforeStep=async()=>{}) {
   return {steps,state:result.state};
 }
 test('a held subject is retained; Jobs redacts only an unheld subject before Privacy completes erasure',async()=>{
+  const traceStart = redactions.length;
   const held=await subject(), erased=await subject(), control=await subject();
   const before=await snapshot(control), hold=uuidv7();
   await sql("INSERT INTO privacy.legal_holds(id,subject_id,reason) VALUES($1,$2,'fixture')",[hold,held.id]);
@@ -129,7 +145,7 @@ test('a held subject is retained; Jobs redacts only an unheld subject before Pri
   assert.equal(after.post.visibility,'private'); assert.equal(after.post.published_at,null);
   assert.deepEqual([after.events,after.inbox,after.notifications],[0,0,0]);
   assert.equal(await value('SELECT count(*)::int FROM privacy.deletion_tombstones WHERE subject_id=$1',[erased.id]),1);
-  assert.deepEqual(redactions, ['comments','posts'].map(table=>({user:identities.lythaus_jobs.user,subject:erased.id,table})));
+  assert.deepEqual(redactions.slice(traceStart), ['comments','posts'].map(table=>({user:identities.lythaus_jobs.user,subject:erased.id,table})));
   assert.deepEqual(await snapshot(held),heldAfter);
   assert.deepEqual(await snapshot(control),before);
 });
