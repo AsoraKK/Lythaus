@@ -189,7 +189,10 @@ async function rehearsal(port, password, reduced, containerId) {
     test('--test-timeout=90000', 'scripts/tests/private-recovery-coordinator.pg17.mjs');
     test('scripts/tests/private-recovery-admin-holds.pg17.mjs');
     test('--test-timeout=90000', 'packages/media/tests/protected-ingress.pg17.mjs');
-    if (!reduced) test('--test-timeout=120000', 'scripts/tests/private-recovery-restore.pg17.mjs');
+    if (!reduced) {
+      test('--test-timeout=120000', 'scripts/tests/private-recovery-restore.pg17.mjs');
+      test('--test-name-pattern=native full export and delete', 'apps/lythaus-public-api/tests/profile-workflows.postgres.mjs');
+    }
     for (const group of groupNames) {
       assert.deepEqual(await grantEntries(config, group, logins[group]), candidate[group]);
     }

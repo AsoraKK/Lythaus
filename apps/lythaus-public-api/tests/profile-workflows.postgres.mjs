@@ -145,6 +145,7 @@ test('native full export and delete use private preferences, R2, canonical grant
   assert.equal(allSuccessfulSteps[balancePurgeIndex + 1], 'reset-presentation-preferences');
   const successfulSteps = allSuccessfulSteps.filter(name => name !== 'purge-terminal-reputation-balance');
   assert.deepEqual(successfulSteps, ['resolve-request', 'lock-account-and-revoke-sessions', 'evaluate-legal-holds',
+    'check-retained-export-originals',
     'purge-account-activity-for-deletion', 'purge-support-feedback-for-deletion', 'purge-private-alpha', 'check-private-beta',
     'redact-authoritative-content', 'reset-presentation-preferences', 'fence-standard-media-sessions-for-deletion',
     'purge-media-and-mark-locator',
