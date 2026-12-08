@@ -69,10 +69,15 @@ test('R2 failure retains pending state and a later retry finalizes physical purg
   state.purgeFailure = true;
   state.queries = [];
   const bucket = { delete: async () => { if (state.purgeFailure) { state.purgeFailure = false; throw new Error('r2_unavailable'); } } };
-  const first = await purgeAlphaMedia({ connectionString: 'postgres://unused' }, bucket, CASE_ID);
+  const recovery = {fetch: async request => {
+    assert.equal(new URL(request.url).pathname,'/erase');
+    if (state.purgeFailure) { state.purgeFailure=false; return new Response(null,{status:503}); }
+    return Response.json({state:'removed'});
+  }};
+  const first = await purgeAlphaMedia({ connectionString: 'postgres://unused' }, bucket, CASE_ID, recovery);
   assert.equal(first.failed, 1);
   assert.ok(state.queries.some((sql) => sql.includes('purge_attempts=purge_attempts+1')));
-  const second = await purgeAlphaMedia({ connectionString: 'postgres://unused' }, bucket, CASE_ID);
+  const second = await purgeAlphaMedia({ connectionString: 'postgres://unused' }, bucket, CASE_ID, recovery);
   assert.equal(second.completed, 1);
   assert.ok(state.queries.some((sql) => sql.includes("purge_state='completed'")));
 });
@@ -104,7 +109,7 @@ test('cleanup worker retries a blocked purge after the legal hold clears', async
   state.mode = 'blocked';
   state.queries = [];
   const bucket = { delete: async () => undefined };
-  const retried = await purgeAlphaMedia({ connectionString: 'postgres://unused' }, bucket, CASE_ID);
+  const retried = await purgeAlphaMedia({ connectionString: 'postgres://unused' }, bucket, CASE_ID, {fetch:async()=>Response.json({state:'removed'})});
   assert.equal(retried.completed, 1);
   assert.ok(state.queries.some((sql) => sql.includes("SET purge_state='pending'")));
 });

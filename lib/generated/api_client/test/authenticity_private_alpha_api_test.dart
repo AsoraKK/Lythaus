@@ -18,7 +18,7 @@ void main() {
     //
     // Author/admin-only, non-enforcing alpha. Image bytes remain in quarantine until finalisation. Polling does not start work.
     //
-    //Future<AlphaCreateResponse> createAuthenticityPrivateAlphaCase(AlphaCreateRequest alphaCreateRequest) async
+    //Future<AlphaCreateResponse> createAuthenticityPrivateAlphaCase(AlphaCreateRequest alphaCreateRequest, { String uploadTransport }) async
     test('test createAuthenticityPrivateAlphaCase', () async {
       // TODO
     });
@@ -55,6 +55,15 @@ void main() {
     //
     //Future<AlphaCaseList> listAuthenticityPrivateAlphaCases() async
     test('test listAuthenticityPrivateAlphaCases', () async {
+      // TODO
+    });
+
+    // Store image bytes for a pending case
+    //
+    // Use the exact same-origin URL returned during protected upload admission. The signed-in case owner can retry identical bytes while the session is pending.
+    //
+    //Future<MediaUploadBytesResponse> putAuthenticityPrivateAlphaCaseBytes(String caseId, MultipartFile body) async
+    test('test putAuthenticityPrivateAlphaCaseBytes', () async {
       // TODO
     });
 

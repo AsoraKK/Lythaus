@@ -1246,6 +1246,16 @@ components:
         id: { type: string, format: uuid }
         subjectId: { type: string, format: uuid }
         active: { type: boolean }
+        recoveryCopies:
+          type: object
+          nullable: true
+          additionalProperties: false
+          description: Counts of private recovery copies associated with this hold. A null value means the counts are unavailable.
+          required: [protected, pending, irrecoverable]
+          properties:
+            protected: { type: integer, minimum: 0 }
+            pending: { type: integer, minimum: 0 }
+            irrecoverable: { type: integer, minimum: 0 }
     EditorialPublicationCreate:
       type: object
       additionalProperties: false
@@ -1880,6 +1890,7 @@ paths:
     get:
       operationId: adminLegalHoldsList
       summary: List active and released legal holds
+      description: Each item includes protected, pending and irrecoverable recovery-copy counts when available. The recoveryCopies field is null when the counts are unavailable.
       tags: [Admin]
       security:
         - cloudflareAccess: []

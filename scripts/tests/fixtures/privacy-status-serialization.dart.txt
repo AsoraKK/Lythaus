@@ -2,6 +2,20 @@ import 'package:lythaus_api_client/lythaus_api_client.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('legal hold distinguishes unavailable copy counts and confirmed receipts', () {
+    const hold = {'id': '01990000-0000-7000-8000-000000000101', 'active': true};
+    for (final input in [hold, {...hold, 'recoveryCopies': null}]) {
+      final decoded = standardSerializers.deserializeWith(LegalHoldResponse.serializer, input)!;
+      expect(decoded.recoveryCopies, isNull);
+    }
+    final observed = {...hold, 'recoveryCopies': {'protected': 2, 'pending': 1, 'irrecoverable': 3}};
+    final decoded = standardSerializers.deserializeWith(LegalHoldResponse.serializer, observed)!;
+    expect(decoded.recoveryCopies!.protected, 2);
+    expect(decoded.recoveryCopies!.pending, 1);
+    expect(decoded.recoveryCopies!.irrecoverable, 3);
+    expect(standardSerializers.serializeWith(LegalHoldResponse.serializer, decoded), observed);
+  });
+
   test('private presentation update retains booleans and expected version', () {
     final wire = <String, Object?>{
       'presentationPreferences': {

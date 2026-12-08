@@ -8,6 +8,8 @@ import 'package:lythaus_api_client/api.dart';
 ## Properties
 Name | Type | Description | Notes
 ------------ | ------------- | ------------- | -------------
+**sourceCleanup** | **String** |  | [optional]
+**purgeStatus** | **String** |  | [optional]
 **caseId** | **String** |  | [optional]
 **status** | **String** |  | [optional]
 **accepted** | **bool** |  | [optional]

@@ -59,7 +59,7 @@ mock.module('@lythaus/db', {
 });
 mock.module('@lythaus/media', {
   cache: true,
-  namedExports: { createPresignedPutUrl: async () => { throw new Error('IMAGE_PATH_NOT_USED'); } },
+  namedExports: { ...await import('@lythaus/media'), createPresignedPutUrl: async () => { throw new Error('IMAGE_PATH_NOT_USED'); } },
 });
 mock.module(new URL('../../packages/authenticity/src/openai-moderation.ts', import.meta.url), {
   cache: true,

@@ -41,7 +41,7 @@ async function query(_binding,sql,values=[]) {
 }
 mock.module('@lythaus/db',{cache:true,namedExports:{query,transaction:async(binding,work)=>work({query:(sql,values)=>query(binding,sql,values)}),reserveBudget:async()=>{throw new Error('unexpected_budget_write');}}});
 mock.module('@lythaus/security',{cache:true,namedExports:{uuidv7:()=>runId}});
-mock.module('@lythaus/media',{cache:true,namedExports:{createPresignedPutUrl:async()=>{throw new Error('unexpected_upload');}}});
+mock.module('@lythaus/media',{cache:true,namedExports:{...await import('@lythaus/media'),createPresignedPutUrl:async()=>{throw new Error('unexpected_upload');}}});
 const { processBetaEvent }=await import('../../../apps/lythaus-jobs/src/authenticity-beta.ts');
 const { handleBetaApi }=await import('../../../apps/lythaus-public-api/src/authenticity-beta.ts');
 const { handleAdminBeta }=await import('../../../apps/lythaus-admin-api/src/authenticity-beta.ts');
@@ -78,6 +78,33 @@ test('saved result withdrawal stops analysis and advice before any provider call
     reset(); config.sourceHistoryHashes=[];
     await processBetaEvent(env(),eventId,{caseId,revision:1,operation});
     assertPaused(); assert.deepEqual(calls,{container:0,adviser:0});
+  }
+});
+test('Admin image reads use only the display generation owned by the selected case', async () => {
+  reset();
+  const original = `beta-original/${ownerId}/${caseId}`;
+  const display = `beta-display/${ownerId}/${caseId}`;
+  const actor = { userId: ownerId, role: 'administrator' };
+  const request = () => new Request(`https://fixture.test/api/admin/authenticity/cases/${caseId}/image`);
+  for (const [key, step, expected] of [
+    [original + '/g1', runId, display + '/' + runId + '/g1.png'],
+    [original + '/1', null, display + '.png'],
+    [original + '/g1', null, null],
+    [original + '/g1', '../stale', null],
+    [original + '/g1', runId.replace('-7000-', '-4000-'), null],
+    [`beta-original/${eventId}/${caseId}/g1`, runId, null],
+  ]) {
+    row.original_key = key;
+    row.result.safe.runId = step;
+    const reads = [];
+    const bucket = { get: async object => {
+      reads.push(object);
+      return { body: new Response(bytes).body };
+    } };
+    const response = await handleAdminBeta(request(), { ...env(), MEDIA_QUARANTINE: bucket }, actor);
+    assert.equal(response.status, expected ? 200 : 404);
+    assert.deepEqual(reads, expected ? [expected] : []);
+    if (expected) assert.deepEqual(new Uint8Array(await response.arrayBuffer()), bytes);
   }
 });
 test('completed SAFE step reuse observes withdrawal after admission',async()=>{

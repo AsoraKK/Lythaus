@@ -40,9 +40,10 @@ const allocatedJobsDiagnosticFiles = new Map([
   // Proposed PR1063 text allocation; subject-lock support remains separately gated.
   // Exact comment hooks independently reviewed at 211f0e064b501ec6ed680c891ee36bd3e38d8a41.
   // PR #1127 adds independently reviewed, default-off feedback and privacy hooks.
-  ['apps/lythaus-jobs/src/index.ts', '1145049fc3d6d1f5afbf9754c4f8d949245caa70'],
+  // The proposed cutover erasure changes share this entrypoint with the existing diagnostic.
+  ['apps/lythaus-jobs/src/index.ts', '1719a19c42478f070ba0271967556213bccd2da7'],
   // Ordinary links retain their token/password form while invitations require the matching address.
-  ['apps/lythaus-public-api/src/index.ts', '9fc28f5402dc45f225cfad71c36980bf063d4d19'],
+  ['apps/lythaus-public-api/src/index.ts', '4c5426f5016648154e1b47dde71c7d49e45e6942'],
   ['apps/lythaus-jobs/src/reputation-session-diagnostic.ts', '058811914e95c404369a31d696c834b4d43d77f8'],
   ['apps/lythaus-public-api/src/jobs-reputation-session-bridge.ts', 'be480beb3c083c9ce4c7edc9310781c42987db31'],
   ['packages/contracts/src/jobs-reputation-session.ts', 'eb501f6cfa74188b6b3a280507b2f17575893e27'],
@@ -55,6 +56,20 @@ const allocatedJobsDiagnosticFiles = new Map([
 function assertAllocatedJobsDiagnosticFile(filename, blob) {
   assert.ok(allocatedJobsDiagnosticFiles.has(filename), 'The Jobs exception covers only the allocated diagnostic source and tests');
   assert.equal(blob, allocatedJobsDiagnosticFiles.get(filename), 'Jobs diagnostic bytes must match the exact allocated review revision');
+}
+const betaPurgeFile = 'packages/db/src/authenticity-beta.ts';
+// Both sides of each non-marketing allocation are proposed for the same draft review.
+const recoveryDependencies = new Map([
+  ['packages/media/package.json', ['215a53d740b3efcb74d383d7d7c63f78e778c2d9', 'edd6725d0b0f54341507af47337abf85edf1161e']],
+  ['apps/lythaus-public-api/src/authenticity-alpha.ts', ['e1cfa222dab3dd34ec42fd5b057ca379cb9bfc3b', 'f1286623a64a735aa4504e396769327a23de4317']],
+  ['apps/lythaus-public-api/tests/authenticity-alpha-hardening.test.mjs', ['842985ea80825783b3a011519621a02f8834851a', 'e432855b8615453100fba8c073db0c9c31991cec']],
+  ['packages/db/src/authenticity-alpha.ts', ['2ca45024c901fd97d60141a5f1d73838c94f9b39', '109d7d48629fd76bc0b87993e42765aaf38c97b4']],
+  ['packages/db/tests/authenticity-alpha-lifecycle.test.mjs', ['717c6ba1a717ff02fd3ecc1f027a76f5375aa08c', 'a6233b778a875bf003ec4fa692a2b6d0bbd6cee4']],
+]);
+function assertBetaPurgeAllocation(filename, upstreamBlob, candidateBlob) {
+  assert.equal(filename, betaPurgeFile);
+  assert.equal(upstreamBlob, 'adbc622e9806d9a30f6ff5af5ebb7bd97d58bf5b', 'Beta purge must start from the frozen upstream bytes');
+  assert.equal(candidateBlob, 'fc9fe1ed7545fde15dc0df25b30419e42d026795', 'Beta purge must match the proposed generation and per-object hold checks');
 }
 function assertOnlyAllocatedJobsDiagnosticRegistration(before, after) {
   const script = 'test:native-architecture';
@@ -523,7 +538,7 @@ const reviewedReputationRepairFiles = new Map([
 const reviewedImageRecoveryFiles = new Map([
   ['apps/lythaus-public-api/src/product-policy.ts', '19a483dde1862c72685cd95b846f0e0517c20879'],
   ['apps/lythaus-public-api/tests/critical-product-policy.test.mjs', 'e4b8d86ef63b476243e186188619b64fa7269c95'],
-  ['apps/lythaus-public-api/src/authenticity-beta.ts', '4e0eeb56bff042ff80e22bc9cfd9a8ea71cee9b0'],
+  ['apps/lythaus-public-api/src/authenticity-beta.ts', '3a7e35d0af17ead7a8eb6791b2fa9ae60d3c0c56'],
 ]);
 function assertReviewedImageRecoveryFile(filename, blob) {
   assert.ok(reviewedImageRecoveryFiles.has(filename), 'Image recovery covers only its three independently reviewed dependencies');
@@ -667,6 +682,17 @@ export function assertHomepageFrozen() {
       continue;
     }
     const expected = metadata.split(' ')[2];
+    if (recoveryDependencies.has(filename)) {
+      const [previous, candidate] = recoveryDependencies.get(filename);
+      assert.equal(expected, previous, `${filename} must match the frozen dependency before the recovery change`);
+      assert.equal(git('hash-object', `--path=${filename}`, filename), candidate,
+        `${filename} must match the proposed recovery dependency exactly`);
+      continue;
+    }
+    if (filename === betaPurgeFile) {
+      assertBetaPurgeAllocation(filename, expected, git('hash-object', `--path=${filename}`, filename));
+      continue;
+    }
     if (filename === 'apps/marketing-site/public/sitemap.xml') {
       const original = git('show', `${baselineSha}:${filename}`);
       const addition = '  <url><loc>https://lythaus.co/help</loc><priority>0.6</priority></url>\n';
@@ -1143,9 +1169,11 @@ test('auth repair exceptions cannot alter homepage assets or waitlist routing', 
   assert.equal(bindings.split(dispatchBindings).length, 2, 'Dispatch may add only the exact optional Queue and opt-in declarations');
   const inviteBindings = '  EMAIL_INVITE_BASE_URL?: string;\n  WAITLIST_INVITES_REQUIRED?: string;\n  WAITLIST_INVITE_SCHEMA_ENABLED?: string;\n';
   assert.equal(bindings.split(inviteBindings).length, 2, 'Invite support may add only the exact base URL and fail-closed schema/required flags');
-  assert.equal(bindings.replace(dispatchBindings, '').replace(inviteBindings, '')
+  const recoveryBinding = '  ERASURE_RECOVERY?: ServiceBinding;\n';
+  assert.equal(bindings.split(recoveryBinding).length, 2, 'Recovery declares exactly one optional private service in TypeScript');
+  assert.equal(bindings.replace(dispatchBindings, '').replace(inviteBindings, '').replace(recoveryBinding, '')
     .replace('  AUTH_EMAIL_ENVELOPE?: ServiceBinding;\n', '').trim(), git('show', `${upstreamBaselineSha}:${bindingFile}`),
-  'Only the private Admin auth binding plus exact optional dispatch and invite declarations may change');
+  'Only the exact optional private services, dispatch and invite declarations may change');
   assert.equal(readFileSync(path.join(root, 'apps/lythaus-public-api/src/worker.ts'), 'utf8').replace(/\r\n/g, '\n').trim(), `import { WorkerEntrypoint } from 'cloudflare:workers';
 import type { EnvBindings } from '@lythaus/cloudflare-env';
 import { handleEmailEnvelope } from './email-envelope-entrypoint.ts';
@@ -1334,6 +1362,7 @@ test('allocated Jobs pins reject altered historical and unrelated source paths',
     assert.throws(() => assertAllocatedJobsDiagnosticFile(filename, changed), assert.AssertionError);
     if (filename === 'apps/lythaus-public-api/src/index.ts') {
       for (const previousPublicApiBlob of [
+        '9fc28f5402dc45f225cfad71c36980bf063d4d19',
         '36635cfd97bcedcb047bfed4f3c2de3b95a4e70d',
         '5ca637b72d241d89df5178bec6f0f730aafe41cd',
         'c04b83e9fa36f07b8d5807c260e5eb7f82aceb8c',
@@ -1390,6 +1419,40 @@ test('comment entrypoint allocations reject predecessor blobs and unauthorized v
       assert.notEqual(altered, current);
       assert.throws(() => assertAllocatedJobsDiagnosticFile(filename, altered), assert.AssertionError);
     }
+  }
+});
+
+test('erasure allocations require the exact Jobs and beta purge bytes and reject removed hold checks', () => {
+  const jobs = 'apps/lythaus-jobs/src/index.ts';
+  const oldJobs = '1145049fc3d6d1f5afbf9754c4f8d949245caa70';
+  const beforeObjectHoldChecks = '3d918aa649de2a1f73752be32c3f3c570dbe92d6';
+  const upstreamBeta = git('rev-parse', `${upstreamBaselineSha}:${betaPurgeFile}`);
+  const beta = git('hash-object', `--path=${betaPurgeFile}`, betaPurgeFile);
+  const currentJobs = git('hash-object', `--path=${jobs}`, jobs);
+  assertAllocatedJobsDiagnosticFile(jobs, currentJobs);
+  assertBetaPurgeAllocation(betaPurgeFile, upstreamBeta, beta);
+  for (const previous of [oldJobs, beforeObjectHoldChecks, '465365fb372afb867ceda8af739068a5bee6ce38', '7128517a0a49ab996c5cc9eea97a169259047be7']) {
+    assert.throws(() => assertAllocatedJobsDiagnosticFile(jobs, previous), assert.AssertionError);
+  }
+  assert.throws(() => assertBetaPurgeAllocation(betaPurgeFile, upstreamBeta, upstreamBeta), assert.AssertionError);
+  assert.throws(() => assertBetaPurgeAllocation(betaPurgeFile, upstreamBeta, 'd245452f21c47f1792eda50e2a5274cb41cc56e8'), assert.AssertionError);
+  assert.throws(() => assertReviewedImageRecoveryFile('apps/lythaus-public-api/src/authenticity-beta.ts',
+    '4e0eeb56bff042ff80e22bc9cfd9a8ea71cee9b0'), assert.AssertionError);
+  assert.throws(() => assertBetaPurgeAllocation(betaPurgeFile, beta, beta), assert.AssertionError);
+  assert.throws(() => assertBetaPurgeAllocation(jobs, upstreamBeta, beta), assert.AssertionError);
+  assert.throws(() => assertAllocatedJobsDiagnosticFile(betaPurgeFile, beta), assert.AssertionError);
+  for (const [filename, hook, validate] of [
+    [jobs, 'await requireNoAccountHold(this.env.DB_PRIVACY_FRESH, subjectId);', blob => assertAllocatedJobsDiagnosticFile(jobs, blob)],
+    [jobs, 'await deleteRecoverySource(env.ERASURE_RECOVERY, { bucket, key, subjectId })', blob => assertAllocatedJobsDiagnosticFile(jobs, blob)],
+    [betaPurgeFile, 'if (hold.rows[0]?.active !== false) return;',
+      blob => assertBetaPurgeAllocation(betaPurgeFile, upstreamBeta, blob)],
+  ]) {
+    const source = readFileSync(path.join(root, filename), 'utf8');
+    assert.ok(source.includes(hook));
+    const mutated = execFileSync('git', ['hash-object', `--path=${filename}`, '--stdin'], {
+      cwd: root, encoding: 'utf8', input: source.replace(hook, ''),
+    }).trim();
+    assert.throws(() => validate(mutated), assert.AssertionError);
   }
 });
 

@@ -1,6 +1,6 @@
 import { purgeAlphaMedia, query, reserveBudget, reserveBudgetInTransaction, scheduleAlphaPurge, transaction, type BudgetConfig, type HyperdriveBinding } from '@lythaus/db';
 import type { EnvBindings } from '@lythaus/cloudflare-env';
-import { createPresignedPutUrl } from '@lythaus/media';
+import { cleanupAcceptedUpload, prepareCaseUpload, receiveCaseBytes, saveCaseOriginal } from './protected-upload.ts';
 import { uuidv7 } from '@lythaus/security';
 import {
   authorPrivateAlphaView,
@@ -137,7 +137,7 @@ export async function handleAlphaApi(request: Request, env: AlphaEnv, userId: st
 
 async function routeAlphaApi(request: Request, env: AlphaEnv, userId: string): Promise<Response> {
   const url = new URL(request.url);
-  const match = url.pathname.match(/^\/api\/authenticity\/alpha\/cases(?:\/([0-9a-f-]{36})(?:\/(finalise|feedback|review|cancel|advice|image))?)?$/);
+  const match = url.pathname.match(/^\/api\/authenticity\/alpha\/cases(?:\/([0-9a-f-]{36})(?:\/(finalise|feedback|review|cancel|advice|image|bytes))?)?$/);
   if (!match) return privateJson({ error: 'alpha_not_found' }, 404);
   const [, caseId, action] = match;
   await expireAlphaCases(env, userId);
@@ -163,22 +163,13 @@ async function routeAlphaApi(request: Request, env: AlphaEnv, userId: string): P
     const id = uuidv7();
     const image = kind !== 'text';
     const hash = image ? String(input.checksumSha256) : await sha256Hex(new TextEncoder().encode(text ?? ''));
-    let signed: { url: string; expiresAt: string } | null = null;
+    let signed: Awaited<ReturnType<typeof prepareCaseUpload>> | null = null;
     let uploadSessionId: string | null = null;
     let originalKey: string | null = null;
     if (image) {
-      if (!env.MEDIA_QUARANTINE || !env.R2_ACCOUNT_ID || !env.R2_ACCESS_KEY_ID || !env.R2_SECRET_ACCESS_KEY || !env.MEDIA_QUARANTINE_BUCKET) throw new Error('alpha_upload_unavailable');
       uploadSessionId = id;
-      originalKey = 'alpha-original/' + userId + '/' + id + '/1';
-      signed = await createPresignedPutUrl({
-        accountId: env.R2_ACCOUNT_ID,
-        bucket: env.MEDIA_QUARANTINE_BUCKET,
-        key: 'quarantine/' + userId + '/' + id,
-        contentType: input.contentType as 'image/png' | 'image/jpeg',
-        accessKeyId: env.R2_ACCESS_KEY_ID,
-        secretAccessKey: env.R2_SECRET_ACCESS_KEY,
-        expiresInSeconds: 600,
-      });
+      signed = await prepareCaseUpload(request, env, 'alpha', userId, id, input.contentType as 'image/png' | 'image/jpeg');
+      originalKey = signed.originalKey;
     }
     const reservation = await reserveBudget(env.DB_APP_FRESH, {
       period: new Date().toISOString().slice(0, 7),
@@ -212,7 +203,7 @@ async function routeAlphaApi(request: Request, env: AlphaEnv, userId: string): P
           const requested = Number(input.size);
           if (Number(ledger.rows[0]?.bytes_reserved ?? 0) + Number(ledger.rows[0]?.bytes_approved ?? 0) + requested > quota) throw new Error('alpha_upload_unavailable');
           await client.query(`UPDATE media.storage_ledger SET bytes_reserved=bytes_reserved+$2 WHERE user_id=$1`, [userId, requested]);
-          await client.query(`INSERT INTO media.upload_sessions(id,user_id,object_key,content_type,expected_bytes,checksum_sha256,expires_at,purpose) VALUES($1,$2,$3,$4,$5,$6,$7,'authenticity_alpha')`, [uploadSessionId, userId, 'quarantine/' + userId + '/' + id, input.contentType, input.size, hash, signed!.expiresAt]);
+          await client.query(`INSERT INTO media.upload_sessions(id,user_id,object_key,content_type,expected_bytes,checksum_sha256,expires_at,purpose) VALUES($1,$2,$3,$4,$5,$6,$7,'authenticity_alpha')`, [uploadSessionId, userId, signed!.key, input.contentType, input.size, hash, signed!.expiresAt]);
         }
         await client.query(`INSERT INTO moderation.cases(id,content_type,content_id,state,policy_version,source_event_id) VALUES($1,$2,$1,'open',$3,$1)`, [id, image ? 'image' : 'text', PRIVATE_ALPHA_POLICY]);
         await client.query(
@@ -240,6 +231,11 @@ async function routeAlphaApi(request: Request, env: AlphaEnv, userId: string): P
   const found = await query<AlphaRow>(env.DB_APP_FRESH, `SELECT * FROM moderation.authenticity_alpha WHERE case_id=$1 AND owner_id=$2 AND deleted_at IS NULL`, [caseId, userId]);
   const row = found.rows[0];
   if (!row) return privateJson({ error: 'alpha_not_found' }, 404);
+  if (request.method === 'PUT' && action === 'bytes') {
+    if (row.state !== 'uploading') return privateJson({ error: 'alpha_upload_expired' }, 409);
+    requireAlphaAdmission(env, await readBetaConfig(env), userId, { observer: row.observer_requested, adviser: row.explanation_requested });
+    return receiveCaseBytes(request, env, 'alpha', userId, caseId);
+  }
   if (request.method === 'GET' && !action) {
     const reviews = await query(env.DB_APP_FRESH, `SELECT id,message,policy_version AS "policyVersion",created_at AS "createdAt" FROM moderation.authenticity_alpha_feedback WHERE case_id=$1 AND kind IN ('review_request','review') ORDER BY created_at LIMIT 50`, [caseId]);
     return privateJson({ ...view(row), reviews: reviews.rows });
@@ -253,6 +249,11 @@ async function routeAlphaApi(request: Request, env: AlphaEnv, userId: string): P
   if (request.method === 'POST' && action === 'finalise') {
     const config = await readBetaConfig(env);
     requireAlphaAdmission(env, config, userId, { observer: row.observer_requested, adviser: row.explanation_requested });
+    if (row.state === 'queued' && row.original_etag && row.upload_session_id) {
+      const stored = await query<{ object_key: string }>(env.DB_APP_FRESH, `SELECT object_key FROM media.upload_sessions WHERE id=$1 AND user_id=$2 AND purpose='authenticity_alpha' AND status='queued'`, [row.upload_session_id, userId]);
+      if (!stored.rows[0]) throw new Error('alpha_case_not_ready');
+      return privateJson({ caseId, status: 'queued', ...await cleanupAcceptedUpload(env, userId, stored.rows[0].object_key) }, 202);
+    }
     if (!row.upload_session_id || row.state !== 'uploading' || !env.MEDIA_QUARANTINE) throw new Error('alpha_upload_expired');
     const session = await query<{ object_key: string; content_type: string; expected_bytes: string }>(env.DB_APP_FRESH, `SELECT object_key,content_type,expected_bytes FROM media.upload_sessions WHERE id=$1 AND user_id=$2 AND purpose='authenticity_alpha' AND status='pending' AND expires_at>now()`, [row.upload_session_id, userId]);
     if (!session.rows[0]) throw new Error('alpha_upload_expired');
@@ -261,27 +262,20 @@ async function routeAlphaApi(request: Request, env: AlphaEnv, userId: string): P
     const bytes = await readBoundedBytes(source.body, 10 * 1024 * 1024);
     if (await sha256Hex(bytes) !== row.input_hash) throw new Error('alpha_checksum_mismatch');
     try { validateMediaPayload({ bytes, declaredMime: session.rows[0].content_type, idempotencyKey: caseId }); } catch { throw new Error('alpha_image_invalid'); }
-    const saved = await env.MEDIA_QUARANTINE.put(row.original_key!, bytes, { onlyIf: { etagDoesNotMatch: '*' }, httpMetadata: { contentType: session.rows[0].content_type } });
-    const original = saved ?? await env.MEDIA_QUARANTINE.head(row.original_key!);
-    if (!original) throw new Error('alpha_upload_unavailable');
-    try {
-      await transaction(env.DB_APP_FRESH, async (client) => {
-        const changed = await client.query(`UPDATE moderation.authenticity_alpha SET state='queued',original_etag=$3,updated_at=now() WHERE case_id=$1 AND owner_id=$2 AND state='uploading' AND expires_at>now() AND deleted_at IS NULL RETURNING case_id`, [caseId, userId, original.httpEtag]);
-        if (changed.rowCount !== 1) throw new Error('alpha_case_not_ready');
-        await client.query(`INSERT INTO media.objects(id,owner_id,object_key,content_type,byte_size,sha256,state) VALUES($1,$2,$3,$4,$5,$6,'alpha_private') ON CONFLICT (id) DO NOTHING`, [caseId, userId, row.original_key, session.rows[0].content_type, bytes.length, row.input_hash]);
-        await client.query(`INSERT INTO media.ownership(object_id,owner_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, [caseId, userId]);
-        await client.query(`UPDATE moderation.authenticity_alpha SET object_id=$1 WHERE case_id=$1`, [caseId]);
-        await client.query(`UPDATE media.upload_sessions SET status='queued',finalised_at=now(),observed_bytes=$2 WHERE id=$1`, [row.upload_session_id, bytes.length]);
-        await client.query(`UPDATE media.storage_ledger SET bytes_reserved=greatest(0,bytes_reserved-$2),bytes_approved=bytes_approved+$2,object_count=object_count+1 WHERE user_id=$1`, [userId, bytes.length]);
-        await client.query(`INSERT INTO system.outbox_events(id,event_type,aggregate_type,aggregate_id,actor_id,payload) VALUES($1,'moderation.authenticity_alpha.requested','authenticity_alpha_case',$2,$3,$4::jsonb)`, [uuidv7(), caseId, userId, JSON.stringify({ caseId, revision: row.revision, operation: 'analysis' })]);
-        await client.query(`SELECT privacy.record_alpha_location($1,$2)`, [userId, caseId]);
-      });
-    } catch (error) {
-      if (saved) await env.MEDIA_QUARANTINE.delete(row.original_key!);
-      throw error;
-    }
-    await env.MEDIA_QUARANTINE.delete(session.rows[0].object_key);
-    return privateJson({ caseId, status: 'queued' }, 202);
+    if (!row.original_key) throw new Error('alpha_upload_unavailable');
+    const original = await saveCaseOriginal(env, 'alpha', userId, caseId, row.original_key, bytes, session.rows[0].content_type);
+    await transaction(env.DB_APP_FRESH, async (client) => {
+      const changed = await client.query(`UPDATE moderation.authenticity_alpha SET state='queued',original_etag=$3,updated_at=now() WHERE case_id=$1 AND owner_id=$2 AND state='uploading' AND expires_at>now() AND deleted_at IS NULL RETURNING case_id`, [caseId, userId, original.httpEtag]);
+      if (changed.rowCount !== 1) throw new Error('alpha_case_not_ready');
+      await client.query(`INSERT INTO media.objects(id,owner_id,object_key,content_type,byte_size,sha256,state) VALUES($1,$2,$3,$4,$5,$6,'alpha_private') ON CONFLICT (id) DO NOTHING`, [caseId, userId, row.original_key, session.rows[0].content_type, bytes.length, row.input_hash]);
+      await client.query(`INSERT INTO media.ownership(object_id,owner_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, [caseId, userId]);
+      await client.query(`UPDATE moderation.authenticity_alpha SET object_id=$1 WHERE case_id=$1`, [caseId]);
+      await client.query(`UPDATE media.upload_sessions SET status='queued',finalised_at=now(),observed_bytes=$2 WHERE id=$1`, [row.upload_session_id, bytes.length]);
+      await client.query(`UPDATE media.storage_ledger SET bytes_reserved=greatest(0,bytes_reserved-$2),bytes_approved=bytes_approved+$2,object_count=object_count+1 WHERE user_id=$1`, [userId, bytes.length]);
+      await client.query(`INSERT INTO system.outbox_events(id,event_type,aggregate_type,aggregate_id,actor_id,payload) VALUES($1,'moderation.authenticity_alpha.requested','authenticity_alpha_case',$2,$3,$4::jsonb)`, [uuidv7(), caseId, userId, JSON.stringify({ caseId, revision: row.revision, operation: 'analysis' })]);
+      await client.query(`SELECT privacy.record_alpha_location($1,$2)`, [userId, caseId]);
+    });
+    return privateJson({ caseId, status: 'queued', ...await cleanupAcceptedUpload(env, userId, session.rows[0].object_key) }, 202);
   }
   if (request.method === 'POST' && action === 'advice') {
     const config = await readBetaConfig(env);
@@ -327,7 +321,7 @@ async function routeAlphaApi(request: Request, env: AlphaEnv, userId: string): P
   if (request.method === 'DELETE' || (request.method === 'POST' && action === 'cancel')) {
     const deleting = request.method === 'DELETE';
     const scheduled = await scheduleAlphaPurge(env.DB_APP_FRESH, userId, caseId, deleting ? 'deleted' : 'cancelled');
-    const purge = await purgeAlphaMedia(env.DB_APP_FRESH, env.MEDIA_QUARANTINE, caseId);
+    const purge = await purgeAlphaMedia(env.DB_APP_FRESH, env.MEDIA_QUARANTINE, caseId, env.ERASURE_RECOVERY);
     return privateJson({
       caseId,
       status: deleting ? 'deleted' : 'cancelled',
@@ -342,7 +336,7 @@ async function expireAlphaCases(env: AlphaEnv, userId: string): Promise<void> {
   for (const item of expired.rows) {
     try {
       await scheduleAlphaPurge(env.DB_APP_FRESH, userId, item.case_id, 'expired');
-      await purgeAlphaMedia(env.DB_APP_FRESH, env.MEDIA_QUARANTINE, item.case_id);
+      await purgeAlphaMedia(env.DB_APP_FRESH, env.MEDIA_QUARANTINE, item.case_id, env.ERASURE_RECOVERY);
     } catch (error) {
       if (!(error instanceof Error && error.message === 'alpha_retention_hold')) throw error;
     }

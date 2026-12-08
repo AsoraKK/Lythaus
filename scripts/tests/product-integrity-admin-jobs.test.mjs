@@ -48,7 +48,7 @@ test('appeal adjudication uses the shared policy and durable outcome records', (
 });
 
 test('jobs recover canonical privacy payloads and record outcome notifications', () => {
-  const privacy = between(jobs, 'async function resolvePrivacyRequestPayload', 'const MAX_IMAGE_PIXELS');
+  const privacy = between(jobs, 'async function resolvePrivacyRequestPayload', 'const AUTHENTICITY_PROVIDER');
   assert.match(privacy, /aggregate_id/);
   assert.match(jobsRuntimePolicy, /privacy_request_id_mismatch/);
   assert.match(jobsRuntimePolicy, /privacy\.export_requested/);
@@ -103,7 +103,8 @@ test('admin and jobs user-visible mutations keep activity atomic, deduplicated, 
   assert.match(clearHold, /if \(updated\.rowCount !== 1\) throw new Error\('legal_hold_not_found'\)/);
 
   const media = between(jobs, 'async function processMediaUpload', 'async function processProfileModeration');
-  assert.match(media, /const settleRejected = async[\s\S]*transaction\(env\.DB_JOBS_FRESH[\s\S]*UPDATE media\.upload_sessions[\s\S]*recordUserActivity\(client/);
+  const rejection = between(media, 'const settleRejected =', 'const existing = await findRecoverySource');
+  assert.match(rejection, /transaction\(env\.DB_JOBS_FRESH[\s\S]*UPDATE media\.upload_sessions SET status = 'rejected'[\s\S]*recordUserActivity\(client/);
   assert.match(media, /transaction\(env\.DB_JOBS_FRESH[\s\S]*UPDATE media\.upload_sessions SET status = 'approved'[\s\S]*recordUserActivity\(client/);
 
   const panel = between(jobs, 'async function processAppealVoteLocked', 'async function processMessage');

@@ -3,7 +3,6 @@ import { applyApprovedSupportCompletionLimits, databaseExpectationsFromEnv, data
 import type { EnvBindings } from '@lythaus/cloudflare-env';
 import { evaluateAuthenticity, type AuthenticityEvaluation } from '@lythaus/authenticity';
 import { ACTIVITY_POLICY_VERSION, APPEAL_POLICY, evaluateAppeal, selectAppealReviewers, type ActivityEventInput, type AppealReviewerCandidate, type AppealRiskClass, type AppealVote, type ReputationSignalType } from '@lythaus/contracts';
-import { checkTransactionHealth } from '@lythaus/db';
 import { verifyStandardUploadBytes, UploadIntegrityError, readStandardDerivative, standardDerivativeMetadata, validStandardImageDimensions, type StandardDerivative } from '../../../packages/media/src/standard-upload.ts';
 import { detectMediaMime, readBoundedRequestBody } from '../../../packages/authenticity/src/media-intake.ts';
 import { sha256Hex as mediaSha256Hex } from '../../../packages/authenticity/src/forensics.ts';
@@ -13,9 +12,11 @@ import { buildPrivacyDataPassport, decryptPrivatePassportIdentity, ensureWorkflo
 import { exportContributionFeedback, purgeContributionFeedback } from './contribution-feedback-privacy.ts';
 import { EMAIL_LIFECYCLE_QUEUE, handleTransactionalEmailLifecycleWebhook, processEmailLifecycleQueue, readTransactionalEmailDeliveryEvidence, relayTransactionalEmailOutbox } from './transactional-email-runtime.ts';
 import { WorkflowEntrypoint } from 'cloudflare:workers';
-import { storePrivateExportObject } from './privacy-export-storage.ts';
-import { processBetaEvent, expireBetaWork } from './authenticity-beta.ts';
-import { processAlphaEvent, expireAlphaWork } from './authenticity-alpha.ts';
+import { lockExportPublication, storePrivateExportObject } from './privacy-export-storage.ts';
+import { deleteRecoverySource, findRecoverySource, writeRecoverySource } from '@lythaus/media/private-recovery';
+import { processBetaEvent } from './authenticity-beta.ts';
+import { processAlphaEvent } from './authenticity-alpha.ts';
+import { reconcilePrivateAuthenticityExpiry } from './authenticity-expiry.ts';
 import { deferMonthlyReputationAssessment, processMonthlyReputationAssessment, reconcileDeferredMonthlyReputation } from './monthly-reputation.ts';
 import { processMonthlyEarningEvent, reconcileMonthlyEarning } from './monthly-earning.ts';
 import { reconcileMonthlyAssembly } from './monthly-assembly.ts';
@@ -27,6 +28,7 @@ import { identicalCommunityAppealOverride } from '../../../packages/db/src/commu
 import { MONTHLY_EARNING_SOURCE_EVENTS } from '../../../packages/db/src/monthly-earning.ts';
 import { MONTHLY_REPUTATION_POLICY_VERSION } from '../../../packages/contracts/src/monthly-reputation-policy.ts';
 import { tombstoneBetaCases, purgeBetaMedia } from '../../../packages/db/src/authenticity-beta.ts';
+import { scheduleAlphaPurge, purgeAlphaMedia } from '../../../packages/db/src/authenticity-alpha.ts';
 import type { WorkflowEvent, WorkflowStep } from 'cloudflare:workers';
 import { presentationPreferencesIdentityExportQuery, resetPresentationPreferences, validatedPresentationPreferencesIdentity } from './runtime-policy.ts';
 import { reconcileSupportPrivacyDeletionLocations } from '../../../packages/db/src/support-feedback-privacy-runtime.ts';
@@ -40,6 +42,7 @@ import { recordTextReviewDecisionEvidence } from './text-review-evidence.ts';
 import { lockActiveTextReviewAuthor, readTextReviewSnapshot } from './text-review-runtime.ts';
 
 interface Env extends EnvBindings {
+  ERASURE_RECOVERY?: Parameters<typeof deleteRecoverySource>[0];
   WORKER_VERSION: NonNullable<EnvBindings['WORKER_VERSION']>;
   DB_JOBS_FRESH: HyperdriveBinding;
   DB_PRIVACY_FRESH: HyperdriveBinding;
@@ -138,19 +141,32 @@ async function recordDeletedSupportLocation(env: Env, subjectId: string): Promis
     DO UPDATE SET deletion_state='retained',last_verified_at=now()`, [subjectId]);
 }
 
-async function deleteR2Prefix(bucket: NonNullable<EnvBindings['PRIVATE_EXPORTS']>, prefix: string): Promise<number> {
-  let cursor: string | undefined;
-  let deleted = 0;
-  do {
-    const listed = await bucket.list({ prefix, cursor, limit: 1_000 });
-    const keys = listed.objects.map((object) => object.key);
-    if (keys.length > 0) {
-      await bucket.delete(keys);
-      deleted += keys.length;
+async function deleteUnheldObject(env: Env, bucket: 'approved' | 'quarantine' | 'exports', subjectId: string, key: string): Promise<void> {
+  if (await deleteRecoverySource(env.ERASURE_RECOVERY, { bucket, key, subjectId }) === 'held') {
+    throw new Error('privacy_deletion_on_hold');
+  }
+}
+
+function mediaStorage(key: string): 'approved' | 'quarantine' {
+  if (key.startsWith('approved/')) return 'approved';
+  if (key.startsWith('alpha-original/') || key.startsWith('beta-original/')) return 'quarantine';
+  throw new Error('media_generation_unverified');
+}
+
+async function purgeSubjectAlpha(env: Env, subjectId: string, olderThan: string | null = null) {
+  const cases = await query<{ case_id: string }>(env.DB_JOBS_FRESH, `SELECT case_id FROM moderation.authenticity_alpha
+    WHERE owner_id=$1 AND purge_state<>'completed' AND ($2::interval IS NULL OR created_at<now()-$2::interval)`, [subjectId,olderThan]);
+  for (const entry of cases.rows) {
+    await scheduleAlphaPurge(env.DB_JOBS_FRESH, subjectId, entry.case_id, 'deleted');
+    const result = await purgeAlphaMedia(env.DB_JOBS_FRESH, env.MEDIA_QUARANTINE, entry.case_id, env.ERASURE_RECOVERY);
+    if (result.completed !== 1) {
+      await requireNoAccountHold(env.DB_PRIVACY_FRESH, subjectId);
+      const confirmed = await query(env.DB_JOBS_FRESH,
+        "SELECT case_id FROM moderation.authenticity_alpha WHERE case_id=$1 AND owner_id=$2 AND purge_state='completed'", [entry.case_id, subjectId]);
+      if (confirmed.rowCount !== 1) throw new Error('alpha_purge_pending');
     }
-    cursor = listed.truncated ? listed.cursor : undefined;
-  } while (cursor);
-  return deleted;
+  }
+  return true;
 }
 
 async function reconcileMonthlyReputationDataLocations(db: HyperdriveBinding, subjectId: string): Promise<void> {
@@ -1067,7 +1083,7 @@ async function processCommentModeration(message: QueueMessage, env: Env): Promis
   });
 }
 
-async function processMediaUpload(message: QueueMessage, env: Env): Promise<void> {
+async function processMediaUpload(message: QueueMessage, env: Env): Promise<'deferred' | void> {
   if (env.MEDIA_PROCESSING_ENABLED !== 'true') throw new Error('media_processing_disabled');
   const payload = (message.body.payload ?? message.body) as { uploadSessionId?: unknown; objectKey?: unknown };
   const sessionId = typeof payload.uploadSessionId === 'string' ? payload.uploadSessionId : undefined;
@@ -1075,19 +1091,33 @@ async function processMediaUpload(message: QueueMessage, env: Env): Promise<void
   const eventId = typeof message.body.eventId === 'string' ? message.body.eventId : message.id;
   const correlationId = typeof message.body.correlationId === 'string' ? message.body.correlationId : eventId;
   const quarantine = env.MEDIA_QUARANTINE, approved = env.MEDIA_APPROVED, images = env.IMAGES;
-  if (!sessionId || !objectKey || !quarantine || !approved || !images) throw new Error('media_processing_not_configured');
+  if (!sessionId || !objectKey) throw new Error('media_processing_not_configured');
 
-  let cleanupDerivativeKey: string | undefined;
-  const finalState = await transaction<'approved' | 'rejected' | 'expired' | 'cancelled'>(env.DB_JOBS_FRESH, async client => {
-    const session = await client.query<{ user_id: string; content_type: string; expected_bytes: number; checksum_sha256: string; status: string; unexpired: boolean }>(
+  const session = await query<{ user_id: string; content_type: string; expected_bytes: number; checksum_sha256: string; status: string; unexpired: boolean }>(env.DB_JOBS_FRESH,
       `SELECT user_id, content_type, expected_bytes, checksum_sha256, status,
               expires_at > clock_timestamp() AS unexpired FROM media.upload_sessions
         WHERE id = $1 AND object_key = $2 AND purpose = 'standard' FOR UPDATE NOWAIT`,
       [sessionId, objectKey]);
-    const row = session.rows[0];
-    if (!row) throw new Error('upload_session_not_found');
-    const approvedKey = `approved/${row.user_id}/${sessionId}.webp`;
-    cleanupDerivativeKey = approvedKey;
+  const row = session.rows[0];
+  if (!row) throw new Error('upload_session_not_found');
+  const legacyKey = `quarantine/${row.user_id}/${sessionId}`;
+  if (objectKey !== legacyKey && objectKey !== legacyKey + '/g1') throw new Error('media_generation_unverified');
+  if (objectKey === legacyKey || !env.ERASURE_RECOVERY) {
+    const reason = objectKey === legacyKey ? 'legacy_unsealed_source' : 'recovery_binding_unavailable';
+    await transaction(env.DB_JOBS_FRESH, async client => {
+      await client.query(`INSERT INTO system.consumer_inbox (consumer_name,event_id,event_type,payload)
+        VALUES ('media-source-reconciliation',$1,'media.upload.deferred',$2::jsonb)
+        ON CONFLICT(consumer_name,event_id) DO NOTHING`,
+        [eventId,JSON.stringify({ subjectId:row.user_id, uploadSessionId:sessionId, reason })]);
+      await client.query("DELETE FROM system.consumer_inbox WHERE consumer_name='lythaus-jobs' AND event_id=$1 AND state='processing'", [eventId]);
+    });
+    logEvent({ service: 'lythaus-jobs', event: 'media_upload_deferred', reason });
+    return 'deferred';
+  }
+  if (!quarantine || !approved || !images) throw new Error('media_processing_not_configured');
+  const approvedKey = `approved/${row.user_id}/${sessionId}/g1.webp`;
+  const derivativeRef = {bucket:'approved' as const, key:approvedKey, subjectId:row.user_id};
+  const processGeneration = async () => {
     const readCachedDerivative = async (source: {
       size: number; body: ReadableStream<Uint8Array>; customMetadata?: Record<string, string>;
     }): Promise<StandardDerivative> => {
@@ -1103,7 +1133,7 @@ async function processMediaUpload(message: QueueMessage, env: Env): Promise<void
     if (row.status === 'expired' || row.status === 'cancelled') return row.status;
     if (row.status !== 'queued') throw new Error('upload_session_not_queued');
 
-    const expireQueued = async (): Promise<void> => {
+    const expireQueued = (): Promise<void> => transaction(env.DB_JOBS_FRESH, async client => {
       const expired = await client.query(`UPDATE media.upload_sessions SET status = 'expired'
         WHERE id = $1 AND user_id = $2 AND object_key = $3 AND status = 'queued' AND purpose = 'standard'
           AND (expires_at <= clock_timestamp() OR EXISTS (
@@ -1114,9 +1144,9 @@ async function processMediaUpload(message: QueueMessage, env: Env): Promise<void
         SET bytes_reserved = bytes_reserved - $1, last_reconciled_at = now()
         WHERE user_id = $2 AND bytes_reserved >= $1 RETURNING user_id`, [row.expected_bytes, row.user_id]);
       if (released.rowCount !== 1) throw new Error('media_reservation_unavailable');
-    };
+    });
     const sessionIsUnexpired = async (): Promise<boolean> => {
-      const current = await client.query<{ unexpired: boolean }>(
+      const current = await query<{ unexpired: boolean }>(env.DB_JOBS_FRESH,
         `SELECT expires_at > clock_timestamp() AS unexpired FROM media.upload_sessions
           WHERE id = $1 AND user_id = $2 AND object_key = $3 AND status = 'queued' AND purpose = 'standard'`,
         [sessionId, row.user_id, objectKey]);
@@ -1126,7 +1156,7 @@ async function processMediaUpload(message: QueueMessage, env: Env): Promise<void
       await expireQueued();
       return 'expired';
     }
-    const account = await client.query<{ status: string; deleted_at: string | null }>(
+    const account = await query<{ status: string; deleted_at: string | null }>(env.DB_JOBS_FRESH,
       `SELECT status, deleted_at FROM identity.users WHERE id = $1`, [row.user_id]);
     if (!account.rows[0]) throw new Error('media_subject_unavailable');
     if (account.rows[0].status !== 'active' || account.rows[0].deleted_at !== null) {
@@ -1134,7 +1164,7 @@ async function processMediaUpload(message: QueueMessage, env: Env): Promise<void
       return 'expired';
     }
 
-    const settleRejected = async (reasonCode: string): Promise<void> => {
+    const settleRejected = (reasonCode: string): Promise<void> => transaction(env.DB_JOBS_FRESH, async client => {
       const updated = await client.query(`UPDATE media.upload_sessions SET status = 'rejected'
         WHERE id = $1 AND user_id = $2 AND object_key = $3 AND status = 'queued' AND purpose = 'standard' RETURNING id`, [sessionId, row.user_id, objectKey]);
       if (updated.rowCount !== 1) throw new Error('upload_session_rejection_changed');
@@ -1152,12 +1182,15 @@ async function processMediaUpload(message: QueueMessage, env: Env): Promise<void
         retentionClass: 'moderation', metadata: { contentType: row.content_type, moderationState: 'rejected' },
         createdAt: new Date().toISOString(),
       });
-    };
+    });
 
-    const existing = await approved.get(approvedKey);
+    const existing = await findRecoverySource(env.ERASURE_RECOVERY, derivativeRef);
     let derivative: StandardDerivative;
     if (existing) {
-      derivative = await readCachedDerivative(existing);
+      const object = await approved.get(approvedKey);
+      if (!object || !('version' in object) || object.version !== existing.version) throw new Error('media_derivative_conflict');
+      derivative = await readCachedDerivative(object);
+      if (derivative.sha256 !== existing.sha256) throw new Error('media_derivative_conflict');
     } else {
       const source = await quarantine.get(objectKey);
       if (!source) throw new Error('quarantine_object_missing');
@@ -1170,6 +1203,10 @@ async function processMediaUpload(message: QueueMessage, env: Env): Promise<void
           : error.message === 'unsupported_media_type' ? 'MEDIA_SIGNATURE_INVALID' : 'MEDIA_SIZE_MISMATCH');
         return 'rejected';
       }
+      const generation = await findRecoverySource(env.ERASURE_RECOVERY, { bucket: 'quarantine', key: objectKey, subjectId: row.user_id });
+      if (!generation || !('version' in source) || source.version !== generation.version || generation.sha256 !== row.checksum_sha256) {
+        throw new Error('media_source_generation_unverified');
+      }
       if (!await sessionIsUnexpired()) {
         await expireQueued();
         return 'expired';
@@ -1179,7 +1216,6 @@ async function processMediaUpload(message: QueueMessage, env: Env): Promise<void
         await settleRejected('MEDIA_DIMENSIONS_INVALID');
         return 'rejected';
       }
-      await checkTransactionHealth(client);
       const outputOptions = { format: 'image/webp', quality: 85, anim: false } as const;
       const transformed = await (await images.input(new Response(bytes).body!).output(outputOptions)).image();
       let approvedBytes: Uint8Array;
@@ -1201,62 +1237,74 @@ async function processMediaUpload(message: QueueMessage, env: Env): Promise<void
       }
       derivative = { bytes: approvedBytes, sha256: await mediaSha256Hex(approvedBytes),
         width: derivativeWidth, height: derivativeHeight, needsDimensionRevalidation: false };
-      await checkTransactionHealth(client);
-      const stored = await approved.put(approvedKey, approvedBytes, {
-        onlyIf: { etagDoesNotMatch: '*' }, httpMetadata: { contentType: 'image/webp' },
-        customMetadata: standardDerivativeMetadata(derivative, row),
-      });
-      if (!stored) {
-        const winner = await approved.get(approvedKey);
-        if (!winner) throw new Error('media_derivative_conflict');
-        derivative = await readCachedDerivative(winner);
-      }
+      await writeRecoverySource(env.ERASURE_RECOVERY, derivativeRef, approvedBytes, 'image/webp', standardDerivativeMetadata(derivative, row));
     }
-    await checkTransactionHealth(client);
-    const evaluation = manualReviewEvaluation('image', 'not-executed',
-      'Image safety and authenticity evidence is unavailable; human review is required. Metadata is not image inference.');
-    const { bytes: approvedBytes, sha256, width, height } = derivative;
-    const inserted = await client.query<{ id: string }>(
-      `INSERT INTO media.objects (id, owner_id, object_key, content_type, byte_size, sha256, state)
-       VALUES ($1, $2, $3, 'image/webp', $4, $5, $6) ON CONFLICT (object_key) DO NOTHING RETURNING id`,
-      [uuidv7(), row.user_id, approvedKey, approvedBytes.byteLength, sha256, 'review']);
-    if (inserted.rowCount !== 1) throw new Error('media_object_conflict');
-    const objectId = inserted.rows[0].id;
-    await client.query(`INSERT INTO media.ownership (object_id, owner_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [objectId, row.user_id]);
-    await client.query(
-      `INSERT INTO media.variants (id, object_id, object_key, content_type, byte_size, width, height)
-       VALUES ($1, $2, $3, 'image/webp', $4, $5, $6) ON CONFLICT (object_key) DO NOTHING`,
-      [uuidv7(), objectId, approvedKey, approvedBytes.byteLength, width, height]);
-    await client.query(
-      `INSERT INTO media.moderation_results (id, object_id, provider, model_version, signal) VALUES ($1, $2, $3, $4, $5::jsonb)`,
-      [uuidv7(), objectId, AUTHENTICITY_PROVIDER, evaluation.modelId, JSON.stringify(evaluation)]);
-    const settled = await client.query(
-      `UPDATE media.storage_ledger SET bytes_uploaded = bytes_uploaded + $2,
-         bytes_approved = bytes_approved + $2, bytes_reserved = bytes_reserved - $3,
-         object_count = object_count + 1, last_reconciled_at = now()
-       WHERE user_id = $1 AND bytes_reserved >= $3 RETURNING user_id`,
-      [row.user_id, approvedBytes.byteLength, row.expected_bytes]);
-    if (settled.rowCount !== 1) throw new Error('media_reservation_unavailable');
-    const completed = await client.query(`UPDATE media.upload_sessions SET status = 'approved'
-      WHERE id = $1 AND user_id = $2 AND object_key = $3 AND status = 'queued' AND purpose = 'standard'
-        AND expires_at > clock_timestamp() RETURNING id`, [sessionId, row.user_id, objectKey]);
-    if (completed.rowCount !== 1) throw new Error('upload_session_expired_or_changed');
-    await recordUserActivity(client, {
-      id: uuidv7(), userId: row.user_id, eventType: 'content.media_upload_approved',
-      category: 'content', source: 'jobs', sourceEventId: eventId, correlationId,
-      title: 'Media upload processed; review pending',
-      explanation: 'The uploaded media passed integrity processing and remains private pending safety and authenticity review. Processing does not authorize publication.',
-      result: 'pending', policyVersion: AUTHENTICITY_POLICY,
-      objectType: 'upload_session', objectId: sessionId, reputationEffect: 'none', appealable: false,
-      retentionClass: 'ordinary', metadata: { contentType: 'image/webp', moderationState: 'under_review' },
-      createdAt: new Date().toISOString(),
+    return transaction(env.DB_JOBS_FRESH, async client => {
+      const locked = await client.query<{status:string}>("SELECT status FROM media.upload_sessions WHERE id=$1 AND object_key=$2 AND user_id=$3 AND purpose='standard' FOR UPDATE", [sessionId,objectKey,row.user_id]);
+      if (locked.rows[0]?.status === 'approved') return 'approved';
+      if (locked.rows[0]?.status !== 'queued') throw new Error('upload_session_expired_or_changed');
+      const account = await client.query<{status:string;deleted_at:string|null}>('SELECT status, deleted_at FROM identity.users WHERE id = $1', [row.user_id]);
+      if (account.rows[0]?.status !== 'active' || account.rows[0].deleted_at !== null) throw new Error('media_subject_unavailable');
+      const evaluation = manualReviewEvaluation('image', 'not-executed',
+        'Image safety and authenticity evidence is unavailable; human review is required. Metadata is not image inference.');
+      const { bytes: approvedBytes, sha256, width, height } = derivative;
+      const inserted = await client.query<{ id: string }>(
+        `INSERT INTO media.objects (id, owner_id, object_key, content_type, byte_size, sha256, state)
+         VALUES ($1, $2, $3, 'image/webp', $4, $5, $6) ON CONFLICT (object_key) DO NOTHING RETURNING id`,
+        [uuidv7(), row.user_id, approvedKey, approvedBytes.byteLength, sha256, 'review']);
+      if (inserted.rowCount !== 1) throw new Error('media_object_conflict');
+      const objectId = inserted.rows[0].id;
+      await client.query(`INSERT INTO media.ownership (object_id, owner_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [objectId, row.user_id]);
+      await client.query(
+        `INSERT INTO media.variants (id, object_id, object_key, content_type, byte_size, width, height)
+         VALUES ($1, $2, $3, 'image/webp', $4, $5, $6) ON CONFLICT (object_key) DO NOTHING`,
+        [uuidv7(), objectId, approvedKey, approvedBytes.byteLength, width, height]);
+      await client.query(
+        `INSERT INTO media.moderation_results (id, object_id, provider, model_version, signal) VALUES ($1, $2, $3, $4, $5::jsonb)`,
+        [uuidv7(), objectId, AUTHENTICITY_PROVIDER, evaluation.modelId, JSON.stringify(evaluation)]);
+      const settled = await client.query(
+        `UPDATE media.storage_ledger SET bytes_uploaded = bytes_uploaded + $2,
+           bytes_approved = bytes_approved + $2, bytes_reserved = bytes_reserved - $3,
+           object_count = object_count + 1, last_reconciled_at = now()
+         WHERE user_id = $1 AND bytes_reserved >= $3 RETURNING user_id`,
+        [row.user_id, approvedBytes.byteLength, row.expected_bytes]);
+      if (settled.rowCount !== 1) throw new Error('media_reservation_unavailable');
+      const completed = await client.query(`UPDATE media.upload_sessions SET status = 'approved'
+        WHERE id = $1 AND user_id = $2 AND object_key = $3 AND status = 'queued' AND purpose = 'standard'
+          AND expires_at > clock_timestamp() RETURNING id`, [sessionId, row.user_id, objectKey]);
+      if (completed.rowCount !== 1) throw new Error('upload_session_expired_or_changed');
+      await recordUserActivity(client, {
+        id: uuidv7(), userId: row.user_id, eventType: 'content.media_upload_approved',
+        category: 'content', source: 'jobs', sourceEventId: eventId, correlationId,
+        title: 'Media upload processed; review pending',
+        explanation: 'The uploaded media passed integrity processing and remains private pending safety and authenticity review. Processing does not authorize publication.',
+        result: 'pending', policyVersion: AUTHENTICITY_POLICY,
+        objectType: 'upload_session', objectId: sessionId, reputationEffect: 'none', appealable: false,
+        retentionClass: 'ordinary', metadata: { contentType: 'image/webp', moderationState: 'under_review' },
+        createdAt: new Date().toISOString(),
+      });
+      return 'approved';
     });
-    return 'approved';
-  });
-  await quarantine.delete(objectKey);
-  if (finalState === 'rejected' || finalState === 'expired' || finalState === 'cancelled') {
-    if (!cleanupDerivativeKey) throw new Error('media_derivative_key_unavailable');
-    await approved.delete(cleanupDerivativeKey);
+  };
+  const leaseId = uuidv7();
+  const claim = await query(env.DB_JOBS_FRESH,
+    `INSERT INTO system.consumer_inbox (consumer_name, event_id, event_type, payload)
+     VALUES ('media-upload-generation', $1, 'media.derivative', $2::jsonb)
+     ON CONFLICT (consumer_name, event_id) DO UPDATE
+       SET payload=EXCLUDED.payload, claimed_at=clock_timestamp()
+       WHERE system.consumer_inbox.claimed_at < clock_timestamp()-interval '5 minutes'`,
+    [sessionId, JSON.stringify({ leaseId, subjectId: row.user_id })]);
+  if (claim.rowCount !== 1) throw new Error('media_generation_already_claimed');
+  try {
+    const finalState = await processGeneration();
+    await deleteUnheldObject(env, 'quarantine', row.user_id, objectKey);
+    if (finalState === 'rejected' || finalState === 'expired' || finalState === 'cancelled') {
+      await deleteUnheldObject(env, 'approved', row.user_id, approvedKey);
+    }
+  } finally {
+    await query(env.DB_JOBS_FRESH,
+      `DELETE FROM system.consumer_inbox WHERE consumer_name='media-upload-generation'
+        AND event_id=$1 AND payload->>'leaseId'=$2`, [sessionId, leaseId]);
   }
 }
 
@@ -1707,7 +1755,13 @@ async function processMessage(message: QueueMessage, env: Env): Promise<void> {
     }
     if (eventType === 'content.post.deleted') await supersedeDeletedContentCases(message, env, 'post');
     if (eventType === 'content.comment.deleted') await supersedeDeletedContentCases(message, env, 'comment');
-    if (eventType === 'media.upload.finalised') await processMediaUpload(message, env);
+    if (eventType === 'media.upload.finalised') {
+      if (await processMediaUpload(message, env) === 'deferred') {
+        message.ack();
+        return;
+      }
+      await query(env.DB_JOBS_FRESH, "DELETE FROM system.consumer_inbox WHERE consumer_name='media-source-reconciliation' AND event_id=$1", [eventId]);
+    }
     if (eventType === 'privacy.request.created') {
       const payload = await resolvePrivacyRequestPayload(env, message, eventId);
       await query(env.DB_PRIVACY_FRESH,
@@ -1910,11 +1964,11 @@ export async function reconcileExpiredStandardMediaSessions(env: Env): Promise<v
     `SELECT id, user_id FROM media.upload_sessions
       WHERE purpose = 'standard' AND (
         (status IN ('pending', 'queued') AND expires_at <= clock_timestamp()) OR
-        (status IN ('approved', 'rejected', 'expired', 'cancelled')
+        ($2::boolean AND status IN ('approved', 'rejected', 'expired', 'cancelled')
           AND quarantine_deleted_at IS NULL
           AND expires_at <= clock_timestamp() - interval '15 minutes')
       )
-      ORDER BY expires_at, id LIMIT $1`, [STANDARD_MEDIA_CLEANUP_BATCH_SIZE]);
+      ORDER BY expires_at, id LIMIT $1`, [STANDARD_MEDIA_CLEANUP_BATCH_SIZE, Boolean(env.ERASURE_RECOVERY)]);
   for (const candidate of due.rows) {
     try {
       const cleanup = await transaction<{ quarantineKey: string; orphanDerivativeKey: string | null } | null>(env.DB_JOBS_FRESH, async client => {
@@ -1952,9 +2006,12 @@ export async function reconcileExpiredStandardMediaSessions(env: Env): Promise<v
           || !row.cleanup_pending || !row.cleanup_due) {
           return null;
         }
+        if (!env.ERASURE_RECOVERY) return null;
         let orphanDerivativeKey: string | null = null;
         if (terminalStatus !== 'approved') {
-          const derivativeKey = `approved/${candidate.user_id}/${candidate.id}.webp`;
+          const derivativeKey = row.object_key.endsWith('/g1')
+            ? `approved/${candidate.user_id}/${candidate.id}/g1.webp`
+            : `approved/${candidate.user_id}/${candidate.id}.webp`;
           const references = await client.query<{ referenced: boolean }>(
             `SELECT EXISTS (SELECT 1 FROM media.objects WHERE object_key = $1)
                     OR EXISTS (SELECT 1 FROM media.variants WHERE object_key = $1) AS referenced`,
@@ -1965,10 +2022,10 @@ export async function reconcileExpiredStandardMediaSessions(env: Env): Promise<v
       });
       if (!cleanup) continue;
       if (!env.MEDIA_QUARANTINE) throw new Error('media_quarantine_not_configured');
-      await env.MEDIA_QUARANTINE.delete(cleanup.quarantineKey);
+      await deleteUnheldObject(env, 'quarantine', candidate.user_id, cleanup.quarantineKey);
       if (cleanup.orphanDerivativeKey) {
         if (!env.MEDIA_APPROVED) throw new Error('media_approved_not_configured');
-        await env.MEDIA_APPROVED.delete(cleanup.orphanDerivativeKey);
+        await deleteUnheldObject(env, 'approved', candidate.user_id, cleanup.orphanDerivativeKey);
       }
       await transaction(env.DB_JOBS_FRESH, async client => {
         await client.query(
@@ -1983,6 +2040,39 @@ export async function reconcileExpiredStandardMediaSessions(env: Env): Promise<v
       logEvent({ service: 'lythaus-jobs', event: 'standard_media_expiry_cleanup_failed', sessionId: candidate.id,
         error: error instanceof Error ? error.message : 'cleanup_failed' });
     }
+  }
+}
+
+export async function reconcileExpiredExports(env: Env): Promise<void> {
+  if (!env.ERASURE_RECOVERY) return;
+  type ExpiredExport = { id: string; request_id: string; subject_id: string; object_key: string };
+  let cursor: string | null = null;
+  for (;;) {
+    const due: { rows: ExpiredExport[] } = await query<ExpiredExport>(env.DB_PRIVACY_FRESH, `
+      SELECT m.id,m.request_id,r.subject_id,m.object_key FROM privacy.export_manifests m
+        JOIN privacy.requests r ON r.id=m.request_id
+       WHERE ($1::uuid IS NULL OR m.id>$1) AND r.request_type='export' AND r.state='completed'
+         AND m.expires_at<=clock_timestamp() AND NOT privacy.alpha_subject_has_hold(r.subject_id)
+         AND NOT EXISTS (SELECT FROM privacy.request_events e WHERE e.request_id=r.id
+           AND e.event_type='export_object_purged' AND e.metadata->>'objectKey'=m.object_key)
+       ORDER BY m.id LIMIT 100`, [cursor]);
+    for (const candidate of due.rows) {
+      try {
+        await deleteUnheldObject(env, 'exports', candidate.subject_id, candidate.object_key);
+        await transaction(env.DB_PRIVACY_FRESH, async client => {
+          await client.query('SELECT id FROM privacy.requests WHERE id=$1 FOR UPDATE', [candidate.request_id]);
+          await client.query(`INSERT INTO privacy.request_events(id,request_id,event_type,metadata)
+            SELECT $1,$2,'export_object_purged',jsonb_build_object('objectKey',$3::text)
+             WHERE EXISTS(SELECT FROM privacy.export_manifests WHERE request_id=$2 AND object_key=$3 AND expires_at<=clock_timestamp())
+               AND NOT EXISTS(SELECT FROM privacy.request_events WHERE request_id=$2 AND event_type='export_object_purged' AND metadata->>'objectKey'=$3)`,
+            [uuidv7(), candidate.request_id, candidate.object_key]);
+        });
+      } catch {
+        logEvent({ service: 'lythaus-jobs', event: 'expired_export_cleanup_pending' });
+      }
+    }
+    if (due.rows.length < 100) return;
+    cursor = due.rows[due.rows.length - 1].id;
   }
 }
 
@@ -2062,11 +2152,8 @@ export default {
   async scheduled(_event: unknown, env: Env): Promise<void> {
     await activityMeasurementScheduledWork(env.DB_PRIVACY_FRESH, async () => {
       await reconcileExpiredStandardMediaSessions(env);
-      if (env.AUTHENTICITY_BETA_STORAGE_ENABLED === 'true') {
-        await expireBetaWork(env);
-        await purgeBetaMedia(env.DB_JOBS_FRESH,env.MEDIA_QUARANTINE);
-      }
-      if (env.AUTHENTICITY_ALPHA_ENABLED === 'true') await expireAlphaWork(env);
+      await reconcileExpiredExports(env);
+      await reconcilePrivateAuthenticityExpiry(env);
       await reconcileDeferredMonthlyReputation(env);
       await reconcileMonthlyEarning(env);
       await reconcileCommunityAppeals(env);
@@ -2088,6 +2175,27 @@ export default {
     });
   },
 };
+
+class ErasureBlocked extends Error {
+  readonly activityEventId: string;
+  constructor(activityEventId: string) {
+    super('privacy_deletion_blocked');
+    this.activityEventId = activityEventId;
+  }
+}
+
+type ErasureStep = (name: string, action: () => Promise<string | boolean | number>) => Promise<void>;
+
+async function requireNoAccountHold(binding: HyperdriveBinding, subjectId: string): Promise<void> {
+  const hold = await query<{ active: boolean }>(binding, 'SELECT privacy.alpha_subject_has_hold($1) AS active', [subjectId]);
+  if (hold.rows[0]?.active !== false) throw new Error('privacy_deletion_on_hold');
+}
+
+async function checkHoldAfterSubjectLock(client: DatabaseClient, subjectId: string): Promise<void> {
+  // The caller holds FOR UPDATE on identity.users. Read holds in a new statement after taking that lock.
+  const hold = await client.query<{ active: boolean }>('SELECT privacy.alpha_subject_has_hold($1) AS active', [subjectId]);
+  if (hold.rows[0]?.active !== false) throw new Error('privacy_deletion_on_hold');
+}
 
 export class AccountDeleteWorkflow extends WorkflowEntrypoint<Env, { subjectId: string; requestId: string }> {
   async run(event: WorkflowEvent<{ subjectId: string; requestId: string }>, step: WorkflowStep): Promise<{ subjectId: string; state: string }> {
@@ -2117,7 +2225,7 @@ export class AccountDeleteWorkflow extends WorkflowEntrypoint<Env, { subjectId: 
       return true;
     });
 
-    const hold = await step.do('evaluate-legal-holds', async () => transaction(this.env.DB_PRIVACY_FRESH, async (client) => {
+    const evaluateHolds = () => transaction(this.env.DB_PRIVACY_FRESH, async (client) => {
       const result = await client.query<{ id: string }>(`SELECT id FROM privacy.legal_holds WHERE subject_id = $1 AND active`, [subjectId]);
       const plan = legalHoldPlan(result.rows[0]?.id);
       if (plan.state !== 'blocked') return { ...plan, activityEventId: null };
@@ -2139,38 +2247,75 @@ export class AccountDeleteWorkflow extends WorkflowEntrypoint<Env, { subjectId: 
         createdAt: new Date().toISOString(),
       });
       return { ...plan, activityEventId: activity.id };
-    }));
-    if (hold.state === 'blocked') {
+    });
+    const finishBlocked = async (activityEventId: string) => {
       await step.do('record-legal-hold-outcome', async () => {
         await transaction(this.env.DB_JOBS_FRESH, (client) => insertPreferenceAwareNotification(client, {
           recipientId: subjectId, notificationType: 'privacy.deletion_blocked', entityId: requestId,
           sourceEventId: requestId, policyVersion: ACTIVITY_POLICY_VERSION,
-          preferenceClass: 'always', activityEventId: hold.activityEventId,
+          preferenceClass: 'always', activityEventId,
         }));
         return true;
       });
       return { subjectId, state: 'blocked' };
+    };
+    const hold = await step.do('evaluate-legal-holds', evaluateHolds);
+    if (hold.state === 'blocked') return finishBlocked(hold.activityEventId);
+
+    const runStep: ErasureStep = async (name, action) => {
+      const outcome = await step.do(name, async () => {
+        try {
+          await requireNoAccountHold(this.env.DB_PRIVACY_FRESH, subjectId);
+          return await action();
+        } catch (error) {
+          if (!(error instanceof Error) || error.message !== 'privacy_deletion_on_hold') throw error;
+          const latest = await evaluateHolds();
+          if (latest.state !== 'blocked') throw error;
+          return { blockedActivityId: latest.activityEventId };
+        }
+      });
+      if (typeof outcome === 'object') throw new ErasureBlocked(outcome.blockedActivityId);
+    };
+    try {
+      return await this.eraseUnheldSubject(subjectId, requestId, runStep, step);
+    } catch (error) {
+      if (error instanceof ErasureBlocked) return finishBlocked(error.activityEventId);
+      throw error;
     }
+  }
 
-    await step.do('purge-account-activity-for-deletion', () => activityMeasurementPrivacyDelete(this.env.DB_PRIVACY_FRESH, requestId, subjectId));
+  private async eraseUnheldSubject(subjectId: string, requestId: string, runStep: ErasureStep, step: WorkflowStep) {
+    await runStep('purge-account-activity-for-deletion', () => activityMeasurementPrivacyDelete(this.env.DB_PRIVACY_FRESH, requestId, subjectId));
 
-    await step.do('purge-support-feedback-for-deletion', async () => {
+    await runStep('purge-support-feedback-for-deletion', async () => {
       await purgeSupportFeedbackForPrivacy(this.env, requestId);
       await recordDeletedSupportLocation(this.env, subjectId);
       return true;
     });
 
-    if (this.env.AUTHENTICITY_BETA_STORAGE_ENABLED === 'true') {
-      await step.do('tombstone-private-beta',async()=>{await tombstoneBetaCases(this.env.DB_JOBS_FRESH,subjectId); return true;});
+    await runStep('purge-private-alpha', () => purgeSubjectAlpha(this.env, subjectId));
+    const betaPending = await step.do('check-private-beta', async () => {
+      const cases = await query(this.env.DB_JOBS_FRESH,
+        'SELECT case_id FROM moderation.authenticity_beta WHERE owner_id=$1 AND purged_at IS NULL LIMIT 1', [subjectId]);
+      return cases.rowCount === 1;
+    });
+    if (betaPending) {
+      await runStep('tombstone-private-beta',async()=>{await tombstoneBetaCases(this.env.DB_JOBS_FRESH,subjectId); return true;});
       await step.sleep('wait-private-beta-upload-expiry','16 minutes');
-      await step.do('purge-private-beta',async()=>{
-        const remaining=await purgeBetaMedia(this.env.DB_JOBS_FRESH,this.env.MEDIA_QUARANTINE,subjectId);
-        if (remaining>0) throw new Error('beta_purge_pending');
+      await runStep('purge-private-beta',async()=>{
+        const remaining=await purgeBetaMedia(this.env.DB_JOBS_FRESH,this.env.MEDIA_QUARANTINE,subjectId,this.env.ERASURE_RECOVERY);
+        if (remaining>0) {
+          await requireNoAccountHold(this.env.DB_PRIVACY_FRESH, subjectId);
+          throw new Error('beta_purge_pending');
+        }
         return true;
       });
     }
-    await step.do('redact-authoritative-content', async () => {
+    await runStep('redact-authoritative-content', async () => {
       await transaction(this.env.DB_JOBS_FRESH, async (client) => {
+        const subject = await client.query('SELECT status FROM trust.lock_reputation_subject($1::uuid)', [subjectId]);
+        if (subject.rowCount !== 1) throw new Error('privacy_subject_not_found');
+        await checkHoldAfterSubjectLock(client, subjectId);
         await client.query(`UPDATE content.comments SET body = '[deleted]', moderation_state = 'blocked' WHERE author_id = $1`, [subjectId]);
         await client.query(`UPDATE content.posts SET body = '[deleted]', visibility = 'private', moderation_state = 'blocked', published_at = NULL, updated_at = now() WHERE author_id = $1`, [subjectId]);
         await client.query(
@@ -2243,6 +2388,7 @@ export class AccountDeleteWorkflow extends WorkflowEntrypoint<Env, { subjectId: 
         const subject = await client.query<{ id: string }>(
           `SELECT id FROM identity.users WHERE id = $1 FOR UPDATE`, [subjectId]);
         if (!subject.rows[0]) throw new Error('privacy_subject_not_found');
+        await checkHoldAfterSubjectLock(client, subjectId);
         await client.query(`DELETE FROM identity.auth_sessions WHERE user_id = $1`, [subjectId]);
         await client.query(`DELETE FROM identity.refresh_token_families WHERE user_id = $1`, [subjectId]);
         await client.query(`DELETE FROM identity.provider_links WHERE user_id = $1`, [subjectId]);
@@ -2268,22 +2414,23 @@ export class AccountDeleteWorkflow extends WorkflowEntrypoint<Env, { subjectId: 
       return true;
     });
 
-    await step.do('purge-terminal-reputation-balance', async () => {
+    await runStep('purge-terminal-reputation-balance', async () => {
       await transaction(this.env.DB_JOBS_FRESH, async (client) => {
         const subject = await client.query<{ status: string }>(
           `SELECT status FROM trust.lock_reputation_subject($1::pg_catalog.uuid)`, [subjectId]);
         if (subject.rows[0]?.status !== 'deleted') throw new Error('privacy_subject_not_terminal');
+        await checkHoldAfterSubjectLock(client, subjectId);
         await client.query(`DELETE FROM trust.reputation_balances WHERE user_id = $1`, [subjectId]);
       });
       return true;
     });
 
-    await step.do('reset-presentation-preferences', async () => {
+    await runStep('reset-presentation-preferences', async () => {
       await transaction(this.env.DB_PRIVACY_FRESH, client => resetPresentationPreferences(client, subjectId));
       return true;
     });
 
-    await step.do('fence-standard-media-sessions-for-deletion', async () => {
+    await runStep('fence-standard-media-sessions-for-deletion', async () => {
       await transaction(this.env.DB_JOBS_FRESH, async (client) => {
         await client.query(`UPDATE media.upload_sessions SET status = 'expired'
           WHERE user_id = $1 AND purpose = 'standard' AND status IN ('pending', 'queued')`, [subjectId]);
@@ -2291,19 +2438,28 @@ export class AccountDeleteWorkflow extends WorkflowEntrypoint<Env, { subjectId: 
       return true;
     });
 
-    await step.do('purge-media-and-mark-locator', async () => {
+    await runStep('purge-media-and-mark-locator', async () => {
       if (!this.env.MEDIA_APPROVED || !this.env.MEDIA_QUARANTINE) throw new Error('media_purge_not_configured');
       if (!this.env.PRIVATE_EXPORTS) throw new Error('private_exports_not_configured');
       const objects = await query<{ id: string; object_key: string; sha256: string | null }>(this.env.DB_JOBS_FRESH, `SELECT id, object_key, sha256 FROM media.objects WHERE owner_id = $1 AND deleted_at IS NULL`, [subjectId]);
-      for (const object of objects.rows) await this.env.MEDIA_APPROVED.delete(object.object_key);
+      for (const object of objects.rows) await deleteUnheldObject(this.env, mediaStorage(object.object_key), subjectId, object.object_key);
       const uploads = await query<{ id: string; object_key: string }>(this.env.DB_JOBS_FRESH,
         `SELECT id, object_key FROM media.upload_sessions WHERE user_id = $1 AND purpose = 'standard'`, [subjectId]);
       for (const upload of uploads.rows) {
-        await this.env.MEDIA_QUARANTINE.delete(upload.object_key);
-        await this.env.MEDIA_APPROVED.delete(`approved/${subjectId}/${upload.id}.webp`);
+        await deleteUnheldObject(this.env, 'quarantine', subjectId, upload.object_key);
+        const derivative = upload.object_key.endsWith('/g1') ? `approved/${subjectId}/${upload.id}/g1.webp` : `approved/${subjectId}/${upload.id}.webp`;
+        await deleteUnheldObject(this.env, 'approved', subjectId, derivative);
       }
-      const deletedExports = await deleteR2Prefix(this.env.PRIVATE_EXPORTS, `exports/${subjectId}/`);
+      const exports = await query<{id:string;object_key:string|null}>(this.env.DB_PRIVACY_FRESH, `
+        SELECT r.id,m.object_key FROM privacy.requests r LEFT JOIN privacy.export_manifests m ON m.request_id=r.id
+        WHERE r.subject_id=$1 AND r.request_type='export'`, [subjectId]);
+      const exportKeys = new Set(exports.rows.map(row => row.object_key ?? `exports/${subjectId}/${row.id}/g1.json`));
+      for (const key of exportKeys) await deleteUnheldObject(this.env, 'exports', subjectId, key);
+      const remaining = await this.env.PRIVATE_EXPORTS.list({ prefix: `exports/${subjectId}/`, limit: 1 });
+      if (remaining.objects.length || remaining.truncated) throw new Error('privacy_export_storage_unreconciled');
       await transaction(this.env.DB_JOBS_FRESH, async (client) => {
+        await client.query('SELECT status FROM trust.lock_reputation_subject($1::uuid)', [subjectId]);
+        await checkHoldAfterSubjectLock(client, subjectId);
         for (const object of objects.rows) {
           await client.query(
             `INSERT INTO media.deletion_events (id, object_id, owner_id, reason_code, completed_at, evidence_hash)
@@ -2315,11 +2471,14 @@ export class AccountDeleteWorkflow extends WorkflowEntrypoint<Env, { subjectId: 
             [uuidv7(), object.id, subjectId, object.sha256],
           );
         }
-        await client.query(`UPDATE media.objects SET state = 'deleted', deleted_at = COALESCE(deleted_at, now()) WHERE owner_id = $1`, [subjectId]);
+        await client.query(`UPDATE media.objects SET state = 'deleted', deleted_at = COALESCE(deleted_at, now())
+          WHERE owner_id = $1 AND id = ANY($2::uuid[])`, [subjectId, objects.rows.map(object => object.id)]);
         await client.query(`UPDATE media.upload_sessions SET status = 'expired' WHERE user_id = $1 AND status IN ('pending', 'queued')`, [subjectId]);
         await client.query(`DELETE FROM media.storage_ledger WHERE user_id = $1`, [subjectId]);
       });
       await transaction(this.env.DB_PRIVACY_FRESH, async (client) => {
+        await client.query('SELECT id FROM identity.users WHERE id = $1 FOR UPDATE', [subjectId]);
+        await checkHoldAfterSubjectLock(client, subjectId);
         await client.query(
           `DELETE FROM privacy.export_manifests manifest
             USING privacy.requests privacy_request
@@ -2352,20 +2511,22 @@ export class AccountDeleteWorkflow extends WorkflowEntrypoint<Env, { subjectId: 
           [subjectId],
         );
       });
-      return objects.rows.length + uploads.rows.length + deletedExports;
+      return objects.rows.length + uploads.rows.length + exportKeys.size;
     });
 
-    await step.do('verify-support-deletion-locations', async () => {
+    await runStep('verify-support-deletion-locations', async () => {
       const pending = await transaction(this.env.DB_PRIVACY_FRESH, client => reconcileSupportPrivacyDeletionLocations(client, subjectId));
       if (pending > 0) throw new Error('support_privacy_deletion_pending');
       return true;
     });
 
-    await step.do('complete-request-and-tombstone', async () => {
+    await runStep('complete-request-and-tombstone', async () => {
       const evidence = new TextEncoder().encode(`${subjectId}:${requestId}:${new Date().toISOString()}`);
       const digest = await crypto.subtle.digest('SHA-256', evidence);
       const evidenceHash = Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, '0')).join('');
       await transaction(this.env.DB_PRIVACY_FRESH, async (client) => {
+        await client.query('SELECT id FROM identity.users WHERE id = $1 FOR UPDATE', [subjectId]);
+        await checkHoldAfterSubjectLock(client, subjectId);
         if (await reconcileSupportPrivacyDeletionLocations(client, subjectId) > 0) throw new Error('support_privacy_deletion_pending');
         await client.query(`INSERT INTO privacy.deletion_tombstones (subject_id, evidence_hash) VALUES ($1, $2) ON CONFLICT (subject_id) DO UPDATE SET completed_at = now(), evidence_hash = EXCLUDED.evidence_hash`, [subjectId, evidenceHash]);
         await client.query(
@@ -2603,31 +2764,26 @@ export class AccountExportWorkflow extends WorkflowEntrypoint<Env, { subjectId: 
     });
 
     const completion = await step.do('store-export-and-complete-request', async () => {
-      const body = JSON.stringify(passport);
-      const bytes = new TextEncoder().encode(body);
-      const digest = await crypto.subtle.digest('SHA-256', bytes);
-      const packageHash = Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, '0')).join('');
-      const objectKey = `exports/${subjectId}/${requestId}.json`;
+      const objectKey = `exports/${subjectId}/${requestId}/g1.json`;
+      const published = await transaction(this.env.DB_PRIVACY_FRESH, async client => {
+        if (await lockExportPublication(client, subjectId, requestId) !== 'completed') return null;
+        const previous = await client.query<{package_hash:string;object_key:string;unexpired:boolean}>(`SELECT package_hash,object_key,expires_at>clock_timestamp() AS unexpired FROM privacy.export_manifests
+          WHERE request_id=$1 ORDER BY expires_at DESC LIMIT 1`, [requestId]);
+        if (!previous.rows[0]) throw new Error('privacy_export_manifest_unreconciled');
+        return previous.rows[0];
+      });
+      if (published?.unexpired) {
+        const generation = await findRecoverySource(this.env.ERASURE_RECOVERY, { bucket: 'exports', key: published.object_key, subjectId });
+        if (generation?.sha256 !== published.package_hash) throw new Error('privacy_export_manifest_unreconciled');
+      }
+      const packageHash = published?.package_hash ?? (await storePrivateExportObject(this.env.ERASURE_RECOVERY, subjectId, requestId,
+        new TextEncoder().encode(JSON.stringify(passport)))).sha256;
       const activityEventId = await transaction(this.env.DB_PRIVACY_FRESH, async (client) => {
-        const current = await client.query<{ state: string }>(
-          `SELECT state FROM privacy.requests
-            WHERE id = $1 AND subject_id = $2 AND request_type = 'export' FOR UPDATE`,
-          [requestId, subjectId]);
-        if (!current.rows[0]) throw new Error('privacy_export_request_not_found');
-        if (!['received', 'processing', 'completed'].includes(current.rows[0].state)) {
-          throw new Error('privacy_export_request_unavailable');
-        }
-        const account = await client.query<{ status: string; deleted_at: string | null }>(
-          `SELECT status, deleted_at FROM identity.users WHERE id = $1 FOR NO KEY UPDATE`, [subjectId]);
-        if (account.rows[0]?.status !== 'active' || account.rows[0].deleted_at !== null) {
-          throw new Error('privacy_export_account_unavailable');
-        }
-        await storePrivateExportObject(client, exportsBucket, objectKey, bytes);
-        await client.query(
+        const state = await lockExportPublication(client, subjectId, requestId);
+        if (state !== 'completed') await client.query(
           `INSERT INTO privacy.export_manifests (id, request_id, object_key, package_hash, expires_at)
            VALUES ($1, $2, $3, $4, now() + interval '7 days')
-           ON CONFLICT (request_id, object_key)
-           DO UPDATE SET package_hash = EXCLUDED.package_hash`,
+           ON CONFLICT (request_id, object_key) DO NOTHING`,
           [uuidv7(), requestId, objectKey, packageHash],
         );
         await client.query(`UPDATE privacy.requests SET state = 'completed', completed_at = COALESCE(completed_at, now()) WHERE id = $1`, [requestId]);
@@ -2772,16 +2928,21 @@ export class RetentionCleanupWorkflow extends WorkflowEntrypoint<Env, { runId: s
           return { posts: redactedPosts, media: 0 };
         }
         if (plan === 'delete_media') {
-          if (this.env.AUTHENTICITY_BETA_STORAGE_ENABLED === 'true') {
+          await purgeSubjectAlpha(this.env, candidate.user_id, candidate.retention_period);
+          const beta = await query(this.env.DB_JOBS_FRESH, `SELECT case_id FROM moderation.authenticity_beta
+            WHERE owner_id=$1 AND purged_at IS NULL AND created_at<now()-$2::interval LIMIT 1`, [candidate.user_id,candidate.retention_period]);
+          if (beta.rowCount) {
             await tombstoneBetaCases(this.env.DB_JOBS_FRESH,candidate.user_id,null,candidate.retention_period);
-            await purgeBetaMedia(this.env.DB_JOBS_FRESH,this.env.MEDIA_QUARANTINE,candidate.user_id);
+            if (await purgeBetaMedia(this.env.DB_JOBS_FRESH,this.env.MEDIA_QUARANTINE,candidate.user_id,this.env.ERASURE_RECOVERY)) throw new Error('beta_purge_pending');
           }
           const objects = await query<{ id: string; object_key: string; byte_size: number }>(this.env.DB_JOBS_FRESH,
             `SELECT id, object_key, byte_size FROM media.objects WHERE owner_id = $1 AND created_at < now() - $2::interval AND deleted_at IS NULL`,
             [candidate.user_id, candidate.retention_period]);
           if (!this.env.MEDIA_APPROVED) throw new Error('media_purge_not_configured');
-          for (const object of objects.rows) await this.env.MEDIA_APPROVED.delete(object.object_key);
+          for (const object of objects.rows) await deleteUnheldObject(this.env, mediaStorage(object.object_key), candidate.user_id, object.object_key);
           const deletedMedia = await transaction(this.env.DB_JOBS_FRESH, async (client) => {
+            await client.query('SELECT status FROM trust.lock_reputation_subject($1::uuid)', [candidate.user_id]);
+            await checkHoldAfterSubjectLock(client, candidate.user_id);
             let deletedCount = 0;
             for (const object of objects.rows) {
               const updated = await client.query(

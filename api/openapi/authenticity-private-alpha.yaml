@@ -12,6 +12,7 @@
         "operationId": "createAuthenticityPrivateAlphaCase",
         "summary": "Create a text, image or mixed private alpha case",
         "description": "Author/admin-only, non-enforcing alpha. Image bytes remain in quarantine until finalisation. Polling does not start work.",
+        "parameters": [{"name": "uploadTransport", "in": "query", "description": "Use protected-v1 to request an authenticated same-origin upload when available. Send a bearer credential only to the exact same-origin case bytes URL. A signed R2 URL accepts the bytes without application credentials.", "schema": {"type": "string", "enum": ["protected-v1"]}}],
         "tags": ["AuthenticityPrivateAlpha"],
         "security": [{"bearerAuth": []}],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AlphaCreateRequest"}}}},
@@ -34,6 +35,28 @@
         "security": [{"bearerAuth": []}],
         "parameters": [{"$ref": "#/components/parameters/AlphaCaseId"}],
         "responses": {"200": {"description": "Deleted.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AlphaAction"}}}}, "404": {"description": "Unavailable or not authorized.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AlphaError"}}}}}
+      }
+    },
+    "/authenticity/alpha/cases/{caseId}/bytes": {
+      "put": {
+        "operationId": "putAuthenticityPrivateAlphaCaseBytes",
+        "summary": "Store image bytes for a pending case",
+        "description": "Use the exact same-origin URL returned during protected upload admission. The signed-in case owner can retry identical bytes while the session is pending.",
+        "tags": ["AuthenticityPrivateAlpha"],
+        "security": [{"bearerAuth": []}],
+        "parameters": [{"name": "caseId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}],
+        "requestBody": {"required": true, "content": {"image/png": {"schema": {"type": "string", "format": "binary"}}, "image/jpeg": {"schema": {"type": "string", "format": "binary"}}}},
+        "responses": {
+          "201": {"description": "The verified upload is in private quarantine.", "content": {"application/json": {"schema": {"$ref": "./product-integrity.yaml#/components/schemas/MediaUploadBytesResponse"}}}},
+          "400": {"description": "Image bytes failed size, checksum or type verification."},
+          "401": {"description": "Authentication required."},
+          "404": {"description": "Case unavailable."},
+          "409": {"description": "The session is no longer eligible to receive bytes."},
+          "413": {"description": "Upload exceeds the reserved size."},
+          "415": {"description": "The declared content type differs from the session."},
+          "429": {"description": "Admission is paused."},
+          "503": {"description": "Private storage is unavailable."}
+        }
       }
     },
     "/authenticity/alpha/cases/{caseId}/finalise": {
@@ -160,7 +183,7 @@
       "AlphaCase": {"type": "object", "additionalProperties": false, "required": ["schemaVersion", "caseId", "contentKind", "status", "finding", "interpretation", "execution", "publicationEligible", "rewardsEligible"], "properties": {"schemaVersion": {"type": "string"}, "caseId": {"type": "string", "format": "uuid"}, "contentKind": {"type": "string", "enum": ["text", "image", "text_image"]}, "status": {"type": "string"}, "createdAt": {"type": "string", "format": "date-time"}, "updatedAt": {"type": "string", "format": "date-time"}, "expiresAt": {"type": "string", "format": "date-time"}, "reviewState": {"type": "string"}, "finding": {"type": "string", "enum": ["SYNTHETIC_LIKE_EVIDENCE", "NO_POSITIVE_SAFE_EVIDENCE", "INCONCLUSIVE", "UNAVAILABLE"]}, "interpretation": {"type": "string", "enum": ["not_requested", "available", "inconclusive", "unavailable"]}, "explanation": {"type": "string"}, "execution": {"type": "object", "additionalProperties": {"$ref": "#/components/schemas/AlphaComponent"}}, "observer": {"type": "object", "additionalProperties": true}, "adviserStatus": {"type": "string"}, "limitations": {"type": "array", "items": {"type": "string"}}, "versions": {"type": "object", "additionalProperties": {"type": "string", "nullable": true}}, "hasText": {"type": "boolean"}, "hasImage": {"type": "boolean"}, "publicationEligible": {"type": "boolean", "enum": [false]}, "rewardsEligible": {"type": "boolean", "enum": [false]}, "reviews": {"type": "array", "items": {"$ref": "#/components/schemas/AlphaReview"}}}},
       "AlphaCaseList": {"type": "object", "additionalProperties": false, "required": ["items"], "properties": {"items": {"type": "array", "maxItems": 50, "items": {"$ref": "#/components/schemas/AlphaCase"}}}},
       "AlphaReview": {"type": "object", "additionalProperties": false, "required": ["id", "message", "policyVersion", "createdAt"], "properties": {"id": {"type": "string", "format": "uuid"}, "message": {"type": "string"}, "policyVersion": {"type": "string"}, "createdAt": {"type": "string", "format": "date-time"}}},
-      "AlphaAction": {"type": "object", "additionalProperties": false, "properties": {"caseId": {"type": "string", "format": "uuid"}, "status": {"type": "string"}, "accepted": {"type": "boolean"}}},
+      "AlphaAction": {"type": "object", "additionalProperties": false, "properties": {"caseId": {"type": "string", "format": "uuid"}, "status": {"type": "string"}, "accepted": {"type": "boolean"}, "sourceCleanup": {"type": "string", "enum": ["pending"]}, "purgeStatus": {"type": "string", "enum": ["pending", "completed", "blocked"]}}},
       "AlphaFeedback": {"type": "object", "additionalProperties": false, "required": ["message"], "properties": {"message": {"type": "string", "minLength": 1, "maxLength": 2000}}},
       "AlphaError": {"type": "object", "additionalProperties": false, "required": ["error"], "properties": {"error": {"type": "string"}}}
       ,"AlphaAdminCase": {"type": "object", "additionalProperties": true, "allOf": [{"$ref": "#/components/schemas/AlphaCase"}], "properties": {"diagnostics": {"type": "object", "additionalProperties": true}, "feedback": {"type": "array", "items": {"$ref": "#/components/schemas/AlphaReview"}}}}

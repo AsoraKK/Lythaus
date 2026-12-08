@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import { fixtureRecoveryTransport } from './fixture-recovery-transport.mjs';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
@@ -11,11 +12,12 @@ const root = fileURLToPath(new URL('../../../', import.meta.url));
 
 export async function standardUploadFixture(database, onEffect = async () => {}) {
   const statements = [], outbound = [];
+  const recovery = fixtureRecoveryTransport(name => runtime.getR2Bucket(name === 'quarantine' ? 'MEDIA_QUARANTINE' : 'MEDIA_APPROVED'));
   const bundle = await build({ absWorkingDir: root, bundle: true, write: false, format: 'esm', platform: 'node',
     target: 'es2022', external: ['cloudflare:workers'],
     banner: { js: "import { createRequire } from 'node:module'; const require = createRequire('file:///fixture.mjs');" },
     plugins: [{ name: 'standard-media-local-fixture', setup(builder) {
-      builder.onLoad({ filter: /packages\/db\/src\/index\.ts$/ }, args => {
+      builder.onLoad({ filter: /packages[\\/]db[\\/]src[\\/]index\.ts$/ }, args => {
         const original = readFileSync(args.path, 'utf8');
         const start = original.indexOf('export async function query<');
         const end = original.indexOf('export function assertVerifyFull(');
@@ -41,7 +43,7 @@ export async function standardUploadFixture(database, onEffect = async () => {})
           }
         ` + original.slice(end) };
       });
-      builder.onLoad({ filter: /apps\/lythaus-public-api\/src\/index\.ts$/ }, args => ({
+      builder.onLoad({ filter: /apps[\\/]lythaus-public-api[\\/]src[\\/]index\.ts$/ }, args => ({
         loader: 'ts', contents: readFileSync(args.path, 'utf8') + '\nexport { createUploadSession, finaliseUpload, uploadSessionBytes, uploadSessionStatus, createPost };',
       }));
     }}],
@@ -61,12 +63,11 @@ export async function standardUploadFixture(database, onEffect = async () => {})
           { userId: request.headers.get('x-fixture-user-id') ?? '' }, fixtureUpload[1]);
         if (path === '/fixture/cleanup') {
           const env = { ...bindings, DB_JOBS_FRESH: { role: 'lythaus_jobs' } };
-          if (request.headers.get('x-fail-delete') === 'true') {
-            env.MEDIA_QUARANTINE = { delete: async () => { throw new Error('synthetic_quarantine_delete_failed'); } };
-          }
-          if (request.headers.get('x-fail-approved-delete') === 'true') {
-            env.MEDIA_APPROVED = { delete: async () => { throw new Error('synthetic_approved_delete_failed'); } };
-          }
+          env.ERASURE_RECOVERY = { fetch: req => {
+            const header = req.headers.get('x-source-bucket') === 'quarantine' ? 'x-fail-delete' : 'x-fail-approved-delete';
+            return request.headers.get(header) === 'true' && new URL(req.url).pathname === '/erase'
+              ? Promise.resolve(new Response(null,{status:503})) : bindings.ERASURE_RECOVERY.fetch(req);
+          }};
           await reconcileExpiredStandardMediaSessions(env);
           return new Response(null, { status: 204 });
         }
@@ -83,6 +84,16 @@ export async function standardUploadFixture(database, onEffect = async () => {})
           });
           if (!response.ok) throw new Error('synthetic_effect_failed');
         };
+        env.ERASURE_RECOVERY = {fetch: async req => {
+          const action=new URL(req.url).pathname, bucket=req.headers.get('x-source-bucket');
+          if (action==='/erase' && (bucket==='quarantine' && input.failDelete || bucket==='approved' && input.failApprovedDelete)) {
+            return new Response(null,{status:503});
+          }
+          if (bucket==='approved' && action==='/write') await effect('beforePut');
+          const response=await bindings.ERASURE_RECOVERY.fetch(req);
+          if (bucket==='approved' && action==='/write' && response.ok) await effect(response.headers.has('x-fixture-replay') ? 'conflict' : 'stored');
+          return response;
+        }};
         env.MEDIA_APPROVED = {
           get: (...args) => bindings.MEDIA_APPROVED.get(...args),
           delete: (...args) => bindings.MEDIA_APPROVED.delete(...args),
@@ -161,7 +172,7 @@ export async function standardUploadFixture(database, onEffect = async () => {})
     r2Buckets: ['MEDIA_QUARANTINE', 'MEDIA_APPROVED'],
     bindings: { EXPECTED_HOSTNAMES: 'local.test', CORS_ALLOWED_ORIGINS: 'https://local.test' },
     outboundService: request => { outbound.push(request.url); throw new Error('fixture denies all external requests'); },
-    serviceBindings: { FIXTURE_EFFECT: async request => {
+    serviceBindings: { ERASURE_RECOVERY: recovery.fetch, FIXTURE_EFFECT: async request => {
       try { await onEffect(await request.json()); return new Response(null, { status: 204 }); }
       catch { return new Response(null, { status: 500 }); }
     }, FIXTURE_IMAGES: async request => {
@@ -191,6 +202,7 @@ export async function standardUploadFixture(database, onEffect = async () => {})
     } },
   }] }));
   return { statements, outbound, runtime,
+    seedObject: recovery.seed,
     quarantine: await runtime.getR2Bucket('MEDIA_QUARANTINE'), approved: await runtime.getR2Bucket('MEDIA_APPROVED'),
     request(path, body) { return runtime.dispatchFetch('https://local.test' + path, { method: 'POST',
       body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }); },
