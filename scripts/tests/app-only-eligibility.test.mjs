@@ -138,7 +138,7 @@ test('the full-stack ws fix preserves both prior locks apart from the audited de
 
 test('the full-stack CI workflow preserves the browser regression and remains outside app-only qualification', () => {
   const predecessor = execFileSync('git', ['show', '68a1828881f32f98b3a11cefc327bdebfed66a4f:.github/workflows/ci.yml'], { encoding: 'utf8' });
-  const current = readFileSync('.github/workflows/ci.yml', 'utf8');
+  const current = readFileSync('.github/workflows/ci.yml', 'utf8').replaceAll('\r\n', '\n');
   const addition = '      - name: Verify app-only browser acceptance against a synthetic API\n'
     + '        env:\n          APP_ONLY_AUTH_SYNTHETIC_ARTIFACT: ${{ github.workspace }}/build/web\n'
     + '        run: node --test --test-timeout=120000 scripts/tests/app-only-auth.browser.mjs\n';
@@ -155,7 +155,12 @@ test('the full-stack CI workflow preserves the browser regression and remains ou
   const priorRehearsal = '      - name: Verify the exact full Admin module for isolated staging\n'
     + '        run: bash scripts/ci/build-isolated-enrollment-module.sh\n';
   assert.equal(current.split(auditedRehearsal).length - 1, 1);
-  const archivedQa = current.replace(auditedRehearsal, priorRehearsal)
+  const erasure = '      - name: Verify new-core service workflows against the recorded grants on disposable PG17\n'
+    + '        run: node scripts/ci/run-new-core-erasure-pg17.mjs\n';
+  const nextDatabaseStep = '      - name: Prepare a disposable non-bootstrap postgres owner for managed-role tests\n';
+  assert.equal(current.split(erasure).length - 1, 1);
+  assert.ok(current.includes(erasure + nextDatabaseStep));
+  const archivedQa = current.replace(erasure, '').replace(auditedRehearsal, priorRehearsal)
     .replaceAll(currentAction, priorAction).replace(addition, '');
   assert.equal(blobHash(archivedQa), '2b9440cc882d47c2e9fe14b8f549742c251840a7');
   assert.equal(blobHash(predecessor.replace(nextStep, addition + nextStep)), REVIEWED_APP_INPUTS['.github/workflows/ci.yml'][2]);
