@@ -40,7 +40,7 @@ const allocatedJobsDiagnosticFiles = new Map([
   // Proposed PR1063 text allocation; subject-lock support remains separately gated.
   // Exact comment hooks independently reviewed at 211f0e064b501ec6ed680c891ee36bd3e38d8a41.
   // PR #1127 adds independently reviewed, default-off feedback and privacy hooks.
-  ['apps/lythaus-jobs/src/index.ts', '1145049fc3d6d1f5afbf9754c4f8d949245caa70'],
+  ['apps/lythaus-jobs/src/index.ts', '5c44fcbbdebae9de780705f42a9716aea05e058c'],
   // Ordinary links retain their token/password form while invitations require the matching address.
   ['apps/lythaus-public-api/src/index.ts', '9fc28f5402dc45f225cfad71c36980bf063d4d19'],
   ['apps/lythaus-jobs/src/reputation-session-diagnostic.ts', '058811914e95c404369a31d696c834b4d43d77f8'],
@@ -1449,7 +1449,7 @@ test('image-integrity allocation rejects superseded Worker bytes without broaden
   // and fecdd6f6b19ad5ea9dd17afa70e420e6deb147b8 (Jobs); the guard compares IDs,
   // so these superseded PR commits need not survive squash.
   const supersededWorkerBlobs = new Map([
-    ['apps/lythaus-jobs/src/index.ts', ['da112b2d2c869251ed48941d31d4ac854bb93fa1', '8a6487ab099287f151fc8594b3b9ff846a9226b7', 'a842e8c3654a26adcaae7c8e72efae3d20102cbb', '7b25af78fc1e227b85d1758b0cb31fd0aec09d24']],
+    ['apps/lythaus-jobs/src/index.ts', ['da112b2d2c869251ed48941d31d4ac854bb93fa1', '8a6487ab099287f151fc8594b3b9ff846a9226b7', 'a842e8c3654a26adcaae7c8e72efae3d20102cbb', '7b25af78fc1e227b85d1758b0cb31fd0aec09d24', '1145049fc3d6d1f5afbf9754c4f8d949245caa70']],
     ['apps/lythaus-public-api/src/index.ts', ['1a231c953f23159e922346760510c8eaee96873a', '7a941be1765e82b5cbf00294b114952ab6ea27a1', '4640957fba06cbecbf8c87640f3d1a52052d1fe4', '6d89caa73ab83ea682a2a9796388d8f2f2ed4833', '811a317d8117a87b98ca3e041e19cd348e75bcd5']],
   ]);
   for (const [filename, superseded] of supersededWorkerBlobs) {
