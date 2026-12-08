@@ -42,7 +42,6 @@ class BetaApi {
     String suffix, {
     String method = 'GET',
     Map<String, dynamic>? data,
-    bool preferProtectedUpload = false,
   }) async {
     final token = await _token();
     if (token == null) {
@@ -50,7 +49,8 @@ class BetaApi {
     }
     final url = Uri.parse(_dio.options.baseUrl).replace(
       path: '/api/authenticity/cases$suffix',
-      queryParameters: preferProtectedUpload
+      queryParameters:
+          suffix.isEmpty && method == 'POST' && data?['contentType'] != null
           ? {'uploadTransport': 'protected-v1'}
           : null,
       fragment: null,
@@ -100,7 +100,6 @@ class BetaApi {
     final created = await request(
       '',
       method: 'POST',
-      preferProtectedUpload: true,
       data: {
         'contentType': mime,
         'size': bytes.length,
