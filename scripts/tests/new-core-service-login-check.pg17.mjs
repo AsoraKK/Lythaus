@@ -1,0 +1,118 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import pg from 'pg';
+import { loadApprovedMigrations } from '../ci/planetscale-migration-manifest.mjs';
+import { inspectSession } from '../ci/new-core-service-login-check.mjs';
+
+const url = new URL(process.env.SYNTHETIC_PG_URL);
+assert.equal(url.protocol,'postgresql:');
+assert.equal(url.hostname,'127.0.0.1');
+assert.equal(url.username,'fixture_root');
+assert.equal(url.pathname,'/postgres');
+assert.ok(url.port && !url.search && !url.hash);
+const connect = async (user,password) => {
+  const client = new pg.Client({host:'127.0.0.1',port:Number(url.port),database:'postgres',
+    user,password,connectionTimeoutMillis:5000,statement_timeout:15000});
+  await client.connect();
+  return client;
+};
+const root = await connect(url.username,decodeURIComponent(url.password));
+const user = '01900000-0000-7000-8000-000000000001';
+const audit = '01900000-0000-7000-8000-000000000002';
+const outbox = '01900000-0000-7000-8000-000000000003';
+const read = path => readFileSync(new URL('../../database/planetscale/'+path,import.meta.url),'utf8');
+const contract = read('verification/new-core-managed-production-contract.sql');
+const plans = JSON.parse(read('verification/new-core-production-service-memberships.json'));
+
+async function denied(client,sql) {
+  await client.query('SAVEPOINT rejected_operation');
+  await assert.rejects(client.query(sql),{code:'42501'});
+  await client.query('ROLLBACK TO SAVEPOINT rejected_operation');
+  await client.query('RELEASE SAVEPOINT rejected_operation');
+}
+async function affected(client,sql,parameters) {
+  assert.equal((await client.query(sql,parameters)).rowCount,1);
+}
+try {
+  const {rows:[target]} = await root.query(`SELECT current_setting('cluster_name') AS cluster, current_user AS fixture_owner,
+    current_setting('server_version_num')::int/10000 AS major, current_database()='postgres'
+    AND NOT EXISTS(SELECT FROM pg_roles WHERE rolname='postgres' OR rolname LIKE 'lythaus_%')
+    AND to_regnamespace('identity') IS NULL AS empty`);
+  assert.equal(target.cluster,'fixture-service-xwkb9quljkzd');
+  assert.equal(target.empty,true);
+  assert.equal(target.fixture_owner,'fixture_root');
+  assert.equal(target.major,17);
+  await root.query('CREATE ROLE postgres CREATEROLE; ALTER DATABASE postgres OWNER TO postgres; SET ROLE postgres');
+  await root.query('CREATE ROLE lythaus_admin NOLOGIN NOINHERIT; CREATE ROLE lythaus_migrations NOLOGIN NOINHERIT');
+  const credentials = new Map();
+  for (const p of plans) {
+    const password = randomBytes(32).toString('hex');
+    await root.query('CREATE ROLE '+p.group+' NOLOGIN NOINHERIT');
+    await root.query("CREATE ROLE pscale_api_"+p.roleId+" LOGIN NOINHERIT PASSWORD '"+password+"'");
+    await root.query('GRANT '+p.group+' TO pscale_api_'+p.roleId+' WITH INHERIT TRUE, SET FALSE, ADMIN FALSE GRANTED BY postgres');
+    credentials.set(p.group,password);
+  }
+  await root.query('RESET ROLE');
+  for (const migration of loadApprovedMigrations().migrations) await root.query(migration.contents.toString('utf8'));
+  await root.query(read('grants/roles.sql'));
+  await root.query('INSERT INTO identity.users(id) VALUES($1)',[user]);
+  await root.query("INSERT INTO identity.admin_memberships(user_id,access_subject_hmac,role) VALUES($1,decode(repeat('11',32),'hex'),'administrator')",[user]);
+  await root.query("INSERT INTO system.audit_events(id,action,correlation_id) VALUES($1,'fixture','fixture')",[audit]);
+  await root.query('SET search_path=pg_catalog');
+  for (const p of plans) {
+    const login = 'pscale_api_'+p.roleId;
+    const {rows:[fingerprints]} = await root.query(contract,[login,p.group,'xwkb9quljkzd']);
+    const fixturePin = {...p,classAclSha256:fingerprints.grant_sha256,forecastGraphSha256:fingerprints.graph_sha256};
+    const client = await connect(login,credentials.get(p.group));
+    try {
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL search_path=pg_catalog');
+      const {checks,monthlyJobs} = await inspectSession(client,fixturePin);
+      const protectedChecks = checks.filter(c => c.category==='protected data');
+      assert.equal(protectedChecks.length,8);
+      assert.ok(protectedChecks.every(c=>c.actual===c.expected));
+      assert.ok(checks.filter(c=>c.category==='reviewed grant').every(c=>c.actual===true));
+      assert.ok(checks.filter(c=>['application read','protected read','credential boundary','hold boundary'].includes(c.category))
+        .every(c=>c.actual===c.expected));
+      const deletes=checks.filter(c=>c.category==='deletion inventory' && c.privilege==='DELETE' && c.actual);
+      if (p.group!=='lythaus_privacy') assert.ok(deletes.some(c=>c.expected===false));
+      assert.ok(checks.filter(c=>c.category==='deletion inventory' && c.privilege==='TRUNCATE').every(c=>!c.actual));
+      if (p.group==='lythaus_jobs') {
+        assert.equal(monthlyJobs.schemaInstalled,false);
+        assert.deepEqual(checks.filter(c=>c.category==='monthly jobs').map(c=>c.actual),[false,false,false]);
+      }
+      await assert.rejects(inspectSession(client,{...fixturePin,forecastGraphSha256:'0'.repeat(64)}),/session_or_fingerprint/);
+      await client.query('ROLLBACK');
+      await client.query('BEGIN');
+      await denied(client,'SET ROLE '+p.group);
+      await denied(client,'DELETE FROM identity.users');
+      await denied(client,'DELETE FROM privacy.legal_holds');
+      await denied(client,"INSERT INTO identity.admin_memberships(user_id,access_subject_hmac,role) VALUES (NULL,NULL,'administrator')");
+      await denied(client,'UPDATE identity.admin_memberships SET active=false');
+      await denied(client,'UPDATE system.audit_events SET action=current_user');
+      await denied(client,"SELECT identity.bootstrap_first_administrator(NULL,NULL,NULL,NULL)");
+      if (p.group==='lythaus_privacy') {
+        await affected(client,'DELETE FROM identity.admin_memberships WHERE user_id=$1',[user]);
+        await affected(client,'DELETE FROM system.audit_events WHERE id=$1',[audit]);
+        await affected(client,"INSERT INTO system.audit_events(id,action,correlation_id) VALUES($1,'fixture','fixture')",[audit]);
+      } else {
+        await denied(client,'DELETE FROM identity.admin_memberships');
+        await denied(client,'DELETE FROM system.audit_events');
+        if (p.group==='lythaus_runtime') {
+          await affected(client,'INSERT INTO social.profiles(user_id) VALUES($1)',[user]);
+          await affected(client,"UPDATE social.profiles SET bio='fixture' WHERE user_id=$1",[user]);
+          await affected(client,'DELETE FROM social.profiles WHERE user_id=$1',[user]);
+        } else {
+          await affected(client,"INSERT INTO system.outbox_events(id,event_type,aggregate_type,aggregate_id,payload) VALUES($1,'fixture','fixture',$2,'{}')",[outbox,user]);
+          await affected(client,'UPDATE system.outbox_events SET dispatched_at=now() WHERE id=$1',[outbox]);
+          await affected(client,'DELETE FROM system.outbox_events WHERE id=$1',[outbox]);
+        }
+      }
+      await client.query('ROLLBACK');
+      const {rows:[preserved]} = await root.query("SELECT (SELECT count(*)=1 FROM identity.admin_memberships) AND (SELECT count(*)=1 FROM system.audit_events WHERE action='fixture') AND NOT EXISTS(SELECT FROM social.profiles) AND NOT EXISTS(SELECT FROM system.outbox_events) AS ok");
+      assert.equal(preserved.ok,true);
+      console.log(JSON.stringify({service:p.group,separateLogin:true,individualChecks:checks.length,
+        deletableRelations:deletes.length,protectedAndOperationalDmlVerified:true,fixtureRollbackVerified:true}));
+    } finally { await client.end(); }
+  }
+} finally { await root.end(); }

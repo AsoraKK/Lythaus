@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 
 const root = new URL('../../../../', import.meta.url);
 const require = createRequire(new URL('node_modules/wrangler/package.json', root));
@@ -8,7 +9,7 @@ let modulePromise;
 
 export function loadJobsModule() {
   modulePromise ??= build({
-    absWorkingDir: root.pathname,
+    absWorkingDir: fileURLToPath(root),
     entryPoints: ['apps/lythaus-jobs/src/index.ts'],
     bundle: true,
     write: false,

@@ -10,6 +10,9 @@ on:
   pull_request:
     paths:
       - 'database/planetscale/**'
+      - 'scripts/ci/new-core-service-login-check.mjs'
+      - 'scripts/tests/new-core-service-login-check.pg17.mjs'
+      - '.github/workflows/lythaus-new-core-secret-preflight.yml'
       - 'apps/lythaus-public-api/src/auth*.ts'
       - 'apps/lythaus-public-api/src/index.ts'
       - 'apps/lythaus-public-api/src/account-support-entrypoint.ts'
@@ -126,6 +129,22 @@ jobs:
           npm ci --ignore-scripts
           npm run validate:planetscale-migrations
           npm run validate:planetscale-extensions
+      - name: Rehearse service login permissions on a disposable PostgreSQL 17 cluster
+        run: |
+          export POSTGRES_PASSWORD
+          POSTGRES_PASSWORD=$(openssl rand -hex 24)
+          fixture=$(docker run --detach --rm --publish 127.0.0.1::5432 --env POSTGRES_USER=fixture_root \
+            --env POSTGRES_PASSWORD --env POSTGRES_DB=postgres postgres:17 -c cluster_name=fixture-service-xwkb9quljkzd)
+          trap 'docker stop "$fixture" >/dev/null' EXIT
+          port=$(docker port "$fixture" 5432/tcp | cut -d: -f2)
+          ready() { docker exec "$fixture" pg_isready -h 127.0.0.1 -U fixture_root -d postgres >/dev/null; }
+          for _ in {1..30}; do
+            if ready; then break; fi
+            sleep 1
+          done
+          ready
+          SYNTHETIC_PG_URL="postgresql://fixture_root:$POSTGRES_PASSWORD@127.0.0.1:$port/postgres" \
+            node scripts/tests/new-core-service-login-check.pg17.mjs
       - name: Enforce alpha waitlist invite CI source contract
         run: node --test apps/lythaus-public-api/tests/waitlist-invite-schema.test.mjs
       - name: Exercise alpha waitlist invite proposal on isolated PostgreSQL 17
