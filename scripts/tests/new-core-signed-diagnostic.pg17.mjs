@@ -37,10 +37,10 @@ class LocalTransport extends pg.Client {
     assert.equal(config.host, nativeHost);
     assert.equal(config.user, 'synthetic-proxy');
     const activityFixture = config.database === 'lythaus_diag_1243_fixture';
-    super({ ...config, ...local, ...(activityFixture && originFault ? {port: originFault.port} : {}),
+    super({ ...config, ...local, ...(originFault ? {port: originFault.port} : {}),
       database: activityFixture ? config.database : db,
       user: activityFixture ? 'fixture_1243_reader' : login });
-    this.originFault = activityFixture ? originFault : undefined;
+    this.originFault = originFault;
     this.trace = [];
     requests.push(this.trace);
   }
@@ -64,7 +64,7 @@ const policy = { origin: 'https://admin.lythaus.co', sourceSha, accessIssuer: is
 mock.module('../../apps/lythaus-admin-api/src/solo-recovery/diagnostic-policy.generated.ts',
   { namedExports: { COMPILED_SUBJECT_DIAGNOSTIC_POLICY: policy } });
 const { default: worker } = await import('../../apps/lythaus-admin-api/src/production-identity-diagnostic.ts');
-const { SUBJECT_DIAGNOSTIC_LOCK_SQL, SUBJECT_DIAGNOSTIC_SESSION_SQL, SUBJECT_DIAGNOSTIC_SQL } =
+const { SUBJECT_DIAGNOSTIC_LOCK_SQL, SUBJECT_DIAGNOSTIC_SESSION_SQL, SUBJECT_DIAGNOSTIC_SQL, SIGNED_MEMBERSHIP_SQL } =
   await import('../../apps/lythaus-admin-api/src/solo-recovery/subject-diagnostic.ts');
 const native = Object.create({ connect() {}, scheme: 'postgresql', host: nativeHost, port: 5432,
   user: 'synthetic-proxy', password: 'synthetic', database: 'postgres' });
@@ -78,12 +78,12 @@ const env = new Proxy({ DB_ADMIN_NEW_CORE_DIAGNOSTIC: native, ACCESS_SUBJECT_HMA
   if (!Object.hasOwn(target, key)) { unexpected.push(key); throw Error('unexpected_binding'); }
   return target[key];
 } });
-async function request(sub, pathname = '/api/admin/recovery/subject-diagnostic') {
+async function request(sub, pathname = '/api/admin/recovery/subject-diagnostic', signal) {
   const headers = {};
   if (sub) headers['cf-access-jwt-assertion'] = await new jose.SignJWT({ sub, email, type: 'app' })
     .setProtectedHeader({ alg: 'RS256', kid: 'fixture' }).setIssuer(issuer).setAudience(uiAudience)
     .setIssuedAt().setExpirationTime(now + 295).sign(keys.privateKey);
-  return worker.fetch(new Request(policy.origin + pathname, { headers }), env);
+  return worker.fetch(new Request(policy.origin + pathname, { headers, signal }), env);
 }
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'lythaus-identity-pg17-'));
 const data = path.join(tmp, 'data');
@@ -106,8 +106,7 @@ try {
     INSERT INTO system.audit_events VALUES(1,'identity.first_admin_bootstrapped','admin_membership',1)`);
   await root.query("INSERT INTO identity.admin_memberships VALUES(1,'administrator',true,NULL,$1)",
     [Buffer.from(hmacLookup(subject, accessKey), 'base64')]);
-  const trace = ['BEGIN READ ONLY', "SET LOCAL transaction_timeout = '8s'", 'SET TRANSACTION READ ONLY',
-    SUBJECT_DIAGNOSTIC_SESSION_SQL, SUBJECT_DIAGNOSTIC_LOCK_SQL, SUBJECT_DIAGNOSTIC_SQL, 'COMMIT'];
+  const trace = [SIGNED_MEMBERSHIP_SQL];
   let bindingReads = 0;
   Object.defineProperty(env, 'DB_ADMIN_NEW_CORE_DIAGNOSTIC', {
     configurable: true,
@@ -130,11 +129,25 @@ try {
   try {
     assert.equal((await root.query(SUBJECT_DIAGNOSTIC_LOCK_SQL)).rows[0].acquired, true);
     assert.equal((await request(subject)).status, 404);
-    assert.deepEqual(requests.splice(0), [[...trace.slice(0, 5), 'ROLLBACK']]);
+    assert.deepEqual(requests.splice(0), [trace]);
+    const reader = new pg.Client({...local,user:login});
+    await reader.connect();
+    try {
+      await reader.query('BEGIN READ ONLY');
+      const statement = SIGNED_MEMBERSHIP_SQL.slice(SIGNED_MEMBERSHIP_SQL.indexOf('WITH observed'));
+      const {rows} = await reader.query('EXPLAIN (ANALYZE, FORMAT JSON) ' + statement);
+      const scans = [];
+      function visit(plan) {
+        if (plan['Relation Name'] === 'admin_memberships') scans.push(plan['Actual Loops']);
+        for (const child of plan.Plans ?? []) visit(child);
+      }
+      visit(rows[0]['QUERY PLAN'][0].Plan);
+      assert.ok(scans.length > 0 && scans.every(count => count === 0), 'denied admission scanned membership');
+    } finally { await reader.end(); }
   } finally { await root.query('ROLLBACK'); }
   db = 'template1';
   assert.equal((await request(subject)).status, 404);
-  assert.deepEqual(requests.splice(0), [[...trace.slice(0, 4), 'ROLLBACK']]);
+  assert.deepEqual(requests.splice(0), [trace]);
   db = 'postgres';
   // Even an available ordinary binding must not be substituted for the missing diagnostic binding.
   Object.defineProperty(env, 'DB_ADMIN_FRESH', { get() { unexpected.push('DB_ADMIN_FRESH'); return native; } });
@@ -163,6 +176,10 @@ try {
     console.log('PASS private hosted pool activity fixture through disposable PostgreSQL role, database and transaction');
     const { rehearseOriginDeadlines } = await import('./fixtures/admin-window/origin-deadlines.mjs');
     await rehearseOriginDeadlines({ root, local, activity, binding: activityEnv.FIXTURE_POOL,
+      setFault(fault) { originFault = fault; },
+    });
+    Object.defineProperty(env, 'DB_ADMIN_NEW_CORE_DIAGNOSTIC', { configurable:true, value:native });
+    await rehearseOriginDeadlines({ root, local, role:login, signedRequest:signal => request(subject, undefined, signal),
       setFault(fault) { originFault = fault; },
     });
   }

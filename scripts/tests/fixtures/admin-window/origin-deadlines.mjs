@@ -9,15 +9,15 @@ const observerSql = `SELECT clock_timestamp() AS at,
     AND current_setting('cluster_name') = 'xwkb9quljkzd' AS primary_ok,
   current_setting('max_connections')::int - current_setting('superuser_reserved_connections')::int
     - current_setting('reserved_connections')::int AS ordinary,
-  count(*)::int AS total, count(*) FILTER (WHERE usename = 'fixture_1243_reader')::int AS target,
-  count(*) FILTER (WHERE usename = 'fixture_1243_reader' AND state = 'active')::int AS sql,
-  count(*) FILTER (WHERE usename = 'fixture_1243_reader' AND state = 'idle')::int AS idle,
-  count(*) FILTER (WHERE usename = 'fixture_1243_reader'
+  count(*)::int AS total, count(*) FILTER (WHERE usename = $1)::int AS target,
+  count(*) FILTER (WHERE usename = $1 AND state = 'active')::int AS sql,
+  count(*) FILTER (WHERE usename = $1 AND state = 'idle')::int AS idle,
+  count(*) FILTER (WHERE usename = $1
     AND (xact_start IS NOT NULL OR state LIKE 'idle in transaction%'))::int AS tx,
-  count(*) FILTER (WHERE usename = 'fixture_1243_reader' AND state = 'idle in transaction')::int AS idle_tx,
+  count(*) FILTER (WHERE usename = $1 AND state = 'idle in transaction')::int AS idle_tx,
   count(*) FILTER (WHERE wait_event_type = 'Lock')::int AS blocked,
   (SELECT count(*)::int FROM pg_locks l JOIN pg_stat_activity s ON s.pid = l.pid
-    WHERE s.usename = 'fixture_1243_reader' AND l.locktype = 'advisory') AS advisory
+    WHERE s.usename = $1 AND l.locktype = 'advisory') AS advisory
   FROM pg_stat_activity WHERE datid IS NOT NULL`;
 
 // One synthetic client, one loopback origin lease. A client disconnect alone
@@ -50,7 +50,7 @@ async function holdOriginLease(local, fault) {
     onQuery(sql) {
       if (sql.startsWith('SET TRANSACTION READ ONLY;')) {
         armed = true;
-        return sql + (fault === 'slow_first_reply' ? ' FROM pg_catalog.pg_sleep(0.3)' : ' FROM pg_catalog.pg_sleep(5)');
+        return sql + (fault === 'slow_first_reply' ? '; SELECT pg_catalog.pg_sleep(0.3)' : '; SELECT pg_catalog.pg_sleep(5)');
       }
       return sql;
     },
@@ -64,16 +64,17 @@ async function holdOriginLease(local, fault) {
   };
 }
 
-export async function rehearseOriginDeadlines({ root, local, binding, activity, setFault }) {
+export async function rehearseOriginDeadlines({ root, local, binding, activity, setFault, role = 'fixture_1243_reader', signedRequest }) {
   async function observe() {
     const start = performance.now();
-    const { rows: [row] } = await root.query({text:observerSql, query_timeout:500});
+    const { rows: [row] } = await root.query({text:observerSql, values:[role], query_timeout:500});
     assert.ok(performance.now() - start < 500 && row.primary_ok && row.ordinary === 22
       && row.total - row.target <= 4 && row.target <= 5 && row.total <= 19
       && row.blocked === 0, 'observer threshold or identity failed');
     return row;
   }
-  for (const [i, fault] of ['slow_first_reply','stalled_transaction'].entries()) {
+  const cases = signedRequest ? ['slow_first_reply','stalled_transaction','monitor_loss'] : ['slow_first_reply','stalled_transaction'];
+  for (const [i, fault] of cases.entries()) {
     const relay = await holdOriginLease(local, fault);
     try {
       const first = await observe();
@@ -84,23 +85,26 @@ export async function rehearseOriginDeadlines({ root, local, binding, activity, 
       const now = Math.floor(Date.now()/1000);
       const started = performance.now();
       let status, responseMs, sawActive = false, sawIdleTx = false;
-      const request = activity.fetch(new Request('https://fixture.internal/health'), {
+      const controller = new AbortController();
+      const run = signedRequest ? signedRequest(controller.signal) : activity.fetch(new Request('https://fixture.internal/health'), {
         FIXTURE_POOL:binding, START:now - 1, END:now + 299, RUN_ID:'fixture-1243-1-' + (i + 1),
         WORKER_VERSION:{id:'synthetic'},
-      }).then(response => { status = response.status; responseMs = Math.ceil(performance.now() - started); });
+      });
+      const request = run.then(response => { status = response.status; responseMs = Math.ceil(performance.now() - started); });
       let row, elapsed;
       do {
         const tick = performance.now();
         row = await observe();
         sawActive ||= row.sql > 0;
+        if (fault === 'monitor_loss' && sawActive && !controller.signal.aborted) controller.abort();
         sawIdleTx ||= row.idle_tx > 0;
         elapsed = Math.ceil(performance.now() - started);
         if (elapsed >= hardMs || (status && row.idle === row.target && row.tx === 0 && row.advisory === 0)) break;
         await delay(Math.max(0, Math.min(250 - (performance.now() - tick), hardMs - elapsed)));
       } while (true);
-      const clean = elapsed < hardMs && status === 503 && row.sql === 0 && row.tx === 0
+      const clean = elapsed < hardMs && status === (signedRequest ? 404 : 503) && row.sql === 0 && row.tx === 0
         && row.idle === row.target && row.advisory === 0;
-      console.log('DISPOSABLE_ORIGIN', JSON.stringify({fault, requests:relay.admissions,
+      console.log('DISPOSABLE_ORIGIN', JSON.stringify({fault, handler:signedRequest ? 'signed_membership' : 'pool_activity', requests:relay.admissions,
         time:row.at, preSamples:[first.at,second.at], status, responseMs, elapsed,
         sawActive, sawIdleTx, activeSql:row.sql, openTransactions:row.tx,
         originSessions:row.target, advisoryLocks:row.advisory, clean}));

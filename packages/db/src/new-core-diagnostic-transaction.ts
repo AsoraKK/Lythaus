@@ -1,4 +1,5 @@
-import { Client } from 'pg';
+import { Client, type QueryResultRow } from 'pg';
+import { beginDedicatedClientRetirement, closeDedicatedClient } from './autocommit.ts';
 
 export interface DiagnosticHyperdriveBinding {
   readonly connect?: () => unknown;
@@ -33,34 +34,43 @@ export function diagnosticNativeClientConfig(binding: DiagnosticHyperdriveBindin
   return { host, port, user, password, database, ssl: false as const };
 }
 
-export async function diagnosticReadOnlyTransaction<T>(
-  binding: DiagnosticHyperdriveBinding,
-  work: (client: Client) => Promise<T>,
+export async function readDiagnosticSnapshot<T extends QueryResultRow>(
+  binding: DiagnosticHyperdriveBinding, sql: string, workDeadline: number, signal: AbortSignal,
 ): Promise<T> {
-  const client = new Client({
-    ...diagnosticNativeClientConfig(binding),
-    connectionTimeoutMillis: 3000,
-    query_timeout: 5000,
-  });
-  let begun = false;
-  let connectionFailed = false;
-  const onError = () => { connectionFailed = true; };
-  client.on('error', onError);
-  try {
+  const remaining = Math.min(750, workDeadline - performance.now());
+  if (signal.aborted || remaining <= 0) throw new Error('subject_diagnostic_deadline');
+  const expires = performance.now() + remaining;
+  const client = new Client({ ...diagnosticNativeClientConfig(binding),
+    connectionTimeoutMillis: Math.ceil(remaining), query_timeout: Math.ceil(remaining) });
+  let stopped = false;
+  let interrupted = false;
+  let rejectRead!: (error: Error) => void;
+  const interruption = new Promise<never>((_, reject) => { rejectRead = reject; });
+  const abort = () => { interrupted = true; stopped = true; rejectRead(new Error('subject_diagnostic_interrupted')); };
+  const retirement = beginDedicatedClientRetirement(client, abort);
+  client.on('error', abort);
+  signal.addEventListener('abort', abort, {once:true});
+  const timer = setTimeout(abort, remaining);
+  async function read() {
     await client.connect();
-    const started = await client.query('BEGIN READ ONLY');
-    if (started.command !== 'BEGIN') throw new Error('subject_diagnostic_transaction_failed');
-    begun = true;
-    await client.query("SET LOCAL transaction_timeout = '8s'");
-    const result = await work(client);
-    if (connectionFailed) throw new Error('subject_diagnostic_transaction_failed');
-    const committed = await client.query('COMMIT');
-    if (committed.command !== 'COMMIT' || connectionFailed) throw new Error('subject_diagnostic_transaction_failed');
-    return result;
-  } catch (error) {
-    if (begun) await client.query('ROLLBACK').catch(() => undefined);
-    throw error;
+    if (stopped || performance.now() >= expires || client.getTransactionStatus() !== 'I') {
+      throw new Error('subject_diagnostic_acquisition_failed');
+    }
+    const results = await client.query<T>(sql);
+    if (stopped || performance.now() >= expires || client.getTransactionStatus() !== 'I'
+      || !Array.isArray(results) || results.map(r => r.command).join(',') !== 'SET,SET,SET,SET,SELECT'
+      || results[4].rowCount !== 1) throw new Error('subject_diagnostic_transaction_failed');
+    return results[4].rows[0] as T;
+  }
+  try {
+    return await Promise.race([read(), interruption]);
   } finally {
-    try { await client.end(); } finally { client.removeListener('error', onError); }
+    stopped = true;
+    clearTimeout(timer);
+    signal.removeEventListener('abort', abort);
+    const socket = retirement.captureSocket();
+    try { await closeDedicatedClient(client, socket, {closeMs: 750, forceMs: 250}); }
+    finally { retirement.finishCleanup(); }
+    if (signal.aborted || interrupted) throw new Error('subject_diagnostic_interrupted');
   }
 }

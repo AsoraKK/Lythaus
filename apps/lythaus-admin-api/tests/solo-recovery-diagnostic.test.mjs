@@ -1,47 +1,47 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import test, { mock } from 'node:test';
 import * as jose from 'jose';
 import { issuer, managedRole, uiAudience } from './fixtures/production-identity-pins.mjs';
 
 let databaseFixture;
+let jwksBarrier;
 const transactionTrace = [];
-class FixturePostgresClient {
-  constructor(options) { assert.deepEqual(options, { host: 'a'.repeat(32) + '.workers.alt', port: 5432, user: 'fixture', password: 'synthetic', database: 'postgres', ssl: false, connectionTimeoutMillis: 3000, query_timeout: 5000 }); }
-  on() {}
-  removeListener() {}
+class FixturePostgresClient extends EventEmitter {
+  constructor(options) {
+    super();
+    assert.equal(options.host, 'a'.repeat(32) + '.workers.alt');
+    assert.equal(options.port, 5432);
+    assert.equal(options.database, 'postgres');
+    assert.ok(options.connectionTimeoutMillis <= 750 && options.query_timeout <= 750);
+    this.connection = new EventEmitter();
+    this.connection.stream = new EventEmitter();
+  }
   async connect() {}
-  async end() {}
-  async query(statement, values) {
-    transactionTrace.push({ client: this, statement, values });
-    if (statement === 'BEGIN READ ONLY') return { command: 'BEGIN' };
-    if (statement === 'COMMIT') return { command: 'COMMIT' };
-    if (statement === 'ROLLBACK') return { command: 'ROLLBACK' };
-    if (statement === "SET LOCAL transaction_timeout = '8s'") return { command: 'SET' };
-    if (statement === SUBJECT_DIAGNOSTIC_LOCK_SQL) return { rowCount: 1, rows: [{ acquired: true }] };
-    if (statement === 'SET TRANSACTION READ ONLY') return { command: 'SET', rowCount: null, rows: [] };
-    if (statement.startsWith('SELECT current_database()')) {
-      return { rowCount: 1, rows: [databaseFixture.session] };
-    }
-    if (statement === SUBJECT_DIAGNOSTIC_SQL) {
-      const rows = Array.isArray(databaseFixture.row) ? databaseFixture.row : databaseFixture.row ? [databaseFixture.row] : [];
-      return { rowCount: rows.length, rows };
-    }
-    throw new Error('unexpected_sql');
+  end(done) { this.connection.emit('end'); done(); }
+  getTransactionStatus() { return 'I'; }
+  async query(statement) {
+    transactionTrace.push({client:this, statement});
+    assert.equal(statement, SIGNED_MEMBERSHIP_SQL);
+    const snapshot = databaseFixture.session;
+    const memberships = Array.isArray(databaseFixture.row) ? databaseFixture.row : databaseFixture.row ? [databaseFixture.row] : [];
+    return [...Array.from({length:4}, () => ({command:'SET'})),
+      {command:'SELECT',rowCount:1,rows:[{...snapshot,acquired:snapshot.branch_primary,memberships}]}];
   }
 }
-mock.module('pg', { cache: true, namedExports: { Client: FixturePostgresClient } });
+mock.module('pg', { cache: true, namedExports: { Client: FixturePostgresClient, DatabaseError: class extends Error {} } });
 
 const keys = await jose.generateKeyPair('RS256');
 const wrong = await jose.generateKeyPair('RS256');
 const jwks = jose.createLocalJWKSet({ keys: [{ ...await jose.exportJWK(keys.publicKey), kid: 'fixture' }] });
 mock.module('jose', { cache: true, namedExports: { ...jose, createRemoteJWKSet: url => {
   assert.equal(url.href, issuer + '/cdn-cgi/access/certs');
-  return jwks;
+  return async (...args) => { await jwksBarrier; return jwks(...args); };
 } } });
 mock.method(globalThis, 'fetch', async () => { throw new Error('external_network_forbidden'); });
 
-const { handleSubjectDiagnostic, SUBJECT_DIAGNOSTIC_PATH, SUBJECT_DIAGNOSTIC_SQL, SUBJECT_DIAGNOSTIC_SESSION_SQL, SUBJECT_DIAGNOSTIC_LOCK_SQL } = await import('../src/solo-recovery/subject-diagnostic.ts');
+const { handleSubjectDiagnostic, SUBJECT_DIAGNOSTIC_PATH, SUBJECT_DIAGNOSTIC_SQL, SUBJECT_DIAGNOSTIC_SESSION_SQL, SUBJECT_DIAGNOSTIC_LOCK_SQL, SIGNED_MEMBERSHIP_SQL } = await import('../src/solo-recovery/subject-diagnostic.ts');
 const { SUBJECT_DIAGNOSTIC_MAX_WINDOW_SECONDS, validateSubjectDiagnosticPolicy } = await import('../src/solo-recovery/diagnostic-policy.ts');
 const { hmacLookup } = await import('../../../packages/security/src/index.ts');
 
@@ -82,17 +82,15 @@ function fixture({ row = original(), session = {}, expectedBinding = 'DB_ADMIN_N
   const email = 'operator@example.invalid';
   const sql = [];
   const dbSession = { database_name: 'postgres', current_user: role, session_user: role, transaction_read_only: 'on', branch_primary: true, ...session };
-  const run = async (binding, work) => {
+  const run = async (binding, statement, deadline) => {
     assert.equal(binding, env[expectedBinding]);
-    const client = { async query(statement, values) {
-      sql.push({ statement, values });
-      if (statement === SUBJECT_DIAGNOSTIC_LOCK_SQL) return { rowCount: 1, rows: [{ acquired: await takeLock() }] };
-      if (statement === 'SET TRANSACTION READ ONLY') return { command: 'SET', rowCount: null, rows: [] };
-      if (statement.startsWith('SELECT current_database()')) return { rowCount: 1, rows: [dbSession] };
-      if (statement === SUBJECT_DIAGNOSTIC_SQL) return { rowCount: Array.isArray(row) ? row.length : row ? 1 : 0, rows: Array.isArray(row) ? row : row ? [row] : [] };
-      throw new Error('unexpected_sql');
-    } };
-    return work(client);
+    assert.equal(statement, SIGNED_MEMBERSHIP_SQL);
+    assert.ok(deadline > performance.now());
+    const target = dbSession.database_name==='postgres' && dbSession.current_user===managedRole
+      && dbSession.session_user===managedRole && dbSession.branch_primary && dbSession.transaction_read_only==='on';
+    const acquired = target && await takeLock();
+    sql.push({statement,acquired});
+    return {...dbSession,acquired,memberships:!acquired ? [] : Array.isArray(row) ? row : row ? [row] : []};
   };
   const sign = (patch = {}, key = keys.privateKey) => new jose.SignJWT({
     iss: policy.accessIssuer, aud: [uiAudience], sub: subject, email, type: 'app', iat: now, nbf: now - 5, exp: now + 120, ...patch,
@@ -110,6 +108,21 @@ test('compiled diagnostic policy is disabled by default', async () => {
   const response = await handleSubjectDiagnostic(await f.request(), f.env, { run: f.run });
   assert.equal(response.status, 404);
   assert.deepEqual(f.sql, []);
+});
+
+test('expired verification budget cannot submit a late database request', async () => {
+  const f = fixture();
+  const waiting = Promise.withResolvers();
+  const request = await f.request();
+  jwksBarrier = waiting.promise;
+  try {
+    const start = performance.now();
+    const response = await handleSubjectDiagnostic(request, f.env, {policy:f.policy, run:f.run});
+    assert.equal(response.status,404);
+    assert.ok(performance.now() - start < 5000);
+  } finally { waiting.resolve(); jwksBarrier = undefined; }
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(f.sql,[]);
 });
 
 test('policy accepts at most five minutes', () => {
@@ -146,7 +159,7 @@ test('two overlapping requests only admit one membership lookup', async () => {
   } finally { release.resolve(); }
   assert.equal((await first).status, 200);
   assert.ok(f.sql.every(entry => /^(?:SET TRANSACTION READ ONLY|SELECT)\b/.test(entry.statement)));
-  assert.equal(f.sql.filter(entry => entry.statement === SUBJECT_DIAGNOSTIC_SQL).length, 1);
+  assert.equal(f.sql.filter(entry => entry.acquired).length, 1);
 });
 
 test('strict signed identity gets only a no-store read-only subject comparison', async () => {
@@ -170,14 +183,10 @@ test('strict signed identity gets only a no-store read-only subject comparison',
     intendedHumanVerified: true, membershipCount: 1, subjectBindingMatchCount: 1, originalBootstrapPrincipal: true,
     membershipIsAdministrator: true, membershipActive: true, membershipRevoked: false, principalLocked: true, principalDeleted: false,
   });
-  assert.deepEqual(f.sql.map(entry => entry.statement), [
-    'SET TRANSACTION READ ONLY',
-    SUBJECT_DIAGNOSTIC_SESSION_SQL,
-    SUBJECT_DIAGNOSTIC_LOCK_SQL,
-    SUBJECT_DIAGNOSTIC_SQL,
-  ]);
-  assert.ok(f.sql.every(entry => /^(?:SET TRANSACTION READ ONLY|SELECT)\b/.test(entry.statement)));
-  assert.deepEqual(f.sql.map(entry => entry.values), [undefined, [f.policy.databaseTarget.branchId], undefined, undefined]);
+  assert.deepEqual(f.sql, [{statement:SIGNED_MEMBERSHIP_SQL,acquired:true}]);
+  assert.ok(SIGNED_MEMBERSHIP_SQL.startsWith('SET TRANSACTION READ ONLY;'));
+  assert.match(SIGNED_MEMBERSHIP_SQL, /LIMIT CASE WHEN admission.acquired THEN 2 ELSE 0 END/);
+  assert.equal(SIGNED_MEMBERSHIP_SQL.includes(f.subject), false);
   const returned = JSON.stringify(body);
   assert.equal(returned.includes(assertion), false);
   assert.equal(returned.includes(f.email), false);
@@ -189,7 +198,7 @@ test('strict signed identity gets only a no-store read-only subject comparison',
   assert.ok(logSpies.every(spy => spy.mock.callCount() === 0));
 });
 
-test('default database runner uses one explicit read-only transaction with no writes', async () => {
+test('default database runner uses one implicit read-only transaction with no writes', async () => {
   const f = fixture();
   databaseFixture = {
     row: original(),
@@ -198,14 +207,8 @@ test('default database runner uses one explicit read-only transaction with no wr
   transactionTrace.length = 0;
   const response = await handleSubjectDiagnostic(await f.request(), f.env, { policy: f.policy });
   assert.equal(response.status, 200);
-  assert.deepEqual(transactionTrace.map(item => item.statement), [
-    'BEGIN READ ONLY', "SET LOCAL transaction_timeout = '8s'", 'SET TRANSACTION READ ONLY',
-    SUBJECT_DIAGNOSTIC_SESSION_SQL,
-    SUBJECT_DIAGNOSTIC_LOCK_SQL,
-    SUBJECT_DIAGNOSTIC_SQL, 'COMMIT',
-  ]);
+  assert.deepEqual(transactionTrace.map(item => item.statement),[SIGNED_MEMBERSHIP_SQL]);
   assert.equal(new Set(transactionTrace.map(item => item.client)).size, 1);
-  assert.equal(transactionTrace.filter(item => item.statement === 'COMMIT').length, 1);
 });
 
 for (const [name, patch, key] of [
@@ -320,8 +323,8 @@ test('signed new-core comparison reads only its dedicated native binding and pin
     if (status === 200 || status === 403) {
       const body = await response.json();
       assert.equal(body.activeMembershipMatches, change === 'valid');
-      assert.deepEqual(f.sql[1].values, ['xwkb9quljkzd']);
-    } else assert.ok(f.sql.every(query => query.statement !== SUBJECT_DIAGNOSTIC_SQL), change);
+      assert.deepEqual(f.sql, [{statement:SIGNED_MEMBERSHIP_SQL,acquired:true}]);
+    } else assert.ok(f.sql.every(query => !query.acquired), change);
   }
 });
 
@@ -370,10 +373,10 @@ test('a matching policy fingerprint cannot substitute another managed login', as
   f.policy.databaseTarget.roleFingerprint = checksum('lythaus-admin-diagnostic-role:v1:' + other);
   const response = await handleSubjectDiagnostic(await f.request(), f.env, { policy: f.policy, run: f.run });
   assert.equal(response.status, 404);
-  assert.ok(f.sql.every(query => query.statement !== SUBJECT_DIAGNOSTIC_SQL));
+  assert.ok(f.sql.every(query => !query.acquired));
 });
 
-test('the default native runner rolls back an unverified primary before it can read membership', async () => {
+test('the default native runner rejects a failed server-side primary admission', async () => {
   const f = fixture();
   databaseFixture = { row: original(), session: { database_name: 'postgres', current_user: managedRole,
     session_user: managedRole, transaction_read_only: 'on', branch_primary: false } };
@@ -381,7 +384,7 @@ test('the default native runner rolls back an unverified primary before it can r
   const result = await handleSubjectDiagnostic(await f.request(), f.env, { policy: f.policy });
   assert.equal(result.status, 404);
   assert.deepEqual(transactionTrace.map(item => item.statement),
-    ['BEGIN READ ONLY', "SET LOCAL transaction_timeout = '8s'", 'SET TRANSACTION READ ONLY', SUBJECT_DIAGNOSTIC_SESSION_SQL, 'ROLLBACK']);
+    [SIGNED_MEMBERSHIP_SQL]);
 });
 
 test('missing assertion and insufficient remaining time stop before SQL', async () => {

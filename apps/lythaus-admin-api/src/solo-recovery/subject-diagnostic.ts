@@ -1,5 +1,4 @@
-import type { DatabaseClient } from '@lythaus/db';
-import { diagnosticNativeClientConfig, diagnosticReadOnlyTransaction, type DiagnosticHyperdriveBinding } from '@lythaus/db/new-core-diagnostic-transaction';
+import { diagnosticNativeClientConfig, readDiagnosticSnapshot, type DiagnosticHyperdriveBinding } from '@lythaus/db/new-core-diagnostic-transaction';
 import { hmacLookup } from '@lythaus/security';
 import { verifiedHumanAccessIdentity } from './human-access.ts';
 import {
@@ -30,6 +29,23 @@ export const SUBJECT_DIAGNOSTIC_LOCK_SQL = `SELECT pg_catalog.pg_try_advisory_xa
   pg_catalog.hashtextextended('lythaus:new-core:production-admin-identity-diagnostic', 0)
 ) AS acquired`;
 
+export const SIGNED_MEMBERSHIP_SQL = `SET TRANSACTION READ ONLY;
+  SET LOCAL transaction_timeout = '1500ms';
+  SET LOCAL statement_timeout = '750ms';
+  SET LOCAL lock_timeout = '100ms';
+  WITH observed AS MATERIALIZED (
+    ${SUBJECT_DIAGNOSTIC_SESSION_SQL.replace('$1', "'xwkb9quljkzd'")}
+  ), admission AS MATERIALIZED (
+    SELECT observed.*, CASE WHEN database_name='postgres' AND branch_primary AND transaction_read_only='on'
+      AND observed.current_user='pscale_api_llz7lfnin3rf' AND observed.session_user=observed.current_user
+      THEN (${SUBJECT_DIAGNOSTIC_LOCK_SQL}) ELSE false END AS acquired
+    FROM observed
+  )
+  SELECT admission.*, COALESCE((SELECT json_agg(candidate) FROM (
+    SELECT * FROM (${SUBJECT_DIAGNOSTIC_SQL}) eligible
+    LIMIT CASE WHEN admission.acquired THEN 2 ELSE 0 END
+  ) candidate), '[]'::json) AS memberships FROM admission`;
+
 interface Env {
   WORKER_VERSION?: { id?: string; tag?: string };
   DB_ADMIN_NEW_CORE_DIAGNOSTIC?: DiagnosticHyperdriveBinding;
@@ -59,7 +75,11 @@ export interface AdminRecoverySessionRow {
   branch_primary: unknown;
 }
 
-type Runner = <T>(binding: DiagnosticHyperdriveBinding, work: (client: DatabaseClient) => Promise<T>) => Promise<T>;
+interface Snapshot extends AdminRecoverySessionRow {
+  acquired: boolean;
+  memberships: DatabaseRow[];
+}
+type Runner = (binding: DiagnosticHyperdriveBinding, sql: string, workDeadline: number, signal: AbortSignal) => Promise<Snapshot>;
 
 async function sha256Hex(input: Uint8Array): Promise<string> {
   const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', input));
@@ -69,6 +89,15 @@ async function sha256Hex(input: Uint8Array): Promise<string> {
 interface Dependencies {
   policy?: SubjectDiagnosticPolicy | null;
   run?: Runner;
+}
+
+async function beforeDeadline<T>(work: Promise<T>, deadline: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([work, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('subject_diagnostic_deadline')), Math.max(0, deadline - performance.now()));
+    })]);
+  } finally { clearTimeout(timer); }
 }
 
 function unavailable(): Response {
@@ -100,9 +129,11 @@ function resultResponse(value: Record<string, unknown>, verified: boolean): Resp
 }
 
 export async function handleSubjectDiagnostic(request: Request, env: Env, deps: Dependencies = {}): Promise<Response> {
+  const started = performance.now();
+  const workDeadline = started + 3000;
   try {
     const compiled = deps.policy === undefined ? COMPILED_SUBJECT_DIAGNOSTIC_POLICY : deps.policy;
-    if (compiled === null) return unavailable();
+    if (compiled === null || request.signal.aborted) return unavailable();
     const policy = validateSubjectDiagnosticPolicy(compiled);
     const url = new URL(request.url);
     const version = env.WORKER_VERSION;
@@ -123,13 +154,13 @@ export async function handleSubjectDiagnostic(request: Request, env: Env, deps: 
     const encoder = new TextEncoder();
     if (await sha256Hex(encoder.encode(policy.accessIssuer)) !== '3f706c248a4d0dc0950dd428a993ab52eddc52ae0e93e42376a9a11b3386bdd8'
       || await sha256Hex(encoder.encode(policy.accessAudience)) !== 'd67cf2f89905b88266223d562aa75e9a51477b035cefdd3990f880b7d10549d8') return unavailable();
-    const identity = await verifiedHumanAccessIdentity(request, {
+    const identity = await beforeDeadline(verifiedHumanAccessIdentity(request, {
       ACCESS_JWKS_URL: env.ACCESS_JWKS_URL,
       ACCESS_AUDIENCES: env.ACCESS_AUDIENCES,
       ACCESS_TEAM_DOMAIN: env.ACCESS_TEAM_DOMAIN,
       ACCESS_RECOVERY_AUDIENCE: policy.accessAudience,
       freshSince: policy.notBefore,
-    });
+    }), workDeadline);
     const humanPin = await sha256Hex(new TextEncoder().encode(
       `lythaus:diagnostic-human:v1:${sourceCommit}:${identity.email.toLowerCase()}`,
     ));
@@ -141,39 +172,20 @@ export async function handleSubjectDiagnostic(request: Request, env: Env, deps: 
     diagnosticNativeClientConfig(binding);
     const checksum = await sha256Hex(Uint8Array.from(atob(hmacLookup(identity.subject, env.ACCESS_SUBJECT_HMAC_KEY)),
       char => char.charCodeAt(0)));
-    const membership = await (deps.run ?? diagnosticReadOnlyTransaction)(binding, async client => {
-      await client.query('SET TRANSACTION READ ONLY');
-      const session = await client.query<AdminRecoverySessionRow>(SUBJECT_DIAGNOSTIC_SESSION_SQL, [policy.databaseTarget.branchId]);
-      if (session.rowCount !== 1) throw new Error('subject_diagnostic_database_identity_invalid');
-      const sessionRow = session.rows[0];
-      const username = sessionRow.current_user;
-      if (sessionRow.database_name !== policy.databaseTarget.databaseName || sessionRow.branch_primary !== true
-        || sessionRow.transaction_read_only !== 'on' || typeof username !== 'string' || username !== sessionRow.session_user) {
-        throw new Error('subject_diagnostic_database_identity_invalid');
-      }
-      const role = username;
-      if (role !== 'pscale_api_llz7lfnin3rf') {
-        throw new Error('subject_diagnostic_database_identity_invalid');
-      }
-      if (await sha256Hex(new TextEncoder().encode('lythaus-admin-diagnostic-role:v1:' + role)) !== policy.databaseTarget.roleFingerprint) {
-        throw new Error('subject_diagnostic_database_identity_invalid');
-      }
-      const lock = await client.query<{ acquired: boolean }>(SUBJECT_DIAGNOSTIC_LOCK_SQL);
-      if (lock.rowCount !== 1 || lock.rows[0]?.acquired !== true || Date.now() >= deadline) {
-        throw new Error('subject_diagnostic_unavailable');
-      }
-      const rows = await client.query<DatabaseRow>(SUBJECT_DIAGNOSTIC_SQL);
-      if (rows.rows.length > 1 || rows.rowCount !== rows.rows.length) throw new Error('subject_diagnostic_membership_ambiguous');
-      const row = rows.rows[0];
-      if (row && (typeof row.role !== 'string' || typeof row.active !== 'boolean' || typeof row.revoked !== 'boolean'
-        || typeof row.binding_checksum !== 'string' || !/^[a-f0-9]{64}$/.test(row.binding_checksum)
-        || typeof row.bootstrap_principal !== 'boolean' || typeof row.principal_status !== 'string' || typeof row.principal_deleted !== 'boolean')) {
-        throw new Error('subject_diagnostic_membership_invalid');
-      }
-      return row ?? null;
-    });
+    const role = 'pscale_api_llz7lfnin3rf';
+    if (await sha256Hex(encoder.encode('lythaus-admin-diagnostic-role:v1:' + role)) !== policy.databaseTarget.roleFingerprint
+      || request.signal.aborted || performance.now() >= workDeadline) return unavailable();
+    const snapshot = await (deps.run ?? readDiagnosticSnapshot<Snapshot>)(binding, SIGNED_MEMBERSHIP_SQL, workDeadline, request.signal);
+    if (!snapshot || snapshot.database_name !== policy.databaseTarget.databaseName || snapshot.branch_primary !== true
+      || snapshot.transaction_read_only !== 'on' || snapshot.current_user !== role || snapshot.session_user !== role
+      || snapshot.acquired !== true || !Array.isArray(snapshot.memberships) || snapshot.memberships.length > 1) return unavailable();
+    const membership = snapshot.memberships[0] ?? null;
+    if (membership && (typeof membership.role !== 'string' || typeof membership.active !== 'boolean' || typeof membership.revoked !== 'boolean'
+      || typeof membership.binding_checksum !== 'string' || !/^[a-f0-9]{64}$/.test(membership.binding_checksum)
+      || typeof membership.bootstrap_principal !== 'boolean' || typeof membership.principal_status !== 'string'
+      || typeof membership.principal_deleted !== 'boolean')) return unavailable();
 
-    if (!subjectDiagnosticPolicyLive(policy) || identity.expiresAt <= Date.now()) return unavailable();
+    if (request.signal.aborted || performance.now() - started >= 5000 || !subjectDiagnosticPolicyLive(policy) || identity.expiresAt <= Date.now()) return unavailable();
     const matched = membership !== null && membership.binding_checksum === checksum;
     const verified = matched && membership.active === true && membership.revoked === false
       && membership.role === 'administrator' && membership.bootstrap_principal === true
