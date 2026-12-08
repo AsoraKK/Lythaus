@@ -7,6 +7,16 @@ void main() {
   // TODO add properties to the builder and call build()
 
   group(BetaActionResponse, () {
+    // String sourceCleanup
+    test('to test the property `sourceCleanup`', () async {
+      // TODO
+    });
+
+    // String purgeStatus
+    test('to test the property `purgeStatus`', () async {
+      // TODO
+    });
+
     // String caseId
     test('to test the property `caseId`', () async {
       // TODO

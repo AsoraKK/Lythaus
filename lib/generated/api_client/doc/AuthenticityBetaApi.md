@@ -18,6 +18,7 @@ Method | HTTP request | Description
 [**getAuthenticityBetaCase**](AuthenticityBetaApi.md#getauthenticitybetacase) | **GET** /authenticity/cases/{caseId} | Read a private case
 [**getAuthenticityBetaImage**](AuthenticityBetaApi.md#getauthenticitybetaimage) | **GET** /authenticity/cases/{caseId}/image | Read the private display derivative
 [**listAuthenticityBetaCases**](AuthenticityBetaApi.md#listauthenticitybetacases) | **GET** /authenticity/cases | List your private beta cases
+[**putAuthenticityBetaCaseBytes**](AuthenticityBetaApi.md#putauthenticitybetacasebytes) | **PUT** /authenticity/cases/{caseId}/bytes | Store image bytes for a pending case
 
 
 # **authenticityBetaCancel**
@@ -205,7 +206,7 @@ Name | Type | Description  | Notes
 [[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
 
 # **createAuthenticityBetaCase**
-> BetaUpload createAuthenticityBetaCase(idempotencyKey, betaSubmission)
+> BetaUpload createAuthenticityBetaCase(idempotencyKey, betaSubmission, uploadTransport)
 
 Create an upload case
 
@@ -218,9 +219,10 @@ import 'package:lythaus_api_client/api.dart';
 final api = LythausApiClient().getAuthenticityBetaApi();
 final String idempotencyKey = idempotencyKey_example; // String |
 final BetaSubmission betaSubmission = ; // BetaSubmission |
+final String uploadTransport = uploadTransport_example; // String | Use protected-v1 to request an authenticated same-origin upload when available. Send a bearer credential only to the exact same-origin case bytes URL. A signed R2 URL accepts the bytes without application credentials.
 
 try {
-    final response = api.createAuthenticityBetaCase(idempotencyKey, betaSubmission);
+    final response = api.createAuthenticityBetaCase(idempotencyKey, betaSubmission, uploadTransport);
     print(response);
 } catch on DioException (e) {
     print('Exception when calling AuthenticityBetaApi->createAuthenticityBetaCase: $e\n');
@@ -233,6 +235,7 @@ Name | Type | Description  | Notes
 ------------- | ------------- | ------------- | -------------
  **idempotencyKey** | **String**|  |
  **betaSubmission** | [**BetaSubmission**](BetaSubmission.md)|  |
+ **uploadTransport** | **String**| Use protected-v1 to request an authenticated same-origin upload when available. Send a bearer credential only to the exact same-origin case bytes URL. A signed R2 URL accepts the bytes without application credentials. | [optional]
 
 ### Return type
 
@@ -415,6 +418,51 @@ This endpoint does not need any parameter.
 ### HTTP request headers
 
  - **Content-Type**: Not defined
+ - **Accept**: application/json
+
+[[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
+
+# **putAuthenticityBetaCaseBytes**
+> MediaUploadBytesResponse putAuthenticityBetaCaseBytes(caseId, body)
+
+Store image bytes for a pending case
+
+Use the exact same-origin URL returned during protected upload admission. The signed-in case owner can retry identical bytes while the session is pending.
+
+### Example
+```dart
+import 'package:lythaus_api_client/api.dart';
+
+final api = LythausApiClient().getAuthenticityBetaApi();
+final String caseId = 38400000-8cf0-11bd-b23e-10b96e4ef00d; // String |
+final MultipartFile body = BINARY_DATA_HERE; // MultipartFile |
+
+try {
+    final response = api.putAuthenticityBetaCaseBytes(caseId, body);
+    print(response);
+} catch on DioException (e) {
+    print('Exception when calling AuthenticityBetaApi->putAuthenticityBetaCaseBytes: $e\n');
+}
+```
+
+### Parameters
+
+Name | Type | Description  | Notes
+------------- | ------------- | ------------- | -------------
+ **caseId** | **String**|  |
+ **body** | **MultipartFile**|  |
+
+### Return type
+
+[**MediaUploadBytesResponse**](MediaUploadBytesResponse.md)
+
+### Authorization
+
+[bearerAuth](../README.md#bearerAuth)
+
+### HTTP request headers
+
+ - **Content-Type**: image/png, image/jpeg
  - **Accept**: application/json
 
 [[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)

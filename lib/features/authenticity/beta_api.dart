@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 import 'package:lythaus/core/network/dio_client.dart';
+import 'package:lythaus/features/authenticity/case_upload.dart';
 import 'package:lythaus/features/auth/application/auth_providers.dart';
 
 const betaConsentVersion = 'lythaus-authenticity-beta-v0.1.0';
@@ -41,6 +42,7 @@ class BetaApi {
     String suffix, {
     String method = 'GET',
     Map<String, dynamic>? data,
+    bool preferProtectedUpload = false,
   }) async {
     final token = await _token();
     if (token == null) {
@@ -48,7 +50,9 @@ class BetaApi {
     }
     final url = Uri.parse(_dio.options.baseUrl).replace(
       path: '/api/authenticity/cases$suffix',
-      query: null,
+      queryParameters: preferProtectedUpload
+          ? {'uploadTransport': 'protected-v1'}
+          : null,
       fragment: null,
     );
     final response = await _dio.request<Map<String, dynamic>>(
@@ -96,6 +100,7 @@ class BetaApi {
     final created = await request(
       '',
       method: 'POST',
+      preferProtectedUpload: true,
       data: {
         'contentType': mime,
         'size': bytes.length,
@@ -106,26 +111,16 @@ class BetaApi {
     );
     final caseId = created['caseId'] as String;
     final target = Uri.parse(created['uploadUrl'] as String);
-    if (target.scheme != 'https' ||
-        !target.host.endsWith('.r2.cloudflarestorage.com')) {
-      throw StateError('Upload destination unavailable.');
-    }
-    final uploadDio = _uploadClient();
-    try {
-      await uploadDio.put<void>(
-        target.toString(),
-        data: Stream<List<int>>.value(bytes),
-        options: Options(
-          contentType: mime,
-          followRedirects: false,
-          maxRedirects: 0,
-          headers: {'Content-Length': bytes.length},
-        ),
-        onSendProgress: progress,
-      );
-    } finally {
-      uploadDio.close();
-    }
+    await putCaseImage(
+      target: target,
+      api: Uri.parse(_dio.options.baseUrl),
+      casePath: '/api/authenticity/cases/$caseId',
+      token: _token,
+      uploadClient: _uploadClient,
+      bytes: bytes,
+      mime: mime,
+      progress: progress,
+    );
     await request('/$caseId/finalise', method: 'POST', data: const {});
     return caseId;
   }

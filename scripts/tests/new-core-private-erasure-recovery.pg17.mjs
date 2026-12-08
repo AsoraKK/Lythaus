@@ -37,7 +37,7 @@ test('private recovery journal and immutable R2 receipts on disposable PostgreSQ
   const pool = new pg.Pool({connectionString:url.href,max:12});
   const root = await pool.connect();
   const path = mkdtempSync(join(tmpdir(),'lythaus-private-r2-'));
-  let runtime, source, vault, reader;
+  let runtime, source, vault, reader, prototypeInstalled = false;
   const hooks = new Map(), arrivals = [], deletions = [];
   async function reopenStorage() {
     if (runtime) await runtime.dispose();
@@ -115,6 +115,7 @@ test('private recovery journal and immutable R2 receipts on disposable PostgreSQ
   const countDeletes = f => deletions.filter(event=>event.id===f.id && event.phase==='applied').length;
   try {
     await installJournal(root);
+    prototypeInstalled = true;
     await reopenStorage();
     await t.test('committed hold wins admission before copy; no delete, no copy and no cleanup', async () => {
       const f=await fixture(); await hold(f);
@@ -398,6 +399,9 @@ test('private recovery journal and immutable R2 receipts on disposable PostgreSQ
       assert.equal(await run(unrelated),'held');
     });
   } finally {
+    if (prototypeInstalled) {
+      await root.query('DROP TRIGGER record_activated_hold ON privacy.legal_holds');
+    }
     if (runtime) await runtime.dispose();
     assert.equal(dirname(path),resolve(tmpdir()));
     assert.match(basename(path),/^lythaus-private-r2-[a-zA-Z0-9]+$/);

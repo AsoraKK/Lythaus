@@ -51,7 +51,7 @@ async function disposableServer(password, work) {
       const endpoint = execFileSync('docker', ['port', id, '5432/tcp'], { encoding: 'utf8' }).trim();
       const [, port] = /^127\.0\.0\.1:(\d+)$/.exec(endpoint) ?? [];
       assert.ok(port, 'expected a loopback-only disposable container');
-      await work(Number(port));
+      await work(Number(port), id);
     } finally {
       execFileSync('docker', ['stop', id], { stdio: 'ignore' });
     }
@@ -98,7 +98,7 @@ async function grantEntries(config, group, login) {
     return grants.map(row => [row.kind, row.object, row.privilege].join(' ')).sort();
   } finally { await client.end(); }
 }
-async function rehearsal(port, password, reduced) {
+async function rehearsal(port, password, reduced, containerId) {
   const config = { host: '127.0.0.1', port, user: 'postgres', password, database: 'postgres' };
   let root;
   for (let attempt = 0; ; attempt++) {
@@ -138,14 +138,24 @@ async function rehearsal(port, password, reduced) {
       assert.deepEqual([before[group].length, digest], reviewed[group]);
     }
     console.log('Matched all 558 service grants recorded in protected run 47844505529');
+    const coordinatorPassword = secret();
+    const adminPassword = secret();
+    await root.query('CREATE ROLE lythaus_erasure_recovery NOLOGIN NOINHERIT');
+    await root.query("CREATE ROLE fixture_recovery LOGIN NOINHERIT PASSWORD '" + coordinatorPassword + "'");
+    await root.query('GRANT lythaus_erasure_recovery TO fixture_recovery WITH INHERIT TRUE, SET FALSE, ADMIN FALSE');
+    await root.query("CREATE ROLE fixture_admin LOGIN NOINHERIT PASSWORD '" + adminPassword + "'");
+    await root.query('GRANT lythaus_admin TO fixture_admin WITH INHERIT TRUE, SET FALSE, ADMIN FALSE');
     const env = { ...process.env, PLANETSCALE_PG17_TEST_DATABASE_URL: 'postgresql://postgres:' + password + '@127.0.0.1:' + port + '/' + database,
-      ERASURE_FIXTURE_LOGINS: JSON.stringify(logins) };
+      ERASURE_COORDINATOR_TEST_URL: 'postgresql://fixture_recovery:' + coordinatorPassword + '@127.0.0.1:' + port + '/' + database,
+      ERASURE_ADMIN_TEST_URL: 'postgresql://fixture_admin:' + adminPassword + '@127.0.0.1:' + port + '/' + database,
+      ERASURE_FIXTURE_LOGINS: JSON.stringify(logins), ERASURE_PG_CONTAINER: containerId ?? '' };
     const test = (...args) => execFileSync(process.execPath,
       ['--experimental-strip-types', '--experimental-test-module-mocks', '--test', ...args],
       { env, stdio: 'inherit', windowsHide: true });
     test('scripts/tests/new-core-erasure-lock-dependency.pg17.mjs');
     await root.query(readSql('proposals/new-core-privacy-deleted-status.sql.proposal'));
     await root.query(readSql('proposals/new-core-jobs-reputation-lock.sql.proposal'));
+    await root.query(readSql('proposals/new-core-private-recovery.sql.proposal'));
     const {rows: grants} = await root.query(`SELECT acl.grantee::regrole::text AS recipient, acl.privilege_type AS permission, acl.is_grantable AS grantable
       FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) acl
       WHERE p.oid='trust.lock_reputation_subject(uuid)'::regprocedure AND acl.grantee <> p.proowner`);
@@ -157,6 +167,7 @@ async function rehearsal(port, password, reduced) {
       const expected = before[group].filter(grant => !removed.some(table => grant === 'table ' + table + ' DELETE'));
       assert.equal(expected.length, before[group].length - removed.length);
       if (group === 'lythaus_jobs') expected.push('routine trust.lock_reputation_subject(uuid) EXECUTE');
+      if (group === 'lythaus_privacy') expected.push('routine privacy.erasure_hold_recovery_status(uuid) EXECUTE');
       candidate[group] = expected.sort();
       assert.deepEqual(await grantEntries(config, group, logins[group]), candidate[group]);
     }
@@ -164,6 +175,10 @@ async function rehearsal(port, password, reduced) {
     test('scripts/tests/new-core-erasure-workflows.pg17.mjs');
     test('scripts/tests/new-core-existing-read-routes.pg17.mjs');
     test('--test-timeout=90000', 'scripts/tests/new-core-private-erasure-recovery.pg17.mjs');
+    test('--test-timeout=90000', 'scripts/tests/private-recovery-coordinator.pg17.mjs');
+    test('scripts/tests/private-recovery-admin-holds.pg17.mjs');
+    test('--test-timeout=90000', 'packages/media/tests/protected-ingress.pg17.mjs');
+    if (!reduced) test('--test-timeout=120000', 'scripts/tests/private-recovery-restore.pg17.mjs');
     for (const group of groupNames) {
       assert.deepEqual(await grantEntries(config, group, logins[group]), candidate[group]);
     }
@@ -171,6 +186,6 @@ async function rehearsal(port, password, reduced) {
 }
 for (const reduced of [false, true]) {
   const password = secret();
-  await disposableServer(password, port => rehearsal(port, password, reduced));
+  await disposableServer(password, (port, containerId) => rehearsal(port, password, reduced, containerId));
   console.log('Disposed of PostgreSQL 17 fixture with ' + (reduced ? 'eight unmatched DELETE rights removed' : 'reviewed DELETE rights'));
 }

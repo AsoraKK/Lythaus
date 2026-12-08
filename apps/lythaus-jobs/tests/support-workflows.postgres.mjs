@@ -97,7 +97,7 @@ test('native support export and deletion preserve the reviewed profile exporter 
   const exported = await request(member, 'export');
   const exportStatus = await fixture.run('export', exported);
   assert.equal(exportStatus.status, 'complete', JSON.stringify(exportStatus));
-  const object = await (await fixture.bucket('PRIVATE_EXPORTS')).get(`exports/${member}/${exported.requestId}.json`);
+  const object = await (await fixture.bucket('PRIVATE_EXPORTS')).get(`exports/${member}/${exported.requestId}/g1.json`);
   const body = await object.text(), passport = JSON.parse(body);
   assert.equal(passport.profile.bio, 'Synthetic private biography');
   assert.deepEqual(passport.profile.presentation_preferences, { leftHandedMode: true, horizontalSwipeEnabled: false, version: 1 });
@@ -212,7 +212,7 @@ test('native contributor export stays pending before R2, manifest or success unt
   const params = await request(author, 'export'), status = await fixture.run('export', params);
   assert.equal(status.status, 'errored', JSON.stringify(status)); assert.ok(JSON.stringify(status).includes('support_privacy_export_pending'));
   await assertNoExportCompletion(params);
-  assert.equal(await (await fixture.bucket('PRIVATE_EXPORTS')).get(`exports/${author}/${params.requestId}.json`), null);
+  assert.equal(await (await fixture.bucket('PRIVATE_EXPORTS')).get(`exports/${author}/${params.requestId}/g1.json`), null);
   assert.equal((await control.query("SELECT count(*)::integer AS count FROM trust.user_activity_events WHERE user_id=$1 AND event_type='privacy.export_generated'", [author])).rows[0].count, 0);
 });
 
@@ -259,7 +259,7 @@ test('native export database failure leaves no accessible manifest and same-requ
   try {
     assert.equal((await fixture.run('export', params)).status, 'errored'); await assertNoExportCompletion(params);
     const bucket = await fixture.bucket('PRIVATE_EXPORTS');
-    assert.ok(await bucket.get(`exports/${author}/${params.requestId}.json`));
+    assert.ok(await bucket.get(`exports/${author}/${params.requestId}/g1.json`));
     assert.throws(() => requirePrivacyExportDependencies({ manifest: null, storage: bucket }), /export_not_found/);
   } finally { await control.query('DROP TRIGGER support_fixture_fail_export ON privacy.export_manifests; DROP FUNCTION public.support_fixture_fail_export()'); }
   for (let retry = 0; retry < 2; retry++) assert.equal((await fixture.run('export', params)).status, 'complete');

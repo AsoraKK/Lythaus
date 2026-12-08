@@ -34,6 +34,7 @@ test('resuming real terminal balance cleanup needs the Jobs subject lock on the 
       async do(name, action) {
         if (name === 'resolve-request') return requestId;
         if (name === 'evaluate-legal-holds') return {state:'proceed'};
+        if (name === 'check-private-beta') return action();
         if (name === 'purge-terminal-reputation-balance') {
           reached = true;
           return action();

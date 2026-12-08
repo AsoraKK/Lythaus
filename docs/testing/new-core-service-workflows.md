@@ -1,6 +1,6 @@
 # New-core service workflow rehearsal
 
-The clean cutover preserves the existing applications and imports no old-core records. This review uses disposable PostgreSQL 17, generated service credentials and synthetic accounts. The two database proposals for public routes are separate from the erasure proposals. All four files are under `database/planetscale/proposals` outside the committed migration manifest.
+The clean cutover preserves the existing applications and imports no old-core records. This review uses disposable PostgreSQL 17, generated service credentials and synthetic accounts. The two database proposals for public routes are separate from the erasure proposals. All proposal files are under `database/planetscale/proposals` outside the committed migration manifest.
 
 ## Starting permissions
 
@@ -34,6 +34,6 @@ A hold already in effect blocks redaction and final identity erasure. A hold bet
 
 Nine object scenarios send deletion requests through a local workerd Worker to disposable R2 storage. Barriers commit a new hold after the storage Worker receives a request, during an outstanding bucket delete, or drop its acknowledgment after the key has been removed. The tests inspect the remaining bytes independently and resume a fresh workflow instance using its previously completed steps. Standard approved media, quarantine uploads, private exports, beta media and the retention cleanup are covered. A prior hold preserved every key. An overlapping hold allowed the one admitted key to disappear; subsequent keys and unrelated accounts were preserved. In the lost-reply case without a hold the retry confirmed the missing key and completed. The beta scheduled sweep also skipped held keys.
 
-The [private recovery design and disposable rehearsal](new-core-private-erasure-recovery.md) address the admitted-delete race using a separate private copy. The existing serving storage paths still require integration before they can offer that protection.
+The [private recovery implementation and disposable tests](new-core-private-erasure-recovery.md) exercise the admitted-delete race through the draft Public, Jobs and Admin paths. The extra SQL proposal gives the private coordinator its own scoped group, records hold outcomes, and grants Privacy a single aggregate status routine. Neither GET permissions, redemption INSERTs nor the optional DELETE comparison is part of that change. The 16 deferred privileges remain outside this proposal.
 
 A working fixture or a green pull request cannot authorize database changes. Qualification of each production connector, shared connection capacity, the signed production Admin identity, and fresh recovery evidence remain separate cutover gates. Old-core and its legal hold remain under the existing release and retirement controls.

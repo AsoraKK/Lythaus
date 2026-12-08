@@ -849,6 +849,8 @@ Name | Type | Description  | Notes
 
 List active and released legal holds
 
+Each item includes protected, pending and irrecoverable recovery-copy counts when available. The recoveryCopies field is null when the counts are unavailable.
+
 ### Example
 ```dart
 import 'package:lythaus_api_client/api.dart';

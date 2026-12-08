@@ -541,6 +541,17 @@
         ],
         "parameters": [
           {
+            "name": "uploadTransport",
+            "in": "query",
+            "description": "Use protected-v1 to request an authenticated same-origin upload when available. Send a bearer credential only to the exact same-origin case bytes URL. A signed R2 URL accepts the bytes without application credentials.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "protected-v1"
+              ]
+            }
+          },
+          {
             "name": "Idempotency-Key",
             "in": "header",
             "required": true,
@@ -902,6 +913,85 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/authenticity/cases/{caseId}/bytes": {
+      "put": {
+        "operationId": "putAuthenticityBetaCaseBytes",
+        "summary": "Store image bytes for a pending case",
+        "description": "Use the exact same-origin URL returned during protected upload admission. The signed-in case owner can retry identical bytes while the session is pending.",
+        "tags": [
+          "AuthenticityBeta"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "caseId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "image/png": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "image/jpeg": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The verified upload is in private quarantine.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaUploadBytesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Image bytes failed size, checksum or type verification."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "404": {
+            "description": "Case unavailable."
+          },
+          "409": {
+            "description": "The session is no longer eligible to receive bytes."
+          },
+          "413": {
+            "description": "Upload exceeds the reserved size."
+          },
+          "415": {
+            "description": "The declared content type differs from the session."
+          },
+          "429": {
+            "description": "Admission is paused."
+          },
+          "503": {
+            "description": "Private storage is unavailable."
           }
         }
       }
@@ -2314,6 +2404,19 @@
         "operationId": "createAuthenticityPrivateAlphaCase",
         "summary": "Create a text, image or mixed private alpha case",
         "description": "Author/admin-only, non-enforcing alpha. Image bytes remain in quarantine until finalisation. Polling does not start work.",
+        "parameters": [
+          {
+            "name": "uploadTransport",
+            "in": "query",
+            "description": "Use protected-v1 to request an authenticated same-origin upload when available. Send a bearer credential only to the exact same-origin case bytes URL. A signed R2 URL accepts the bytes without application credentials.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "protected-v1"
+              ]
+            }
+          }
+        ],
         "tags": [
           "AuthenticityPrivateAlpha"
         ],
@@ -2452,6 +2555,85 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/authenticity/alpha/cases/{caseId}/bytes": {
+      "put": {
+        "operationId": "putAuthenticityPrivateAlphaCaseBytes",
+        "summary": "Store image bytes for a pending case",
+        "description": "Use the exact same-origin URL returned during protected upload admission. The signed-in case owner can retry identical bytes while the session is pending.",
+        "tags": [
+          "AuthenticityPrivateAlpha"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "caseId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "image/png": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "image/jpeg": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The verified upload is in private quarantine.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaUploadBytesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Image bytes failed size, checksum or type verification."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "404": {
+            "description": "Case unavailable."
+          },
+          "409": {
+            "description": "The session is no longer eligible to receive bytes."
+          },
+          "413": {
+            "description": "Upload exceeds the reserved size."
+          },
+          "415": {
+            "description": "The declared content type differs from the session."
+          },
+          "429": {
+            "description": "Admission is paused."
+          },
+          "503": {
+            "description": "Private storage is unavailable."
           }
         }
       }
@@ -12720,6 +12902,7 @@
       "get": {
         "operationId": "adminLegalHoldsList",
         "summary": "List active and released legal holds",
+        "description": "Each item includes protected, pending and irrecoverable recovery-copy counts when available. The recoveryCopies field is null when the counts are unavailable.",
         "tags": [
           "Admin"
         ],
@@ -15734,6 +15917,19 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "sourceCleanup": {
+            "type": "string",
+            "enum": [
+              "pending"
+            ]
+          },
+          "purgeStatus": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "completed"
+            ]
+          },
           "caseId": {
             "type": "string",
             "format": "uuid"
@@ -15748,6 +15944,25 @@
             "type": "boolean",
             "enum": [
               false
+            ]
+          }
+        }
+      },
+      "MediaUploadBytesResponse": {
+        "type": "object",
+        "required": [
+          "uploadSessionId",
+          "status"
+        ],
+        "properties": {
+          "uploadSessionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "stored"
             ]
           }
         }
@@ -16186,6 +16401,20 @@
           },
           "accepted": {
             "type": "boolean"
+          },
+          "sourceCleanup": {
+            "type": "string",
+            "enum": [
+              "pending"
+            ]
+          },
+          "purgeStatus": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "completed",
+              "blocked"
+            ]
           }
         }
       },
@@ -16648,25 +16877,6 @@
             "type": "boolean",
             "enum": [
               true
-            ]
-          }
-        }
-      },
-      "MediaUploadBytesResponse": {
-        "type": "object",
-        "required": [
-          "uploadSessionId",
-          "status"
-        ],
-        "properties": {
-          "uploadSessionId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "stored"
             ]
           }
         }
@@ -22097,6 +22307,31 @@
           },
           "active": {
             "type": "boolean"
+          },
+          "recoveryCopies": {
+            "type": "object",
+            "nullable": true,
+            "additionalProperties": false,
+            "description": "Counts of private recovery copies associated with this hold. A null value means the counts are unavailable.",
+            "required": [
+              "protected",
+              "pending",
+              "irrecoverable"
+            ],
+            "properties": {
+              "protected": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "pending": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "irrecoverable": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
           }
         }
       },
