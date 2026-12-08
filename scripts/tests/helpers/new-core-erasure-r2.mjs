@@ -10,7 +10,7 @@ const names = ['MEDIA_APPROVED', 'MEDIA_QUARANTINE', 'PRIVATE_EXPORTS'];
 // The barrier runs inside a separate local Worker, before and after its actual R2 operation.
 const script = `export default {
   async fetch(request, env) {
-    const { name, key } = await request.json();
+    const { name, key, observeSubmission } = await request.json();
     const bucket = env[name];
     async function report(phase) {
       return env.BARRIER.fetch('http://fixture.invalid/barrier', {
@@ -18,7 +18,15 @@ const script = `export default {
       });
     }
     await report('received');
-    await bucket.delete(key);
+    const deletion = bucket.delete(key);
+    if (observeSubmission) {
+      const observation = env.BARRIER.fetch('http://fixture.invalid/barrier', {
+        method: 'POST', body: JSON.stringify({ name, key, phase: 'submitted' })
+      });
+      await Promise.all([deletion, observation]);
+    } else {
+      await deletion;
+    }
     return report('applied');
   }
 };`;
@@ -68,7 +76,7 @@ export async function runObjectRace({ kind, holdAt, loseReply, retention, sql, v
       calls.push(event);
       if (event.phase === 'received') firstKey ??= event.key;
       if (event.key === firstKey && event.phase === holdAt && !injected) {
-        assert.equal(event.exists, event.phase === 'received');
+        if (event.phase !== 'submitted') assert.equal(event.exists, event.phase === 'received');
         await addHold();
         injected = true;
       }
@@ -87,7 +95,7 @@ export async function runObjectRace({ kind, holdAt, loseReply, retention, sql, v
         async delete(key) {
           assert.equal(typeof key, 'string', 'admit one external key per hold check');
           const response = await runtime.dispatchFetch('http://fixture.invalid/delete', {
-            method:'POST', body:JSON.stringify({name,key}),
+            method:'POST', body:JSON.stringify({name,key,observeSubmission:holdAt === 'submitted'}),
           });
           if (!response.ok) throw new Error('disposable_ack_lost');
         },
@@ -164,7 +172,7 @@ export async function runObjectRace({ kind, holdAt, loseReply, retention, sql, v
     assert.deepEqual(await resume(), result);
     assert.equal(calls.length, attempts);
     if (loseReply) assert.equal(counts.get(kind === 'beta' ? 'purge-private-beta' : 'purge-media-and-mark-locator'), 2);
-    if (holdAt === 'received' || holdAt === 'applied') assert.equal(injected, true);
+    if (holdAt && holdAt !== 'intake') assert.equal(injected, true);
   } finally {
     await runtime.dispose();
   }

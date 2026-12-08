@@ -99,6 +99,7 @@ test('only Privacy can introduce deleted status on insert or update',async()=>{
 for (const scenario of [
   {kind:'approved', holdAt:'intake'},
   {kind:'approved', holdAt:'received'},
+  {kind:'approved', holdAt:'submitted'},
   {kind:'quarantine', holdAt:'received'},
   {kind:'export', holdAt:'applied', loseReply:true},
   {kind:'approved', loseReply:true},
