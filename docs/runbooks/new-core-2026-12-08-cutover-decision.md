@@ -39,6 +39,10 @@ Seven days of primary telemetry supplied 10,070 complete minute observations, wi
 
 Protected restore token `rcthyk45r5cd` has zero grants. The read-only recovery planner selected the branch, recent backup and free disposable names and recorded SHA-256 `663eaf89afc3c9ee90a79423abe88e507c4e29b883a8e92fa4613870ea14ba01`. A future protected run needs the narrowly scoped restore capability, verified archive/key access, egress isolation, approved destination resources and measured end-to-end receipts. [Recovery planner and target costs](https://github.com/AsoraKK/Lythaus/blob/ba9fcc7714dc3b7f1a992ddd11317a51f4b17b5d/docs/runbooks/one-cutover-recovery-policy.md#rehearsal-resources-and-decision)
 
+The operational private exports bucket, `lythaus-private-exports-dev`, reports a 30-day lifecycle under `exports/` and zero lock rules. The separate EU recovery archive is `lythaus-cutover-recovery-eu`. Before admission, Privacy must reconcile any held source objects or versions under the expiring prefix against the existing custody record. If evidence is unavailable, keep the source in place and destructive jobs fenced. The new destination prefix protects only new generations from that specific expiry. It cannot establish custody of historical held bytes.
+
+The [hosted signed-handler trial](https://github.com/AsoraKK/Lythaus/actions/runs/48147964176/job/147766999338) exercised the database handler with synthetic signed subjects. On lost response, stalled statement and controller cancellation, an independent observer found zero active SQL, open transactions and diagnostic locks within 1,003 ms. Hosted edge admission, production credentials through the actual connector, and Kyle's real signed request still require their own receipts.
+
 ## Switch, stop and rollback
 
 ### Actions requiring a later approval

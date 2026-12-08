@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { caId, check, expectedOrigin } from './new-core-admin-hyperdrive-inventory.mjs';
+import { caId, check, CheckFailure, expectedOrigin } from './new-core-admin-hyperdrive-inventory.mjs';
 import { transition } from './production-database-cutover.mjs';
 import { RESTORE as sourceRolePins } from './planetscale-native-restore-contract.mjs';
 
@@ -74,7 +74,7 @@ export function planServiceConnectors(observation, now = Date.now()) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try { console.log(JSON.stringify(planServiceConnectors(JSON.parse(readFileSync(0,'utf8'))),null,2)); }
   catch (error) {
-    console.error(error.name === 'SyntaxError' ? 'invalid_inventory_json' : 'service_connector_plan_blocked');
+    console.error(error instanceof CheckFailure ? error.message : 'invalid_inventory_input');
     process.exitCode = 1;
   }
 }
