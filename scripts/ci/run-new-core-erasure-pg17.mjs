@@ -153,6 +153,10 @@ async function rehearsal(port, password, reduced, containerId) {
       test('--test-timeout=90000', 'scripts/tests/no-import-source-work.pg17.mjs');
       test('--test-name-pattern=four-pool', 'scripts/tests/new-core-erasure-workflows.pg17.mjs');
     }
+    if (!fourPoolOnly) test('scripts/tests/new-core-erasure-lock-dependency.pg17.mjs');
+    await root.query(readSql('proposals/new-core-privacy-deleted-status.sql.proposal'));
+    await root.query(readSql('proposals/new-core-jobs-reputation-lock.sql.proposal'));
+    if (!reduced) test('--test-name-pattern=completed retained export disposition', 'scripts/tests/new-core-erasure-workflows.pg17.mjs');
     if (fourPoolOnly) {
       test('scripts/tests/new-core-existing-read-routes.pg17.mjs');
       return;
@@ -162,9 +166,6 @@ async function rehearsal(port, password, reduced, containerId) {
     await root.query('GRANT lythaus_erasure_recovery TO fixture_recovery WITH INHERIT TRUE, SET FALSE, ADMIN FALSE');
     await root.query("CREATE ROLE fixture_admin LOGIN NOINHERIT PASSWORD '" + adminPassword + "'");
     await root.query('GRANT lythaus_admin TO fixture_admin WITH INHERIT TRUE, SET FALSE, ADMIN FALSE');
-    test('scripts/tests/new-core-erasure-lock-dependency.pg17.mjs');
-    await root.query(readSql('proposals/new-core-privacy-deleted-status.sql.proposal'));
-    await root.query(readSql('proposals/new-core-jobs-reputation-lock.sql.proposal'));
     await root.query(readSql('proposals/new-core-private-recovery.sql.proposal'));
     const {rows: grants} = await root.query(`SELECT acl.grantee::regrole::text AS recipient, acl.privilege_type AS permission, acl.is_grantable AS grantable
       FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) acl
@@ -182,7 +183,7 @@ async function rehearsal(port, password, reduced, containerId) {
       assert.deepEqual(await grantEntries(config, group, logins[group]), candidate[group]);
     }
     test('--test-name-pattern=legacy mailbox setup preserves', 'apps/lythaus-public-api/tests/auth-journey.postgres.mjs');
-    test('--test-skip-pattern=four-pool', 'scripts/tests/new-core-erasure-workflows.pg17.mjs');
+    test('--test-skip-pattern=four-pool|completed retained export disposition', 'scripts/tests/new-core-erasure-workflows.pg17.mjs');
     test('scripts/tests/new-core-existing-read-routes.pg17.mjs');
     test('--test-timeout=90000', 'scripts/tests/new-core-private-erasure-recovery.pg17.mjs');
     test('--test-timeout=90000', 'scripts/tests/private-recovery-coordinator.pg17.mjs');

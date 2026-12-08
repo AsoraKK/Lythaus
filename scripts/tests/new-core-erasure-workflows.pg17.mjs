@@ -3,6 +3,9 @@ import { after, before, test, mock } from 'node:test';
 import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import pg from 'pg';
 import { exportJWK, exportPKCS8, generateKeyPair } from 'jose';
 import { signAccessToken, uuidv7 } from '@lythaus/security';
@@ -10,6 +13,7 @@ import { fixtureHost, localFixtureDns } from '../../packages/db/tests/transactio
 import { loadJobsModule } from '../../apps/lythaus-jobs/tests/helpers/load-jobs-module.mjs';
 import publicApi from '../../apps/lythaus-public-api/src/index.ts';
 import { runObjectRace } from './helpers/new-core-erasure-r2.mjs';
+import { inspectRetainedExportInventory } from '../ci/inspect-retained-export-inventory.mjs';
 
 const target = new URL(process.env.PLANETSCALE_PG17_TEST_DATABASE_URL);
 assert.equal(target.hostname, '127.0.0.1');
@@ -122,6 +126,17 @@ async function erase(actor, beforeStep=async()=>{}) {
   assert.equal(await value('SELECT state FROM privacy.requests WHERE id=$1',[requestId]),result.state);
   return {steps,state:result.state};
 }
+async function retainedExportBucket(t) {
+  const require = createRequire(new URL('../../node_modules/wrangler/package.json', import.meta.url));
+  const {Miniflare, convertV4MiniflareOptions} = require('miniflare');
+  const storage = new Miniflare(convertV4MiniflareOptions({host:'127.0.0.1', workers:[{
+    name:'four-pool', modules:true, compatibilityDate:'2026-07-27', r2Buckets:['EXPORTS'],
+    script:'export default {fetch(){return new Response(null,{status:404})}}',
+  }]}));
+  t.after(() => storage.dispose());
+  return storage.getR2Bucket('EXPORTS','four-pool');
+}
+
 test('four-pool serving intake, real export workflow and deferred storage cleanup', async t => {
   assert.deepEqual((await sql("SELECT to_regnamespace('private_recovery') IS NULL AS absent_schema, to_regrole('lythaus_erasure_recovery') IS NULL AS absent_role")).rows,
     [{absent_schema:true,absent_role:true}]);
@@ -133,17 +148,18 @@ test('four-pool serving intake, real export workflow and deferred storage cleanu
   assert.equal(pub.AUTHENTICITY_ALPHA_ENABLED, 'false');
   assert.equal(pub.AUTHENTICITY_BETA_ENABLED, 'false');
   assert.equal(jobsConfig.MEDIA_PROCESSING_ENABLED, 'false');
-  const require = createRequire(new URL('../../node_modules/wrangler/package.json', import.meta.url));
-  const {Miniflare, convertV4MiniflareOptions} = require('miniflare');
-  const storage = new Miniflare(convertV4MiniflareOptions({host:'127.0.0.1', workers:[{
-    name:'four-pool', modules:true, compatibilityDate:'2026-07-27', r2Buckets:['EXPORTS'],
-    script:'export default {fetch(){return new Response(null,{status:404})}}',
-  }]}));
-  t.after(() => storage.dispose());
-  const exports = await storage.getR2Bucket('EXPORTS','four-pool');
+  const exports = await retainedExportBucket(t);
+  let servingPublic;
+  const checkout = process.env.FOUR_POOL_SERVING_PUBLIC_WORKTREE;
+  if (checkout) {
+    const git = (...args) => execFileSync('git',['-C',checkout,...args],{encoding:'utf8'}).trim();
+    assert.equal(git('rev-parse','HEAD'),'2961ad91f9ad62ff3276f87195b0a7a821b559e1');
+    assert.equal(git('status','--porcelain','--untracked-files=no'),'');
+    servingPublic = (await import(pathToFileURL(join(checkout,'apps/lythaus-public-api/src/index.ts')).href)).default;
+  }
   const publicEnv = {...pub,...env,PRIVATE_EXPORTS:exports};
   const jobsEnv = {...jobsConfig,...env,PRIVATE_EXPORTS:exports};
-  const api = (method,path,body,bearer=token) => publicApi.fetch(new Request('https://api.lythaus.test'+path,{
+  const api = (method,path,body,bearer=token,handler=publicApi) => handler.fetch(new Request('https://api.lythaus.test'+path,{
     method,headers:{authorization:'Bearer '+bearer,origin:'https://app.lythaus.test','content-type':'application/json',
       'cf-connecting-ip':'192.0.2.13','idempotency-key':uuidv7()},body:body && JSON.stringify(body),
   }),publicEnv,{waitUntil(){}});
@@ -222,6 +238,13 @@ test('four-pool serving intake, real export workflow and deferred storage cleanu
   const other=await subject();
   const otherToken=await signAccessToken({userId:other.id,privateKeyPem:signingKey,keyId});
   assert.equal((await api('GET',path,undefined,otherToken)).status,404);
+  if (servingPublic) {
+    const delivered = await api('GET',path,undefined,token,servingPublic);
+    assert.equal(delivered.status,200);
+    assert.equal(delivered.headers.get('x-content-sha256'),manifest.package_hash);
+    assert.equal(await delivered.text(),originalBytes);
+    assert.equal((await api('GET',path,undefined,otherToken,servingPublic)).status,404);
+  }
   assert.equal((await freshExport(alternative,{subjectId,requestId})).state,'completed');
   assert.equal((await exports.head(key)).version,original.version);
   assert.equal(await value('SELECT count(*)::int FROM privacy.export_manifests WHERE request_id=$1',[requestId]),1);
@@ -234,12 +257,19 @@ test('four-pool serving intake, real export workflow and deferred storage cleanu
   const corruptDownload = await api('GET','/api/privacy/requests/'+damagedRequest.requestId+'/export',undefined,damagedToken);
   assert.equal(corruptDownload.status,500);
   assert.equal((await corruptDownload.text()).includes('fixture-corruption'),false);
+  if (servingPublic) {
+    const changed = await api('GET','/api/privacy/requests/'+damagedRequest.requestId+'/export',undefined,damagedToken,servingPublic);
+    assert.equal(changed.status,200);
+    assert.equal(changed.headers.get('x-content-sha256'),await value('SELECT package_hash FROM privacy.export_manifests WHERE request_id=$1',[damagedRequest.requestId]));
+    assert.equal(await changed.text(),'fixture-corruption');
+  }
   await assert.rejects(freshExport(alternative,damagedRequest),/privacy_export_unverified/);
   await sql('DELETE FROM privacy.export_manifests WHERE request_id=$1',[damagedRequest.requestId]);
   assert.equal((await freshDelete(await requestFor(damagedOwner.id,'delete'))).state,'processing');
   assert.equal(await value('SELECT count(*)::int FROM privacy.deletion_tombstones WHERE subject_id=$1',[damagedOwner.id]),0);
   await sql("UPDATE privacy.export_manifests SET expires_at=now()-interval '1 minute' WHERE id=$1",[manifest.id]);
   assert.equal((await api('GET',path)).status,404);
+  if (servingPublic) assert.equal((await api('GET',path,undefined,token,servingPublic)).status,404);
   await jobs.reconcileExpiredExports(alternative);
   assert.equal((await exports.head(key)).version,original.version);
   const deletion=await requestFor(subjectId,'delete');
@@ -252,6 +282,18 @@ test('four-pool serving intake, real export workflow and deferred storage cleanu
   assert.equal((await freshDelete(deletion)).state,'blocked');
   assert.equal(await (await exports.get(key)).text(),originalBytes);
 
+  const inventoryClient = new pg.Client({connectionString:binding('lythaus_privacy').connectionString});
+  await inventoryClient.connect();
+  t.after(() => inventoryClient.end());
+  const orphanOwner = await subject(), orphan = await requestFor(orphanOwner.id,'export'), orphanManifest = uuidv7();
+  const prefix = 'new-core/retained-exports-v1/';
+  await sql(`INSERT INTO privacy.export_manifests(id,request_id,object_key,package_hash,expires_at)
+    VALUES ($1,$2,$3,$4,now()+interval '1 day')`,[orphanManifest,orphan.requestId,
+    prefix+orphan.subjectId+'/'+orphan.requestId+'/'+orphanManifest+'.json','a'.repeat(64)]);
+  await exports.put(prefix+'fixture-without-catalog-entry','private synthetic byte');
+  await assert.rejects(inspectRetainedExportInventory(inventoryClient,{
+    list:async()=>({objects:[],truncated:true}),get:()=>assert.fail('incomplete page should stop first'),
+  }),/incomplete_storage_inventory/);
   const reservation = Promise.withResolvers(), release = Promise.withResolvers();
   const racingRequest = await requestFor(other.id,'export');
   const racingExport = freshExport({...alternative,PRIVATE_EXPORTS:{
@@ -260,6 +302,10 @@ test('four-pool serving intake, real export workflow and deferred storage cleanu
   }},racingRequest);
   try {
     await Promise.race([reservation.promise,racingExport.then(()=>{throw new Error('expected storage barrier');})]);
+    const beforeArrival = await inspectRetainedExportInventory(inventoryClient,exports,1);
+    assert.deepEqual(beforeArrival,{pages:3,listed:3,reservations:3,missingManifests:1,manifestsWithoutReservation:1,
+      uncertainPuts:1,missingPublished:0,verifiedPublished:1,verifiedUnpublished:0,verifiedHeld:1,
+      integrityDiscrepancies:1,changedDuringObservation:0,reconciledAbsent:0,reconciledStillPresent:0,unregisteredObjects:1});
     const racingDelete=await requestFor(other.id,'delete');
     assert.equal((await freshDelete(racingDelete)).state,'processing');
     await sql('INSERT INTO privacy.legal_holds(id,subject_id,reason) VALUES($1,$2,$3)',[uuidv7(),other.id,'fixture']);
@@ -273,10 +319,47 @@ test('four-pool serving intake, real export workflow and deferred storage cleanu
     assert.equal((await exports.head(key)).version,original.version);
     assert.equal((await exports.head(legacyKey)).version,legacy.version);
     assert.equal(await (await exports.get(legacyKey)).text(),'synthetic previous database generation');
+    const afterArrival = await inspectRetainedExportInventory(inventoryClient,exports,1);
+    assert.deepEqual(afterArrival,{...beforeArrival,pages:4,listed:4,uncertainPuts:0,verifiedUnpublished:1,verifiedHeld:2});
   } finally {
     release.resolve();
     await Promise.allSettled([racingExport]);
   }
+});
+test('completed retained export disposition needs matching receipt and absence before account erasure resumes',async t=>{
+  const actor=await subject(), outsider=await subject();
+  const bucket=await retainedExportBucket(t);
+  const bindings={...env,PRIVATE_EXPORTS:bucket,PRIVATE_EXPORT_RETAIN_ORIGINALS:'true'};
+  assert.equal(await value("SELECT to_regrole('lythaus_erasure_recovery') IS NULL"),true);
+  const requestId=uuidv7(), deleteId=uuidv7(), subjectId=actor.id;
+  await sql("INSERT INTO privacy.requests(id,subject_id,request_type) VALUES($1,$3,'export'),($2,$3,'delete')",[requestId,deleteId,subjectId]);
+  const steps={async do(name,...args){return args.at(-1)();},async sleep(){}};
+  await new jobs.AccountExportWorkflow({},bindings).run({instanceId:uuidv7(),payload:{requestId,subjectId}},steps);
+  const [manifest]=(await sql('SELECT id,object_key,package_hash FROM privacy.export_manifests WHERE request_id=$1',[requestId])).rows;
+  const initial=await bucket.head(manifest.object_key);
+  const sourceKey='exports/'+subjectId+'/'+requestId+'.json';
+  const legacy=await bucket.put(sourceKey,'synthetic unrelated source era');
+  const attempted=()=>new jobs.AccountDeleteWorkflow({},bindings).run({instanceId:uuidv7(),payload:{requestId:deleteId,subjectId}},steps);
+  assert.equal((await attempted()).state,'processing');
+  await sql('DELETE FROM privacy.export_manifests WHERE id=$1',[manifest.id]);
+  const close = (sha,version) => sql(`INSERT INTO privacy.request_events(id,request_id,event_type,metadata)
+    VALUES($1,$2,'retained_export_reconciled',$3::jsonb)`,[uuidv7(),requestId,JSON.stringify(
+      {manifestId:manifest.id,sha256:sha,sourceVersion:version,disposition:'purged'})]);
+  await close('0'.repeat(64),initial.version);
+  assert.equal((await attempted()).state,'processing');
+  await close(manifest.package_hash,'different-version');
+  const syntheticAbsent = new jobs.AccountDeleteWorkflow({},{...bindings,PRIVATE_EXPORTS:{head:async()=>null}});
+  assert.equal((await syntheticAbsent.run({instanceId:uuidv7(),payload:{requestId:deleteId,subjectId}},steps)).state,'processing');
+  await close(manifest.package_hash,initial.version);
+  assert.equal((await attempted()).state,'processing','known completed original is still in storage');
+  assert.equal(await value('SELECT count(*)::int FROM privacy.deletion_tombstones WHERE subject_id=$1',[subjectId]),0);
+  // The future closer's physical operation and qualified receipt are simulated only in this test.
+  await bucket.delete(manifest.object_key);
+  assert.equal(await bucket.head(manifest.object_key),null);
+  assert.equal((await attempted()).state,'completed');
+  assert.equal(await value('SELECT count(*)::int FROM privacy.deletion_tombstones WHERE subject_id=$1',[subjectId]),1);
+  assert.equal((await bucket.head(sourceKey)).version,legacy.version);
+  assert.equal(await value('SELECT status FROM identity.users WHERE id=$1',[outsider.id]),'active');
 });
 test('a held subject is retained; Jobs redacts only an unheld subject before Privacy completes erasure',async()=>{
   const traceStart = redactions.length;

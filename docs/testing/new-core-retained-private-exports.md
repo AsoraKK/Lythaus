@@ -14,21 +14,9 @@ Privacy reserves the object under the existing request and account locks, record
 
 For a subject with a retained or in-flight export, account deletion locks the account and revokes its sessions. A current hold yields `blocked`. Otherwise the deletion stays `processing` and records `private_storage_reconciliation_pending` before redaction or final deletion. It preserves original bytes, the account data and the absence of a completion tombstone. A missing manifest still has its independent reservation event. Other accounts can continue using the service. A delayed PUT that committed after account lock can leave a private, unpublished object with its request and reservation intact. The 24-hour private-copy purge runs separately and can remain off.
 
-The Privacy operator can measure the backlog without listing individual objects or subject IDs:
+The [read-only reconciliation example](../../scripts/ci/inspect-retained-export-inventory.mjs) accepts an authenticated catalog reader and a private R2 reader. It takes a repeatable-read, read-only snapshot of all reservation events and manifests, closes the transaction, lists the complete private prefix with pagination, and retrieves each known generation independently. The return value contains counts only. It checks the stored hash, size, manifest identity, recorded version and holds. Missing pages or loss of storage access invalidate the run. A difference between the listing and subsequent generation read is recorded. The two systems do not share an atomic snapshot.
 
-```sql
-SELECT EXISTS (
-         SELECT FROM privacy.legal_holds h WHERE h.subject_id=r.subject_id AND h.active
-       ) AS active_hold,
-       count(*) AS pending_reservations, min(e.created_at) AS oldest_reservation
-FROM privacy.request_events e JOIN privacy.requests r ON r.id=e.request_id
-WHERE e.event_type='retained_export_reserved'
-  AND NOT EXISTS (
-    SELECT FROM privacy.request_events c WHERE c.request_id=r.id AND c.event_type='retained_export_reconciled'
-      AND c.metadata->>'manifestId'=e.metadata->>'manifestId'
-  )
-GROUP BY 1;
-```
+In the fixture, an in-flight PUT produced one `uncertainPuts` observation. After the same PUT crossed a committed hold and supplied bytes, a new inspection reported one `verifiedUnpublished` generation and two `verifiedHeld` generations. An unregistered storage object, a manifest without a reservation, a missing manifest and corrupted bytes were detected on both passes. The helper contains no live entry point or mutation. Run the four-pool rehearsal below to reproduce.
 
 The proposed Privacy operator reviews the backlog daily and triages each new pending erasure within 24 hours. This is a review interval. Check applicable deletion deadlines before enabling the option. Under private access, compare **all** reservation events, completed version receipts and manifests with a fully paginated R2 inventory limited to `new-core/retained-exports-v1/`. Derive each expected object key from the subject, request and manifest IDs. Independently retrieve and hash the bytes, compare the returned storage version to the completed receipt when one exists, and establish current holds and writer status. A missing manifest, unexpected object or lost or delayed PUT belongs in the reconciliation inventory. A single missing-object response cannot discharge an admitted write that could still finish. Return only aggregate counts and ages to ordinary reporting.
 
@@ -44,5 +32,7 @@ Run `node scripts/ci/run-new-core-erasure-pg17.mjs --four-pool` against disposab
 | Opt-in private export | The same accepted request completed. The signed owner's normal download returned 200, `private, no-store` and the manifest SHA-256. A different owner and an expired link returned 404. A lost storage reply and a fresh workflow replay kept one manifest and the original R2 version. |
 | Expiry, late hold and tampering | Logical expiry removed download access. The scheduled expiry pass left the original bytes intact. Replayed erasure requests recorded one pending event. Held and unrelated objects were preserved. A PUT that crossed a hold and account lock left a private object without a completed export or erasure tombstone. A corrupted object was denied to the requester, and removal of its manifest did not discharge its reservation. |
 | Existing Rewards and news | The unchanged current grants cannot read the Rewards history and news board. The separate read proposal gives Runtime editorial schema usage and four publication plus seven redemption SELECT columns. The independent five-column redemption INSERT proposal is required for eligible redemption and idempotent replay. The test verifies other writes remain denied. No monthly Rewards feature or optional DELETE revoke is part of this path. |
+| Exact serving Public comparison | With `FOUR_POOL_SERVING_PUBLIC_WORKTREE` set to a clean checkout of `2961ad91f9ad62ff3276f87195b0a7a821b559e1` with its locked dependencies, the same test drives that handler too. The serving source accepted the retained prefix for the owner, enforced ownership and expiry, and returned the manifest hash header. After a synthetic object replacement it still served the wrong bytes under the original hash header. The proposed Public route verifies the actual digest and refuses the corrupted response. Jobs independently compares the R2 version for completed publications. The Public module change requires separate review alongside the Jobs change. |
+| Resuming a retained deletion | A second disposable case installs only the separate Privacy account-state and Jobs subject-lock proposals. It uses a simulated external closure receipt. Wrong hashes, a conflicting source version and a still-present generation keep the request processing. After fixture removal of the exact object and independent absence readback, the real AccountDelete workflow completes the original request once, and preserves an unrelated source-era object. This demonstrates the consumer of a closure receipt. It does not qualify an operational closer or the evidence issuer. |
 
 No real Hyperdrive connection load, hosted storage durability, live erasure disposition or public release acceptance is inferred from this rehearsal. Restore inventory must include the reservation and completion events, manifests, private bytes and version mappings for these objects.

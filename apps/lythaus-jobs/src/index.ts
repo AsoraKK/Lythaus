@@ -2281,7 +2281,7 @@ export class AccountDeleteWorkflow extends WorkflowEntrypoint<Env, { subjectId: 
     const hold = await step.do('evaluate-legal-holds', evaluateHolds);
     if (hold.state === 'blocked') return finishBlocked(hold.activityEventId);
     const pendingStorage = await step.do('check-retained-export-originals', () =>
-      deferRetainedExportErasure(this.env.DB_PRIVACY_FRESH,subjectId,requestId));
+      deferRetainedExportErasure(this.env.DB_PRIVACY_FRESH,this.env.PRIVATE_EXPORTS,subjectId,requestId));
     if (pendingStorage) return {subjectId,state:'processing'};
 
     const runStep: ErasureStep = async (name, action) => {
@@ -2472,13 +2472,18 @@ export class AccountDeleteWorkflow extends WorkflowEntrypoint<Env, { subjectId: 
         const derivative = upload.object_key.endsWith('/g1') ? `approved/${subjectId}/${upload.id}/g1.webp` : `approved/${subjectId}/${upload.id}.webp`;
         await deleteUnheldObject(this.env, 'approved', subjectId, derivative);
       }
-      const exports = await query<{id:string;object_key:string|null}>(this.env.DB_PRIVACY_FRESH, `
-        SELECT r.id,m.object_key FROM privacy.requests r LEFT JOIN privacy.export_manifests m ON m.request_id=r.id
+      const exports = await query<{id:string;object_key:string|null;retained:boolean}>(this.env.DB_PRIVACY_FRESH, `
+        SELECT r.id,m.object_key,EXISTS(SELECT FROM privacy.request_events e
+          WHERE e.request_id=r.id AND e.event_type='retained_export_reserved') AS retained
+        FROM privacy.requests r LEFT JOIN privacy.export_manifests m ON m.request_id=r.id
         WHERE r.subject_id=$1 AND r.request_type='export'`, [subjectId]);
-      const exportKeys = new Set(exports.rows.map(row => row.object_key ?? `exports/${subjectId}/${row.id}/g1.json`));
+      const ordinaryExports = exports.rows.filter(row => row.object_key || !row.retained);
+      const exportKeys = new Set(ordinaryExports.map(row => row.object_key ?? `exports/${subjectId}/${row.id}/g1.json`));
       for (const key of exportKeys) await deleteUnheldObject(this.env, 'exports', subjectId, key);
-      const remaining = await this.env.PRIVATE_EXPORTS.list({ prefix: `exports/${subjectId}/`, limit: 1 });
-      if (remaining.objects.length || remaining.truncated) throw new Error('privacy_export_storage_unreconciled');
+      if (!exports.rows.length || ordinaryExports.length) {
+        const remaining = await this.env.PRIVATE_EXPORTS.list({ prefix: `exports/${subjectId}/`, limit: 1 });
+        if (remaining.objects.length || remaining.truncated) throw new Error('privacy_export_storage_unreconciled');
+      }
       await transaction(this.env.DB_JOBS_FRESH, async (client) => {
         await client.query('SELECT status FROM trust.lock_reputation_subject($1::uuid)', [subjectId]);
         await checkHoldAfterSubjectLock(client, subjectId);

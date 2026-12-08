@@ -1,4 +1,4 @@
-import { transaction, type DatabaseClient, type HyperdriveBinding } from '@lythaus/db';
+import { query, transaction, type DatabaseClient, type HyperdriveBinding } from '@lythaus/db';
 import type { R2Bucket } from '@lythaus/cloudflare-env';
 import { uuidv7 } from '@lythaus/security';
 import { findRecoverySource, writeRecoverySource, recoveryByteLimit, retainedExportKey, retainedExportPrefix, verifyRetainedExport, type RecoveryService } from '@lythaus/media/private-recovery';
@@ -64,7 +64,8 @@ export async function prepareExportPublication(
     await client.query(`INSERT INTO privacy.export_manifests(id,request_id,object_key,package_hash,expires_at)
       VALUES ($1,$2,$3,$4,clock_timestamp()+interval '7 days')`, [id, requestId, key, hash]);
     await client.query(`INSERT INTO privacy.request_events(id,request_id,event_type,metadata)
-      VALUES ($1,$2,'retained_export_reserved',jsonb_build_object('manifestId',$3::text))`,[uuidv7(),requestId,id]);
+      VALUES ($1,$2,'retained_export_reserved',jsonb_build_object('manifestId',$3::text,'sha256',$4::text,'bytes',$5::integer))`,
+    [uuidv7(),requestId,id,hash,bytes.byteLength]);
     return {manifest: {id, object_key:key, package_hash:hash, unexpired:true, version:null}, completed:false};
   });
   if (!reservation) {
@@ -106,23 +107,38 @@ export async function prepareExportPublication(
   return {objectKey, packageHash, version:object.version};
 }
 
-export async function deferRetainedExportErasure(db: HyperdriveBinding, subjectId: string, requestId: string) {
-  return transaction(db,async client => {
-    const request = await client.query("SELECT id FROM privacy.requests WHERE id=$1 AND subject_id=$2 AND request_type='delete' FOR UPDATE",[requestId,subjectId]);
+export async function deferRetainedExportErasure(
+  db: HyperdriveBinding, bucket: R2Bucket | undefined, subjectId: string, requestId: string,
+) {
+  const generations = await query<{export_id:string; manifest_id:string; closed:boolean}>(db, `
+    SELECT r.id AS export_id, e.metadata->>'manifestId' AS manifest_id,
+      EXISTS (SELECT FROM privacy.request_events c WHERE c.request_id=r.id AND c.event_type='retained_export_reconciled'
+        AND c.metadata->>'manifestId'=e.metadata->>'manifestId' AND c.metadata->>'sha256'=e.metadata->>'sha256'
+        AND c.metadata->>'disposition'='purged' AND length(c.metadata->>'sourceVersion')>0
+        AND NOT EXISTS (SELECT FROM privacy.request_events published WHERE published.request_id=r.id AND published.event_type='completed'
+          AND published.metadata->>'objectKey'=($2::text||r.subject_id||'/'||r.id||'/'||(e.metadata->>'manifestId')||'.json')
+          AND published.metadata->>'version' IS DISTINCT FROM c.metadata->>'sourceVersion')) AS closed
+    FROM privacy.requests r JOIN privacy.request_events e ON e.request_id=r.id
+    WHERE r.subject_id=$1 AND r.request_type='export' AND e.event_type='retained_export_reserved'`, [subjectId,retainedExportPrefix]);
+  const manifests = await query(db,`SELECT 1 FROM privacy.requests r JOIN privacy.export_manifests m ON m.request_id=r.id
+    WHERE r.subject_id=$1 AND starts_with(m.object_key,$2) LIMIT 1`,[subjectId,retainedExportPrefix]);
+  let pending = Boolean(manifests.rowCount) || generations.rows.some(row => !row.closed);
+  if (!pending) {
+    for (const row of generations.rows) {
+      if (!bucket || await bucket.head(retainedExportKey(subjectId,row.export_id,row.manifest_id))) {
+        pending = true;
+        break;
+      }
+    }
+  }
+  if (!pending) return false;
+  await transaction(db, async client => {
+    const request = await client.query("SELECT id FROM privacy.requests WHERE id=$1 AND subject_id=$2 AND request_type='delete' FOR UPDATE", [requestId,subjectId]);
     if (request.rowCount !== 1) throw new Error('privacy_delete_request_not_found');
-    const pending = await client.query(`SELECT 1 FROM privacy.requests r
-      WHERE r.subject_id=$1 AND r.request_type='export' AND (
-        EXISTS (SELECT FROM privacy.export_manifests m WHERE m.request_id=r.id
-          AND m.object_key=($2::text||r.subject_id||'/'||r.id||'/'||m.id||'.json'))
-        OR EXISTS (SELECT FROM privacy.request_events e WHERE e.request_id=r.id AND e.event_type='retained_export_reserved'
-          AND NOT EXISTS (SELECT FROM privacy.request_events closed WHERE closed.request_id=r.id
-            AND closed.event_type='retained_export_reconciled' AND closed.metadata->>'manifestId'=e.metadata->>'manifestId'))
-      ) LIMIT 1`,[subjectId,retainedExportPrefix]);
-    if (!pending.rowCount) return false;
-    await client.query("UPDATE privacy.requests SET state='processing' WHERE id=$1 AND state<>'completed'",[requestId]);
+    await client.query("UPDATE privacy.requests SET state='processing' WHERE id=$1 AND state<>'completed'", [requestId]);
     await client.query(`INSERT INTO privacy.request_events(id,request_id,event_type)
       SELECT $1,$2,'private_storage_reconciliation_pending'
-      WHERE NOT EXISTS(SELECT FROM privacy.request_events WHERE request_id=$2 AND event_type='private_storage_reconciliation_pending')`,[uuidv7(),requestId]);
-    return true;
+      WHERE NOT EXISTS(SELECT FROM privacy.request_events WHERE request_id=$2 AND event_type='private_storage_reconciliation_pending')`, [uuidv7(),requestId]);
   });
+  return true;
 }
