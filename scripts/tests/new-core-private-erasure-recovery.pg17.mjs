@@ -6,7 +6,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import pg from 'pg';
 import { uuidv7 } from '@lythaus/security';
-import { applyHoldRequest, cleanup, digest, erase, installJournal, recordHoldRequest, recoverPrivate, registerSource } from './helpers/new-core-private-erasure-recovery.mjs';
+import { applyHoldRequest, cleanup, digest, erase, installJournal, overdueReconciliation, recordHoldRequest, recoverPrivate, registerSource } from './helpers/new-core-private-erasure-recovery.mjs';
 
 const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve('wrangler/package.json'))('miniflare');
@@ -190,6 +190,8 @@ test('private recovery journal and immutable R2 receipts on disposable PostgreSQ
       });
       await assert.rejects(run(f),/original_delete_ack_lost/);
       assert.equal((await state(f)).phase,'admitted');
+      await root.query("UPDATE recovery_trial.intents SET delete_started_at=delete_started_at-interval '6 minutes' WHERE id=$1",[f.id]);
+      assert.deepEqual((await overdueReconciliation(root)).find(item=>item.id===f.id),{id:f.id,operation:'source_delete'});
       hooks.delete(f.id);
       assert.equal(await run(f,'erase','eraser-b'),'held');
       assert.equal(countDeletes(f),1);
@@ -266,7 +268,7 @@ test('private recovery journal and immutable R2 receipts on disposable PostgreSQ
         deleteOriginal:()=>assert.fail('must preserve original')}), /checksum|SHA-256|BadDigest|digest/i);
       assert.equal(await reader.head(f.id),null);
       assert.deepEqual(await original(f),f.bytes);
-      assert.equal(await run(f),'removed');
+      await assert.rejects(run(f),/private_upload_outcome_unknown/);
       hooks.set(other.id,async phase=>{
         if(phase==='before-final-source-check') await vault.put(other.id,other.bytes);
       });
@@ -278,6 +280,51 @@ test('private recovery journal and immutable R2 receipts on disposable PostgreSQ
       await assert.rejects(registerSource(root,source,lost),{code:'23505'});
       await assert.rejects(run(lost),/unknown_intent/);
       assert.deepEqual(await original(lost),lost.bytes);
+    });
+    await t.test('late private PUT after timeout cannot be retried or abandoned based on absence',async()=>{
+      const f=await fixture(), release=Promise.withResolvers();
+      let delayedWrite, submissions=0;
+      const delayed = {
+        head:key=>vault.head(key),
+        put:(key,bytes,options)=>{
+          submissions++;
+          delayedWrite=release.promise.then(()=>vault.put(key,bytes,options));
+          throw new Error('disconnected_during_upload');
+        },
+      };
+      await assert.rejects(erase(root,f.id,{source,vault:delayed,verifier:reader,
+        deleteOriginal:()=>assert.fail('source must remain intact')}),/disconnected_during_upload/);
+      assert.equal(await reader.head(f.id),null);
+      await age(f);
+      await assert.rejects(run(f,'erase','eraser-b'),/private_upload_outcome_unknown/);
+      assert.equal(await run(f,'cleanup'),'reconcile_pending_upload');
+      assert.equal((await state(f)).phase,'copying');
+      assert.deepEqual(await original(f),f.bytes);
+      await root.query("UPDATE recovery_trial.intents SET put_started_at=put_started_at-interval '6 minutes' WHERE id=$1",[f.id]);
+      assert.deepEqual((await overdueReconciliation(root)).find(item=>item.id===f.id),{id:f.id,operation:'private_upload'});
+      release.resolve();
+      const uploaded=await delayedWrite;
+      assert.equal(await run(f),'removed');
+      assert.equal((await state(f)).copy_version,uploaded.version);
+      assert.equal(countDeletes(f),1);
+      assert.equal(submissions,1);
+      assert.equal(await run(f,'cleanup'),'deferred');
+      await age(f);
+      assert.equal(await run(f,'cleanup'),'cleaned');
+      assert.equal(await reader.head(f.id),null);
+      assert.equal((await overdueReconciliation(root)).some(item=>item.id===f.id),false);
+    });
+    await t.test('interruption before durable upload admission expires without a storage write',async()=>{
+      const f=await fixture();
+      hooks.set(f.id,phase=>{if(phase==='before-copy')throw new Error('interrupted_before_upload');});
+      await assert.rejects(run(f),/interrupted_before_upload/);
+      assert.equal((await state(f)).put_started_at,null);
+      assert.equal(await reader.head(f.id),null);
+      hooks.delete(f.id);
+      await age(f);
+      assert.equal(await run(f,'cleanup'),'abandoned');
+      assert.deepEqual(await original(f),f.bytes);
+      assert.equal(countDeletes(f),0);
     });
     await t.test('a durable pending hold wins before purge admission even before the hold is applied',async()=>{
       const f=await fixture(), unrelated=await fixture(), request=uuidv7();
@@ -334,6 +381,8 @@ test('private recovery journal and immutable R2 receipts on disposable PostgreSQ
         if (phase==='after-cleanup-delete') throw new Error('uncertain_purge');
       });
       await assert.rejects(run(f,'cleanup'),/uncertain_purge/);
+      await root.query("UPDATE recovery_trial.intents SET cleanup_started_at=cleanup_started_at-interval '6 minutes' WHERE id=$1",[f.id]);
+      assert.deepEqual((await overdueReconciliation(root)).find(item=>item.id===f.id),{id:f.id,operation:'private_purge'});
       assert.equal(await reader.head(f.id),null);
       assert.equal((await root.query('SELECT FROM recovery_trial.hold_intake WHERE id=$1 AND applied_at IS NULL',[request])).rowCount,1);
       await assert.rejects(hold(f),{code:'55P03'});
