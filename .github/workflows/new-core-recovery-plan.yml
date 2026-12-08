@@ -1,0 +1,70 @@
+name: New-core recovery inventory
+run-name: Read new-core recovery inventory for ${{ inputs.backup_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      control_sha:
+        description: Exact reviewed protected main SHA
+        required: true
+        type: string
+      backup_id:
+        description: Exact destination backup ID
+        required: true
+        type: string
+      window_start:
+        description: Proposed two-hour rehearsal start in UTC (YYYY-MM-DDTHH:mm:ss.sssZ)
+        required: true
+        type: string
+      confirm_read_only:
+        description: Read provider metadata only
+        required: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  inventory:
+    if: inputs.confirm_read_only && github.ref == 'refs/heads/main' && github.ref_protected && github.actor_id == '211295889' && github.repository_id == '1010752912'
+    name: Read new-core restore inventory
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Require current first-attempt owner dispatch on reviewed main
+        env:
+          CONTROL_SHA: ${{ inputs.control_sha }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = AsoraKK/Lythaus
+          test "$GITHUB_ACTOR" = AsoraKK
+          test "$GITHUB_TRIGGERING_ACTOR" = AsoraKK
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          [[ "$CONTROL_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$CONTROL_SHA" = "$GITHUB_SHA"
+          test "$CONTROL_SHA" = "$(git rev-parse HEAD)"
+          test "$CONTROL_SHA" = "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq 'select(.protected == true) | .commit.sha')"
+      - name: Inspect branch, snapshot, target availability, rates and public credential policy
+        env:
+          BACKUP_ID: ${{ inputs.backup_id }}
+          WINDOW_START: ${{ inputs.window_start }}
+          PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/ci/one-cutover-recovery-plan.mjs --control-sha "$GITHUB_SHA" \
+            --backup-id "$BACKUP_ID" --window-start "$WINDOW_START" > "$RUNNER_TEMP/recovery-inventory.json"
+          {
+            echo '### Recovery inventory'
+            echo 'The protected read returns metadata only. Both real-data restores require separate evidence.'
+            echo '~~~json'
+            cat "$RUNNER_TEMP/recovery-inventory.json"
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
