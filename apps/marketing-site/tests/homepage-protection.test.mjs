@@ -41,7 +41,7 @@ const allocatedJobsDiagnosticFiles = new Map([
   // Exact comment hooks independently reviewed at 211f0e064b501ec6ed680c891ee36bd3e38d8a41.
   // PR #1127 adds independently reviewed, default-off feedback and privacy hooks.
   // This combined draft includes generation-specific recovery and deferred monthly error propagation.
-  ['apps/lythaus-jobs/src/index.ts', 'e2e232b4c7ae6eab77af56ae774e0b8d82ebfcf2'],
+  ['apps/lythaus-jobs/src/index.ts', '9a0ea08fd9a9d47235373923d7d37453c6d87a57'],
   // Ordinary links retain their token/password form while invitations require the matching address.
   ['apps/lythaus-public-api/src/index.ts', '4c5426f5016648154e1b47dde71c7d49e45e6942'],
   ['apps/lythaus-jobs/src/reputation-session-diagnostic.ts', '058811914e95c404369a31d696c834b4d43d77f8'],
@@ -1435,7 +1435,8 @@ test('erasure allocations require the exact Jobs and beta purge bytes and reject
   const erasureOnly = '465365fb372afb867ceda8af739068a5bee6ce38';
   const previousCombined = '4fb252a1d287d0f780b92a895d9794cc0af956ad';
   const recoveryOnly = '7128517a0a49ab996c5cc9eea97a169259047be7';
-  for (const previous of [oldJobs, beforeObjectHoldChecks, monthlyOnly, erasureOnly, previousCombined, recoveryOnly]) {
+  for (const previous of [oldJobs, beforeObjectHoldChecks, monthlyOnly, erasureOnly, previousCombined, recoveryOnly,
+    'e2e232b4c7ae6eab77af56ae774e0b8d82ebfcf2', '1719a19c42478f070ba0271967556213bccd2da7']) {
     assert.throws(() => assertAllocatedJobsDiagnosticFile(jobs, previous), assert.AssertionError);
   }
   assert.throws(() => assertBetaPurgeAllocation(betaPurgeFile, upstreamBeta, upstreamBeta), assert.AssertionError);
