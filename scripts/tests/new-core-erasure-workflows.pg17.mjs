@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, test, mock } from 'node:test';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
@@ -157,6 +157,17 @@ test('four-pool serving intake, real export workflow and deferred storage cleanu
     assert.equal(git('status','--porcelain','--untracked-files=no'),'');
     servingPublic = (await import(pathToFileURL(join(checkout,'apps/lythaus-public-api/src/index.ts')).href)).default;
   }
+  const reviewCheckout = process.env.FOUR_POOL_REVIEW_PUBLIC_WORKTREE;
+  let reviewedPublic;
+  if (reviewCheckout) {
+    assert.ok(servingPublic, 'run the unchanged serving control alongside the reviewed candidate');
+    const src = 'apps/lythaus-public-api/src/index.ts';
+    const git = (...args) => execFileSync('git',['-C',reviewCheckout,...args],{encoding:'utf8'}).trim();
+    assert.equal(git('rev-parse','HEAD'),'2961ad91f9ad62ff3276f87195b0a7a821b559e1');
+    assert.equal(git('diff','--name-only','HEAD'),src);
+    assert.equal(git('hash-object','--path='+src,src),'4f182e2a761788b9742e9e4c7a34cafcdf4c36b6');
+    reviewedPublic = (await import(pathToFileURL(join(reviewCheckout,src)).href)).default;
+  }
   const publicEnv = {...pub,...env,PRIVATE_EXPORTS:exports};
   const jobsEnv = {...jobsConfig,...env,PRIVATE_EXPORTS:exports};
   const api = (method,path,body,bearer=token,handler=publicApi) => handler.fetch(new Request('https://api.lythaus.test'+path,{
@@ -238,12 +249,37 @@ test('four-pool serving intake, real export workflow and deferred storage cleanu
   const other=await subject();
   const otherToken=await signAccessToken({userId:other.id,privateKeyPem:signingKey,keyId});
   assert.equal((await api('GET',path,undefined,otherToken)).status,404);
-  if (servingPublic) {
-    const delivered = await api('GET',path,undefined,token,servingPublic);
+  for (const handler of [servingPublic, reviewedPublic].filter(Boolean)) {
+    const delivered = await api('GET',path,undefined,token,handler);
     assert.equal(delivered.status,200);
     assert.equal(delivered.headers.get('x-content-sha256'),manifest.package_hash);
     assert.equal(await delivered.text(),originalBytes);
-    assert.equal((await api('GET',path,undefined,otherToken,servingPublic)).status,404);
+    assert.equal((await api('GET',path,undefined,otherToken,handler)).status,404);
+  }
+  if (reviewedPublic) {
+    const ordinary = await (await exports.get(legacyKey)).text();
+    const ordinaryDigest = createHash('sha256').update(ordinary).digest('hex');
+    await sql('UPDATE privacy.export_manifests SET object_key=$2,package_hash=$3 WHERE id=$1',[manifest.id,legacyKey,ordinaryDigest]);
+    const headers = [];
+    for (const handler of [servingPublic,reviewedPublic]) {
+      const delivered = await api('GET',path,undefined,token,handler);
+      assert.equal(delivered.status,200);
+      assert.equal(await delivered.text(),ordinary);
+      assert.equal(delivered.headers.get('x-content-sha256'),ordinaryDigest);
+      assert.ok(delivered.headers.get('x-correlation-id'));
+      headers.push([...delivered.headers].filter(([name])=>name!=='x-correlation-id'));
+    }
+    assert.deepEqual(headers[1],headers[0]);
+    await sql('UPDATE privacy.export_manifests SET object_key=$2 WHERE id=$1',[manifest.id,key+'.unknown-generation']);
+    let reads = 0;
+    publicEnv.PRIVATE_EXPORTS = {get(){ reads++; throw new Error('unexpected_storage_read'); }};
+    try {
+      assert.equal((await api('GET',path,undefined,token,reviewedPublic)).status,503);
+      assert.equal(reads,0);
+    } finally {
+      publicEnv.PRIVATE_EXPORTS = exports;
+    }
+    await sql('UPDATE privacy.export_manifests SET object_key=$2,package_hash=$3 WHERE id=$1',[manifest.id,key,manifest.package_hash]);
   }
   assert.equal((await freshExport(alternative,{subjectId,requestId})).state,'completed');
   assert.equal((await exports.head(key)).version,original.version);
@@ -263,13 +299,20 @@ test('four-pool serving intake, real export workflow and deferred storage cleanu
     assert.equal(changed.headers.get('x-content-sha256'),await value('SELECT package_hash FROM privacy.export_manifests WHERE request_id=$1',[damagedRequest.requestId]));
     assert.equal(await changed.text(),'fixture-corruption');
   }
+  if (reviewedPublic) {
+    const changed = await api('GET','/api/privacy/requests/'+damagedRequest.requestId+'/export',undefined,damagedToken,reviewedPublic);
+    assert.equal(changed.status,500);
+    assert.equal((await changed.text()).includes('fixture-corruption'),false);
+  }
   await assert.rejects(freshExport(alternative,damagedRequest),/privacy_export_unverified/);
   await sql('DELETE FROM privacy.export_manifests WHERE request_id=$1',[damagedRequest.requestId]);
   assert.equal((await freshDelete(await requestFor(damagedOwner.id,'delete'))).state,'processing');
   assert.equal(await value('SELECT count(*)::int FROM privacy.deletion_tombstones WHERE subject_id=$1',[damagedOwner.id]),0);
   await sql("UPDATE privacy.export_manifests SET expires_at=now()-interval '1 minute' WHERE id=$1",[manifest.id]);
   assert.equal((await api('GET',path)).status,404);
-  if (servingPublic) assert.equal((await api('GET',path,undefined,token,servingPublic)).status,404);
+  for (const handler of [servingPublic,reviewedPublic].filter(Boolean)) {
+    assert.equal((await api('GET',path,undefined,token,handler)).status,404);
+  }
   await jobs.reconcileExpiredExports(alternative);
   assert.equal((await exports.head(key)).version,original.version);
   const deletion=await requestFor(subjectId,'delete');
