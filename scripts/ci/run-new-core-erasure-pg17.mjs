@@ -148,8 +148,11 @@ async function rehearsal(port, password, reduced, containerId) {
     const test = (...args) => execFileSync(process.execPath,
       ['--experimental-strip-types', '--experimental-test-module-mocks', '--test', ...args],
       { env, stdio: 'inherit', windowsHide: true });
-    if (!reduced) test('--test-timeout=90000', 'scripts/tests/no-import-source-work.pg17.mjs');
-    if (!reduced) test('--test-name-pattern=four-pool', 'scripts/tests/new-core-erasure-workflows.pg17.mjs');
+    if (!reduced) {
+      test('scripts/tests/new-core-native-service-paths.pg17.mjs');
+      test('--test-timeout=90000', 'scripts/tests/no-import-source-work.pg17.mjs');
+      test('--test-name-pattern=four-pool', 'scripts/tests/new-core-erasure-workflows.pg17.mjs');
+    }
     if (fourPoolOnly) {
       test('scripts/tests/new-core-existing-read-routes.pg17.mjs');
       return;
