@@ -137,6 +137,61 @@ async function retainedExportBucket(t) {
   return storage.getR2Bucket('EXPORTS','four-pool');
 }
 
+test('four-pool export retries preserve ordinary history and reject mixed retained generations',async t=>{
+  const {id:subjectId} = await subject();
+  const requestId = uuidv7(), canonical = `exports/${subjectId}/${requestId}/g1.json`;
+  await sql("INSERT INTO privacy.requests(id,subject_id,request_type,state,completed_at) VALUES($1,$2,'export','completed',now())",[requestId,subjectId]);
+  t.after(async()=>{
+    await sql('DELETE FROM privacy.export_manifests WHERE request_id=$1',[requestId]);
+    await sql('DELETE FROM privacy.request_events WHERE request_id=$1',[requestId]);
+  });
+  const insert = (id,key,hash,offset) => sql(`INSERT INTO privacy.export_manifests(id,request_id,object_key,package_hash,expires_at)
+    VALUES($1,$2,$3,$4,clock_timestamp()+$5::integer*interval '1 day')`,[id,requestId,key,hash,offset]);
+  const latestId=uuidv7(), latestKey=`exports/${subjectId}/${requestId}/legacy.json`, latestHash='b'.repeat(64);
+  await insert(uuidv7(),canonical,'a'.repeat(64),1);
+  await insert(latestId,latestKey,latestHash,2);
+  const lookups=[];
+  const bindings={...env,ERASURE_RECOVERY:{async fetch(request) {
+    assert.equal(new URL(request.url).pathname,'/lookup');
+    lookups.push(request.headers.get('x-source-key'));
+    return Response.json({version:'ordinary-fixture',sha256:latestHash});
+  }}};
+  const run = () => new jobs.AccountExportWorkflow({},bindings).run({instanceId:uuidv7(),payload:{requestId,subjectId}},
+    {async do(name,...args){return args.at(-1)();},async sleep(){}});
+  const manifestState = async ()=>(await sql('SELECT id,expires_at FROM privacy.export_manifests WHERE request_id=$1 ORDER BY id',[requestId])).rows;
+  const before = await manifestState();
+  assert.equal((await run()).state,'completed');
+  assert.deepEqual(lookups,[latestKey]);
+  assert.deepEqual(await manifestState(),before);
+  assert.deepEqual(await value("SELECT metadata FROM privacy.request_events WHERE request_id=$1 AND event_type='completed'",[requestId]),
+    {objectKey:canonical,packageHash:latestHash});
+  await sql("UPDATE privacy.export_manifests SET expires_at=expires_at-interval '4 days' WHERE request_id=$1",[requestId]);
+  const expired=await manifestState();
+  assert.equal((await run()).state,'completed');
+  assert.deepEqual(lookups,[latestKey]);
+  assert.deepEqual(await manifestState(),expired);
+  assert.equal(await value("SELECT count(*)::int FROM privacy.export_manifests WHERE request_id=$1 AND expires_at>clock_timestamp()",[requestId]),0);
+
+  const retainedId=uuidv7(), retainedHash='c'.repeat(64);
+  const retainedKey=`new-core/retained-exports-v1/${subjectId}/${requestId}/${retainedId}.json`;
+  await insert(retainedId,retainedKey,retainedHash,-7);
+  await assert.rejects(run(),/privacy_export_manifest_unreconciled/);
+  assert.deepEqual(lookups,[latestKey]);
+  await sql(`INSERT INTO privacy.request_events(id,request_id,event_type,metadata)
+    VALUES($1,$2,'retained_export_reserved',jsonb_build_object('manifestId',$3::text,'sha256',$4::text))`,
+    [uuidv7(),requestId,retainedId,retainedHash]);
+  for (const offset of [-7,7]) {
+    await sql("UPDATE privacy.export_manifests SET expires_at=clock_timestamp()+$2::integer*interval '1 day' WHERE id=$1",[retainedId,offset]);
+    const mixed=await manifestState();
+    await assert.rejects(run(),/privacy_export_manifest_unreconciled/);
+    assert.deepEqual(await manifestState(),mixed);
+    assert.deepEqual(lookups,[latestKey]);
+  }
+  await sql('DELETE FROM privacy.export_manifests WHERE id=$1',[retainedId]);
+  await assert.rejects(run(),/privacy_export_manifest_unreconciled/);
+  assert.deepEqual(lookups,[latestKey]);
+});
+
 test('four-pool serving intake, real export workflow and deferred storage cleanup', async t => {
   assert.deepEqual((await sql("SELECT to_regnamespace('private_recovery') IS NULL AS absent_schema, to_regrole('lythaus_erasure_recovery') IS NULL AS absent_role")).rows,
     [{absent_schema:true,absent_role:true}]);

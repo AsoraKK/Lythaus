@@ -49,16 +49,28 @@ export async function prepareExportPublication(
   const hash = !service && retainOriginals ? await sha256Hex(bytes) : null;
   const reservation = await transaction(db, async client => {
     const state = await lockExportPublication(client, subjectId, requestId);
-    const {rows} = await client.query<ExportManifest>(`
+    const {rows: [manifest]} = await client.query<ExportManifest & {multiple: boolean; any_retained: boolean}>(`
       SELECT m.id, m.package_hash, m.object_key, m.expires_at > clock_timestamp() AS unexpired,
+        count(*) OVER () > 1 AS multiple, bool_or(starts_with(m.object_key,$2)) OVER () AS any_retained,
         (SELECT e.metadata->>'version' FROM privacy.request_events e
           WHERE e.request_id=m.request_id AND e.event_type='completed' ORDER BY e.id LIMIT 1) AS version
-      FROM privacy.export_manifests m WHERE m.request_id=$1 ORDER BY m.id LIMIT 2`, [requestId]);
-    if (rows.length > 1 || (!rows.length && state === 'completed')) throw new Error('privacy_export_manifest_unreconciled');
-    if (rows.length === 1) return {manifest: rows[0], completed: state === 'completed'};
+      FROM privacy.export_manifests m WHERE m.request_id=$1 ORDER BY m.expires_at DESC LIMIT 1`, [requestId,retainedExportPrefix]);
+    const reservations = await client.query<{manifest_id:string; sha256:string}>(`
+      SELECT metadata->>'manifestId' AS manifest_id, metadata->>'sha256' AS sha256 FROM privacy.request_events
+        WHERE request_id=$1 AND event_type='retained_export_reserved' LIMIT 2`, [requestId]);
+    if (manifest?.any_retained || reservations.rows.length) {
+      const claim = reservations.rows[0];
+      if (!manifest || manifest.multiple || reservations.rows.length !== 1 || claim.manifest_id !== manifest.id
+        || claim.sha256 !== manifest.package_hash || manifest.object_key !== retainedExportKey(subjectId, requestId, manifest.id))
+        throw new Error('privacy_export_manifest_unreconciled');
+      return {manifest, completed:state === 'completed'};
+    }
+    if (state === 'completed') {
+      if (!manifest) throw new Error('privacy_export_manifest_unreconciled');
+      return {manifest, completed:true};
+    }
     if (!hash) return null;
-    const previous = await client.query("SELECT 1 FROM privacy.request_events WHERE request_id=$1 AND event_type='retained_export_reserved' LIMIT 1",[requestId]);
-    if (previous.rowCount) throw new Error('privacy_export_manifest_unreconciled');
+    if (manifest) throw new Error('privacy_export_manifest_unreconciled');
     const id = uuidv7();
     const key = retainedExportKey(subjectId, requestId, id);
     await client.query(`INSERT INTO privacy.export_manifests(id,request_id,object_key,package_hash,expires_at)
@@ -75,15 +87,15 @@ export async function prepareExportPublication(
 
   const {manifest, completed} = reservation;
   const {object_key:objectKey, package_hash:packageHash} = manifest;
+  if (!objectKey.startsWith(retainedExportPrefix)) {
+    if (manifest.unexpired) {
+      const generation = await findRecoverySource(service, {bucket:'exports', key:objectKey, subjectId});
+      if (generation?.sha256 !== packageHash) throw new Error('privacy_export_manifest_unreconciled');
+    }
+    return {objectKey:`exports/${subjectId}/${requestId}/g1.json`, packageHash};
+  }
   if (!manifest.unexpired) {
     if (!completed) throw new Error('privacy_export_reservation_expired');
-    return {objectKey, packageHash};
-  }
-  if (objectKey !== retainedExportKey(subjectId, requestId, manifest.id)) {
-    if (!completed || objectKey !== `exports/${subjectId}/${requestId}/g1.json`)
-      throw new Error('privacy_export_manifest_unreconciled');
-    const existing = await findRecoverySource(service, {bucket:'exports', key:objectKey, subjectId});
-    if (existing?.sha256 !== packageHash) throw new Error('privacy_export_manifest_unreconciled');
     return {objectKey, packageHash};
   }
 
