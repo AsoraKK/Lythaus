@@ -13,14 +13,22 @@ import { createRequire } from 'node:module';
 import { extname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const [directory, port] = process.argv.slice(2);
+const [directory, port, mode] = process.argv.slice(2);
+assert.ok(!mode || mode === '--admin-candidate');
+const adminCandidate = mode === '--admin-candidate';
 assert.ok(directory && /^\d{4,5}$/.test(port) && Number(port) <= 65535);
 const source = resolve(directory);
 const git = (...args) => execFileSync('git',['-C',source,...args],{encoding:'utf8'}).trimEnd();
 const serving = '2961ad91f9ad62ff3276f87195b0a7a821b559e1';
 const coordinator = '7f87794ba454f270bda5257b8af76b1f6c4a7013';
 assert.equal(git('rev-parse','HEAD'),serving);
-assert.equal(git('status','--porcelain','--untracked-files=normal'),'');
+if (adminCandidate) {
+  const policy = 'apps/lythaus-admin-api/src/admin-access-runtime-policy.ts';
+  const wrapper = 'apps/lythaus-admin-api/src/bootstrap-wrapper.ts';
+  assert.deepEqual(git('status','--porcelain','--untracked-files=normal').split(/\r?\n/),[' M '+policy,' M '+wrapper]);
+  assert.equal(git('hash-object','--path='+policy,policy),'e1252abd31937e8405e72a8efee18121b3de7939');
+  assert.equal(git('hash-object','--path='+wrapper,wrapper),'24213606c8a7c85a9da7fadb2644bb0c971f7971');
+} else assert.equal(git('status','--porcelain','--untracked-files=normal'),'');
 assert.equal(process.version,'v22.23.4');
 assert.equal(git('rev-parse',serving+':package-lock.json'),'dd9d70a13e5c690e34affb0bce61050df7b234d0');
 assert.equal(git('rev-parse',serving+':apps/control-panel/package-lock.json'),'667b455cd64c2788f209c685ac9a8d3a4afe8c14');
@@ -82,11 +90,11 @@ globalThis.fetch=async request=>{
 };
 const actor='019b0000-0000-7000-8000-000000000001';
 const caseId='019b0000-0000-7000-8000-000000000002';
-function assertion(subject) {
+function assertion(subject, overrides = {}) {
   const now=Math.floor(Date.now()/1000);
   const pack=x=>Buffer.from(JSON.stringify(x)).toString('base64url');
   const header=pack({alg:'RS256',kid:'fixture'});
-  const body=pack({sub:subject,iss:issuer,aud:audience,iat:now,exp:now+120});
+  const body=pack({sub:subject,iss:issuer,aud:audience,iat:now,exp:now+120,...overrides});
   const payload=header+'.'+body;
   return payload+'.'+sign('sha256',Buffer.from(payload),pair.privateKey).toString('base64url');
 }
@@ -108,12 +116,13 @@ async function seed(client,side) {
 }
 const api=(await import(pathToFileURL(resolve(source,'apps/lythaus-admin-api/src/bootstrap-wrapper.ts')).href)).default;
 const origin='https://admin.lythaus.co';
+const candidateVersion='00000000-0000-4000-8000-000000000012', candidateTag='d'.repeat(40);
 async function invoke(side,incoming) {
   const connectionString=url('fixture_'+side,'fixture_admin');
   return api.fetch(incoming,{
     ACCESS_TEAM_DOMAIN:'access.fixture.invalid',ACCESS_AUDIENCES:audience,ACCESS_JWKS_URL:jwksPath,ACCESS_SUBJECT_HMAC_KEY:key,
     CORS_ALLOWED_ORIGINS:origin,EXPECTED_HOSTNAMES:'admin.lythaus.co,admin-api.lythaus.co',
-    WORKER_VERSION:{id:'synthetic',tag:serving},DB_ADMIN_FRESH:{connectionString},
+    WORKER_VERSION:adminCandidate ? {id:candidateVersion,tag:candidateTag} : {id:'synthetic',tag:serving},DB_ADMIN_FRESH:{connectionString},
   });
 }
 async function request(side,path,subject,status) {
@@ -172,8 +181,13 @@ async function visitFlags() {
       assert.match(res.headers.get('content-type'),/application\/json/);
       assert.equal(res.headers.get('cache-control'),'private, no-store');
       assert.ok(res.headers.get('x-correlation-id'));
-      assert.deepEqual([...res.headers.keys()].filter(name=>!name.startsWith('access-control-') && name!=='vary'),
-        ['cache-control','content-type','x-correlation-id']);
+      const expected=['cache-control','content-type','x-correlation-id'];
+      if (adminCandidate) {
+        expected.push('x-lythaus-source-sha','x-lythaus-worker-version');
+        assert.equal(res.headers.get('x-lythaus-source-sha'),candidateTag);
+        assert.equal(res.headers.get('x-lythaus-worker-version'),candidateVersion);
+      }
+      assert.deepEqual([...res.headers.keys()].filter(name=>!name.startsWith('access-control-') && name!=='vary'),expected);
     }
     const health=results.get('/api/admin/health').body;
     assert.equal(health.status,'ok'); assert.ok(Number.isFinite(Date.parse(health.database.database_time)));
@@ -198,10 +212,19 @@ try {
   assert.equal((await request('new','moderation/cases',undefined,401)).error,'access_required');
   assert.equal((await request('new','moderation/cases','outsider',403)).error,'admin_role_required');
   assert.equal((await request('old','moderation/cases','new-admin',403)).error,'admin_role_required');
+  if (adminCandidate) {
+    for (const claims of [{sub:undefined,email:'new-admin'},{sub:' '},{iss:issuer+'/wrong'},{aud:'wrong'},{exp:undefined}]) {
+      const response=await invoke('new',new Request(origin+'/api/admin/moderation/cases',{headers:{
+        origin,'cf-access-jwt-assertion':assertion('new-admin',claims),
+      }}));
+      assert.equal(response.status,401);
+      assert.equal(response.headers.has('x-lythaus-worker-version'),false);
+    }
+  }
   assert.deepEqual(await counts(oldDb),oldBaseline); assert.deepEqual(await counts(newDb),newBaseline);
   await visitFlags();
   assert.deepEqual(await counts(oldDb),oldBaseline); assert.deepEqual(await counts(newDb),{...newBaseline,requests:2});
   console.log(JSON.stringify({workers:4,syntheticBindingChanges:6,pagesHeadersAndRedirectsPinned:true,
-    syntheticBrowserFlags:'empty-state-rendered',apiProvenanceHeaders:false,
+    syntheticBrowserFlags:'empty-state-rendered',apiProvenanceHeaders:adminCandidate,signedClaimsRejections:adminCandidate ? 5 : 0,
     unauthorized:401,nonmember:403,moderation:200,health:200,oldCases:1,newCases:0,newRateLimitWrites:2,oldWrites:0}));
 } finally { for (const client of clients.reverse()) await client.end(); }
