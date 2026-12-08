@@ -161,12 +161,15 @@ export async function sendTransactionalEmail(env: TransactionalEmailRelayEnv, me
 
 async function claimTransactionalEmails(env: TransactionalEmailRelayEnv, database: EmailDatabase, outboxId?: string): Promise<ClaimedEmail[]> {
   return database.transaction(env.DB_JOBS_FRESH, async (client) => {
+    const targetedCleanup = outboxId && env.CLEAN_CUTOVER_QUEUE_ADMISSION === 'destination-outbox';
     await client.query(
       `UPDATE system.transactional_email_outbox
           SET state = 'failed', terminal_at = now(), updated_at = now(),
               delivery_envelope_ciphertext = NULL, delivery_envelope_encryption_key_version = NULL,
               provider_error_code = 'E_DELIVERY_ACCEPTANCE_UNKNOWN', provider_error_category = 'unknown'
-        WHERE state = 'processing' AND updated_at < now() - interval '5 minutes'`,
+        WHERE state = 'processing' AND updated_at < now() - interval '5 minutes'
+          ${targetedCleanup ? 'AND id = $1::uuid' : ''}`,
+      targetedCleanup ? [outboxId] : [],
     );
     const result = await client.query<ClaimedEmail>(
       `WITH claimable AS (
@@ -318,12 +321,17 @@ export async function dispatchTransactionalEmailQueueMessage(env: TransactionalE
   if (env.TRANSACTIONAL_EMAIL_DISPATCH_ENABLED !== 'true') return { retryAfterSeconds: 60 };
   const message = await verifyTransactionalEmailDispatchMessage(body, env.TRANSACTIONAL_EMAIL_ENCRYPTION_KEY_V1 ?? '');
   if (!message) return { retryAfterSeconds: 60 };
+  if (env.CLEAN_CUTOVER_QUEUE_ADMISSION !== undefined && env.CLEAN_CUTOVER_QUEUE_ADMISSION !== 'destination-outbox') return { retryAfterSeconds: 60 };
   const [row] = await claimTransactionalEmails(env, database, message.outboxId);
   if (row) await deliverClaimedEmail(env, row, database);
   const result = await database.query<{ state: string; retry_after_seconds: number }>(env.DB_JOBS_FRESH,
     `SELECT state,GREATEST(1,CEIL(EXTRACT(EPOCH FROM next_attempt_at-clock_timestamp())))::integer AS retry_after_seconds
        FROM system.transactional_email_outbox WHERE id=$1`, [message.outboxId]);
   const state = result.rows[0];
+  if (!state && env.CLEAN_CUTOVER_QUEUE_ADMISSION === 'destination-outbox') {
+    logEvent({service: 'lythaus-jobs', event: 'cutover_source_work_unmatched', channel: 'email_dispatch'});
+    return { retryAfterSeconds: 60 };
+  }
   if (state?.state === 'queued') return { retryAfterSeconds: state.retry_after_seconds };
   if (state?.state === 'processing') return { retryAfterSeconds: 60 };
   return { retryAfterSeconds: null };

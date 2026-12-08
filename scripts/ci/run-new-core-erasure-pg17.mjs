@@ -152,6 +152,7 @@ async function rehearsal(port, password, reduced, containerId) {
     const test = (...args) => execFileSync(process.execPath,
       ['--experimental-strip-types', '--experimental-test-module-mocks', '--test', ...args],
       { env, stdio: 'inherit', windowsHide: true });
+    if (!reduced) test('--test-timeout=90000', 'scripts/tests/no-import-source-work.pg17.mjs');
     test('scripts/tests/new-core-erasure-lock-dependency.pg17.mjs');
     await root.query(readSql('proposals/new-core-privacy-deleted-status.sql.proposal'));
     await root.query(readSql('proposals/new-core-jobs-reputation-lock.sql.proposal'));

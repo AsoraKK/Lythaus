@@ -1713,6 +1713,20 @@ async function processAppealVoteLocked(message: QueueMessage, env: Env, eventId:
 async function processMessage(message: QueueMessage, env: Env): Promise<void> {
   const eventId = message.body.eventId ?? message.id;
   const eventType = message.body.eventType ?? 'unknown';
+  if (env.CLEAN_CUTOVER_QUEUE_ADMISSION !== undefined) {
+    if (env.CLEAN_CUTOVER_QUEUE_ADMISSION !== 'destination-outbox') throw new Error('queue_admission_configuration_invalid');
+    const owned = await query(env.DB_JOBS_FRESH,
+      `SELECT 1 FROM system.outbox_events
+        WHERE id=$1 AND event_type=$2 AND jsonb_build_object(
+          'eventId',id,'eventType',event_type,'actorId',actor_id,'correlationId',correlation_id,'payload',payload
+        )=$3::jsonb`,
+      [eventId,eventType,JSON.stringify(message.body)]);
+    if (owned.rowCount !== 1) {
+      logEvent({service: 'lythaus-jobs', event: 'cutover_source_work_unmatched', channel: 'outbox'});
+      message.retry();
+      return;
+    }
+  }
   const claimed = await query(env.DB_JOBS_FRESH,
     `INSERT INTO system.consumer_inbox (consumer_name, event_id, event_type, payload)
      VALUES ('lythaus-jobs', $1, $2, $3::jsonb)

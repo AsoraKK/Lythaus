@@ -1,5 +1,7 @@
 # Clean production database cutover
 
+The [8 December decision](new-core-2026-12-08-cutover-decision.md) records the evening serving inventory, fresh capacity measurements, actual recovery prerequisites and conditional next window.
+
 **7 December 2026. Production is still on old-core. The clean switch is requested and its release checks remain open.** Production will start from the existing schema and administrator on `lythaus/lythaus-new-core/main`. The previous old-data rehearsal, backup protection request and grant request are withdrawn. Do not export, restore, import or replay old-core records. Accounts, content, moderation history and outstanding work stored only on old-core will not appear on new-core. Old-core and its legal hold remain in place.
 
 ## Current decision
