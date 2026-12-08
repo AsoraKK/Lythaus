@@ -1,0 +1,88 @@
+name: Stage initial new-core production Admin grants
+
+on:
+  workflow_dispatch:
+    inputs:
+      control_sha:
+        description: Exact reviewed protected-main commit
+        required: true
+        type: string
+      stage_1_acl_sha256:
+        description: Verified database-only Stage 1 ACL fingerprint
+        required: true
+        type: string
+      target:
+        description: Only permitted database target
+        required: true
+        type: choice
+        options:
+          - lythaus/lythaus-new-core/main
+      confirm_stage_2:
+        description: Stage 3 schema grants and 38 column privileges on the credentialless group
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+
+env:
+  REQUESTED_CONTROL_SHA: ${{ inputs.control_sha }}
+  REQUESTED_STAGE_1_ACL: ${{ inputs.stage_1_acl_sha256 }}
+  REQUESTED_TARGET: ${{ inputs.target }}
+  REQUESTED_SCHEMA_SHA: '050b1d1a3e973b367c28eae9617840e5d4816573'
+  CONFIRM_STAGE_2: ${{ inputs.confirm_stage_2 }}
+  NODE_OPTIONS: ''
+  NODE_DEBUG: ''
+
+concurrency:
+  group: lythaus-new-core-schema-only
+  cancel-in-progress: false
+
+jobs:
+  verify-control:
+    name: Verify exact source and generate the Stage 2 approval text
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22'
+      - name: Verify owner dispatch and the existing grantor receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/new-core-production-admin-stage-2.mjs plan
+
+  stage-grants:
+    name: Stage migration-owned privileges on the credentialless group
+    needs: verify-control
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    environment: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 276b43265584ec0dc158e67cbdb13cb58ece75db
+          path: worker-source
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22'
+      - name: Install locked dependencies before provider credential injection
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Recheck exact approval and apply the reviewed migration-owned privileges
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL }}
+          PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
+        run: node scripts/ci/new-core-production-admin-stage-2.mjs apply

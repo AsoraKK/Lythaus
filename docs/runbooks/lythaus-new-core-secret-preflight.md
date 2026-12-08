@@ -126,3 +126,25 @@ as part of this read-only workflow.
 Sources: [GitHub manual dispatch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow),
 [deployment review and bypass](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments),
 [secret precedence](https://docs.github.com/en/actions/reference/security/secrets).
+
+### Production Admin Stage 2
+
+The separate `new-core-production-admin-stage-2.yml` workflow stages the initial Admin privilege profile on the credentialless `lythaus_production_admin` group. The initial Admin profile is limited to the reviewed diagnostic and read path. Production connectors and traffic retain their existing protected release steps.
+
+Before dispatch, confirm there is no competing schema, ACL, identity or cutover operation. Dispatch from protected `main` with the current reviewed `control_sha`, target `lythaus/lythaus-new-core/main`, `confirm_stage_2=true`, and `stage_1_acl_sha256=4aa673663ea1f299cca6a1c232eab2ae6d6874feab1bb9b1ad0641ef01025ee1`. The pinned read-only grantor receipt is run `47213485902`, job `144636827559`.
+
+The repository owner reviews the `production` environment job with the exact comment generated in the current run summary. The comment binds the control SHA, run ID and Stage 1 fingerprint. The run expires 30 minutes after dispatch. If the window closes, inspect any landed changes before requesting a fresh operation.
+
+The migration credential must authenticate as `lythaus_migrations` over verified TLS to the exact new-core primary. One transaction checks the Stage 1 ACL, group graph and current enrollment, applies the three schema grants and 38 column privileges, and checks the full reviewed ACL fingerprints before commit. The production Admin login still has zero application privileges.
+
+`STAGE_2_COMMITTED` is the success receipt. `stage2_commit_outcome_unknown` requires a read-only catalogue reconciliation before any retry. Compare the staged ACL `6bf74af03febe2e441c8889cebcbb7ba4b2fea8d063ad9c2691ecf2276155cea` and historical grants `697a9ce65e8bcd6761100d14d7bfa89c4c734db792884bc3fd619660a4c12181`, check the group is still unattached, and preserve the administrator, consumed latch and audit event. A Stage 3 decision may follow a separately reviewed read-back of that state.
+
+The [Stage 3 membership procedure](new-core-production-admin-stage-3.md) uses the existing console grantor and requires separate approval for the exact packet and UTC window.
+
+### Production service logins
+
+After this option lands on protected main, select `production-service-logins` in the existing secret preflight. Use the exact reviewed main SHA, schema SHA `050b1d1a3e973b367c28eae9617840e5d4816573`, target `lythaus/lythaus-new-core/main` and `confirm_read_only=true`. The existing production environment review releases the three checks. Each step receives only its own database URL and the provider metadata credential. It verifies the provider login, hostname-verified TLS, PostgreSQL session identity, primary branch, and the committed ACL and role graph in one read-only transaction.
+
+The step log reports each privilege, its expected value and its observed value. Runtime's product checks retain the existing distinction between prerequisite columns and proposed additions. Jobs checks each column read by the monthly feature flag query on protected main. Privacy checks its authorized membership and audit deletion privileges. Real inserts, updates and deletes run in the disposable PostgreSQL 17 rehearsal.
+
+The primary catalog on 7 December 2026 showed direct table DELETE privileges on 18 relations for Runtime and 21 for Jobs. Both roles lacked direct DELETE on users, memberships, audit events and legal holds. The blanket deletion check therefore blocks qualification under the current request. Review any intended operational exceptions against the application before changing this policy or the grants. Connector qualification, capacity, recovery and traffic approval remain separate.

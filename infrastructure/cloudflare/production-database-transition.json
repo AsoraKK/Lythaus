@@ -5,16 +5,55 @@
     "branchId": "xwkb9quljkzd",
     "originSha256": "30458dae9a257fc30c567ae95f44975fc766233fb11fc15d2542399bbdcd3558",
     "isolatedSchemaPhase": "clean-install",
-    "initialAdminPrivateDelivery": null,
+    "initialAdminPrivateDelivery": {
+      "databaseId": "87dbkhprjh30",
+      "branchId": "xwkb9quljkzd",
+      "roleId": "llz7lfnin3rf",
+      "custodianGitHubUserId": "211295889",
+      "destination": "production/LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL",
+      "privateIssuanceAndDeliveryAttested": true,
+      "attestationBodySha256": "c4c03cedbd6471a8c342f94b6d40023a6d27e01474bc805385137f3bea24170c",
+      "review": "https://github.com/AsoraKK/Lythaus/pull/1232#issuecomment-7351886097"
+    },
+    "initialAdminOverlayProposal": {
+      "profile": "initialAdminOnly",
+      "databaseId": "87dbkhprjh30",
+      "branchId": "xwkb9quljkzd",
+      "roleId": "llz7lfnin3rf",
+      "group": "lythaus_production_admin",
+      "before": {
+        "source": "https://github.com/AsoraKK/Lythaus/actions/runs/47103308704",
+        "jobId": "144242509086",
+        "controlSha": "47f36d330772399327441c20113b70cbd73b18da",
+        "workflow": ".github/workflows/lythaus-new-core-secret-preflight.yml",
+        "definitionSha256": "69769fb59964a84355d5cc24e8f6c1a23595076a3d1d5f39e45add3e58dff90e",
+        "rawGrantSha256": "65ae6c5e98cacafdd1de5fd58703bd5358a65b9f73781881ee35383debbb4513",
+        "globalAclSha256": "efcdc6151b54affcf1a5dd3aa0f2fcf9c1f369869a39404e7d72626218b44784"
+      },
+      "after": {
+        "source": "https://github.com/AsoraKK/Lythaus/actions/runs/47118248166",
+        "jobId": "144295127922",
+        "controlSha": "d2a42cf9ede46e8db1b1bb262f1dab2f21e2d386",
+        "workflow": ".github/workflows/lythaus-new-core-secret-preflight.yml",
+        "definitionSha256": "69769fb59964a84355d5cc24e8f6c1a23595076a3d1d5f39e45add3e58dff90e",
+        "rawGrantSha256": "697a9ce65e8bcd6761100d14d7bfa89c4c734db792884bc3fd619660a4c12181",
+        "globalAclSha256": "6bf74af03febe2e441c8889cebcbb7ba4b2fea8d063ad9c2691ecf2276155cea"
+      }
+    },
     "initialAdminGrantReceipt": null,
     "managedProductionRoles": {
-      "lythaus_admin": null,
+      "lythaus_admin": {
+        "roleId": "llz7lfnin3rf",
+        "providerName": "lythaus-production-admin",
+        "grantSha256": null,
+        "graphSha256": null
+      },
       "lythaus_privacy": null,
       "lythaus_runtime": null,
       "lythaus_jobs": null
     },
     "productionAdminDiagnostic": {
-      "managedRoleId": null
+      "managedRoleId": "llz7lfnin3rf"
     }
   }
 }
