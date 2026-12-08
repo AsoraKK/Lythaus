@@ -17,6 +17,7 @@ test('resuming real terminal balance cleanup needs the Jobs subject lock on the 
     assert.deepEqual(target, {marker:'disposable-erasure', helper:null});
     const subjectId = uuidv7(), requestId = uuidv7();
     await root.query("INSERT INTO identity.users(id,status) VALUES ($1,'deleted')", [subjectId]);
+    await root.query("INSERT INTO privacy.requests(id,subject_id,request_type) VALUES ($1,$2,'delete')", [requestId,subjectId]);
     await root.query("INSERT INTO trust.reputation_balances(user_id,points) VALUES ($1,31)", [subjectId]);
     const logins = JSON.parse(process.env.ERASURE_FIXTURE_LOGINS);
     function binding(group) {
@@ -34,6 +35,7 @@ test('resuming real terminal balance cleanup needs the Jobs subject lock on the 
       async do(name, action) {
         if (name === 'resolve-request') return requestId;
         if (name === 'evaluate-legal-holds') return {state:'proceed'};
+        if (name === 'check-retained-export-originals') return action();
         if (name === 'check-private-beta') return action();
         if (name === 'purge-terminal-reputation-balance') {
           reached = true;

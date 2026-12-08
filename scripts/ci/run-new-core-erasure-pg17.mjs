@@ -23,6 +23,7 @@ const unmatched = {
 };
 const database = 'lythaus_auth_test_erasure';
 const marker = 'disposable-erasure';
+const fourPoolOnly = process.argv.includes('--four-pool');
 const read = path => readFileSync(path, 'utf8');
 const readSql = file => read('database/planetscale/' + file);
 const pins = JSON.parse(readSql('verification/new-core-production-service-memberships.json'));
@@ -140,11 +141,6 @@ async function rehearsal(port, password, reduced, containerId) {
     console.log('Matched all 558 service grants recorded in protected run 47844505529');
     const coordinatorPassword = secret();
     const adminPassword = secret();
-    await root.query('CREATE ROLE lythaus_erasure_recovery NOLOGIN NOINHERIT');
-    await root.query("CREATE ROLE fixture_recovery LOGIN NOINHERIT PASSWORD '" + coordinatorPassword + "'");
-    await root.query('GRANT lythaus_erasure_recovery TO fixture_recovery WITH INHERIT TRUE, SET FALSE, ADMIN FALSE');
-    await root.query("CREATE ROLE fixture_admin LOGIN NOINHERIT PASSWORD '" + adminPassword + "'");
-    await root.query('GRANT lythaus_admin TO fixture_admin WITH INHERIT TRUE, SET FALSE, ADMIN FALSE');
     const env = { ...process.env, PLANETSCALE_PG17_TEST_DATABASE_URL: 'postgresql://postgres:' + password + '@127.0.0.1:' + port + '/' + database,
       ERASURE_COORDINATOR_TEST_URL: 'postgresql://fixture_recovery:' + coordinatorPassword + '@127.0.0.1:' + port + '/' + database,
       ERASURE_ADMIN_TEST_URL: 'postgresql://fixture_admin:' + adminPassword + '@127.0.0.1:' + port + '/' + database,
@@ -153,6 +149,16 @@ async function rehearsal(port, password, reduced, containerId) {
       ['--experimental-strip-types', '--experimental-test-module-mocks', '--test', ...args],
       { env, stdio: 'inherit', windowsHide: true });
     if (!reduced) test('--test-timeout=90000', 'scripts/tests/no-import-source-work.pg17.mjs');
+    if (!reduced) test('--test-name-pattern=four-pool', 'scripts/tests/new-core-erasure-workflows.pg17.mjs');
+    if (fourPoolOnly) {
+      test('scripts/tests/new-core-existing-read-routes.pg17.mjs');
+      return;
+    }
+    await root.query('CREATE ROLE lythaus_erasure_recovery NOLOGIN NOINHERIT');
+    await root.query("CREATE ROLE fixture_recovery LOGIN NOINHERIT PASSWORD '" + coordinatorPassword + "'");
+    await root.query('GRANT lythaus_erasure_recovery TO fixture_recovery WITH INHERIT TRUE, SET FALSE, ADMIN FALSE');
+    await root.query("CREATE ROLE fixture_admin LOGIN NOINHERIT PASSWORD '" + adminPassword + "'");
+    await root.query('GRANT lythaus_admin TO fixture_admin WITH INHERIT TRUE, SET FALSE, ADMIN FALSE');
     test('scripts/tests/new-core-erasure-lock-dependency.pg17.mjs');
     await root.query(readSql('proposals/new-core-privacy-deleted-status.sql.proposal'));
     await root.query(readSql('proposals/new-core-jobs-reputation-lock.sql.proposal'));
@@ -173,7 +179,7 @@ async function rehearsal(port, password, reduced, containerId) {
       assert.deepEqual(await grantEntries(config, group, logins[group]), candidate[group]);
     }
     test('--test-name-pattern=legacy mailbox setup preserves', 'apps/lythaus-public-api/tests/auth-journey.postgres.mjs');
-    test('scripts/tests/new-core-erasure-workflows.pg17.mjs');
+    test('--test-skip-pattern=four-pool', 'scripts/tests/new-core-erasure-workflows.pg17.mjs');
     test('scripts/tests/new-core-existing-read-routes.pg17.mjs');
     test('--test-timeout=90000', 'scripts/tests/new-core-private-erasure-recovery.pg17.mjs');
     test('--test-timeout=90000', 'scripts/tests/private-recovery-coordinator.pg17.mjs');
@@ -185,7 +191,7 @@ async function rehearsal(port, password, reduced, containerId) {
     }
   } finally { await root?.end(); }
 }
-for (const reduced of [false, true]) {
+for (const reduced of fourPoolOnly ? [false] : [false, true]) {
   const password = secret();
   await disposableServer(password, (port, containerId) => rehearsal(port, password, reduced, containerId));
   console.log('Disposed of PostgreSQL 17 fixture with ' + (reduced ? 'eight unmatched DELETE rights removed' : 'reviewed DELETE rights'));

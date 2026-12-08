@@ -15,6 +15,7 @@ import { runClaimedIdempotentWork } from './idempotency-runtime.ts';
 import { handleOwnerContentRead } from './owner-content-reader.ts';
 import { handleBetaApi } from './authenticity-beta.ts';
 import { handleAlphaApi } from './authenticity-alpha.ts';
+import { retainedExportKey, retainedExportPrefix, verifyRetainedExport } from '@lythaus/media/private-recovery';
 import { issueAuthSession, revokeAllAuthSessions, rotateAuthSession } from './auth-session-runtime.ts';
 import { lockLoginAccount, lockRefreshSession } from './auth-account-transaction.ts';
 import { expiredRefreshCookie, optionalRefreshCookie, refreshCookie, sessionTransport, sessionTransportResult, validateAuthRequestOrigin } from './auth-session-transport.ts';
@@ -2650,7 +2651,10 @@ async function downloadPrivacyExport(
   );
   const exportDependencies = requirePrivacyExportDependencies({ manifest: manifest.rows[0], storage: env.PRIVATE_EXPORTS });
   const row = exportDependencies.manifest;
+  const retained = row.object_key.startsWith(retainedExportPrefix);
+  if (retained && row.object_key !== retainedExportKey(user.userId,requestId,row.id)) throw new Error('export_unavailable');
   const object = requirePrivacyExportObject(await exportDependencies.storage.get(row.object_key));
+  const body = retained ? await verifyRetainedExport(object,row.package_hash) : object.body;
   const activity = privacyExportAccessActivity(requestId);
   await transaction(env.DB_APP_FRESH, async (client) => {
     await writeActivity(client, request, user, uuidv7(), {
@@ -2664,7 +2668,7 @@ async function downloadPrivacyExport(
       metadata: { requestType: activity.requestType, requestState: activity.requestState },
     });
   });
-  const result = new Response(object.body, {
+  const result = new Response(body, {
     headers: {
       'cache-control': 'private, no-store',
       'content-disposition': `attachment; filename="lythaus-export-${requestId}.json"`,

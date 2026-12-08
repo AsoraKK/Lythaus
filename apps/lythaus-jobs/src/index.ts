@@ -12,7 +12,7 @@ import { buildPrivacyDataPassport, decryptPrivatePassportIdentity, ensureWorkflo
 import { exportContributionFeedback, purgeContributionFeedback } from './contribution-feedback-privacy.ts';
 import { EMAIL_LIFECYCLE_QUEUE, handleTransactionalEmailLifecycleWebhook, processEmailLifecycleQueue, readTransactionalEmailDeliveryEvidence, relayTransactionalEmailOutbox } from './transactional-email-runtime.ts';
 import { WorkflowEntrypoint } from 'cloudflare:workers';
-import { lockExportPublication, storePrivateExportObject } from './privacy-export-storage.ts';
+import { deferRetainedExportErasure, lockExportPublication, prepareExportPublication } from './privacy-export-storage.ts';
 import { deleteRecoverySource, findRecoverySource, writeRecoverySource } from '@lythaus/media/private-recovery';
 import { processBetaEvent } from './authenticity-beta.ts';
 import { processAlphaEvent } from './authenticity-alpha.ts';
@@ -42,6 +42,7 @@ import { recordTextReviewDecisionEvidence } from './text-review-evidence.ts';
 import { lockActiveTextReviewAuthor, readTextReviewSnapshot } from './text-review-runtime.ts';
 
 interface Env extends EnvBindings {
+  PRIVATE_EXPORT_RETAIN_ORIGINALS?: string;
   ERASURE_RECOVERY?: Parameters<typeof deleteRecoverySource>[0];
   WORKER_VERSION: NonNullable<EnvBindings['WORKER_VERSION']>;
   DB_JOBS_FRESH: HyperdriveBinding;
@@ -2279,6 +2280,9 @@ export class AccountDeleteWorkflow extends WorkflowEntrypoint<Env, { subjectId: 
     };
     const hold = await step.do('evaluate-legal-holds', evaluateHolds);
     if (hold.state === 'blocked') return finishBlocked(hold.activityEventId);
+    const pendingStorage = await step.do('check-retained-export-originals', () =>
+      deferRetainedExportErasure(this.env.DB_PRIVACY_FRESH,subjectId,requestId));
+    if (pendingStorage) return {subjectId,state:'processing'};
 
     const runStep: ErasureStep = async (name, action) => {
       const outcome = await step.do(name, async () => {
@@ -2782,23 +2786,18 @@ export class AccountExportWorkflow extends WorkflowEntrypoint<Env, { subjectId: 
     });
 
     const completion = await step.do('store-export-and-complete-request', async () => {
-      const objectKey = `exports/${subjectId}/${requestId}/g1.json`;
-      const published = await transaction(this.env.DB_PRIVACY_FRESH, async client => {
-        if (await lockExportPublication(client, subjectId, requestId) !== 'completed') return null;
-        const previous = await client.query<{package_hash:string;object_key:string;unexpired:boolean}>(`SELECT package_hash,object_key,expires_at>clock_timestamp() AS unexpired FROM privacy.export_manifests
-          WHERE request_id=$1 ORDER BY expires_at DESC LIMIT 1`, [requestId]);
-        if (!previous.rows[0]) throw new Error('privacy_export_manifest_unreconciled');
-        return previous.rows[0];
-      });
-      if (published?.unexpired) {
-        const generation = await findRecoverySource(this.env.ERASURE_RECOVERY, { bucket: 'exports', key: published.object_key, subjectId });
-        if (generation?.sha256 !== published.package_hash) throw new Error('privacy_export_manifest_unreconciled');
-      }
-      const packageHash = published?.package_hash ?? (await storePrivateExportObject(this.env.ERASURE_RECOVERY, subjectId, requestId,
-        new TextEncoder().encode(JSON.stringify(passport)))).sha256;
+      const {objectKey, packageHash, version} = await prepareExportPublication(
+        this.env.DB_PRIVACY_FRESH, exportsBucket, this.env.ERASURE_RECOVERY, this.env.PRIVATE_EXPORT_RETAIN_ORIGINALS === 'true',
+        subjectId, requestId, new TextEncoder().encode(JSON.stringify(passport)),
+      );
       const activityEventId = await transaction(this.env.DB_PRIVACY_FRESH, async (client) => {
         const state = await lockExportPublication(client, subjectId, requestId);
-        if (state !== 'completed') await client.query(
+        if (state !== 'completed' && version) {
+          const reservation = await client.query(`UPDATE privacy.export_manifests SET expires_at=clock_timestamp()+interval '7 days'
+            WHERE request_id=$1 AND object_key=$2 AND package_hash=$3 AND expires_at>clock_timestamp() RETURNING id`,
+          [requestId,objectKey,packageHash]);
+          if (reservation.rowCount !== 1) throw new Error('privacy_export_manifest_unreconciled');
+        } else if (state !== 'completed') await client.query(
           `INSERT INTO privacy.export_manifests (id, request_id, object_key, package_hash, expires_at)
            VALUES ($1, $2, $3, $4, now() + interval '7 days')
            ON CONFLICT (request_id, object_key) DO NOTHING`,
@@ -2807,7 +2806,7 @@ export class AccountExportWorkflow extends WorkflowEntrypoint<Env, { subjectId: 
         await client.query(`UPDATE privacy.requests SET state = 'completed', completed_at = COALESCE(completed_at, now()) WHERE id = $1`, [requestId]);
         await client.query(`INSERT INTO privacy.request_events (id, request_id, event_type, metadata)
           SELECT $1, $2, 'completed', $3::jsonb
-           WHERE NOT EXISTS (SELECT 1 FROM privacy.request_events WHERE request_id = $2 AND event_type = 'completed')`, [uuidv7(), requestId, JSON.stringify({ objectKey, packageHash })]);
+           WHERE NOT EXISTS (SELECT 1 FROM privacy.request_events WHERE request_id = $2 AND event_type = 'completed')`, [uuidv7(), requestId, JSON.stringify({ objectKey, packageHash, version })]);
         const activity = await recordUserActivity(client, {
           id: uuidv7(), userId: subjectId,
           eventType: 'privacy.export_generated', category: 'privacy', source: 'workflow',

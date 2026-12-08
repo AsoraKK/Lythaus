@@ -8,6 +8,23 @@ export interface RecoveryService {
   fetch(input: Request): Promise<Response>;
 }
 export const recoveryByteLimit = 16 * 1024 * 1024;
+export const retainedExportPrefix = 'new-core/retained-exports-v1/';
+
+export function retainedExportKey(subjectId: string, requestId: string, manifestId: string): string {
+  return `${retainedExportPrefix}${subjectId}/${requestId}/${manifestId}.json`;
+}
+
+export async function verifyRetainedExport(
+  object: { size: number; body: ReadableStream },
+  digest: string,
+): Promise<Uint8Array> {
+  if (object.size > recoveryByteLimit) throw new Error('privacy_export_unverified');
+  const bytes = new Uint8Array(await new Response(object.body).arrayBuffer());
+  const actual = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  const hex = Array.from(actual, value => value.toString(16).padStart(2,'0')).join('');
+  if (bytes.length !== object.size || hex !== digest) throw new Error('privacy_export_unverified');
+  return bytes;
+}
 
 async function request(
   service: RecoveryService | undefined,

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { after, before, test, mock } from 'node:test';
 import { randomBytes } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { readFile } from 'node:fs/promises';
 import pg from 'pg';
 import { exportJWK, exportPKCS8, generateKeyPair } from 'jose';
 import { signAccessToken, uuidv7 } from '@lythaus/security';
@@ -120,6 +122,162 @@ async function erase(actor, beforeStep=async()=>{}) {
   assert.equal(await value('SELECT state FROM privacy.requests WHERE id=$1',[requestId]),result.state);
   return {steps,state:result.state};
 }
+test('four-pool serving intake, real export workflow and deferred storage cleanup', async t => {
+  assert.deepEqual((await sql("SELECT to_regnamespace('private_recovery') IS NULL AS absent_schema, to_regrole('lythaus_erasure_recovery') IS NULL AS absent_role")).rows,
+    [{absent_schema:true,absent_role:true}]);
+  const actor = await subject();
+  const token = await signAccessToken({userId:actor.id, privateKeyPem:signingKey, keyId});
+  const pub = JSON.parse(await readFile('apps/lythaus-public-api/wrangler.jsonc', 'utf8')).vars;
+  const jobsConfig = JSON.parse(await readFile('apps/lythaus-jobs/wrangler.jsonc', 'utf8')).vars;
+  assert.equal(pub.MEDIA_UPLOADS_ENABLED, 'false');
+  assert.equal(pub.AUTHENTICITY_ALPHA_ENABLED, 'false');
+  assert.equal(pub.AUTHENTICITY_BETA_ENABLED, 'false');
+  assert.equal(jobsConfig.MEDIA_PROCESSING_ENABLED, 'false');
+  const require = createRequire(new URL('../../node_modules/wrangler/package.json', import.meta.url));
+  const {Miniflare, convertV4MiniflareOptions} = require('miniflare');
+  const storage = new Miniflare(convertV4MiniflareOptions({host:'127.0.0.1', workers:[{
+    name:'four-pool', modules:true, compatibilityDate:'2026-07-27', r2Buckets:['EXPORTS'],
+    script:'export default {fetch(){return new Response(null,{status:404})}}',
+  }]}));
+  t.after(() => storage.dispose());
+  const exports = await storage.getR2Bucket('EXPORTS','four-pool');
+  const publicEnv = {...pub,...env,PRIVATE_EXPORTS:exports};
+  const jobsEnv = {...jobsConfig,...env,PRIVATE_EXPORTS:exports};
+  const api = (method,path,body,bearer=token) => publicApi.fetch(new Request('https://api.lythaus.test'+path,{
+    method,headers:{authorization:'Bearer '+bearer,origin:'https://app.lythaus.test','content-type':'application/json',
+      'cf-connecting-ip':'192.0.2.13','idempotency-key':uuidv7()},body:body && JSON.stringify(body),
+  }),publicEnv,{waitUntil(){}});
+  for (const [path,status,consent] of [
+    ['/api/media/uploads',404,''],
+    ['/api/authenticity/alpha/cases',429,'lythaus-authenticity-private-alpha-v0.1.0'],
+    ['/api/authenticity/cases',404,'lythaus-authenticity-beta-v0.1.0'],
+  ]) {
+    const result = await api('POST',path,{contentKind:'image',contentType:'image/png',size:128,
+      checksumSha256:'a'.repeat(64),consentVersion:consent,trainingConsent:false});
+    assert.equal(result.status,status,path+' '+JSON.stringify(await result.json()));
+  }
+  const staleMedia = uuidv7(), mediaDelivery = [];
+  await jobs.default.queue({queue:'fixture-media',messages:[{id:staleMedia,body:{
+    eventId:staleMedia,eventType:'media.upload.finalised',payload:{uploadSessionId:uuidv7(),objectKey:'fixture-old-source'}},
+    ack(){mediaDelivery.push('ack');},retry(){mediaDelivery.push('retry');}}]},jobsEnv);
+  assert.deepEqual(mediaDelivery,['retry']);
+  assert.equal(await value('SELECT count(*)::int FROM system.consumer_inbox WHERE event_id=$1',[staleMedia]),0);
+  const accepted = await api('POST','/api/privacy/requests',{requestType:'export'});
+  assert.equal(accepted.status,202);
+  const {requestId} = await accepted.json();
+  const pending = (await sql('SELECT id,event_type,payload FROM system.outbox_events WHERE aggregate_id=$1',[requestId])).rows;
+  assert.equal(pending.length,1);
+  assert.equal(pending[0].event_type,'privacy.request.created');
+  const started = [], ack = [];
+  jobsEnv.ACCOUNT_EXPORT = {async create(options){started.push(options);return {id:options.id};}};
+  const body = {eventType:pending[0].event_type,eventId:pending[0].id,payload:pending[0].payload,actorId:actor.id};
+  const message = {id:pending[0].id,body,ack(){ack.push('ack');},retry(){ack.push('retry');}};
+  for (let i=0;i<2;i++) await jobs.default.queue({queue:'fixture-local',messages:[message]},jobsEnv);
+  assert.deepEqual(ack,['ack','ack']);
+  assert.equal(started.length,1);
+  const steps = [];
+  const doStep = {async do(name,...args){steps.push(name);return args.at(-1)();},async sleep(){}};
+  let failure;
+  try { await new jobs.AccountExportWorkflow({},jobsEnv).run({instanceId:'fixture-export',payload:started[0].params},doStep); }
+  catch (error) { failure = error; }
+  assert.ok(failure);
+  assert.equal(steps.at(-1),'store-export-and-complete-request',failure.message);
+  assert.equal(failure.message,'recovery_service_unavailable');
+  assert.equal((await exports.list()).objects.length,0);
+  assert.equal(await value('SELECT count(*)::int FROM privacy.export_manifests WHERE request_id=$1',[requestId]),0);
+  assert.equal(await value('SELECT state FROM privacy.requests WHERE id=$1',[requestId]),'received');
+  assert.equal((await api('GET','/api/privacy/requests/'+requestId+'/export')).status,404);
+
+  const alternative = {...jobsEnv,PRIVATE_EXPORT_RETAIN_ORIGINALS:'true'};
+  const freshExport = (bindings,params) => new jobs.AccountExportWorkflow({},bindings).run({instanceId:uuidv7(),payload:params},doStep);
+  const freshDelete = (params) => new jobs.AccountDeleteWorkflow({},alternative).run({instanceId:uuidv7(),payload:params},doStep);
+  async function requestFor(subjectId,kind) {
+    const id=uuidv7();
+    await sql('INSERT INTO privacy.requests(id,subject_id,request_type) VALUES($1,$2,$3)',[id,subjectId,kind]);
+    return {subjectId,requestId:id};
+  }
+  const {subjectId} = started[0].params;
+  const legacyKey = 'exports/'+subjectId+'/'+requestId+'.json';
+  const legacy = await exports.put(legacyKey,'synthetic previous database generation');
+  const first = await freshExport({...alternative,PRIVATE_EXPORTS:{
+    get(key) {assert.ok(key.startsWith('new-core/retained-exports-v1/'));return exports.get(key);},
+    async put(key,...args){assert.ok(key.startsWith('new-core/retained-exports-v1/'));await exports.put(key,...args);throw new Error('simulated_lost_put_reply');},
+  }}, {subjectId,requestId});
+  assert.equal(first.state,'completed');
+  const [manifest] = (await sql('SELECT id,object_key,package_hash,expires_at FROM privacy.export_manifests WHERE request_id=$1',[requestId])).rows;
+  const key = manifest.object_key;
+  assert.equal(key,'new-core/retained-exports-v1/'+subjectId+'/'+requestId+'/'+manifest.id+'.json');
+  assert.ok(!key.startsWith('exports/'), '30-day Cloudflare expiry applies to the existing exports/ prefix');
+  const original = await exports.get(key);
+  const originalBytes = await original.text();
+  const path = '/api/privacy/requests/'+requestId+'/export';
+  const download = await api('GET',path);
+  assert.equal(download.status,200);
+  assert.equal(download.headers.get('cache-control'),'private, no-store');
+  assert.equal(download.headers.get('x-content-sha256'),manifest.package_hash);
+  assert.equal(download.headers.get('content-type'),'application/json');
+  assert.equal(download.headers.get('content-disposition'),'attachment; filename="lythaus-export-'+requestId+'.json"');
+  assert.equal(download.headers.get('vary'),'Origin, Authorization');
+  assert.equal(await download.text(),originalBytes);
+  const other=await subject();
+  const otherToken=await signAccessToken({userId:other.id,privateKeyPem:signingKey,keyId});
+  assert.equal((await api('GET',path,undefined,otherToken)).status,404);
+  assert.equal((await freshExport(alternative,{subjectId,requestId})).state,'completed');
+  assert.equal((await exports.head(key)).version,original.version);
+  assert.equal(await value('SELECT count(*)::int FROM privacy.export_manifests WHERE request_id=$1',[requestId]),1);
+  assert.equal(await value("SELECT metadata->>'version' FROM privacy.request_events WHERE request_id=$1 AND event_type='completed'",[requestId]),original.version);
+  const damagedOwner = await subject(), damagedRequest = await requestFor(damagedOwner.id,'export');
+  assert.equal((await freshExport(alternative,damagedRequest)).state,'completed');
+  const damagedKey = await value('SELECT object_key FROM privacy.export_manifests WHERE request_id=$1',[damagedRequest.requestId]);
+  await exports.put(damagedKey,'fixture-corruption');
+  const damagedToken = await signAccessToken({userId:damagedOwner.id,privateKeyPem:signingKey,keyId});
+  const corruptDownload = await api('GET','/api/privacy/requests/'+damagedRequest.requestId+'/export',undefined,damagedToken);
+  assert.equal(corruptDownload.status,500);
+  assert.equal((await corruptDownload.text()).includes('fixture-corruption'),false);
+  await assert.rejects(freshExport(alternative,damagedRequest),/privacy_export_unverified/);
+  await sql('DELETE FROM privacy.export_manifests WHERE request_id=$1',[damagedRequest.requestId]);
+  assert.equal((await freshDelete(await requestFor(damagedOwner.id,'delete'))).state,'processing');
+  assert.equal(await value('SELECT count(*)::int FROM privacy.deletion_tombstones WHERE subject_id=$1',[damagedOwner.id]),0);
+  await sql("UPDATE privacy.export_manifests SET expires_at=now()-interval '1 minute' WHERE id=$1",[manifest.id]);
+  assert.equal((await api('GET',path)).status,404);
+  await jobs.reconcileExpiredExports(alternative);
+  assert.equal((await exports.head(key)).version,original.version);
+  const deletion=await requestFor(subjectId,'delete');
+  for (let i=0;i<2;i++) assert.equal((await freshDelete(deletion)).state,'processing');
+  assert.equal(await value("SELECT count(*)::int FROM privacy.request_events WHERE request_id=$1 AND event_type='private_storage_reconciliation_pending'",[deletion.requestId]),1);
+  assert.equal(await value("SELECT count(*)::int FROM privacy.deletion_tombstones WHERE subject_id=$1",[subjectId]),0);
+  assert.equal(await value("SELECT status FROM identity.users WHERE id=$1",[subjectId]),'locked');
+  assert.equal(await value("SELECT body FROM content.posts WHERE author_id=$1",[subjectId]),'Member post');
+  await sql('INSERT INTO privacy.legal_holds(id,subject_id,reason) VALUES($1,$2,$3)',[uuidv7(),subjectId,'fixture']);
+  assert.equal((await freshDelete(deletion)).state,'blocked');
+  assert.equal(await (await exports.get(key)).text(),originalBytes);
+
+  const reservation = Promise.withResolvers(), release = Promise.withResolvers();
+  const racingRequest = await requestFor(other.id,'export');
+  const racingExport = freshExport({...alternative,PRIVATE_EXPORTS:{
+    get:key=>exports.get(key),
+    async put(...args){reservation.resolve();await release.promise;return exports.put(...args);},
+  }},racingRequest);
+  try {
+    await Promise.race([reservation.promise,racingExport.then(()=>{throw new Error('expected storage barrier');})]);
+    const racingDelete=await requestFor(other.id,'delete');
+    assert.equal((await freshDelete(racingDelete)).state,'processing');
+    await sql('INSERT INTO privacy.legal_holds(id,subject_id,reason) VALUES($1,$2,$3)',[uuidv7(),other.id,'fixture']);
+    release.resolve();
+    await assert.rejects(racingExport,/privacy_export_account_unavailable/);
+    const reserved = await value('SELECT object_key FROM privacy.export_manifests WHERE request_id=$1',[racingRequest.requestId]);
+    assert.ok(await exports.head(reserved));
+    assert.equal(await value("SELECT count(*)::int FROM privacy.request_events WHERE request_id=$1 AND event_type='completed'",[racingRequest.requestId]),0);
+    assert.equal((await freshDelete(racingDelete)).state,'blocked');
+    assert.equal(await value('SELECT count(*)::int FROM privacy.deletion_tombstones WHERE subject_id=$1',[other.id]),0);
+    assert.equal((await exports.head(key)).version,original.version);
+    assert.equal((await exports.head(legacyKey)).version,legacy.version);
+    assert.equal(await (await exports.get(legacyKey)).text(),'synthetic previous database generation');
+  } finally {
+    release.resolve();
+    await Promise.allSettled([racingExport]);
+  }
+});
 test('a held subject is retained; Jobs redacts only an unheld subject before Privacy completes erasure',async()=>{
   const traceStart = redactions.length;
   const held=await subject(), erased=await subject(), control=await subject();
