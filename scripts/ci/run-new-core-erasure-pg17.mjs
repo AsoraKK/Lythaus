@@ -25,6 +25,7 @@ const database = 'lythaus_auth_test_erasure';
 const marker = 'disposable-erasure';
 const fourPoolOnly = process.argv.includes('--four-pool');
 const coordinatorOnly = process.argv.includes('--serving-coordinator');
+const physicalOnly = process.argv.includes('--physical-service-only');
 const read = path => readFileSync(path, 'utf8');
 const readSql = file => read('database/planetscale/' + file);
 const pins = JSON.parse(readSql('verification/new-core-production-service-memberships.json'));
@@ -149,6 +150,10 @@ async function rehearsal(port, password, reduced, containerId) {
     const test = (...args) => execFileSync(process.execPath,
       ['--experimental-strip-types', '--experimental-test-module-mocks', '--test', ...args],
       { env, stdio: 'inherit', windowsHide: true });
+    if (physicalOnly) {
+      test('scripts/tests/new-core-native-service-paths.pg17.mjs','scripts/tests/new-core-physical-service.pg17.mjs');
+      return;
+    }
     if (coordinatorOnly) {
       test('scripts/tests/new-core-serving-coordinator.pg17.mjs');
       return;
@@ -203,12 +208,12 @@ async function rehearsal(port, password, reduced, containerId) {
     }
   } finally { await root?.end(); }
 }
-if (!fourPoolOnly && !coordinatorOnly) {
+if (!fourPoolOnly && !coordinatorOnly && !physicalOnly) {
   execFileSync(process.execPath, ['--experimental-strip-types', '--test',
     'scripts/tests/plan-new-core-service-connectors.test.mjs', 'scripts/tests/no-import-switch-control.test.mjs',
     'scripts/tests/production-first-cutover-safety.test.mjs'], {stdio:'inherit', windowsHide:true});
 }
-for (const reduced of fourPoolOnly || coordinatorOnly ? [false] : [false, true]) {
+for (const reduced of fourPoolOnly || coordinatorOnly || physicalOnly ? [false] : [false, true]) {
   const password = secret();
   await disposableServer(password, (port, containerId) => rehearsal(port, password, reduced, containerId));
   console.log('Disposed of PostgreSQL 17 fixture with ' + (reduced ? 'eight unmatched DELETE rights removed' : 'reviewed DELETE rights'));
