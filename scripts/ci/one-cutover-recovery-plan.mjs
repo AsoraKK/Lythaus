@@ -112,12 +112,13 @@ export async function planDestinationRecovery({get, backupId, controlSha, window
   check(branches.some(b => b.id === branchId && b.name === 'main'), 'main_missing');
   check(backup.id === backupId && backup.database_branch?.id === branchId && backup.database_branch.name === 'main'
     && backup.database_branch.deleted_at === null && backup.deleted_at === null && backup.state === 'success'
-    && typeof backup.protected === 'boolean' && Number.isFinite(stamp(backup.completed_at)) && stamp(backup.completed_at) <= now
+    && typeof backup.protected === 'boolean' && typeof backup.started_at === 'string'
+    && Number.isFinite(Date.parse(backup.started_at)) && Date.parse(backup.started_at) <= stamp(backup.completed_at) && stamp(backup.completed_at) <= now
     && Number.isFinite(stamp(backup.expires_at)) && positive(backup.size) && positive(backup.pvc_size)
     && positive(backup.uncompressed_size) && Array.isArray(backup.restored_branches), 'backup_identity_or_state');
   const selected = backups.find(b => b.id === backupId);
   check(selected && selected.state === backup.state && selected.protected === backup.protected
-    && selected.completed_at === backup.completed_at && selected.expires_at === backup.expires_at
+    && selected.started_at === backup.started_at && selected.completed_at === backup.completed_at && selected.expires_at === backup.expires_at
     && selected.pvc_size === backup.pvc_size && selected.uncompressed_size === backup.uncompressed_size
     && selected.size === backup.size && selected.deleted_at === null, 'backup_changed');
   check(backups.every(b=>b.database_branch?.id===branchId && typeof b.protected==='boolean'), 'backup_inventory_scope');
@@ -131,7 +132,7 @@ export async function planDestinationRecovery({get, backupId, controlSha, window
   const blocks = [];
   if (!branch.deletion_protected) blocks.push('branch_deletion_protection_off');
   if (!backup.protected) blocks.push('backup_deletion_protection_off');
-  if (now > start || end > stamp(backup.completed_at)+24*hour || end >= stamp(backup.expires_at)) blocks.push('window_or_backup_stale');
+  if (now > start || end > Date.parse(backup.started_at)+24*hour || end >= stamp(backup.expires_at)) blocks.push('window_or_backup_stale');
   if (branches.some(b=>names.includes(b.name)) || backup.restored_branches.some(b=>names.includes(b.name))) blocks.push('target_already_exists_or_was_restored');
   if (token.expires_at !== null && !(stamp(token.expires_at)>end)) blocks.push('credential_window_unverified');
   const tokenRows = token.service_token_accesses.length + token.service_token_grants.length + token.bulk_database_accesses.length;
@@ -151,7 +152,7 @@ export async function planDestinationRecovery({get, backupId, controlSha, window
   return {schema:'lythaus-new-core-restore-inventory-v1', observedAt:new Date(now).toISOString(),controlSha,
     operator:operator?'signed-in-read-only-cli':'protected-metadata-reader', target:{organization:'lythaus',database,dbId,branch:'main',branchId,logicalDatabase:'postgres'},
     branchDeletionProtected:branch.deletion_protected, backup:{id:backupId,protected:backup.protected,
-      completedAt:backup.completed_at,expiresAt:backup.expires_at,storedBytes:backup.size,uncompressedBytes:backup.uncompressed_size,volumeBytes:backup.pvc_size},
+      startedAt:backup.started_at,completedAt:backup.completed_at,expiresAt:backup.expires_at,storedBytes:backup.size,uncompressedBytes:backup.uncompressed_size,volumeBytes:backup.pvc_size},
     targets,windowStart,cleanupDecisionAt:new Date(start+105*60000).toISOString(),windowEnd:new Date(end).toISOString(),
     scopeSha256,budget:costsWithLiabilities,resources:costs,retention,credential:{publicId:tokenId,expiresAt:token.expires_at,accessEntryCount:tokenRows},
     targetBindings:'REQUIRE_POST_CREATE_READBACK',nativeRestore:'UNVERIFIED',r2Restore:'UNVERIFIED',rpoSeconds:null,rtoSeconds:null,

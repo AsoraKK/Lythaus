@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { parse } from 'yaml';
+import { approvalFor, checkReview, inspectRecoveryReader, verifyLookupPolicy } from '../ci/new-core-recovery-authority.mjs';
+
+const now = Date.parse('2026-12-10T16:30:00Z');
+const sha = 'a'.repeat(40);
+const workflow = '.github/workflows/new-core-real-data-recovery.yml';
+const env = {GITHUB_REPOSITORY:'AsoraKK/Lythaus',GITHUB_REPOSITORY_ID:'1010752912',GITHUB_ACTOR:'AsoraKK',
+  GITHUB_ACTOR_ID:'211295889',GITHUB_TRIGGERING_ACTOR:'AsoraKK',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_ACTIONS:'true',
+  GITHUB_REF_PROTECTED:'true',GITHUB_REF:'refs/heads/main',GITHUB_WORKFLOW_REF:'AsoraKK/Lythaus/'+workflow+'@refs/heads/main',
+  GITHUB_RUN_ATTEMPT:'1',GITHUB_RUN_ID:'123',CONTROL_SHA:sha,GITHUB_SHA:sha,GITHUB_WORKFLOW_SHA:sha,
+  BACKUP_ID:'a87h5a6uuk71', WINDOW_END:'2026-12-10T19:00:00.000Z'};
+const keys = ['read_database','read_branch','read_backups'];
+const scope = {resource_type:'Database',resource_id:'87dbkhprjh30',resource:{id:'87dbkhprjh30',name:'lythaus-new-core',deleted_at:null}};
+const token = () => ({id:'rcthyk45r5cd',type:'ServiceToken',service_token_accesses:keys.map(access=>({...scope,access})),
+  service_token_grants:[],bulk_database_accesses:[],expires_at:'2027-01-01T08:52:20.131Z'});
+const page = () => ({type:'list',data:[],current_page:1,next_page:null});
+const primary = {id:'xwkb9quljkzd',name:'main',kind:'postgresql',production:true,state:'ready',ready:true,deleted_at:null,deletion_protected:true};
+const backup = {id:env.BACKUP_ID,database_branch:primary,started_at:'2026-12-10T07:46:05.460Z',completed_at:'2026-12-10T07:48:09.362Z',
+  expires_at:'2026-12-12T07:46:04.983Z',protected:false,state:'success',deleted_at:null};
+const db = '/organizations/lythaus/databases/lythaus-new-core';
+const tokenPath = '/organizations/lythaus/service-tokens/rcthyk45r5cd';
+function fixture() {
+  const responses = new Map([[db,{id:'87dbkhprjh30',name:'lythaus-new-core',kind:'postgresql'}],[db+'/branches/main',structuredClone(primary)],
+    [db+'/branches/main/backups/'+env.BACKUP_ID,structuredClone(backup)]]);
+  const calls=[];
+  return {responses,calls,args:{backupId:env.BACKUP_ID,windowEnd:env.WINDOW_END,lookupToken:'rcthyk45r5cd:fixture',now,
+    readPolicy:async p=>{assert.ok([tokenPath,tokenPath+'/grants?page=1&per_page=100'].includes(p));return p===tokenPath?token():page();},
+    readAsToken:async p=>{calls.push(p);return responses.get(p);}}};
+}
+test('only the private recovery credential performs the three target reads',async()=>{
+  const f=fixture(),receipt=await inspectRecoveryReader(f.args);
+  assert.deepEqual(f.calls,[...f.responses.keys()]);
+  assert.deepEqual([receipt.branchProtected,receipt.backupProtected,receipt.freshThroughWindow,receipt.restoreAuthorized],[true,false,true,false]);
+  assert.ok(!JSON.stringify(receipt).includes(':fixture'));
+});
+test('identity, freshness, deleted backup and unverified expiry cannot pass as proof',async()=>{
+  for(const mutate of [f=>{f.args.lookupToken='incorrect:fixture';},f=>{f.responses.get(db).id='hzhe0cbn6rxi';},
+    f=>{f.responses.get(db+'/branches/main').id='vqa2g2xc9wsl';},f=>{f.responses.get([...f.responses.keys()].at(-1)).deleted_at='today';},
+    f=>{f.responses.get([...f.responses.keys()].at(-1)).started_at=undefined;}]) {
+    const f=fixture();mutate(f);await assert.rejects(inspectRecoveryReader(f.args));
+  }
+  const f=fixture();f.args.windowEnd='2026-12-11T09:00:00.000Z';
+  assert.equal((await inspectRecoveryReader(f.args)).freshThroughWindow,false);
+});
+test('policy rejects missing, wrong, extra, bulk and unresolved grant descriptions',()=>{
+  const grouped={...scope,accesses:keys.map(access=>({access}))};
+  verifyLookupPolicy({...token(),service_token_accesses:[]},{...page(),data:[grouped]});
+  for(const mutate of [t=>{t.service_token_accesses=[];},t=>{t.service_token_accesses[0].resource_id='hzhe0cbn6rxi';},
+    t=>{t.service_token_accesses.push({...scope,access:'create_branch'});},t=>{t.service_token_accesses[1]=t.service_token_accesses[0];},
+    t=>{t.service_token_grants=[{}];},t=>{t.bulk_database_accesses=[{}];},t=>{t.oauth_accesses_by_resource={organization:{}};}]) {
+    const x=token();mutate(x);assert.throws(()=>verifyLookupPolicy(x,page()));
+  }
+  assert.throws(()=>verifyLookupPolicy(token(),{...page(),next_page:2}));
+  assert.throws(()=>verifyLookupPolicy(token(),{...page(),data:[{...grouped,accesses:[...grouped.accesses,{access:'delete_branch'}]}]}));
+});
+test('protected review binds comment to this run, backup, main and half-hour',async()=>{
+  const comment=approvalFor(env);
+  const main={protected:true,commit:{sha}},runtime={id:123,head_sha:sha,repository:{id:1010752912},head_repository:{id:1010752912},
+    path:workflow,head_branch:'main',event:'workflow_dispatch',actor:{id:211295889},run_attempt:1,status:'in_progress',created_at:new Date(now-300000).toISOString()};
+  const review={environments:[{id:18972418184,name:'production'}],state:'approved',user:{id:211295889},comment};
+  const gh=(r=review)=>async p=>p.endsWith('/approvals')?[r]:p.endsWith('main')?main:runtime;
+  assert.equal(await checkReview(env,gh(),'inspect',now),comment);
+  for(const e of [{GITHUB_RUN_ATTEMPT:'2'},{GITHUB_REF_PROTECTED:'false'},{CONTROL_SHA:'f'.repeat(40)},{GITHUB_TRIGGERING_ACTOR:'other'}])
+    await assert.rejects(checkReview({...env,...e},gh(),'inspect',now));
+  await assert.rejects(checkReview(env,gh({...review,comment:''}),'inspect',now));
+  await assert.rejects(checkReview(env,gh(),'inspect',now+1800001));
+});
+test('protected readback cannot upload release evidence, mutate or obtain a SQL or R2 credential',()=>{
+  const source=readFileSync(workflow,'utf8'), parsed=parse(source);
+  assert.deepEqual(parsed.on.workflow_dispatch.inputs.operation.options,['verify-reader']);
+  assert.equal(parsed.jobs.credential.environment,'production');
+  assert.deepEqual([...source.matchAll(/secrets\.([A-Z_]+)/g)].map(x=>x[1]),['PLANETSCALE_API_TOKEN','PLANETSCALE_RESTORE_API_TOKEN']);
+  assert.doesNotMatch(source,/upload-artifact|workflow_call|contents: write|pg_restore|DATABASE_URL/);
+});

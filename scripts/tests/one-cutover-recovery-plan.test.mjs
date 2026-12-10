@@ -26,7 +26,7 @@ function fixture() {
   const branch = {id:branchId, name:'main', kind:'postgresql', region:{slug:'eu-central'}, production:true,
     ready:true, state:'ready', deleted_at:null, deletion_protected:false};
   const backup = {id:backupId, database_branch:branch, deleted_at:null, state:'success', protected:false,
-    completed_at:iso(now-2000), expires_at:iso(now+2*day), size:123, uncompressed_size:345, pvc_size:26*gib, restored_branches:[]};
+    started_at:iso(now-120000), completed_at:iso(now-2000), expires_at:iso(now+2*day), size:123, uncompressed_size:345, pvc_size:26*gib, restored_branches:[]};
   const inventory = rows => ({type:'list', current_page:1, data:rows, total_count:rows.length, next_page:null});
   const rows = new Map([[db,{id:'87dbkhprjh30',name:'lythaus-new-core',kind:'postgresql'}],[branchPath,branch],
     [branchPath+'/backups/'+backupId,backup],[branchPath+'/backups',inventory([structuredClone(backup)])],
@@ -100,10 +100,18 @@ test('records stale backup, ambiguous existing target, and insufficient credenti
   const f=fixture();
   f.backup.restored_branches=[{name:'clean-r2-20261208-a'}];
   f.rows.get(tokenPath).expires_at=iso(now+1000);
+  f.rows.get(branchPath+'/backups').data[0].started_at=f.backup.started_at=iso(now-day-120000);
   f.rows.get(branchPath+'/backups').data[0].completed_at=f.backup.completed_at=iso(now-day);
   const result=await f.plan();
   for (const blocker of ['window_or_backup_stale','target_already_exists_or_was_restored','credential_window_unverified'])
     assert.ok(result.blockers.includes(blocker));
+});
+
+test('freshness starts when the backup began even when completion was recent',async()=>{
+  const f=fixture();
+  f.backup.started_at=f.rows.get(branchPath+'/backups').data[0].started_at=iso(now-day);
+  const plan=await f.plan();
+  assert.ok(plan.blockers.includes('window_or_backup_stale'));
 });
 
 test('quotes both capped 26-GiB targets using the regional catalog',()=>{
