@@ -1,0 +1,8 @@
+{
+  "name": "lythaus-new-core-recovery",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "age-encryption": "0.3.1"
+  }
+}

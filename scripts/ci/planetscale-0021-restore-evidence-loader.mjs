@@ -11,7 +11,9 @@ export function read0021RestoreEvidenceRecord(backupId, root) {
     const trackedRecord = spawnSync('git', ['ls-files', '--error-unmatch', '--', relativePath], {
       cwd: root, encoding: 'utf8', timeout: 5_000, maxBuffer: 10_000,
     });
-    if (trackedRecord.status !== 0 || trackedRecord.stdout.trim() !== relativePath) return { record: null, recordPath: relativePath };
+    if (trackedRecord.status !== 0 || trackedRecord.stdout.trim() !== relativePath.split(path.sep).join('/')) {
+      return { record: null, recordPath: relativePath };
+    }
     const record = JSON.parse(fs.readFileSync(recordPath, 'utf8'));
     return {
       record,
