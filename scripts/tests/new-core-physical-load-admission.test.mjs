@@ -22,3 +22,23 @@ test('monitor loss, headroom loss, waiters and unobserved overlap stop',async()=
     if (f.launched.length) assert.ok(f.signals.every(s=>s.aborted));
   }
 });
+test('failed observation aborts and drains in-flight abort-aware requests',async()=>{
+  const f=fixture(); let observations=0,drained=0;
+  const base=f.args.observe;
+  f.args.observe=async signal=>{
+    assert.equal(signal.aborted,false);
+    if (++observations===3) throw Error('fixture monitoring loss');
+    return base();
+  };
+  f.args.launch=async (_role,signal)=>({completion:new Promise(resolve=>{
+    signal.addEventListener('abort',()=>{drained++;resolve({completed:false});},{once:true});
+  })});
+  await assert.rejects(()=>runPhysicalAdmission(f.args),/monitoring loss/);
+  assert.equal(drained,30);
+});
+test('a stalled observation times out and aborts its signal',async()=>{
+  const f=fixture(); let signal;
+  f.args.observe=s=>{signal=s;return new Promise(()=>{});};
+  await assert.rejects(()=>runPhysicalAdmission(f.args),/observation_timeout/);
+  assert.equal(signal.aborted,true); assert.equal(f.launched.length,0);
+});

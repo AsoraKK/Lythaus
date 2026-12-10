@@ -24,8 +24,27 @@ read-only transaction for at most twenty one-second waits after checking its
 role and primary. `runPhysicalAdmission` is an adapter-based draft, not a
 protected deployment or a production-ready transport: its adapters must be
 reviewed and bound to the exact Worker versions, five connector IDs, run and
-trusted origin/pool observations. They must enforce timeouts, cancellation and
-cleanup. Require a separately approved restart to 41 maximum connections and
+trusted origin/pool observations. The controller bounds each observation to
+five seconds, each launch to ten seconds, completion to 30 seconds and cleanup
+to 25 seconds. It aborts on failure; `load_cleanup_unconfirmed` requires
+independent origin reconciliation. A hosted adapter must honor the supplied
+abort signal, refuse new dispatches after cancellation, and bound and reconcile
+every remote invocation. A late request or an HTTP abort is not proof that the
+database transaction ended.
+
+The missing hosted adapter must bind a protected run and immutable Worker
+version to each provider-read-back connector ID; invoke only its matching
+private service binding; authenticate and timestamp a primary query of actual
+active origin sessions grouped by the five pinned roles; and collect complete,
+fresh pool waiter/error observations for those same connector IDs. It must
+independently verify no unintended route, preview or attachment exists before
+and after the run. Missing, stale, partial or unattributable observations stop
+admission. This repository currently contains no such trusted hosted adapter or
+protected deployment and invocation workflow.
+
+The requester must separately approve the exact Worker build and connector IDs,
+private staging and cleanup, restart window, bounded load, monitoring, response
+slot test and any associated cost before execution. Require a separately approved restart to 41 maximum connections and
 verify 38 ordinary slots afterward. The existing Admin diagnostic pins 22 and
 must run before restart or receive a separately reviewed update.
 
