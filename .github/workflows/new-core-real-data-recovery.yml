@@ -57,7 +57,12 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Inspect the private token's public grant inventory
+      - name: Verify the policy reader sees zero grants on the restore token
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
+        run: node scripts/ci/new-core-recovery-authority.mjs baseline
+      - name: Verify the two temporary database-scoped grants
         env:
           GH_TOKEN: ${{ github.token }}
           PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}

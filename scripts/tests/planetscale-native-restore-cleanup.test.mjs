@@ -688,15 +688,18 @@ test('only gated restore provider steps receive the dedicated secret; unrelated 
       assert.deepEqual(candidate.on.workflow_dispatch.inputs.operation.options,['verify-reader']);
       assert.deepEqual(Object.keys(candidate.jobs),['plan','credential']);
       assert.equal(job.environment,'production'); assert.equal(job.needs,'plan');
-      const [checkout,policy,lookup]=job.steps;
-      assert.equal(job.steps.length,3); assert.equal(checkout.with['persist-credentials'],false);
+      const [checkout,baseline,policy,lookup]=job.steps;
+      assert.equal(job.steps.length,4); assert.equal(checkout.with['persist-credentials'],false);
+      assert.equal(baseline.run,'node scripts/ci/new-core-recovery-authority.mjs baseline');
+      assert.deepEqual(baseline.env,policy.env);
+      assert.equal(baseline.if,undefined); assert.equal(baseline['continue-on-error'],undefined);
       assert.equal(policy.run,'node scripts/ci/new-core-recovery-authority.mjs policy');
       assert.deepEqual(Object.keys(policy.env).sort(),['GH_TOKEN','PLANETSCALE_API_TOKEN']);
       assert.equal(lookup.run,'node scripts/ci/new-core-recovery-authority.mjs inspect');
       assert.deepEqual(Object.keys(lookup.env).sort(),['GH_TOKEN',key]);
       assert.equal(lookup.env[key],value); assert.equal(lookup.if,undefined); assert.equal(policy['continue-on-error'],undefined);
       assert.equal(source.split(key).length-1,2);
-      assert.equal(source.split('PLANETSCALE_API_TOKEN').length-1,2);
+      assert.equal(source.split('PLANETSCALE_API_TOKEN').length-1,4);
       assert.doesNotMatch(source,/secrets\[|toJSON\(secrets\)|secrets:\s*inherit|upload-artifact|workflow_call|:\s*write\b/i);
       continue;
     }
