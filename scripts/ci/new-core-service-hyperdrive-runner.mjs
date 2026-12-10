@@ -1,0 +1,72 @@
+import { appendFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { githubRead } from './planetscale-native-restore-evidence.mjs';
+import { planetScaleServiceTokenAuthorizationHeader } from '../planetscale/service-token-auth.mjs';
+import { branchQualifiedDatabaseTarget } from './planetscale-0021-target-identity.mjs';
+import { destination, readReviewedProviderLogin, verifyProviderPrimary } from './new-core-managed-production-roles.mjs';
+import { checkTokenPermission } from './isolated-credential-provider.mjs';
+import { TARGET } from './lythaus-new-core-isolation-review.mjs';
+import { attachments, caId, check, CheckFailure } from './new-core-admin-hyperdrive-inventory.mjs';
+import { capacity, connection } from './new-core-admin-hyperdrive.mjs';
+import { serviceControl } from './new-core-service-hyperdrive-control.mjs';
+import { serviceCloudflare, servicePin, createServiceOnce } from './new-core-service-hyperdrive-create.mjs';
+import { checkServiceHistory } from './new-core-service-hyperdrive-history.mjs';
+import { observeServicePlan } from './new-core-service-hyperdrive-inventory.mjs';
+
+const writer = {id:'d10ca2767946882ebaaa04790addd86e',permission:'721b2f51fba74871bd361de65aeb7e03'};
+const report = (env,s) => appendFileSync(env.GITHUB_STEP_SUMMARY,s+'\n\n');
+const ids = rows => rows.map(row=>row.id).sort();
+
+export async function run(env,mode) {
+  const gate = await serviceControl(env,mode);
+  const read = path => githubRead(env,path);
+  await checkServiceHistory(gate.role,env.GITHUB_RUN_ID,read);
+  if (mode === 'plan') {
+    report(env,'Review deployments → production → Comment; paste this complete line before approval:');
+    report(env,'~~~text\n'+gate.comment+'\n~~~');
+    report(env,'Window closes '+new Date(gate.deadline).toISOString()+'.');
+    return;
+  }
+  let attempted = false;
+  try {
+    const pin = servicePin(gate.role), token = env.CLOUDFLARE_API_TOKEN;
+    const api = serviceCloudflare(token,gate.role);
+    const auth = planetScaleServiceTokenAuthorizationHeader(env.PLANETSCALE_API_TOKEN);
+    const rolePin = destination.managedProductionRoles['lythaus_'+gate.role];
+    const authority = async () => {
+      check(await checkTokenPermission(token,fetch,writer) === 'token_metadata','writer_policy_unverified');
+      await verifyProviderPrimary(destination,auth,fetch);
+      check(await readReviewedProviderLogin(rolePin,auth,fetch) === pin.user.split('.')[0],'provider_login_changed');
+    };
+    await authority();
+    const parsed = branchQualifiedDatabaseTarget(env.SERVICE_DATABASE_URL);
+    const password = decodeURIComponent(new URL(env.SERVICE_DATABASE_URL).password);
+    check(password && parsed.username === pin.user && parsed.branchId === TARGET.branch
+      && parsed.originFingerprint === TARGET.origin && parsed.sqlDatabaseName === 'postgres','service_credential_target_changed');
+    const cert = (await api.get('/mtls_certificates/'+caId)).result;
+    const admin = connection(env.LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL,cert);
+    const initial = await observeServicePlan(api);
+    check(initial.plan.proposals.find(p=>p.name===pin.name)?.status === 'ABSENT','service_not_absent');
+    const before = ids(initial.rows), baseline = await attachments(api);
+    const samples = await capacity(admin);
+    report(env,'Primary capacity samples: '+JSON.stringify(samples));
+    const verified = await createServiceOnce({role:gate.role,api,password,before,baseline,scan:attachments,
+      report:s=>report(env,s),onAttempt:()=>{attempted=true;},recheck:async()=>{
+        await Promise.all([authority(),serviceControl(env,mode),checkServiceHistory(gate.role,env.GITHUB_RUN_ID,read)]);
+        const current = await observeServicePlan(api);
+        check(current.plan.proposals.find(p=>p.name===pin.name)?.status === 'ABSENT'
+          && JSON.stringify(ids(current.rows)) === JSON.stringify(before),'precreate_inventory_changed');
+        check((await attachments(api)).hash === baseline.hash && Date.now() < gate.deadline,'precreate_surface_or_window_changed');
+      }});
+    report(env,'UNBOUND_CONNECTOR_VERIFIED\n\n~~~json\n'+JSON.stringify(verified,null,2)+'\n~~~');
+  } catch (error) {
+    if (!attempted) appendFileSync(env.GITHUB_OUTPUT,'preflight_only=true\n');
+    throw error;
+  }
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  run(process.env,process.argv[2]).catch(error => {
+    console.error('Service Hyperdrive operation stopped: '+(error instanceof CheckFailure ? error.message : 'evidence_unavailable'));
+    process.exitCode=1;
+  });
+}
