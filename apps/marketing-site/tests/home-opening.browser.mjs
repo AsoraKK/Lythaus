@@ -267,7 +267,12 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
           await page.goto(origin + '/privacy');
           await page.goBack({ waitUntil: 'domcontentloaded' });
           await finished(page);
-          await page.locator('.pitch-intro-support').getByRole('link', { name: 'Join the waitlist', exact: true }).click();
+          for (const selector of ['.pitch-intro-support', '.header-actions']) {
+            const link = page.locator(selector).getByRole('link', { name: 'Open app', exact: true });
+            assert.ok(await link.isVisible());
+            assert.equal(await link.getAttribute('href'), 'https://app.lythaus.co/');
+          }
+          await page.getByRole('contentinfo').getByRole('link', { name: 'Join the waitlist', exact: true }).click();
           assert.equal(new URL(page.url()).hash, '#waitlist');
           assert.ok(await page.locator('#waitlist').isVisible());
         } finally { await context.close(); }

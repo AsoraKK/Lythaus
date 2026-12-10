@@ -60,7 +60,7 @@ test('homepage public copy matches the living internet pitch and stays launch sa
   ]) assert.match(homepage, new RegExp(phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.doesNotMatch(homepage, /The human internet is worth protecting\./);
   assert.doesNotMatch(homepage, /Not permitted as public content\. Blocked from public publication\./);
-  assert.doesNotMatch(homepage, /app\.lythaus\.co|Guest Preview|News Board/i);
+  assert.doesNotMatch(homepage, /Guest Preview|News Board/i);
   const retiredUserFacingNames = [String.fromCharCode(65, 115, 111, 114, 97), String.fromCharCode(65, 122, 117, 114, 101)];
   assert.doesNotMatch(visibleCopy, new RegExp(retiredUserFacingNames.join('|'), 'i'));
   assert.equal((homepage.match(/For the living internet\./g) ?? []).length, 2);
@@ -76,13 +76,15 @@ test('homepage story sections keep their descriptive headings and anchors withou
   assert.doesNotMatch(homepage, /story-section|story-section--tint/);
 });
 
-test('homepage story content is direct and withholds the product preview until the product is ready', () => {
+test('homepage story content links directly to the app without embedding a preview', () => {
   assert.match(homepage, /class="pitch-intro"/);
   assert.match(homepage, /class="pitch-section pitch-platform"/);
   assert.match(homepage, /Discovery:<\/strong> explore eligible public posts, newest first\./);
   assert.match(homepage, /Paid membership does not buy reputation/);
   assert.doesNotMatch(homepage, /Experience Lythaus|Preview how Lythaus works|pitch-preview-shell|data-preview/);
-  assert.doesNotMatch(homepage, /href="https?:\/\/app\.lythaus\.co/);
+  assert.match(homepage, /<a class="button primary" href="https:\/\/app\.lythaus\.co\/">Open app<\/a>/);
+  assert.match(layout, /<a class="header-cta" href="https:\/\/app\.lythaus\.co\/">Open app<\/a>/);
+  assert.match(layout, /<a href="#waitlist">Join the waitlist<\/a>/);
 });
 
 test('homepage story content remains visible without a JavaScript reveal dependency', () => {
