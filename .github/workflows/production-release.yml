@@ -68,6 +68,30 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  cutover_review_text:
+    name: Print one-cutover review statements
+    if: github.repository_id == '1010752912' && github.ref == 'refs/heads/main' && github.ref_protected && github.sha == inputs.release_sha && github.run_attempt == 1 && inputs.release_mode == 'force_auth_critical'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Render statements from the reviewed release
+        if: hashFiles('infrastructure/cloudflare/one-cutover-recovery.packet.json') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          pr_url=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" | jq -er --arg sha "$GITHUB_SHA" '[.[] | select(.merged_at != null and .base.ref == "main" and .merge_commit_sha == $sha)] | if length == 1 then .[0].html_url else error("release PR ambiguous") end')
+          statements=$(node scripts/ci/one-cutover-recovery-inputs.mjs --review-text)
+          {
+            echo "Independent recovery remains unverified. Review both new-core restore receipts before recording any decision on $pr_url."
+            echo
+            jq -r '.evidence, "", .risk, "", .cutover' <<< "$statements"
+          } >> "$GITHUB_STEP_SUMMARY"
   preflight:
     name: Canonical release preflight
     runs-on: ubuntu-latest
@@ -348,6 +372,9 @@ jobs:
           PLANETSCALE_PRODUCTION_BACKUP_ID: ${{ vars.PLANETSCALE_PRODUCTION_BACKUP_ID }}
           RECOVERY_READINESS_REPORT_FILE: ${{ runner.temp }}/recovery-readiness.json
           REQUIRE_ADMIN_REBIND_BACKUP_CAPABILITY: ${{ vars.ADMIN_SUBJECT_REBIND_RELEASE_SHA != '' && vars.ADMIN_SUBJECT_REBIND_RELEASE_SHA == inputs.release_sha && inputs.release_mode == 'force_auth_critical' }}
+          CUTOVER_MODE: ${{ inputs.release_mode }}
+          CUTOVER_RELEASE_PR: ${{ steps.governance.outputs.candidate_merged_pr_number }}
+          ASSESS_ONE_CUTOVER_PACKET: ${{ inputs.release_mode == 'force_auth_critical' && hashFiles('infrastructure/cloudflare/one-cutover-recovery.packet.json') != '' }}
         run: node scripts/ci/verify-production-recovery-readiness.mjs
       - name: Resolve the exact prior canonical run for app-only reuse
         id: prior_run

@@ -1,0 +1,69 @@
+name: New-core real-data recovery
+run-name: Verify new-core recovery reader for ${{ inputs.backup_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      control_sha:
+        description: Exact reviewed protected-main SHA
+        required: true
+        type: string
+      backup_id:
+        description: Exact new-core native backup ID
+        required: true
+        type: string
+      window_end:
+        description: End of proposed rehearsal in UTC (YYYY-MM-DDTHH:mm:ss.sssZ)
+        required: true
+        type: string
+      operation:
+        description: Protected credential and backup lookup
+        required: true
+        type: choice
+        options:
+          - verify-reader
+permissions:
+  actions: read
+  contents: read
+  deployments: read
+concurrency:
+  group: lythaus-new-core-schema-only
+  cancel-in-progress: false
+env:
+  CONTROL_SHA: ${{ inputs.control_sha }}
+  BACKUP_ID: ${{ inputs.backup_id }}
+  WINDOW_END: ${{ inputs.window_end }}
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main' && github.ref_protected && github.actor_id == '211295889' && github.repository_id == '1010752912' && inputs.operation == 'verify-reader'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Generate exact deployment review comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/new-core-recovery-authority.mjs plan
+  credential:
+    name: Verify the stored recovery token against new-core
+    needs: plan
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Inspect the private token's public grant inventory
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
+        run: node scripts/ci/new-core-recovery-authority.mjs policy
+      - name: Authenticate with the existing recovery token and read the selected backup
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLANETSCALE_RESTORE_API_TOKEN: ${{ secrets.PLANETSCALE_RESTORE_API_TOKEN }}
+        run: node scripts/ci/new-core-recovery-authority.mjs inspect

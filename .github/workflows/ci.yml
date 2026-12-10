@@ -312,6 +312,8 @@ jobs:
       - run: node --test scripts/tests/planetscale-0021-restore-evidence-loader.test.mjs
       - name: Verify bounded owner recovery exception and required CI registration
         run: node --test scripts/tests/owner-recovery-exception.test.mjs scripts/tests/owner-recovery-ci-registration.test.mjs
+      - name: Test the one-cutover policy and its evidence reader
+        run: node --test scripts/tests/one-cutover-recovery*.test.mjs
       - run: npm run validate:planetscale-extensions
       - run: node --test scripts/tests/provider-audit-contract.test.mjs
       - run: node --test scripts/tests/production-worker-probe.test.mjs

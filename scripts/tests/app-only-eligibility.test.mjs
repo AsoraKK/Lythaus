@@ -155,15 +155,21 @@ test('the full-stack CI workflow preserves the browser regression and remains ou
   const nextStep = '      - name: Build live reload gate Flutter fixture\n';
   const blobHash = input => execFileSync('git', ['hash-object', '--stdin'], { input, encoding: 'utf8' }).trim();
   assert.ok(current.includes(addition + nextStep));
+  const cutoverPolicyStep = '      - name: Test the one-cutover policy and its evidence reader\n'
+    + '        run: node --test scripts/tests/one-cutover-recovery*.test.mjs\n';
+  const extensionsStep = '      - run: npm run validate:planetscale-extensions\n';
+  assert.equal(current.split(cutoverPolicyStep).length - 1, 1);
+  assert.ok(current.includes(cutoverPolicyStep + extensionsStep));
+  const connectorWorkflow = current.replace(cutoverPolicyStep, '');
   const cutoverStep = '      - run: node --test scripts/tests/production-database-cutover.test.mjs\n';
   const diagnosticTest = '          scripts/tests/new-core-admin-diagnostic-target.test.mjs\n';
-  assert.equal(blobHash(current), '1451dc37252200f7afb2148150a444c8976d0c42', 'exact integrated full-stack workflow');
+  assert.equal(blobHash(connectorWorkflow), '1451dc37252200f7afb2148150a444c8976d0c42', 'exact reviewed connector workflow');
   const erasure = '      - name: Verify new-core service workflows against the recorded grants on disposable PG17\n'
     + '        run: node scripts/ci/run-new-core-erasure-pg17.mjs\n';
   const ownerStep = '      - name: Prepare a disposable non-bootstrap postgres owner for managed-role tests\n';
   assert.equal(current.split(erasure).length - 1, 1);
   assert.ok(current.includes(erasure + ownerStep));
-  const cutoverWorkflow = current.replace(erasure, '');
+  const cutoverWorkflow = connectorWorkflow.replace(erasure, '');
   assert.equal(blobHash(cutoverWorkflow), 'c97a13ef94f42f54a7d9ef9a10d5dfa8a688c2e7', 'exact prior full-stack workflow');
   const fixtureStart = cutoverWorkflow.indexOf('      - name: Verify managed production role qualification on a disposable PostgreSQL 17 primary\n');
   const fixtureEnd = cutoverWorkflow.indexOf(ownerStep);
@@ -177,6 +183,9 @@ test('the full-stack CI workflow preserves the browser regression and remains ou
   assert.equal(blobHash(previousCutoverWorkflow), 'c67393d574dffc9d9801f81b302258646d6c7757', 'exact prior cutover workflow');
   const protectedMain = previousCutoverWorkflow.replace(cutoverStep, '').replace(diagnosticTest, '');
   assert.equal(blobHash(protectedMain), '156a34a9e57b959254bfb9fd7d73b271cdc882d2', 'exact protected-main workflow');
+  assert.equal(protectedMain.split(extensionsStep).length - 1, 1);
+  assert.equal(blobHash(protectedMain.replace(extensionsStep, cutoverPolicyStep + extensionsStep)),
+    'ead23e8b8c584c4afd51d0559dcf52a57cc34acc', 'exact reviewed recovery workflow');
   // Reverse the 12 reviewed artifact-action upgrades and the synthetic step to
   // recover the exact archived QA workflow, including all step positions.
   const currentAction = 'uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9';
