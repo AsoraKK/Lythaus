@@ -3,13 +3,15 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { parse } from 'yaml';
 import { approvalFor, checkReview, inspectRecoveryReader, verifyLookupPolicy } from '../ci/new-core-recovery-authority.mjs';
+import { REPOSITORY as repo } from '../ci/lythaus-new-core-schema-install-control.mjs';
 
 const now = Date.parse('2026-12-10T16:30:00Z');
 const sha = 'a'.repeat(40);
 const workflow = '.github/workflows/new-core-real-data-recovery.yml';
-const env = {GITHUB_REPOSITORY:'AsoraKK/Lythaus',GITHUB_REPOSITORY_ID:'1010752912',GITHUB_ACTOR:'AsoraKK',
-  GITHUB_ACTOR_ID:'211295889',GITHUB_TRIGGERING_ACTOR:'AsoraKK',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_ACTIONS:'true',
-  GITHUB_REF_PROTECTED:'true',GITHUB_REF:'refs/heads/main',GITHUB_WORKFLOW_REF:'AsoraKK/Lythaus/'+workflow+'@refs/heads/main',
+const owner=repo.split('/')[0];
+const env = {GITHUB_REPOSITORY:repo,GITHUB_REPOSITORY_ID:'1010752912',GITHUB_ACTOR:owner,
+  GITHUB_ACTOR_ID:'211295889',GITHUB_TRIGGERING_ACTOR:owner,GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_ACTIONS:'true',
+  GITHUB_REF_PROTECTED:'true',GITHUB_REF:'refs/heads/main',GITHUB_WORKFLOW_REF:repo+'/'+workflow+'@refs/heads/main',
   GITHUB_RUN_ATTEMPT:'1',GITHUB_RUN_ID:'123',CONTROL_SHA:sha,GITHUB_SHA:sha,GITHUB_WORKFLOW_SHA:sha,
   BACKUP_ID:'a87h5a6uuk71', WINDOW_END:'2026-12-10T19:00:00.000Z'};
 const keys = ['read_database','read_branch','read_backups'];

@@ -2,8 +2,9 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { planetScaleServiceTokenAuthorizationHeader } from '../planetscale/service-token-auth.mjs';
+import { REPOSITORY as repo } from './lythaus-new-core-schema-install-control.mjs';
 
-const repo = 'AsoraKK/Lythaus';
+const owner = repo.split('/')[0];
 const workflow = '.github/workflows/new-core-real-data-recovery.yml';
 const database = 'lythaus-new-core';
 const databaseId = '87dbkhprjh30';
@@ -79,7 +80,7 @@ export async function inspectRecoveryReader({backupId, windowEnd, lookupToken, r
 
 export function approvalFor(env) {
   requireValue(env.GITHUB_REPOSITORY === repo && env.GITHUB_REPOSITORY_ID === '1010752912'
-    && env.GITHUB_ACTOR === 'AsoraKK' && env.GITHUB_ACTOR_ID === '211295889' && env.GITHUB_TRIGGERING_ACTOR === env.GITHUB_ACTOR
+    && env.GITHUB_ACTOR === owner && env.GITHUB_ACTOR_ID === '211295889' && env.GITHUB_TRIGGERING_ACTOR === env.GITHUB_ACTOR
     && env.GITHUB_EVENT_NAME === 'workflow_dispatch' && env.GITHUB_ACTIONS === 'true' && env.GITHUB_REF_PROTECTED === 'true'
     && env.GITHUB_REF === 'refs/heads/main' && env.GITHUB_WORKFLOW_REF === repo + '/' + workflow + '@refs/heads/main'
     && env.GITHUB_RUN_ATTEMPT === '1' && /^[1-9]\d*$/.test(env.GITHUB_RUN_ID)
