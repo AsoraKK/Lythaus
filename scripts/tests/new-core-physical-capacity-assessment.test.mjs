@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { assessPhysicalCapacity } from '../ci/new-core-physical-capacity-assessment.mjs';
+import { servicePin } from '../ci/new-core-service-hyperdrive-create.mjs';
+import { TARGET } from '../ci/lythaus-new-core-isolation-review.mjs';
+
+function fixture() {
+  const roles=['isolated','admin','runtime','jobs','privacy'];
+  return {databaseId:'87dbkhprjh30',branchId:TARGET.branch,maxConnections:41,superReserved:3,reserved:0,
+    restartVerified:true,monitoringVerified:true,paths:roles.map((role,i)=>({role,connectorId:role==='isolated'?TARGET.hyperdrive:
+      role==='admin'?'03fc521e96be4ec8a614745a48d09b0d':String(i+1).repeat(32),
+      limit:role==='isolated'?10:5,roleVerified:true,targetVerified:true,tlsVerified:true,cacheDisabled:true,
+      sessionUser:['runtime','jobs','privacy'].includes(role)?servicePin(role).user:
+        (role==='isolated'?'pscale_api_1rggg2c6gwtc.':'pscale_api_llz7lfnin3rf.')+TARGET.branch})),
+    samples:['2026-12-10T12:00:00Z','2026-12-10T12:00:15Z'].map(at=>({at,primaryObserved:true,poolObserved:true,
+      waiters:0,errors:0,ordinaryUsed:35})),simultaneous:{isolated:10,admin:5,runtime:5,jobs:5,privacy:5},
+    baselineOrdinary:5,ordinaryRespondersAdmitted:3,responderSessionsIndependent:true,workloadFailures:0,responderFailures:0};
+}
+test('38 ordinary slots require measured 35-session overlap and three independent responders',()=>{
+  assert.equal(assessPhysicalCapacity(fixture()).responseSlots,3);
+});
+test('missing monitoring, insufficient headroom, drift, waiters or errors stop admission',()=>{
+  for (const mutate of [e=>e.monitoringVerified=false,e=>e.restartVerified=false,e=>e.maxConnections=25,
+    e=>e.samples[1].ordinaryUsed=36,e=>e.samples[0].waiters=1,e=>e.samples[1].errors=1,
+    e=>e.samples[1].at='2026-12-10T12:00:16Z',e=>e.paths[2].sessionUser='wrong',
+    e=>e.paths[3].connectorId=e.paths[2].connectorId,e=>e.ordinaryRespondersAdmitted=2,
+    e=>e.simultaneous.privacy=4,e=>e.workloadFailures=1]) {
+    const e=fixture(); mutate(e); assert.throws(()=>assessPhysicalCapacity(e));
+  }
+});

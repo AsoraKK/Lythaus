@@ -12,55 +12,63 @@ import { serviceControl } from './new-core-service-hyperdrive-control.mjs';
 import { serviceCloudflare, servicePin, createServiceOnce } from './new-core-service-hyperdrive-create.mjs';
 import { checkServiceHistory } from './new-core-service-hyperdrive-history.mjs';
 import { observeServicePlan } from './new-core-service-hyperdrive-inventory.mjs';
+import { qualifyServiceDirect } from './new-core-service-hyperdrive-direct.mjs';
 
 const writer = {id:'d10ca2767946882ebaaa04790addd86e',permission:'721b2f51fba74871bd361de65aeb7e03'};
 const report = (env,s) => appendFileSync(env.GITHUB_STEP_SUMMARY,s+'\n\n');
 const ids = rows => rows.map(row=>row.id).sort();
 
-export async function run(env,mode) {
-  const gate = await serviceControl(env,mode);
-  const read = path => githubRead(env,path);
-  await checkServiceHistory(gate.role,env.GITHUB_RUN_ID,read);
+export async function run(env,mode,dependencies = {}) {
+  const {control=serviceControl,history=checkServiceHistory,reader=githubRead,makeApi=serviceCloudflare,
+    authorize=planetScaleServiceTokenAuthorizationHeader,tokenPermission=checkTokenPermission,
+    primary=verifyProviderPrimary,providerLogin=readReviewedProviderLogin,direct=qualifyServiceDirect,
+    parse=branchQualifiedDatabaseTarget,adminConnection=connection,measure=capacity,observe=observeServicePlan,
+    scan=attachments,create=createServiceOnce,writeReport=report,writeOutput=(e,s)=>appendFileSync(e.GITHUB_OUTPUT,s)} = dependencies;
+  const gate = await control(env,mode);
+  const read = path => reader(env,path);
+  await history(gate.role,env.GITHUB_RUN_ID,read);
   if (mode === 'plan') {
-    report(env,'Review deployments → production → Comment; paste this complete line before approval:');
-    report(env,'~~~text\n'+gate.comment+'\n~~~');
-    report(env,'Window closes '+new Date(gate.deadline).toISOString()+'.');
+    writeReport(env,'Review deployments → production → Comment; paste this complete line before approval:');
+    writeReport(env,'~~~text\n'+gate.comment+'\n~~~');
+    writeReport(env,'Window closes '+new Date(gate.deadline).toISOString()+'.');
     return;
   }
   let attempted = false;
   try {
     const pin = servicePin(gate.role), token = env.CLOUDFLARE_API_TOKEN;
-    const api = serviceCloudflare(token,gate.role);
-    const auth = planetScaleServiceTokenAuthorizationHeader(env.PLANETSCALE_API_TOKEN);
+    const api = makeApi(token,gate.role);
+    const auth = authorize(env.PLANETSCALE_API_TOKEN);
     const rolePin = destination.managedProductionRoles['lythaus_'+gate.role];
     const authority = async () => {
-      check(await checkTokenPermission(token,fetch,writer) === 'token_metadata','writer_policy_unverified');
-      await verifyProviderPrimary(destination,auth,fetch);
-      check(await readReviewedProviderLogin(rolePin,auth,fetch) === pin.user.split('.')[0],'provider_login_changed');
+      check(await tokenPermission(token,fetch,writer) === 'token_metadata','writer_policy_unverified');
+      await primary(destination,auth,fetch);
+      check(await providerLogin(rolePin,auth,fetch) === pin.user.split('.')[0],'provider_login_changed');
     };
     await authority();
-    const parsed = branchQualifiedDatabaseTarget(env.SERVICE_DATABASE_URL);
+    const parsed = parse(env.SERVICE_DATABASE_URL);
     const password = decodeURIComponent(new URL(env.SERVICE_DATABASE_URL).password);
     check(password && parsed.username === pin.user && parsed.branchId === TARGET.branch
       && parsed.originFingerprint === TARGET.origin && parsed.sqlDatabaseName === 'postgres','service_credential_target_changed');
+    writeReport(env,'Direct service qualification: '+JSON.stringify(await direct(gate.role,env.SERVICE_DATABASE_URL)));
     const cert = (await api.get('/mtls_certificates/'+caId)).result;
-    const admin = connection(env.LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL,cert);
-    const initial = await observeServicePlan(api);
+    const admin = adminConnection(env.LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL,cert);
+    const initial = await observe(api);
     check(initial.plan.proposals.find(p=>p.name===pin.name)?.status === 'ABSENT','service_not_absent');
-    const before = ids(initial.rows), baseline = await attachments(api);
-    const samples = await capacity(admin);
-    report(env,'Primary capacity samples: '+JSON.stringify(samples));
-    const verified = await createServiceOnce({role:gate.role,api,password,before,baseline,scan:attachments,
-      report:s=>report(env,s),onAttempt:()=>{attempted=true;},recheck:async()=>{
-        await Promise.all([authority(),serviceControl(env,mode),checkServiceHistory(gate.role,env.GITHUB_RUN_ID,read)]);
-        const current = await observeServicePlan(api);
+    const before = ids(initial.rows), baseline = await scan(api);
+    const samples = await measure(admin);
+    writeReport(env,'Primary capacity samples: '+JSON.stringify(samples));
+    const verified = await create({role:gate.role,api,password,before,baseline,scan,
+      report:s=>writeReport(env,s),onAttempt:()=>{attempted=true;},recheck:async()=>{
+        await Promise.all([authority(),control(env,mode),history(gate.role,env.GITHUB_RUN_ID,read)]);
+        const current = await observe(api);
         check(current.plan.proposals.find(p=>p.name===pin.name)?.status === 'ABSENT'
           && JSON.stringify(ids(current.rows)) === JSON.stringify(before),'precreate_inventory_changed');
-        check((await attachments(api)).hash === baseline.hash && Date.now() < gate.deadline,'precreate_surface_or_window_changed');
+        writeReport(env,'Boundary capacity samples: '+JSON.stringify(await measure(admin)));
+        check((await scan(api)).hash === baseline.hash && Date.now() < gate.deadline,'precreate_surface_or_window_changed');
       }});
-    report(env,'UNBOUND_CONNECTOR_VERIFIED\n\n~~~json\n'+JSON.stringify(verified,null,2)+'\n~~~');
+    writeReport(env,'UNBOUND_CONNECTOR_VERIFIED\n\n~~~json\n'+JSON.stringify(verified,null,2)+'\n~~~');
   } catch (error) {
-    if (!attempted) appendFileSync(env.GITHUB_OUTPUT,'preflight_only=true\n');
+    if (!attempted) writeOutput(env,'preflight_only=true\n');
     throw error;
   }
 }
