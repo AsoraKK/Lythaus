@@ -10,6 +10,7 @@ const hash = s => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s) && !/^0+$/.t
 const check = (v,reason) => { if (!v) throw Error('recovery_archive_' + reason); };
 const sameKeys = (value,keys) => value && typeof value==='object' && !Array.isArray(value) && Object.keys(value).sort().join()===keys.slice().sort().join();
 const marker = 'lythaus-new-core-logical-v1';
+const classifications = new WeakMap();
 const size = (n,max) => Number.isSafeInteger(n) && n>0 && n<=max;
 const ref = /^[a-zA-Z0-9_-]{1,128}$/;
 const identifier = v => typeof v==='string' && ref.test(v);
@@ -43,7 +44,10 @@ export async function encryptSnapshot({manifest,dump,objects},recipient) {
   try {
     const ciphertext=Buffer.from(await enc.encrypt(plain));
     check(size(ciphertext.length,maxBytes),'ciphertext_size');
-    return {ciphertext,holdClassification:manifest.holdClassification,receipt:{bytes:ciphertext.length,sha256:digest(ciphertext),manifestSha256:digest(JSON.stringify(manifest)),recipientSha256:digest(recipient)}};
+    const receipt=Object.freeze({bytes:ciphertext.length,sha256:digest(ciphertext),manifestSha256:digest(JSON.stringify(manifest)),recipientSha256:digest(recipient)});
+    const archive=Object.freeze({ciphertext,receipt});
+    classifications.set(archive,manifest.holdClassification);
+    return archive;
   } finally { plain.fill(0); }
 }
 function checkRef(pin) {
@@ -83,7 +87,8 @@ function capability(signedUrl, key, signedHeaders, now) {
 }
 
 export async function uploadOnce(archive,key,signedUrl,observeVersion,{request=fetch,now=Date.now()}={}) {
-  const {receipt,ciphertext,holdClassification}=archive;
+  const {receipt,ciphertext}=archive;
+  const holdClassification=classifications.get(archive);
   checkRef({...receipt,key,version:'pending'});
   check(['reviewed-unheld','held-or-unclassified'].includes(holdClassification)
     && (holdClassification==='reviewed-unheld' || key.startsWith('held/')),'held_prefix');

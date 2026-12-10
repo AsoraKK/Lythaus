@@ -57,9 +57,13 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Authenticate with the existing recovery token and read the selected backup
+      - name: Inspect the private token's public grant inventory
         env:
           GH_TOKEN: ${{ github.token }}
           PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
+        run: node scripts/ci/new-core-recovery-authority.mjs policy
+      - name: Authenticate with the existing recovery token and read the selected backup
+        env:
+          GH_TOKEN: ${{ github.token }}
           PLANETSCALE_RESTORE_API_TOKEN: ${{ secrets.PLANETSCALE_RESTORE_API_TOKEN }}
         run: node scripts/ci/new-core-recovery-authority.mjs inspect

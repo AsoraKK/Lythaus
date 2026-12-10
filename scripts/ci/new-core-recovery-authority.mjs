@@ -52,14 +52,17 @@ function reader(pair) {
   };
 }
 
-export async function inspectRecoveryReader({backupId, windowEnd, lookupToken, readPolicy, readAsToken, now = Date.now()}) {
-  requireValue(safeId(backupId) && Date.parse(windowEnd) > now
-    && new Date(Date.parse(windowEnd)).toISOString() === windowEnd && Date.parse(windowEnd) <= now + 86400000, 'window_or_backup');
-  requireValue(planetScaleServiceTokenAuthorizationHeader(lookupToken).split(':')[0] === tokenId, 'stored_id');
+export async function inspectTokenPolicy(readPolicy, windowEnd) {
   const token = await readPolicy(org + '/service-tokens/' + tokenId);
   const listing = await readPolicy(org + '/service-tokens/' + tokenId + '/grants?page=1&per_page=100');
   verifyLookupPolicy(token, listing);
   requireValue(Date.parse(token.expires_at) > Date.parse(windowEnd), 'token_lifetime');
+}
+
+export async function inspectRecoveryReader({backupId, windowEnd, lookupToken, readAsToken, now = Date.now()}) {
+  requireValue(safeId(backupId) && Date.parse(windowEnd) > now
+    && new Date(Date.parse(windowEnd)).toISOString() === windowEnd && Date.parse(windowEnd) <= now + 86400000, 'window_or_backup');
+  requireValue(planetScaleServiceTokenAuthorizationHeader(lookupToken).split(':')[0] === tokenId, 'stored_id');
   const db = await readAsToken(base);
   const branch = await readAsToken(base + '/branches/main');
   const snapshot = await readAsToken(base + '/branches/main/backups/' + backupId);
@@ -73,7 +76,7 @@ export async function inspectRecoveryReader({backupId, windowEnd, lookupToken, r
   const begin = Date.parse(snapshot.started_at), finish = Date.parse(snapshot.completed_at), end = Date.parse(windowEnd);
   requireValue(Number.isFinite(begin) && begin <= finish && finish <= now && Number.isFinite(Date.parse(snapshot.expires_at)), 'backup_times');
   const fresh = end <= begin + 86400000 && end < Date.parse(snapshot.expires_at);
-  return {operation:'LOOKUP_VERIFIED',databaseId,branchId,backupId,tokenId,grants:lookups,
+  return {operation:'LOOKUP_VERIFIED',databaseId,branchId,backupId,tokenId,
     branchProtected:branch.deletion_protected,backupProtected:snapshot.protected,freshThroughWindow:fresh,
     backupStartedAt:snapshot.started_at,backupCompletedAt:snapshot.completed_at,windowEnd,restoreAuthorized:false};
 }
@@ -93,7 +96,7 @@ export function approvalFor(env) {
 
 export async function checkReview(env, get, mode, now = Date.now()) {
   const comment = approvalFor(env);
-  requireValue(['plan','inspect'].includes(mode), 'mode');
+  requireValue(['plan','policy','inspect'].includes(mode), 'mode');
   const main = await get('/branches/main');
   const run = await get('/actions/runs/' + env.GITHUB_RUN_ID);
   const created = Date.parse(run.created_at);
@@ -102,7 +105,7 @@ export async function checkReview(env, get, mode, now = Date.now()) {
     && run.path === workflow && run.head_branch === 'main' && run.event === 'workflow_dispatch' && run.actor?.id === 211295889
     && run.run_attempt === 1 && run.status === 'in_progress' && created <= now && now - created <= 1800000
     && now < Date.parse(env.WINDOW_END) && Date.parse(env.WINDOW_END) <= now + 86400000, 'stale_run');
-  if (mode === 'inspect') {
+  if (mode !== 'plan') {
     const history = await get('/actions/runs/' + env.GITHUB_RUN_ID + '/approvals');
     const matches = history.filter(row => row.environments?.some(e => e.id === 18972418184 && e.name === 'production'));
     requireValue(matches.length === 1 && matches[0].state === 'approved' && matches[0].user?.id === 211295889
@@ -123,9 +126,12 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     };
     const comment = await checkReview(env, gh, mode);
     if (mode === 'plan') appendFileSync(env.GITHUB_STEP_SUMMARY,'### Production deployment review\n\nPaste this exact line into the production review comment within 30 minutes of dispatch.\n\n`' + comment + '`\n');
-    else {
+    else if (mode === 'policy') {
+      await inspectTokenPolicy(reader(env.PLANETSCALE_API_TOKEN),env.WINDOW_END);
+      appendFileSync(env.GITHUB_STEP_SUMMARY,'Verified database-scoped grants for '+tokenId+': '+lookups.join(', ')+'.\n');
+    } else {
       const result = await inspectRecoveryReader({backupId:env.BACKUP_ID,windowEnd:env.WINDOW_END,
-        lookupToken:env.PLANETSCALE_RESTORE_API_TOKEN,readPolicy:reader(env.PLANETSCALE_API_TOKEN),readAsToken:reader(env.PLANETSCALE_RESTORE_API_TOKEN)});
+        lookupToken:env.PLANETSCALE_RESTORE_API_TOKEN,readAsToken:reader(env.PLANETSCALE_RESTORE_API_TOKEN)});
       appendFileSync(env.GITHUB_STEP_SUMMARY,'### Recovery reader\n\n' + JSON.stringify(result) + '\n');
     }
   } catch (error) {

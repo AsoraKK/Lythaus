@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { parse } from 'yaml';
-import { approvalFor, checkReview, inspectRecoveryReader, verifyLookupPolicy } from '../ci/new-core-recovery-authority.mjs';
+import { approvalFor, checkReview, inspectRecoveryReader, inspectTokenPolicy, verifyLookupPolicy } from '../ci/new-core-recovery-authority.mjs';
 import { REPOSITORY as repo } from '../ci/lythaus-new-core-schema-install-control.mjs';
 
 const now = Date.parse('2026-12-10T16:30:00Z');
@@ -33,7 +33,10 @@ function fixture() {
     readAsToken:async p=>{calls.push(p);return responses.get(p);}}};
 }
 test('only the private recovery credential performs the three target reads',async()=>{
-  const f=fixture(),receipt=await inspectRecoveryReader(f.args);
+  const f=fixture();
+  await inspectTokenPolicy(f.args.readPolicy,f.args.windowEnd);
+  await assert.rejects(inspectTokenPolicy(f.args.readPolicy,'2027-01-02T00:00:00Z'),/token_lifetime/);
+  const receipt=await inspectRecoveryReader(f.args);
   assert.deepEqual(f.calls,[...f.responses.keys()]);
   assert.deepEqual([receipt.branchProtected,receipt.backupProtected,receipt.freshThroughWindow,receipt.restoreAuthorized],[true,false,true,false]);
   assert.ok(!JSON.stringify(receipt).includes(':fixture'));

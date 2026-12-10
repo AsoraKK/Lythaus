@@ -108,6 +108,7 @@ test('upload is conditional, pins an independent version and refuses an uncertai
   await assert.rejects(uploadOnce(archive,key,put,observe,{request,now}),/occupied/);
   await assert.rejects(uploadOnce(archive,key,href,observe,{request,now}),/capability/);
   await assert.rejects(uploadOnce(archive,key.replace('held','routine'),put,observe,{request,now}),/held_prefix/);
+  await assert.rejects(uploadOnce({...archive,holdClassification:'reviewed-unheld'},key,put,observe,{request,now}),/held_prefix/);
   probes=0;
   await assert.rejects(uploadOnce(archive,key,put,observe,{request:async()=>{writes++;throw Error('lost');},now}),/uncertain/);
   assert.equal(writes,2);assert.equal(probes,2);
