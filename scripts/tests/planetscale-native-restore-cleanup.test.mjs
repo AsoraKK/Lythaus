@@ -3,6 +3,7 @@ import test from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
 import YAML from 'yaml';
 import { RESTORE, ROLE_NAMES, ACTIONS, RestoreApi, RestoreCleanupApi, RestoreFailure, createTargetBody, apiBase } from '../ci/planetscale-native-restore-contract.mjs';
@@ -758,7 +759,7 @@ test('the delivery command emits only its fixed outcome and never produces a res
   for (const [pair, status] of [['', 'delivery_input_missing'], ['demo123:', 'delivery_pair_malformed'],
     ['demo123:invalid:pair', 'delivery_pair_malformed'], ['bad id:value', 'delivery_pair_malformed'],
     ['other123:synthetic-value', 'delivery_id_mismatch'], ['demo123:synthetic-value', 'delivery_id_matched']]) {
-    const result = spawnSync(process.execPath, [cli.pathname], {
+    const result = spawnSync(process.execPath, [fileURLToPath(cli)], {
       env: { ...env, PLANETSCALE_RESTORE_API_TOKEN: pair }, cwd: directory, encoding: 'utf8' });
     assert.equal(result.status, status === 'delivery_id_matched' ? 0 : 1);
     assert.equal(result.stderr, '');
