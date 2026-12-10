@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { planetScaleServiceTokenAuthorizationHeader } from '../planetscale/service-token-auth.mjs';
 import { REPOSITORY as repo } from './lythaus-new-core-schema-install-control.mjs';
@@ -17,7 +18,7 @@ const fail = code => { throw new Error('recovery_authority_' + code); };
 const requireValue = (ok, code) => { if (!ok) fail(code); };
 const safeId = id => typeof id === 'string' && /^[a-z0-9]{12}$/.test(id);
 
-export function verifyLookupPolicy(token, listing) {
+function validateInventory(token, listing) {
   requireValue(token?.id === tokenId && token.type === 'ServiceToken', 'wrong_token');
   requireValue(Array.isArray(token.service_token_accesses) && Array.isArray(token.service_token_grants)
     && Array.isArray(token.bulk_database_accesses), 'incomplete_token');
@@ -26,6 +27,10 @@ export function verifyLookupPolicy(token, listing) {
   requireValue(listing?.type === 'list' && listing.current_page === 1 && listing.next_page === null
     && Array.isArray(listing.data) && (!Object.hasOwn(listing,'total_count') || listing.total_count === listing.data.length),
   'incomplete_grant_page');
+}
+
+export function verifyLookupPolicy(token, listing) {
+  validateInventory(token, listing);
   const hasDatabaseId = row => row?.resource_id === databaseId && row.resource_type?.toLowerCase() === 'database';
   const inScope = row => hasDatabaseId(row) && row.resource?.id === databaseId
     && row.resource.name === database && row.resource.deleted_at === null;
@@ -44,21 +49,38 @@ export function verifyLookupPolicy(token, listing) {
   requireValue(direct.length > 0 || listing.data.length > 0, 'lookup_grants_missing');
 }
 
-function reader(pair) {
+export function reader(pair, request = fetch) {
   const authorization = planetScaleServiceTokenAuthorizationHeader(pair);
-  return async path => {
-    const response = await fetch('https://api.planetscale.com/v1' + path, {method:'GET', redirect:'error',
+  return async (path, operation = 'metadata') => {
+    const response = await request('https://api.planetscale.com/v1' + path, {method:'GET', redirect:'error',
       cache:'no-store', headers:{authorization, accept:'application/json'}, signal:AbortSignal.timeout(15000)});
-    requireValue(response.ok, 'metadata_http_' + response.status);
+    requireValue(response.ok, operation + '_http_' + response.status);
     return response.json();
   };
 }
 
-export async function inspectTokenPolicy(readPolicy, windowEnd) {
-  const token = await readPolicy(org + '/service-tokens/' + tokenId);
-  const listing = await readPolicy(org + '/service-tokens/' + tokenId + '/grants?page=1&per_page=100');
-  verifyLookupPolicy(token, listing);
+async function policyInventory(readPolicy, windowEnd) {
+  const path = org + '/service-tokens/' + tokenId;
+  const token = await readPolicy(path, 'policy_token');
+  const listing = await readPolicy(path + '/grants?page=1&per_page=100', 'policy_grants');
+  validateInventory(token, listing);
   requireValue(Date.parse(token.expires_at) > Date.parse(windowEnd), 'token_lifetime');
+  const empty = token.service_token_accesses.length === 0 && token.service_token_grants.length === 0 && listing.data.length === 0;
+  return {token, listing, empty};
+}
+
+export async function verifyZeroGrants(readPolicy, windowEnd) {
+  const inventory = await policyInventory(readPolicy, windowEnd);
+  requireValue(inventory.empty, 'initial_grants_present');
+}
+
+export async function inspectTokenPolicy(readPolicy, windowEnd, {samples = 1, pause = sleep} = {}) {
+  for (let attempt = 1; attempt <= samples; attempt++) {
+    const {token, listing, empty} = await policyInventory(readPolicy, windowEnd);
+    if (!empty) return verifyLookupPolicy(token, listing);
+    if (attempt < samples) await pause(5000);
+  }
+  fail('lookup_grants_missing');
 }
 
 export async function inspectRecoveryReader({backupId, windowEnd, lookupToken, readAsToken, now = Date.now()}) {
@@ -98,7 +120,7 @@ export function approvalFor(env) {
 
 export async function checkReview(env, get, mode, now = Date.now()) {
   const comment = approvalFor(env);
-  requireValue(['plan','policy','inspect'].includes(mode), 'mode');
+  requireValue(['plan','baseline','policy','inspect'].includes(mode), 'mode');
   const main = await get('/branches/main');
   const run = await get('/actions/runs/' + env.GITHUB_RUN_ID);
   const created = Date.parse(run.created_at);
@@ -128,8 +150,11 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     };
     const comment = await checkReview(env, gh, mode);
     if (mode === 'plan') appendFileSync(env.GITHUB_STEP_SUMMARY,'### Production deployment review\n\nPaste this exact line into the production review comment within 30 minutes of dispatch.\n\n`' + comment + '`\n');
-    else if (mode === 'policy') {
-      await inspectTokenPolicy(reader(env.PLANETSCALE_API_TOKEN),env.WINDOW_END);
+    else if (mode === 'baseline') {
+      await verifyZeroGrants(reader(env.PLANETSCALE_API_TOKEN),env.WINDOW_END);
+      appendFileSync(env.GITHUB_STEP_SUMMARY,'Both policy endpoints confirm zero grants for '+tokenId+'.\n');
+    } else if (mode === 'policy') {
+      await inspectTokenPolicy(reader(env.PLANETSCALE_API_TOKEN),env.WINDOW_END,{samples:18});
       appendFileSync(env.GITHUB_STEP_SUMMARY,'Verified database-scoped grants for '+tokenId+': '+lookups.join(', ')+'.\n');
     } else {
       const result = await inspectRecoveryReader({backupId:env.BACKUP_ID,windowEnd:env.WINDOW_END,
