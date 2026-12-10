@@ -12,7 +12,7 @@ const branchId = 'xwkb9quljkzd';
 const tokenId = 'rcthyk45r5cd';
 const org = '/organizations/lythaus';
 const base = org + '/databases/' + database;
-const lookups = Object.freeze(['read_database', 'read_branch', 'read_backups']);
+const lookups = Object.freeze(['read_branch', 'read_backups']);
 const fail = code => { throw new Error('recovery_authority_' + code); };
 const requireValue = (ok, code) => { if (!ok) fail(code); };
 const safeId = id => typeof id === 'string' && /^[a-z0-9]{12}$/.test(id);

@@ -14,7 +14,7 @@ const env = {GITHUB_REPOSITORY:repo,GITHUB_REPOSITORY_ID:'1010752912',GITHUB_ACT
   GITHUB_REF_PROTECTED:'true',GITHUB_REF:'refs/heads/main',GITHUB_WORKFLOW_REF:repo+'/'+workflow+'@refs/heads/main',
   GITHUB_RUN_ATTEMPT:'1',GITHUB_RUN_ID:'123',CONTROL_SHA:sha,GITHUB_SHA:sha,GITHUB_WORKFLOW_SHA:sha,
   BACKUP_ID:'a87h5a6uuk71', WINDOW_END:'2026-12-10T19:00:00.000Z'};
-const keys = ['read_database','read_branch','read_backups'];
+const keys = ['read_branch','read_backups'];
 const scope = {resource_type:'Database',resource_id:'87dbkhprjh30',resource:{id:'87dbkhprjh30',name:'lythaus-new-core',deleted_at:null}};
 const token = () => ({id:'rcthyk45r5cd',type:'ServiceToken',service_token_accesses:keys.map(access=>({...scope,access})),
   service_token_grants:[],bulk_database_accesses:[],expires_at:'2027-01-01T08:52:20.131Z'});
@@ -51,7 +51,8 @@ test('policy rejects missing, wrong, extra, bulk and unresolved grant descriptio
   const grouped={...scope,accesses:keys.map(access=>({access}))};
   verifyLookupPolicy({...token(),service_token_accesses:[]},{...page(),data:[grouped]});
   for(const mutate of [t=>{t.service_token_accesses=[];},t=>{t.service_token_accesses[0].resource_id='hzhe0cbn6rxi';},
-    t=>{t.service_token_accesses.push({...scope,access:'create_branch'});},t=>{t.service_token_accesses[1]=t.service_token_accesses[0];},
+    t=>{t.service_token_accesses.push({...scope,access:'create_branch'});},t=>{t.service_token_accesses.push({...scope,access:'read_database'});},
+    t=>{t.service_token_accesses[1]=t.service_token_accesses[0];},
     t=>{t.service_token_grants=[{}];},t=>{t.bulk_database_accesses=[{}];},t=>{t.oauth_accesses_by_resource={organization:{}};}]) {
     const x=token();mutate(x);assert.throws(()=>verifyLookupPolicy(x,page()));
   }
