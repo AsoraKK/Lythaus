@@ -26,17 +26,19 @@ export function verifyLookupPolicy(token, listing) {
   requireValue(listing?.type === 'list' && listing.current_page === 1 && listing.next_page === null
     && Array.isArray(listing.data) && (!Object.hasOwn(listing,'total_count') || listing.total_count === listing.data.length),
   'incomplete_grant_page');
-  const inScope = row => row?.resource_id === databaseId && row.resource?.id === databaseId
-    && row.resource.name === database && row.resource.deleted_at === null
-    && row.resource_type?.toLowerCase() === 'database';
+  const hasDatabaseId = row => row?.resource_id === databaseId && row.resource_type?.toLowerCase() === 'database';
+  const inScope = row => hasDatabaseId(row) && row.resource?.id === databaseId
+    && row.resource.name === database && row.resource.deleted_at === null;
   const checkAccesses = accesses => requireValue(accesses.length === lookups.length
     && lookups.every(name => accesses.includes(name)), 'lookup_grants_missing_or_extra');
   const direct = token.service_token_accesses;
   requireValue(direct.every(inScope),'unexpected_scope');
   if (direct.length) checkAccesses(direct.map(row => row.access));
+  const groupedInScope = row => hasDatabaseId(row)
+    && (Object.hasOwn(row,'resource') ? inScope(row) : direct.length > 0);
   for (const grouped of [token.service_token_grants, listing.data]) {
     if (!grouped.length) continue;
-    requireValue(grouped.every(row => inScope(row) && Array.isArray(row.accesses)), 'unexpected_group_scope');
+    requireValue(grouped.every(row => groupedInScope(row) && Array.isArray(row.accesses)), 'unexpected_group_scope');
     checkAccesses(grouped.flatMap(row => row.accesses.map(a => typeof a === 'string' ? a : a?.access)));
   }
   requireValue(direct.length > 0 || listing.data.length > 0, 'lookup_grants_missing');

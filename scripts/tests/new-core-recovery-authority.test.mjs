@@ -62,6 +62,26 @@ test('policy rejects missing, wrong, extra, bulk and unresolved grant descriptio
   assert.throws(()=>verifyLookupPolicy(token(),{...page(),next_page:2}));
   assert.throws(()=>verifyLookupPolicy(token(),{...page(),data:[{...grouped,accesses:[...grouped.accesses,{access:'delete_branch'}]}]}));
 });
+test('grouped grants may omit the resource only when validated direct grants confirm the scope', () => {
+  const group = {resource_id: scope.resource_id, resource_type: 'Database', accesses: keys};
+  const detail = {...token(), service_token_grants: [group]};
+  const listing = {...page(), data: [group]};
+  verifyLookupPolicy(detail, listing);
+  verifyLookupPolicy(detail, {...listing, data: [{...group, accesses: keys.map(access => ({access}))}]});
+  assert.throws(() => verifyLookupPolicy({...detail, service_token_accesses: []}, listing));
+  assert.throws(() => verifyLookupPolicy({...detail, service_token_accesses: [{...scope, access: keys[0]}]}, listing));
+
+  for (const change of [
+    {resource_id: 'hzhe0cbn6rxi'}, {resource_type: 'Organization'}, {resource: null},
+    {resource: {...scope.resource, deleted_at: '2026-12-10'}},
+    {resource: {...scope.resource, name: 'lythaus-core'}}, {resource: {...scope.resource, id: 'hzhe0cbn6rxi'}},
+    {accesses: ['read_branch']}, {accesses: [...keys, 'create_branch']}, {accesses: ['read_branch', 'read_branch']},
+  ]) {
+    const invalid = {...group, ...change};
+    assert.throws(() => verifyLookupPolicy({...detail, service_token_grants: [invalid]}, listing));
+    assert.throws(() => verifyLookupPolicy(detail, {...listing, data: [invalid]}));
+  }
+});
 test('protected review binds comment to this run, backup, main and half-hour',async()=>{
   const comment=approvalFor(env);
   const main={protected:true,commit:{sha}},runtime={id:123,head_sha:sha,repository:{id:1010752912},head_repository:{id:1010752912},
