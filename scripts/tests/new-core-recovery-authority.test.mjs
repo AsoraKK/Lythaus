@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { parse } from 'yaml';
-import { approvalFor, checkReview, inspectRecoveryReader, inspectTokenPolicy, reader, verifyLookupPolicy, verifyZeroGrants } from '../ci/new-core-recovery-authority.mjs';
+import { approvalFor, checkReview, hasFreshWitness, inspectRecoveryReader, inspectTokenPolicy, protectedTokenState,
+  reader, verifyLookupPolicy, verifyWitnessedPolicy, verifyZeroGrants, witnessBody } from '../ci/new-core-recovery-authority.mjs';
+import {publishWitness} from '../ci/new-core-recovery-policy-witness.mjs';
 import { REPOSITORY as repo } from '../ci/lythaus-new-core-schema-install-control.mjs';
 
 const now = Date.parse('2026-12-10T16:30:00Z');
@@ -143,4 +145,110 @@ test('protected readback cannot upload release evidence, mutate or obtain a SQL 
   assert.equal(parsed.jobs.credential.environment,'production');
   assert.deepEqual([...source.matchAll(/secrets\.([A-Z_]+)/g)].map(x=>x[1]),['PLANETSCALE_API_TOKEN','PLANETSCALE_API_TOKEN','PLANETSCALE_RESTORE_API_TOKEN']);
   assert.doesNotMatch(source,/upload-artifact|workflow_call|contents: write|pg_restore|DATABASE_URL/);
+});
+
+function witnessFixture(phase) {
+  const created=now-60000;
+  const direct=phase==='baseline'?[]:token().service_token_accesses;
+  const full={...token(),service_token_accesses:direct};
+  const apiDetail={id:full.id,expires_at:full.expires_at,service_token_accesses:direct};
+  const listing=page(), comments=[], providerReads=[], runnerReads=[];
+  const ownerUser={type:'User',id:211295889};
+  const makeComment=body=>({body,user:ownerUser,commit_id:sha,path:null,
+    created_at:new Date(now).toISOString(),updated_at:new Date(now).toISOString()});
+  const baseline='Verify the policy reader sees zero grants on the restore token';
+  const policy='Verify the two temporary database-scoped grants';
+  const steps=[{name:baseline,status:phase==='baseline'?'in_progress':'completed',conclusion:phase==='policy'?'success':null},
+    {name:policy,status:phase==='policy'?'in_progress':'queued'}];
+  const get=async path=>{
+    if(path==='/commits/'+sha+'/comments?per_page=100')return comments;
+    if(path==='/branches/main')return {protected:true,commit:{sha}};
+    if(path==='/actions/runs/123/jobs')return {jobs:[{name:'Verify the stored recovery token against new-core',status:'in_progress',steps}]};
+    if(path==='/actions/runs/123/approvals')return [{state:'approved',user:ownerUser,comment:approvalFor(env),
+      environments:[{id:18972418184,name:'production'}]}];
+    assert.equal(path,'/actions/runs/123');
+    return {id:123,head_sha:sha,repository:{id:1010752912},head_repository:{id:1010752912},
+      path:workflow,head_branch:'main',event:'workflow_dispatch',actor:ownerUser,run_attempt:1,status:'in_progress',
+      created_at:new Date(created).toISOString()};
+  };
+  const operatorGet=async path=>{
+    if(path==='/user')return {type:'User',id:'9sl4mz8x79b2'};
+    if(path==='/organizations/lythaus/members')return {data:[{user:{id:'9sl4mz8x79b2'},role:'admin'}]};
+    providerReads.push(path);
+    if(path===tokenPath)return full;
+    assert.equal(path,tokenPath+'/grants?page=1&per_page=100');return listing;
+  };
+  const post=async(path,body)=>{assert.equal(path,'/commits/'+sha+'/comments');comments.push(makeComment(body));};
+  const args={env,phase,get,operatorGet,post,checkout:sha,clock:()=>now};
+  const gate={env,phase,get,created,readPolicy:async(path,label)=>{
+    assert.equal(path,tokenPath);assert.equal(label,'policy_token');runnerReads.push(path);return apiDetail;
+  },clock:()=>now,pause:assert.fail,samples:1};
+  return {args,gate,created,full,apiDetail,listing,comments,makeComment,providerReads,runnerReads,steps};
+}
+
+for(const phase of ['baseline','policy'])test('operator and protected reader independently qualify '+phase,async()=>{
+  const f=witnessFixture(phase);
+  await assert.rejects(verifyWitnessedPolicy(f.gate),/operator_witness_missing/);
+  assert.equal(await publishWitness(f.args),'WITNESS_VERIFIED');
+  await verifyWitnessedPolicy(f.gate);
+  assert.equal(await publishWitness(f.args),'EXISTING_WITNESS_VERIFIED');
+  assert.equal(f.comments.length,1);
+  assert.deepEqual(f.providerReads,[tokenPath,tokenPath+'/grants?page=1&per_page=100']);
+  assert.deepEqual(f.runnerReads,[tokenPath,tokenPath]);
+  assert.doesNotMatch(f.comments[0].body,/api\.planetscale|:fixture|9sl4mz8x79b2/);
+});
+
+test('comments cannot cross approvals, phases, principals, timestamps or sources',()=>{
+  const f=witnessFixture('baseline');
+  const c=f.makeComment(witnessBody(env,'baseline',new Date(now).toISOString()));
+  const verify=(arr,e=env,p='baseline',time=now)=>hasFreshWitness(arr,e,p,f.created,time);
+  assert.equal(verify([c]),true);
+  for(const change of [{GITHUB_RUN_ID:'124'},{BACKUP_ID:'bbbbbbbbbbbb'},{WINDOW_END:'2026-12-10T20:00:00.000Z'},
+    {CONTROL_SHA:'b'.repeat(40),GITHUB_SHA:'b'.repeat(40),GITHUB_WORKFLOW_SHA:'b'.repeat(40)}])assert.equal(verify([c],{...env,...change}),false);
+  assert.equal(verify([c],env,'policy'),false);
+  assert.equal(verify([{...c,user:{id:22,type:'User'}}]),false);
+  for(const change of [{commit_id:'b'.repeat(40)},{path:'x'},{user:{id:211295889,type:'Bot'}},
+    {updated_at:new Date(now+1000).toISOString()},{body:c.body+' edited'},{created_at:'no-date',updated_at:'no-date'}]) {
+    assert.throws(()=>verify([{...c,...change}]));
+  }
+  assert.throws(()=>verify([c,c]));assert.throws(()=>verify(Array(100).fill(c)));
+  assert.throws(()=>verify([c],env,'baseline',now+120001));
+});
+
+test('missing or contradictory authority never admits lookup; ambiguous posting is reconciled once',async()=>{
+  for(const change of [{service_token_accesses:null},{bulk_database_accesses:null},{bulk_database_accesses:[{}]},
+    {oauth_accesses_by_resource:{}},{service_token_grants:[{}]},{id:'other'},{expires_at:'invalid'},
+    {service_token_accesses:[{...scope,access:'create_branch'}]}]){
+    const f=witnessFixture('baseline');
+    assert.throws(()=>protectedTokenState({...f.apiDetail,...change},env.WINDOW_END));
+  }
+  for(const change of [f=>{f.listing.next_page=2;},f=>{delete f.full.bulk_database_accesses;},
+    f=>{f.full.bulk_database_accesses=[{}];},f=>{f.steps[0].status='completed';}]){
+    const f=witnessFixture('baseline');change(f);await assert.rejects(publishWitness(f.args));assert.equal(f.comments.length,0);
+  }
+  const f=witnessFixture('policy');
+  let posts=0;
+  const post=async (...args)=>{posts++;await f.args.post(...args);throw Error('reply lost');};
+  await publishWitness({...f.args,post});assert.equal(posts,1);
+  f.apiDetail.service_token_accesses=[];await assert.rejects(verifyWitnessedPolicy(f.gate),/disagree/);
+  await assert.rejects(verifyWitnessedPolicy({...f.gate,readPolicy:()=>{throw Error('unavailable');}}),/unavailable/);
+  const absent=witnessFixture('baseline');let attempts=0;
+  await assert.rejects(publishWitness({...absent.args,post:()=>{attempts++;throw Error('unknown');}}),/do_not_retry/);
+  assert.equal(attempts,1);
+});
+
+test('operator evidence cannot outlive the run, a slow token read or the full-grant readback',async()=>{
+  const f=witnessFixture('baseline');
+  await publishWitness(f.args);
+  let time=now;
+  const slowRead=async (...args)=>{time+=121000;return f.gate.readPolicy(...args);};
+  await assert.rejects(verifyWitnessedPolicy({...f.gate,clock:()=>time,readPolicy:slowRead}),/invalid_operator_witness/);
+  time=f.created+1800001;
+  await assert.rejects(verifyWitnessedPolicy({...f.gate,clock:()=>time,readPolicy:assert.fail}),/stale_run/);
+  const other=witnessFixture('policy');
+  await assert.rejects(publishWitness({...other.args,operatorGet:path=>path==='/user'
+    ? {type:'ServiceToken',id:'9sl4mz8x79b2'} : other.args.operatorGet(path)}),/operator/);
+  other.listing.data=[{...scope,accesses:[...keys,'write_backups']}];
+  await assert.rejects(publishWitness(other.args),/lookup_grants_missing_or_extra/);
+  assert.equal(other.comments.length,0);
 });
