@@ -19,6 +19,10 @@ function fixture() {
     responderPids:[101,102,103],
     samples:[['00',5],['08',5],['15',5],['20',40],['21',43],['35',5]].map(([sec,used])=>({
       at:'2026-12-10T12:00:'+sec+'Z',primaryObserved:true,poolObserved:true,waiters:0,errors:0,
+      maxConnections:46,superReserved:3,reserved:0,
+      pools:roles.map((role,i)=>({connectorId:role==='isolated'?TARGET.hyperdrive:
+        role==='admin'?destination.connectors.lythaus_admin:String(i+1).repeat(32),
+        at:'2026-12-10T12:00:'+sec+'Z',waiters:0,errors:0})),
       ordinaryUsed:used,otherClients:5,loadTransactions:used===5?0:35,responderPids:used===43?[101,102,103]:[],
       activeByRole:Object.fromEntries(roles.map(role=>[role,used===5?0:role==='isolated'?10:5]))})),
     simultaneous:{isolated:10,admin:5,runtime:5,jobs:5,privacy:5,coordinator:5},
@@ -40,6 +44,11 @@ test('missing monitoring, insufficient headroom, drift, waiters or errors stop a
     e=>e.samples[4].responderPids=[101,102,999],e=>e.samples[4].activeByRole.privacy=4,
     e=>e.samples.reverse(),e=>e.samples[3].activeByRole.jobs=0,e=>delete e.samples[1].waiters,
     e=>e.samples.shift(),e=>e.samples.pop(),e=>e.samples.at(-1).loadTransactions=1,
+    e=>e.samples[4].otherClients=4,e=>e.samples[3].loadTransactions=34,e=>e.samples[3].otherClients=6,
+    e=>e.samples[0].ordinaryUsed=4,e=>e.samples[2].maxConnections=41,e=>e.samples[4].reserved=1,
+    e=>e.samples[4].pools.pop(),e=>e.samples[3].pools[0].waiters=null,e=>e.samples[4].pools[4].errors=1,
+    e=>e.samples[3].pools[1].at=e.samples[0].at,e=>e.samples[2].pools[0].at=e.samples[3].at,
+    e=>e.samples[0].pools[5].connectorId=e.samples[0].pools[1].connectorId,
     e=>e.samples[1].otherClients=6,e=>e.samples[4].ordinaryUsed=39,e=>delete e.responderPids]) {
     const e=fixture(); mutate(e); assert.throws(()=>assessPhysicalCapacity(e,destination));
   }

@@ -8,7 +8,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import pg from 'pg';
 import {capacityLogins, poolLimits as commitments, originSessions} from '../ci/new-core-physical-capacity-budget.mjs';
 import { runPhysicalAdmission } from '../ci/new-core-physical-load-admission.mjs';
-import { assessPhysicalCapacity } from '../ci/new-core-physical-capacity-assessment.mjs';
+import { assessPhysicalCapacity,capacityConnectorIds } from '../ci/new-core-physical-capacity-assessment.mjs';
 import transition from '../../infrastructure/cloudflare/production-database-transition.json' with {type:'json'};
 import { holdLoadSession, openOrdinaryResponder, readCapacityPrimary } from '../ci/new-core-physical-load-session.mjs';
 
@@ -130,7 +130,13 @@ async function trial(maximum) {
       for (const c of [...accepted,...emergency]) {await c.end();clients.splice(clients.indexOf(c),1);}
       const client=user=>new pg.Client({...config,user});
       const observedLogins=new Map();
+      const destination={...transition.destination,
+        authAcceptanceCoordinator:{...pin,connectorId:'6'.repeat(32)},
+        connectors:{...transition.destination.connectors,lythaus_admin:'03fc521e96be4ec8a614745a48d09b0d',
+          lythaus_runtime:'3'.repeat(32),lythaus_jobs:'4'.repeat(32),lythaus_privacy:'5'.repeat(32)}};
+      const simulatedConnectors=capacityConnectorIds(destination);
       const result=await runPhysicalAdmission({
+        destination,
         sleep:ms=>new Promise(ok=>setTimeout(ok,ms)),
         launch:async(role,signal)=>({completion:holdLoadSession(client(loadRoles[role]),role,signal,pin).then(login=>{
           assert.equal(login.sessionUser,loadRoles[role]);
@@ -139,18 +145,17 @@ async function trial(maximum) {
           return login;
         })}),
         launchResponder:signal=>openOrdinaryResponder(client('emergency'),signal),
-        observe:async(_signal,pids=[])=>({...await readCapacityPrimary(observer,pids,pin),poolObserved:true,waiters:0,errors:0}),
+        observe:async(_signal,pids=[])=>{
+          const sample=await readCapacityPrimary(observer,pids,pin);
+          return {...sample,poolObserved:true,waiters:0,errors:0,
+            pools:Object.values(simulatedConnectors).map(connectorId=>({connectorId,at:sample.at,waiters:0,errors:0}))};
+        },
       });
       assert.equal(result.status,'ORIGIN_AND_RESPONDER_OVERLAP_OBSERVED');
       assert.equal((await readCapacityPrimary(observer,result.responderPids,pin)).ordinaryUsed,5);
-      const destination={...transition.destination,
-        authAcceptanceCoordinator:{...pin,connectorId:'6'.repeat(32)},
-        connectors:{...transition.destination.connectors,lythaus_admin:'03fc521e96be4ec8a614745a48d09b0d',
-          lythaus_runtime:'3'.repeat(32),lythaus_jobs:'4'.repeat(32),lythaus_privacy:'5'.repeat(32)}};
       const paths=Object.entries(commitments).map(([role,limit])=>{
         const {sessionUser,effectiveUser}=observedLogins.get(role);
-        const connectorId=role==='isolated'?destination.isolatedAdminConnector:role==='coordinator'?
-          destination.authAcceptanceCoordinator.connectorId:destination.connectors['lythaus_'+role];
+        const connectorId=simulatedConnectors[role];
         return {role,limit,connectorId,sessionUser,effectiveUser,originUser:loadRoles[role]+'.'+destination.branchId,
           targetVerified:true,roleVerified:true,tlsVerified:true,cacheDisabled:true};
       });

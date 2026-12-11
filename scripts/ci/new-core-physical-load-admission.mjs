@@ -1,4 +1,5 @@
-import {poolLimits as commitments, maxConnections, ordinarySlots, originSessions, workloadSessions} from './new-core-physical-capacity-budget.mjs';
+import {poolLimits as commitments, ordinarySlots, originSessions, workloadSessions} from './new-core-physical-capacity-budget.mjs';
+import {capacityConnectorIds,completeCapacitySample,fullOriginOverlap} from './new-core-physical-capacity-assessment.mjs';
 function check(ok,reason) { if (!ok) throw Error(reason); }
 async function bounded(operation,ms,reason) {
   let timer;
@@ -6,27 +7,24 @@ async function bounded(operation,ms,reason) {
     return await Promise.race([operation,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(reason)),ms);})]);
   } finally { clearTimeout(timer); }
 }
-function sampleOk(sample,now,responderPids=[]) {
+function checkSample(connectors,sample,now,responderPids=[]) {
   const at=Date.parse(sample?.at);
   const present=sample?.responderPids ?? [];
   check(Array.isArray(present) && new Set(present).size===present.length && present.every(pid=>responderPids.includes(pid)),
     'unexpected_responder');
-  check(Number.isFinite(at) && now>=at && now-at<=15000 && sample.primaryObserved===true && sample.poolObserved===true
-    && sample.maxConnections===maxConnections && sample.superReserved===3 && sample.reserved===0
-    && Number.isSafeInteger(sample.ordinaryUsed) && sample.ordinaryUsed>=present.length && sample.ordinaryUsed-present.length<=workloadSessions
-    && sample.waiters===0 && sample.errors===0,'capacity_monitor_stop');
+  check(now>=at && now-at<=15000 && completeCapacitySample(sample,connectors)
+    && sample.pools.every(p=>now-Date.parse(p.at)<=15000),'capacity_monitor_stop');
 }
 // This orchestrator only accepts reviewed adapters. It does not authenticate or
 // deploy Workers, acquire credentials, or turn on load. Those are separate gates.
-export async function runPhysicalAdmission({observe,launch,launchResponder,sleep,now=Date.now}) {
+export async function runPhysicalAdmission({observe,launch,launchResponder,sleep,now=Date.now,destination}) {
   check([observe,launch,sleep].every(f=>typeof f==='function'),'adapters_missing');
+  const sampleOk=checkSample.bind(null,capacityConnectorIds(destination));
   const controller=new AbortController();
   let pending=[];
   const handles=[],responderAttempts=[],samples=[];
   let responderPids;
-  const fullLoad=sample=>Object.entries(commitments).every(([role,count])=>sample.activeByRole?.[role]===count);
-  const quiet=sample=>Number.isSafeInteger(sample.otherClients) && sample.otherClients>=0 && sample.otherClients<=5
-    && sample.loadTransactions===0 && Object.keys(commitments).every(role=>sample.activeByRole?.[role]===0);
+  const quiet=sample=>sample.loadTransactions===0 && sample.responderPids.length===0;
   async function closeResponders() {
     const closed=await bounded(Promise.allSettled(handles.map(h=>h.close())),5000,'responder_cleanup_unconfirmed');
     check(closed.every(r=>r.status==='fulfilled'),'responder_cleanup_unconfirmed');
@@ -62,7 +60,7 @@ export async function runPhysicalAdmission({observe,launch,launchResponder,sleep
       check(at>last && at-last<=15000,'monitor_sampling_gap');
       last=at;
       samples.push(sample);
-      if (sample.ordinaryUsed===workloadSessions && fullLoad(sample)) {
+      if (sample.ordinaryUsed===workloadSessions && fullOriginOverlap(sample)) {
         overlap=true;
         if (launchResponder && !responderPids) {
           for (let j=0;j<3;j++) responderAttempts.push(Promise.resolve().then(async()=>{
@@ -79,7 +77,7 @@ export async function runPhysicalAdmission({observe,launch,launchResponder,sleep
           sampleOk(measured,now(),responderPids);
           const measuredAt=Date.parse(measured.at);
           check(measuredAt>last && measuredAt-last<=15000 && measured.ordinaryUsed===ordinarySlots
-            && measured.responderPids?.length===3 && fullLoad(measured),'simultaneous_responders_not_observed');
+            && measured.responderPids?.length===3 && fullOriginOverlap(measured),'simultaneous_responders_not_observed');
           last=measuredAt;
           samples.push(measured);
           await closeResponders();
