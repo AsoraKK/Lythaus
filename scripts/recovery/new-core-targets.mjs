@@ -52,9 +52,9 @@ export async function createTarget(plan, kind, api, now=Date.now()) {
   return {id:created.id,name:body.name};
 }
 
-export function privateTargetEnvironment(raw, target) {
+export function privateTargetEnvironment(raw, target, kind='r2') {
   check(validId(target?.id) && ![sourceBranch,'vqa2g2xc9wsl'].includes(target.id)
-    && /^clean-r2-\d{8}-a$/.test(target.name),'logical_child');
+    && ['native','r2'].includes(kind) && new RegExp('^clean-'+kind+'-\\d{8}-a$').test(target.name),'logical_child');
   const parsed=branchQualifiedDatabaseTarget(raw),url=new URL(raw);
   check(parsed.branchId===target.id && parsed.sqlDatabaseName==='postgres' && parsed.originFingerprint===origin
     && /^[a-z_][a-z0-9_]{0,62}$/.test(parsed.role) && !!url.password,'connection');

@@ -12,8 +12,10 @@ function fixture() {
       limit:role==='isolated'?10:5,roleVerified:true,targetVerified:true,tlsVerified:true,cacheDisabled:true,
       sessionUser:['runtime','jobs','privacy'].includes(role)?servicePin(role).user:
         (role==='isolated'?'pscale_api_1rggg2c6gwtc.':'pscale_api_llz7lfnin3rf.')+TARGET.branch})),
-    samples:['2026-12-10T12:00:00Z','2026-12-10T12:00:15Z'].map(at=>({at,primaryObserved:true,poolObserved:true,
-      waiters:0,errors:0,ordinaryUsed:35})),simultaneous:{isolated:10,admin:5,runtime:5,jobs:5,privacy:5},
+    responderPids:[101,102,103],
+    samples:['2026-12-10T12:00:00Z','2026-12-10T12:00:15Z'].map((at,i)=>({at,primaryObserved:true,poolObserved:true,
+      waiters:0,errors:0,ordinaryUsed:i===0?35:38,responderPids:i===0?[]:[101,102,103],
+      activeByRole:{isolated:10,admin:5,runtime:5,jobs:5,privacy:5}})),simultaneous:{isolated:10,admin:5,runtime:5,jobs:5,privacy:5},
     baselineOrdinary:5,ordinaryRespondersAdmitted:3,responderSessionsIndependent:true,workloadFailures:0,responderFailures:0};
 }
 test('38 ordinary slots require measured 35-session overlap and three independent responders',()=>{
@@ -24,7 +26,10 @@ test('missing monitoring, insufficient headroom, drift, waiters or errors stop a
     e=>e.samples[1].ordinaryUsed=36,e=>e.samples[0].waiters=1,e=>e.samples[1].errors=1,
     e=>e.samples[1].at='2026-12-10T12:00:16Z',e=>e.paths[2].sessionUser='wrong',
     e=>e.paths[3].connectorId=e.paths[2].connectorId,e=>e.ordinaryRespondersAdmitted=2,
-    e=>e.simultaneous.privacy=4,e=>e.workloadFailures=1]) {
+    e=>e.simultaneous.privacy=4,e=>e.workloadFailures=1,e=>e.samples[1].responderPids=[101,101,103],
+    e=>e.samples[1].responderPids=[101,102,999],e=>e.samples[1].activeByRole.privacy=4,
+    e=>e.samples.reverse(),e=>e.samples[0].activeByRole.jobs=0,e=>delete e.samples[1].waiters,
+    e=>e.samples[1].ordinaryUsed=39,e=>delete e.responderPids]) {
     const e=fixture(); mutate(e); assert.throws(()=>assessPhysicalCapacity(e));
   }
 });

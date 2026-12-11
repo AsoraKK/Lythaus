@@ -20,10 +20,21 @@ export function assessPhysicalCapacity(evidence) {
           : p.connectorId==='03fc521e96be4ec8a614745a48d09b0d' && p.sessionUser==='pscale_api_llz7lfnin3rf.'+TARGET.branch))),
   'physical_paths_unverified');
   const samples = evidence.samples;
+  const responders = evidence.responderPids;
+  const isPid = pid => Number.isSafeInteger(pid) && pid > 0;
+  check(Array.isArray(responders) && responders.length===3 && responders.every(isPid) && new Set(responders).size===3,
+    'independent_responder_pids_unverified');
+  // The observer supplies one primary snapshot for the pool counts and the
+  // independently authenticated responder backends. Never combine separate peaks.
+  const overlap = sample => names.every(role=>sample.activeByRole?.[role]===limits[role]);
   check(Array.isArray(samples) && samples.length >= 2 && samples.every(s=>Number.isFinite(Date.parse(s.at))
     && s.primaryObserved===true && s.poolObserved===true && s.waiters===0 && s.errors===0
-    && Number.isSafeInteger(s.ordinaryUsed) && s.ordinaryUsed >= 0 && s.ordinaryUsed <= 35)
-    && samples.some(s=>s.ordinaryUsed===35) && Date.parse(samples.at(-1).at)-Date.parse(samples[0].at) >= 15000
+    && Array.isArray(s.responderPids) && s.responderPids.every(pid=>responders.includes(pid))
+    && new Set(s.responderPids).size===s.responderPids.length
+    && Number.isSafeInteger(s.ordinaryUsed) && s.ordinaryUsed >= s.responderPids.length && s.ordinaryUsed-s.responderPids.length <= 35)
+    && samples.some((s,i)=>s.ordinaryUsed===35 && !s.responderPids.length && overlap(s)
+      && samples.slice(i+1).some(r=>r.ordinaryUsed===38 && r.responderPids.length===3 && overlap(r)))
+    && Date.parse(samples.at(-1).at)-Date.parse(samples[0].at) >= 15000
     && samples.every((s,i)=>!i || (Date.parse(s.at)>Date.parse(samples[i-1].at)
       && Date.parse(s.at)-Date.parse(samples[i-1].at)<=15000)),'capacity_samples_unqualified');
   check(evidence.simultaneous && names.every(role=>evidence.simultaneous[role]===limits[role])

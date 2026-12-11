@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import pg from 'pg';
+import { runPhysicalAdmission } from '../ci/new-core-physical-load-admission.mjs';
+import { holdLoadSession, openOrdinaryResponder, readCapacityPrimary } from '../ci/new-core-physical-load-session.mjs';
 
 const bin = process.env.ERASURE_PG_BIN;
 assert.ok(bin, 'ERASURE_PG_BIN must name the local PostgreSQL 17 binary directory');
@@ -51,13 +53,23 @@ async function trial(maximum) {
   }
   let receipt;
   try {
+    const full=maximum===41;
+    const cluster=full?marker+'-xwkb9quljkzd':marker;
+    if (full) {
+      execFileSync(process.env.RECOVERY_TEST_OPENSSL || 'openssl',['req','-new','-x509','-nodes','-newkey','rsa:2048','-days','1',
+        '-subj','/CN=localhost','-addext','subjectAltName=IP:127.0.0.1','-keyout','key.pem','-out','cert.pem'],
+        {cwd:directory,stdio:'ignore',windowsHide:true});
+      chmodSync(join(directory,'key.pem'),0o600);
+      config.ssl={ca:readFileSync(join(directory,'cert.pem')),rejectUnauthorized:true};
+    }
     writeFileSync(passwordFile, password + '\n', {mode: 0o600, flag: 'wx'});
     try {
       binRun('initdb', ['-D', data, '-U', 'postgres', '--pwfile=' + passwordFile, '--encoding=UTF8',
         '--locale=C', '--auth=scram-sha-256', '--no-sync']);
     } finally { unlinkSync(passwordFile); }
     binRun('pg_ctl', ['-D', data, '-l', join(directory, 'server.log'), '-o', [
-      '-h 127.0.0.1', '-p ' + config.port, '-c cluster_name=' + marker,
+      '-h 127.0.0.1', '-p ' + config.port, '-c cluster_name=' + cluster,
+      ...(full?['-c ssl=on -c ssl_cert_file=../cert.pem -c ssl_key_file=../key.pem']:[]),
       '-c max_connections=' + maximum, '-c superuser_reserved_connections=3', '-c reserved_connections=0',
       '-c log_min_error_statement=panic', '-c log_statement=none', '-c log_min_messages=panic',
       '-c shared_buffers=67MB', '-c work_mem=2MB'
@@ -66,8 +78,10 @@ async function trial(maximum) {
     const identity = (await root.query(`SELECT current_setting('cluster_name') AS cluster,
       current_setting('server_version_num')::int / 10000 AS major, current_setting('max_connections')::int AS max,
       current_setting('superuser_reserved_connections')::int AS reserved, current_setting('reserved_connections')::int AS other`)).rows[0];
-    assert.deepEqual(identity, { cluster: marker, major: 17, max: maximum, reserved: 3, other: 0 });
-    const roles = ['observer', 'other_client', 'emergency', ...Object.keys(commitments)];
+    assert.deepEqual(identity, { cluster, major: 17, max: maximum, reserved: 3, other: 0 });
+    const loadRoles={isolated:'pscale_api_1rggg2c6gwtc',admin:'pscale_api_llz7lfnin3rf',runtime:'pscale_api_ewk14m4mlqyx',
+      jobs:'pscale_api_hmrt4jathnoj',privacy:'pscale_api_vh7k6gc2ep8n'};
+    const roles = ['observer', 'other_client', 'emergency', ...Object.keys(commitments),...(full?Object.values(loadRoles):[])];
     for (const role of roles) await root.query('CREATE ROLE ' + role + " LOGIN PASSWORD '" + password + "'");
     await root.query('GRANT pg_read_all_stats TO observer');
     await root.end();
@@ -102,6 +116,20 @@ async function trial(maximum) {
     receipt = { maximum, ordinary: maximum - 3, baselineIncludingObserver: 5, simultaneousRequested: source.length,
       admitted: accepted.length, simultaneouslyActive: active, workloadCapacityErrors: workloadFailures,
       ordinaryEmergencyRequests: 3, ordinaryEmergencyAdmitted: emergency.length, ordinaryOverflowDenied: true };
+    if (full) {
+      for (const c of [...accepted,...emergency]) {await c.end();clients.splice(clients.indexOf(c),1);}
+      const client=user=>new pg.Client({...config,user});
+      const result=await runPhysicalAdmission({
+        sleep:ms=>new Promise(ok=>setTimeout(ok,ms)),
+        launch:async(role,signal)=>({completion:holdLoadSession(client(loadRoles[role]),role,signal)}),
+        launchResponder:signal=>openOrdinaryResponder(client('emergency'),signal),
+        observe:async(_signal,pids=[])=>({...await readCapacityPrimary(observer,pids),poolObserved:true,waiters:0,errors:0}),
+      });
+      assert.equal(result.status,'ORIGIN_AND_RESPONDER_OVERLAP_OBSERVED');
+      assert.equal((await readCapacityPrimary(observer,result.responderPids)).ordinaryUsed,5);
+      receipt.responderOverlapVerifiedByPrimary=true;
+      receipt.poolWaiterEvidence='SIMULATED_FOR_DISPOSABLE_POSTGRES_ONLY';
+    }
   } finally {
     await Promise.allSettled(clients.map(client => client.end()));
     if (existsSync(join(data, 'postmaster.pid'))) binRun('pg_ctl', ['-D', data, '-m', 'fast', '-w', 'stop']);

@@ -49,15 +49,21 @@ verify 38 ordinary slots afterward. The existing Admin diagnostic pins 22 and
 must run before restart or receive a separately reviewed update.
 
 Require two baseline samples at least 15 seconds apart. During admission stop on
-missing primary or pool observations, a sampling gap over 15 seconds, any
-checkout/connection error or waiter, or fewer than three ordinary slots free.
-The controller requires actual simultaneous origin counts of 10 isolated and
-five each for Admin, Runtime, Jobs and Privacy, with 35 ordinary sessions used.
-Its success receipt explicitly says that responders were not tested. The
-three-responder test needs a separately reviewed sequence: consuming the three
-response slots temporarily conflicts with an unconditional stop below three
-free slots. Stop and reconcile all in-flight requests on any uncertain result;
-do not assume aborting an HTTP request immediately closes its origin session.
+missing primary or pool observations, a sampling gap over 15 seconds, or any
+checkout error or waiter. At baseline require at most five other clients and no
+tagged workload transactions. Count idle service-pool connections toward total
+occupancy. Require 35 sessions with 10 active isolated and five active for each
+production role in the same primary sample. Preserve three free ordinary slots
+except during the separately authorized responder probe.
+
+While the workload is active, open three separately authenticated direct
+read-only transactions. Each verifies the primary, TLS and ordinary slot class.
+The observer must see all three distinct responder backend PIDs, all 30 tagged
+active origins and 38 total clients in a single fresh sample. The controller
+closes the responders immediately, then checks that the workloads finished,
+the responder PIDs disappeared and no tagged transaction remains. If no
+responder adapter was supplied, the outcome remains `NOT_TESTED`. A pool
+waiter observation is an independent input throughout.
 
 On disposable PostgreSQL 17, maximums of 25, 40 and 41 admitted respectively
 17, 30 and 30 of the 30 concurrent workload sessions, and 0, 2 and 3 of three
