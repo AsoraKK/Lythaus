@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { consumers, transition } from './production-database-cutover.mjs';
+import { coordinatorServicePin } from './new-core-service-session-coordinator.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = path => JSON.parse(readFileSync(new URL('../../' + path, import.meta.url), 'utf8'));
@@ -72,6 +73,8 @@ export function prepareNoImportWorkerSet(plan = transition) {
     const id = destination.authAcceptanceCoordinator.managedRoleId;
     requireMatch(typeof id === 'string' && /^[a-z0-9]{12}$/.test(id) && id !== '1rggg2c6gwtc'
       && Object.values(destination.managedProductionRoles).every(other => other?.roleId !== id),'coordinator_login');
+    try { coordinatorServicePin(destination.authAcceptanceCoordinator); }
+    catch { throw Error('worker_set_coordinator_permissions'); }
   }
   const workers = [];
   for (const [app, bindings] of Object.entries(consumers)) {

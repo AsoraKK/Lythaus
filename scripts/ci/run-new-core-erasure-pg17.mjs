@@ -212,9 +212,9 @@ async function rehearsal(port, password, reduced, containerId) {
         for (const [change,undo,reason] of [
           ['GRANT lythaus_admin TO '+user,'REVOKE lythaus_admin FROM '+user,/coordinator login boundary/],
           ['GRANT SELECT(id) ON system.audit_events TO lythaus_auth_acceptance',
-            'REVOKE SELECT(id) ON system.audit_events FROM lythaus_auth_acceptance',/coordinator grants changed/],
+            'REVOKE SELECT(id) ON system.audit_events FROM lythaus_auth_acceptance',/coordinator_grants_changed/],
           ['ALTER VIEW system.acceptance_accounts SET (security_barrier=false)',
-            'ALTER VIEW system.acceptance_accounts SET (security_barrier=true)',/coordinator views changed/],
+            'ALTER VIEW system.acceptance_accounts SET (security_barrier=true)',/coordinator_views_changed/],
           ['GRANT SELECT ON system.transactional_email_outbox TO PUBLIC',
             'REVOKE SELECT ON system.transactional_email_outbox FROM PUBLIC',/coordinator raw data exposure/],
         ]) {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { canReadZeroRows } from '../../ci/new-core-service-session.mjs';
+import { coordinatorProbes, verifyCoordinatorViews } from '../../ci/new-core-service-session-coordinator.mjs';
 
 export async function checkCoordinatorFixture(client,observation) {
   const group='lythaus_auth_acceptance';
@@ -21,22 +21,9 @@ export async function checkCoordinatorFixture(client,observation) {
     assert.equal(identity?.ok,true,'coordinator login boundary');
     const {rows}=await client.query(observation,[group]);
     assert.ok(rows.every(row=>row.expected===row.actual),'coordinator effective permissions');
-    const grants=rows.filter(row=>row.category==='reviewed grant').map(row=>[row.kind,row.object,row.privilege].join(' ')).sort();
-    const {rows:views}=await client.query(`SELECT relname,pg_get_userbyid(relowner) AS owner,
-      reloptions,pg_get_viewdef(oid,false) AS definition FROM pg_class
-      WHERE relnamespace='system'::regnamespace AND relkind='v' AND starts_with(relname::text,'acceptance_')
-      ORDER BY relname COLLATE "C"`);
-    const hash=items=>createHash('sha256').update(JSON.stringify(items)).digest('hex');
-    assert.deepEqual([grants.length,hash(grants)],[76,'84657177336db173917d6d980c6081c1d3bcb6c0536f3474c5d98fecf42c587d'],
-      'coordinator grants changed');
-    assert.deepEqual([views.length,hash(views)],[6,'d31aecbe0e4f4267053d1775fe4b9cd1962b298ddf3c8ad9beecb84028bf12da'],
-      'coordinator views changed');
-    for (const query of [
-      'SELECT token_hash FROM identity.email_verification_tokens LIMIT 0',
-      'SELECT token_hash FROM identity.password_reset_tokens LIMIT 0',
-      'SELECT provider_message_id FROM system.transactional_email_outbox LIMIT 0',
-      'SELECT * FROM identity.admin_memberships LIMIT 0',
-      'SELECT * FROM system.audit_events LIMIT 0',
-    ]) assert.equal(await canReadZeroRows(client,query),false,'coordinator raw data exposure');
+    await verifyCoordinatorViews(client,rows);
+    for (const [query,expected] of coordinatorProbes) {
+      assert.equal(await canReadZeroRows(client,query),expected,'coordinator raw data exposure or missing view');
+    }
   } finally { await client.query('ROLLBACK'); }
 }

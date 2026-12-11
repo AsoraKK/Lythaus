@@ -1,10 +1,12 @@
 import { contract, permissions, branch, requirements, getProposalHash, redemptionProposalHash } from './new-core-service-session-inputs.mjs';
 import { columns, connectorEntries, runtimeCatalog } from './new-core-service-session-runtime.mjs';
+import { coordinatorProbes, verifyCoordinatorViews } from './new-core-service-session-coordinator.mjs';
 
 export const reads = {
   lythaus_runtime: 'SELECT id, expires_at FROM identity.auth_sessions LIMIT 0',
   lythaus_jobs: 'SELECT id, dispatched_at FROM system.outbox_events LIMIT 0',
   lythaus_privacy: 'SELECT id, active FROM privacy.legal_holds LIMIT 0',
+  lythaus_auth_acceptance: 'SELECT id,status,expires_at FROM system.production_auth_acceptance_runs LIMIT 0',
 };
 function requireCheck(value, stage) {
   if (!value) throw new Error(stage);
@@ -72,7 +74,14 @@ async function inspectPrivileges(client, pin, cleanCutover) {
   checks.push({category:'application read',kind:'query',object:pin.group,privilege:'representative SELECT',
     expected:true,actual:await canReadZeroRows(client,reads[pin.group])});
   checks.push({category:'protected read',kind:'column',object:'identity.email_credentials.password_hash',privilege:'SELECT',
-    expected:pin.group!=='lythaus_privacy',actual:await canReadZeroRows(client,'SELECT password_hash FROM identity.email_credentials LIMIT 0')});
+    expected:['lythaus_runtime','lythaus_jobs'].includes(pin.group),actual:await canReadZeroRows(client,'SELECT password_hash FROM identity.email_credentials LIMIT 0')});
+  if (pin.group==='lythaus_auth_acceptance') {
+    await verifyCoordinatorViews(client,checks);
+    for (const [query,expected] of coordinatorProbes) {
+      checks.push({category:expected?'application read':'protected read',kind:'query',object:query.split(' FROM ')[1].split(' ')[0],
+        privilege:'projected SELECT',expected,actual:await canReadZeroRows(client,query)});
+    }
+  }
   if (pin.group === 'lythaus_runtime') {
     if (runtimeConnector) {
       for (const [table,names] of Object.entries(columns)) {

@@ -7,6 +7,7 @@ import pg from 'pg';
 import { loadApprovedMigrations } from '../ci/planetscale-migration-manifest.mjs';
 import { inspectSession } from '../ci/new-core-service-login-check.mjs';
 import { inspectConnectorSession } from '../ci/new-core-service-session.mjs';
+import { coordinatorServicePin } from '../ci/new-core-service-session-coordinator.mjs';
 import { canReadZeroRows, readRuntimeGetPermissions } from '../ci/new-core-runtime-get-readback.mjs';
 
 const url = new URL(process.env.SYNTHETIC_PG_URL);
@@ -30,7 +31,8 @@ const contract = read('verification/new-core-managed-production-contract.sql');
 const plans = JSON.parse(read('verification/new-core-production-service-memberships.json'));
 const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve('wrangler/package.json'))('miniflare');
-const bindingNames = {lythaus_runtime:'DB_APP_FRESH',lythaus_jobs:'DB_JOBS_FRESH',lythaus_privacy:'DB_PRIVACY_FRESH'};
+const bindingNames = {lythaus_runtime:'DB_APP_FRESH',lythaus_jobs:'DB_JOBS_FRESH',lythaus_privacy:'DB_PRIVACY_FRESH',
+  lythaus_auth_acceptance:'DB_ADMIN_FRESH'};
 
 async function verifyPackagedProbe(bundle,pin,fixturePin,password,checkCount,denial) {
   const connection = new URL(url);
@@ -46,7 +48,8 @@ async function verifyPackagedProbe(bundle,pin,fixturePin,password,checkCount,den
   const mf = new Miniflare(convertV4MiniflareOptions({host:'127.0.0.1',modules:true,script,
     compatibilityDate:'2026-07-27',compatibilityFlags:['nodejs_compat'],
     hyperdrives:{[bindingNames[pin.group]]:connection.href},
-    bindings:{PHYSICAL_ROLE:pin.group.slice('lythaus_'.length),PHYSICAL_PROBE_SECRET:secret},
+    bindings:{PHYSICAL_ROLE:pin.group==='lythaus_auth_acceptance'?'coordinator':pin.group.slice('lythaus_'.length),
+      PHYSICAL_PROBE_SECRET:secret},
     outboundService:()=>new Response(null,{status:403})}));
   try {
     const response = await mf.dispatchFetch('https://private.invalid/',{method:'POST',headers:{authorization:'Bearer '+secret}});
@@ -258,4 +261,40 @@ try {
     await assert.rejects(readback(),/runtime_get_boundary_changed/);
     console.log('Independent Runtime readback verified the exact GET delta and rejected partial, PUBLIC, direct, write, grantor and grant-option drift.');
   } finally { await reader.end(); }
+
+  const managedRoleId='c00000000001',coordinatorLogin='pscale_api_'+managedRoleId;
+  const pass=randomBytes(32).toString('hex'),migrationPassword=randomBytes(32).toString('hex');
+  await root.query('SET ROLE postgres; CREATE ROLE lythaus_auth_acceptance NOLOGIN NOINHERIT');
+  await root.query("CREATE ROLE "+coordinatorLogin+" LOGIN NOINHERIT PASSWORD '"+pass+"'");
+  await root.query('GRANT lythaus_auth_acceptance TO '+coordinatorLogin+' WITH INHERIT TRUE, SET FALSE, ADMIN FALSE GRANTED BY postgres');
+  await root.query('RESET ROLE');
+  const fixtureSql=name=>readFileSync(new URL('./fixtures/new-core-coordinator-'+name+'.sql',import.meta.url),'utf8');
+  await root.query(fixtureSql('owners'));
+  await root.query("ALTER ROLE lythaus_migrations LOGIN PASSWORD '"+migrationPassword+"'");
+  const migration=await connect('lythaus_migrations',migrationPassword);
+  try { await migration.query(fixtureSql('observations')); } finally { await migration.end(); }
+  const {rows:[baseline]}=await root.query(contract,[coordinatorLogin,'lythaus_auth_acceptance','xwkb9quljkzd']);
+  const source={managedRoleId,classAclSha256:baseline.grant_sha256,forecastGraphSha256:baseline.graph_sha256};
+  const coordinator=coordinatorServicePin(source);
+  const principal=await connect(coordinatorLogin,pass);
+  try {
+    await principal.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL search_path=pg_catalog');
+    const {checks}=await inspectConnectorSession(principal,coordinator);
+    assert.equal(checks.filter(c=>c.category==='reviewed grant').length,76);
+    assert.equal(checks.filter(c=>c.category==='application read' && c.actual).length,8);
+    assert.equal(checks.filter(c=>c.category==='protected read' && !c.actual).length,6);
+    await principal.query('ROLLBACK');
+    const marker=/authAcceptanceCoordinator:\s*\{[^{}]+\}/g;
+    assert.equal(bundle.match(marker)?.length,1);
+    const candidate=bundle.replace(marker,'authAcceptanceCoordinator: '+JSON.stringify(source));
+    const probe=denial=>verifyPackagedProbe(candidate,coordinator,coordinator,pass,checks.length,denial);
+    await probe();
+    await root.query('ALTER VIEW system.acceptance_accounts SET (security_barrier=false)');
+    try { await probe('coordinator_views_changed'); } finally {
+      await root.query('ALTER VIEW system.acceptance_accounts SET (security_barrier=true)');
+    }
+    await root.query('GRANT SELECT(user_id) ON identity.admin_memberships TO lythaus_auth_acceptance');
+    await probe('session_or_fingerprint');
+    console.log('Coordinator direct and packaged checks verified 76 privileges, eight reads and six denials. View and Admin access drift rejected.');
+  } finally { await principal.end(); }
 } finally { await root.end(); }

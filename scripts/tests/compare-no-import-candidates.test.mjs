@@ -10,6 +10,7 @@ const read = file => JSON.parse(readFileSync(new URL(`../../infrastructure/cloud
 const hash = label => createHash('sha256').update(label).digest('hex');
 const uuid = value => `019b0000-0000-7000-8000-${String(value).padStart(12,'0')}`;
 const admin = 'lythaus-admin-api-development';
+const coordinator = 'lythaus-auth-acceptance-coordinator-development';
 
 function fixture() {
   const plan = read('production-database-transition'), manifest = read('native-hyperdrive-production');
@@ -35,7 +36,8 @@ function fixture() {
     observed.connectors[role] = {source:descriptor(plan.rollback,role,caId),
       candidate:{...descriptor(plan.destination,'pscale_api_'+roleId,caId),originConnectionLimit:5}};
   }
-  const coordPin=plan.destination.authAcceptanceCoordinator={connectorId:'b'.repeat(32),managedRoleId:'c00000000001'};
+  const coordPin=plan.destination.authAcceptanceCoordinator={connectorId:'b'.repeat(32),managedRoleId:'c00000000001',
+    classAclSha256:hash('coordinator ACL'),forecastGraphSha256:hash('coordinator graph')};
   review.roles.lythaus_auth_acceptance={candidateCa:caId};
   observed.connectors.lythaus_auth_acceptance={candidate:{...observed.connectors.lythaus_admin.candidate,
     id:coordPin.connectorId,username:'pscale_api_'+coordPin.managedRoleId+'.'+plan.destination.branchId}};
@@ -59,6 +61,7 @@ function fixture() {
   }
   const candidate = {plan,review,observed};
   reviewedChange(candidate,jobs,'monthly-policy-guard');
+  reviewedChange(candidate,coordinator,'existing-host-auth-acceptance-v3');
   return candidate;
 }
 
@@ -74,13 +77,18 @@ const jobs = 'lythaus-jobs-development';
 function reviewedChange(f, worker, purpose) {
   const pin = f.review.workers[worker], record = f.observed.workers[worker];
   record.candidate.moduleSha256 = hash('new-module-' + worker);
+  if (worker===coordinator) {
+    record.source.moduleSha256='587c868cf0d296284dc6760c0e337dae2487822da13e9f3578d4f97b1ef005c6';
+    record.candidate.moduleSha256='513b7eefc74a8728e0ea4eb9211937ffecf7fcde6f99fa5813de3f2da2c8d9f0';
+  }
   pin.moduleCompatibility = {purpose,sourceModuleSha256:record.source.moduleSha256,
     candidateModuleSha256:record.candidate.moduleSha256,runId:'1234',receiptSha256:hash('receipt-' + worker)};
   record.compatibilityReceipt = {...pin.moduleCompatibility,releaseSha:f.review.releaseSha,worker,workerId:pin.workerId,
     sourceVersion:pin.sourceVersion,sourceSha:pin.sourceSha,candidateVersion:pin.candidateVersion,candidateSha:pin.candidateSha,result:'passed'};
+  if (worker===coordinator) record.compatibilityReceipt.coordinator={...f.plan.destination.authAcceptanceCoordinator};
 }
 
-test('compares the two explicitly reviewed compatible module changes in one candidate set', () => {
+test('compares the three explicitly reviewed compatible module changes in one candidate set', () => {
   const f = fixture();
   reviewedChange(f, admin, 'existing-host-signed-admin-and-response-provenance');
   assert.equal(compareNoImportCandidates(f.review,f.observed,f.plan).status,'CANDIDATE_PROJECTIONS_CONSISTENT');
@@ -96,6 +104,27 @@ test('a binding-only Jobs change cannot ship with the optional monthly schema ab
 });
 
 for (const [label, mutate] of Object.entries({
+  'serving v2 coordinator cannot emit v3 evidence': f=>{
+    const r=f.observed.workers[coordinator];
+    delete f.review.workers[coordinator].moduleCompatibility;
+    delete r.compatibilityReceipt;
+    r.candidate.moduleSha256=r.source.moduleSha256;
+  },
+  'matching but unreviewed coordinator source bytes': f=>{
+    const r=f.observed.workers[coordinator];
+    r.source.moduleSha256=r.compatibilityReceipt.sourceModuleSha256=f.review.workers[coordinator].moduleCompatibility.sourceModuleSha256=hash('drift');
+  },
+  'matching but unreviewed coordinator candidate bytes': f=>{
+    const r=f.observed.workers[coordinator];
+    r.candidate.moduleSha256=r.compatibilityReceipt.candidateModuleSha256=f.review.workers[coordinator].moduleCompatibility.candidateModuleSha256=hash('drift');
+  },
+  'coordinator missing ACL pin': f=>{delete f.plan.destination.authAcceptanceCoordinator.classAclSha256;},
+  'coordinator receipt from a different connector': f=>{f.observed.workers[coordinator].compatibilityReceipt.coordinator.connectorId='1'.repeat(32);},
+  'coordinator receipt from a different role graph': f=>{f.observed.workers[coordinator].compatibilityReceipt.coordinator.forecastGraphSha256=hash('other');},
+  'matching coordinator receipt from a different release tag': f=>{
+    const r=f.observed.workers[coordinator];
+    r.candidate.sourceSha=r.compatibilityReceipt.candidateSha=f.review.workers[coordinator].candidateSha='4'.repeat(40);
+  },
   'missing reviewed change': f=>{delete f.review.workers[jobs].moduleCompatibility;},
   'missing upstream receipt': f=>{delete f.observed.workers[jobs].compatibilityReceipt;},
   'wrong worker': f=>{f.observed.workers[jobs].compatibilityReceipt.worker = admin;},

@@ -15,7 +15,7 @@ verify-full setting and disabled cache. Verify the protected private delivery
 path has no public route, workers.dev, preview, serving traffic or unintended
 bindings, and verify those conditions again after cleanup. The one-use secret
 must remain private. A successful direct login does not replace the native
-Worker result. Test each of Runtime, Jobs and Privacy separately and reconcile
+Worker result. Test Runtime, Jobs, Privacy and the coordinator separately and reconcile
 the worker/version and attachment inventories after each test. The actual
 provider-origin TLS and physical role remain unverified until these readbacks.
 
@@ -28,6 +28,29 @@ recipient and grant option, the original ACL after excluding exactly those
 entries and the unchanged membership graph. Both projected SELECTs must
 execute with zero rows. Any intervening permission change requires review.
 No qualification code can apply either proposal.
+
+## Dedicated sign-in coordinator
+
+The coordinator keeps the binding name `DB_ADMIN_FRESH`. Its dedicated
+Hyperdrive name is `lythaus-new-core-production-auth-acceptance`. Use only
+the provider role `lythaus-production-auth-acceptance` and protected
+`production/LYTHAUS_NEW_CORE_AUTH_ACCEPTANCE_DATABASE_URL`. Do not dispatch
+the coordinator option until the private credential, SQL permission group,
+view installation and membership have their own approvals and readbacks.
+The managed role ID, exact class ACL and membership graph fingerprints must
+be reviewed on protected main. All three are unset in this draft. Missing
+pins stop the plan before provider credential injection.
+
+The migration owner must own the six projected views. Pin the 76 exact
+privileges, view definitions and options independently of the class ACL.
+Run eight zero-row reads and confirm denial of the password hash, both
+challenge hashes, raw delivery reference, membership and raw audit reads.
+The provider preflight must classify the new connector as absent twice.
+If creation is later approved, require two readbacks with zero attachments
+and a separate reviewed connector ID pin. A lost acknowledgement always
+requires reconciliation. Never substitute the Admin origin login.
+
+## Simultaneous admission
 
 The separate load Worker defaults to disabled. One invocation holds one
 read-only transaction for at most twenty one-second waits after checking its

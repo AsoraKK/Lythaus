@@ -1,10 +1,15 @@
 import { TARGET } from './lythaus-new-core-isolation-review.mjs';
+import { coordinatorServicePin } from './new-core-service-session-coordinator.mjs';
 import { caId, check, CheckFailure, cloudflare, connectorInventory, expectedOrigin } from './new-core-admin-hyperdrive-inventory.mjs';
 
 const roles = Object.freeze({runtime:'ewk14m4mlqyx',jobs:'hmrt4jathnoj',privacy:'vh7k6gc2ep8n'});
 const validId = id => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id);
 
 export function servicePin(role) {
+  if (role==='coordinator') {
+    const pin=coordinatorServicePin();
+    return {name:'lythaus-new-core-production-auth-acceptance',user:'pscale_api_'+pin.roleId+'.'+TARGET.branch};
+  }
   check(Object.hasOwn(roles,role),'unknown_service_role');
   return {name:'lythaus-new-core-production-'+role, user:'pscale_api_'+roles[role]+'.'+TARGET.branch};
 }

@@ -25,7 +25,7 @@ export async function checkServiceHistory(role,runId,read) {
   for (const run of history) {
     if (String(run.id) === String(runId)) continue;
     // A malformed run title is not safely attributable to a different role.
-    const match = /^Create unbound new-core (runtime|jobs|privacy) Hyperdrive$/.exec(run.display_title ?? '');
+    const match = /^Create unbound new-core (runtime|jobs|privacy|coordinator) Hyperdrive$/.exec(run.display_title ?? '');
     check(match,'unknown_service_run');
     if (match[1] !== role) continue;
     const result = await read('/actions/runs/'+run.id+'/jobs?filter=all&per_page=100');

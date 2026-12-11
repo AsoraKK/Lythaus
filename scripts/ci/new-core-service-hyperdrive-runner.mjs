@@ -13,6 +13,7 @@ import { serviceCloudflare, servicePin, createServiceOnce } from './new-core-ser
 import { checkServiceHistory } from './new-core-service-hyperdrive-history.mjs';
 import { observeServicePlan } from './new-core-service-hyperdrive-inventory.mjs';
 import { qualifyServiceDirect } from './new-core-service-hyperdrive-direct.mjs';
+import { coordinatorServicePin } from './new-core-service-session-coordinator.mjs';
 
 const writer = {id:'d10ca2767946882ebaaa04790addd86e',permission:'721b2f51fba74871bd361de65aeb7e03'};
 const report = (env,s) => appendFileSync(env.GITHUB_STEP_SUMMARY,s+'\n\n');
@@ -38,7 +39,13 @@ export async function run(env,mode,dependencies = {}) {
     const pin = servicePin(gate.role), token = env.CLOUDFLARE_API_TOKEN;
     const api = makeApi(token,gate.role);
     const auth = authorize(env.PLANETSCALE_API_TOKEN);
-    const rolePin = destination.managedProductionRoles['lythaus_'+gate.role];
+    const rolePin = gate.role==='coordinator'?coordinatorServicePin():destination.managedProductionRoles['lythaus_'+gate.role];
+    const absent = plan => {
+      const proposal = gate.role==='coordinator'?plan.coordinatorPlan:plan.proposals.find(p=>p.name===pin.name);
+      return proposal?.name===pin.name && proposal.status==='ABSENT'
+        && (gate.role!=='coordinator' || (proposal.login===pin.user && proposal.group===rolePin.group
+          && proposal.secret==='production/LYTHAUS_NEW_CORE_AUTH_ACCEPTANCE_DATABASE_URL'));
+    };
     const authority = async () => {
       check(await tokenPermission(token,fetch,writer) === 'token_metadata','writer_policy_unverified');
       await primary(destination,auth,fetch);
@@ -53,7 +60,7 @@ export async function run(env,mode,dependencies = {}) {
     const cert = (await api.get('/mtls_certificates/'+caId)).result;
     const admin = adminConnection(env.LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL,cert);
     const initial = await observe(api);
-    check(initial.plan.proposals.find(p=>p.name===pin.name)?.status === 'ABSENT','service_not_absent');
+    check(absent(initial.plan),'service_not_absent');
     const before = ids(initial.rows), baseline = await scan(api);
     const samples = await measure(admin);
     writeReport(env,'Primary capacity samples: '+JSON.stringify(samples));
@@ -61,7 +68,7 @@ export async function run(env,mode,dependencies = {}) {
       report:s=>writeReport(env,s),onAttempt:()=>{attempted=true;},recheck:async()=>{
         await Promise.all([authority(),control(env,mode),history(gate.role,env.GITHUB_RUN_ID,read)]);
         const current = await observe(api);
-        check(current.plan.proposals.find(p=>p.name===pin.name)?.status === 'ABSENT'
+        check(absent(current.plan)
           && JSON.stringify(ids(current.rows)) === JSON.stringify(before),'precreate_inventory_changed');
         writeReport(env,'Boundary capacity samples: '+JSON.stringify(await measure(admin)));
         check((await scan(api)).hash === baseline.hash && Date.now() < gate.deadline,'precreate_surface_or_window_changed');

@@ -6,6 +6,7 @@ import { check } from './new-core-admin-hyperdrive-inventory.mjs';
 import { servicePin } from './new-core-service-hyperdrive-create.mjs';
 import { deletesMatchReviewedGroup } from './new-core-service-hyperdrive-permissions.mjs';
 import { inspectConnectorSession } from './new-core-service-session.mjs';
+import { coordinatorServicePin } from './new-core-service-session-coordinator.mjs';
 
 const pins = JSON.parse(readFileSync(new URL('../../database/planetscale/verification/new-core-production-service-memberships.json',import.meta.url)));
 export async function qualifyServiceDirect(role,raw,{
@@ -13,7 +14,8 @@ export async function qualifyServiceDirect(role,raw,{
   verifyPeer = verifiedOriginIssuers,
   inspect = inspectConnectorSession,
 } = {}) {
-  const expected = servicePin(role), pin = pins.find(p=>p.group==='lythaus_'+role);
+  const expected = servicePin(role);
+  const pin = role==='coordinator'?coordinatorServicePin():pins.find(p=>p.group==='lythaus_'+role);
   const parsed = branchQualifiedDatabaseTarget(raw), url = new URL(raw);
   check(pin && parsed.username === expected.user && parsed.branchId === TARGET.branch
     && parsed.originFingerprint === TARGET.origin && parsed.sqlDatabaseName === 'postgres' && !!url.password,'service_target_changed');

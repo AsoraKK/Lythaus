@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { coordinatorRole, destinationConnectors, destinationRole, servingBindingManifest, servingPins } from './prepare-no-import-worker-set.mjs';
 import { caId } from './new-core-admin-hyperdrive-inventory.mjs';
+import { coordinatorServicePin } from './new-core-service-session-coordinator.mjs';
 
 const config = name => JSON.parse(readFileSync(new URL(`../../infrastructure/cloudflare/${name}.json`, import.meta.url), 'utf8'));
 const transition = config('production-database-transition');
@@ -56,16 +57,19 @@ function bindings(rows, labels, connectorIds) {
 
 const versionFields = ['version','sourceSha','traffic','mode','moduleSha256','scriptRuntimeSha256','configurationSha256','schemaExpectation','bindings'];
 const configDigests = ['scriptRuntimeSha256','configurationSha256'];
+const coordinatorWorker = 'lythaus-auth-acceptance-coordinator-development';
 const compatibilityPurposes = new Map([
   ['lythaus-admin-api-development','existing-host-signed-admin-and-response-provenance'],
   ['lythaus-jobs-development','monthly-policy-guard'],
+  [coordinatorWorker,'existing-host-auth-acceptance-v3'],
 ]);
 
-function compareModule(worker, releaseSha, pin, record) {
+function compareModule(worker, releaseSha, pin, record, coordinator) {
   const before = record.source.moduleSha256, after = record.candidate.moduleSha256;
   check(digest(before) && digest(after), 'module_digest');
   if (!Object.hasOwn(pin,'moduleCompatibility')) {
     check(worker !== 'lythaus-jobs-development','monthly_guard_missing');
+    check(worker !== coordinatorWorker,'coordinator_v3_missing');
     check(before === after && !Object.hasOwn(record,'compatibilityReceipt'), 'module_drift');
     return;
   }
@@ -76,7 +80,12 @@ function compareModule(worker, releaseSha, pin, record) {
   check(compatibilityPurposes.has(worker) && compatibilityPurposes.get(worker) === change.purpose
     && before !== after && before === change.sourceModuleSha256 && after === change.candidateModuleSha256
     && typeof change.runId === 'string' && /^[1-9][0-9]*$/.test(change.runId) && digest(change.receiptSha256), 'module_compatibility');
+  if (worker===coordinatorWorker) {
+    check(pin.candidateSha===releaseSha && before==='587c868cf0d296284dc6760c0e337dae2487822da13e9f3578d4f97b1ef005c6'
+      && after==='513b7eefc74a8728e0ea4eb9211937ffecf7fcde6f99fa5813de3f2da2c8d9f0','coordinator_v3_module');
+  }
   check(isDeepStrictEqual(record.compatibilityReceipt,{...change,releaseSha,worker,workerId:pin.workerId,
+    ...(worker===coordinatorWorker?{coordinator}:{}),
     sourceVersion:pin.sourceVersion,sourceSha:pin.sourceSha,candidateVersion:pin.candidateVersion,candidateSha:pin.candidateSha,
     result:'passed'}), 'module_receipt');
 }
@@ -118,6 +127,8 @@ export function compareNoImportCandidates(review, observed, plan = transition) {
     }
   }
   const coordinator = plan.destination.authAcceptanceCoordinator;
+  keys(coordinator,['connectorId','managedRoleId','classAclSha256','forecastGraphSha256']);
+  coordinatorServicePin(coordinator);
   check(/^[a-z0-9]{12}$/.test(coordinator?.managedRoleId ?? '') && coordinator.managedRoleId !== '1rggg2c6gwtc'
     && !managedIds.has(coordinator.managedRoleId) && cfId.test(coordinator.connectorId)
     && coordinator.connectorId !== plan.destination.isolatedAdminConnector && !connectorIds.has(coordinator.connectorId),'coordinator_pin');
@@ -158,7 +169,7 @@ export function compareNoImportCandidates(review, observed, plan = transition) {
     }
     check(source.traffic === 100 && candidate.traffic === 0 && ['modules','service-worker'].includes(source.mode)
       && source.mode === candidate.mode && configDigests.every(k => digest(source[k]) && source[k] === candidate[k]), 'worker_drift');
-    compareModule(worker,review.releaseSha,pin,record);
+    compareModule(worker,review.releaseSha,pin,record,coordinator);
     const rows = production.bindings.filter(row => row.worker === worker);
     check(rows.length > 0 && rows.every(row => row.hyperdriveId === plan.rollback.connectors[row.expectedRoleKey]), 'source_manifest');
     const labels = new Map(rows.map(row => [row.binding,row.expectedRoleKey]));

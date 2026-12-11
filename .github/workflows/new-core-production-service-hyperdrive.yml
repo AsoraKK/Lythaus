@@ -15,6 +15,7 @@ on:
           - runtime
           - jobs
           - privacy
+          - coordinator
       confirm_create:
         description: Create the selected unbound connector only
         required: true
@@ -79,7 +80,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
           LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL }}
-          SERVICE_DATABASE_URL: ${{ inputs.service == 'runtime' && secrets.LYTHAUS_NEW_CORE_RUNTIME_DATABASE_URL || inputs.service == 'jobs' && secrets.LYTHAUS_NEW_CORE_JOBS_DATABASE_URL || inputs.service == 'privacy' && secrets.LYTHAUS_NEW_CORE_PRIVACY_DATABASE_URL }}
+          SERVICE_DATABASE_URL: ${{ inputs.service == 'runtime' && secrets.LYTHAUS_NEW_CORE_RUNTIME_DATABASE_URL || inputs.service == 'jobs' && secrets.LYTHAUS_NEW_CORE_JOBS_DATABASE_URL || inputs.service == 'privacy' && secrets.LYTHAUS_NEW_CORE_PRIVACY_DATABASE_URL || inputs.service == 'coordinator' && secrets.LYTHAUS_NEW_CORE_AUTH_ACCEPTANCE_DATABASE_URL }}
         run: node scripts/ci/new-core-service-hyperdrive-runner.mjs create
       - name: Record confirmed stop before provider write
         if: failure() && steps.connector.outputs.preflight_only == 'true'

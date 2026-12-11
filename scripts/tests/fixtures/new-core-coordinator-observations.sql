@@ -1,7 +1,9 @@
 BEGIN;
 DO $fixture$
 BEGIN
-  IF current_database() <> 'lythaus_auth_test_erasure' OR current_setting('cluster_name') <> 'disposable-erasure'
+  IF NOT ((current_database()='lythaus_auth_test_erasure' AND current_setting('cluster_name')='disposable-erasure')
+     OR (current_database()='postgres' AND current_setting('cluster_name')='fixture-service-xwkb9quljkzd'
+       AND EXISTS (SELECT FROM pg_roles WHERE rolname='fixture_root' AND rolsuper)))
      OR session_user <> 'lythaus_migrations' OR current_user <> session_user
      OR (SELECT rolsuper OR rolcreaterole FROM pg_roles WHERE rolname=current_user) THEN
     RAISE EXCEPTION 'coordinator fixture requires disposable PostgreSQL';

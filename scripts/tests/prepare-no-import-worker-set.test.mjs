@@ -9,7 +9,8 @@ const missing = ['lythaus_jobs','lythaus_privacy','lythaus_runtime','lythaus_aut
 function completeFixture() {
   const plan = structuredClone(transition);
   missing.slice(0,3).forEach((role,index) => {plan.destination.connectors[role] = String(index + 1).repeat(32);});
-  plan.destination.authAcceptanceCoordinator={connectorId:'5'.repeat(32),managedRoleId:'c00000000001'};
+  plan.destination.authAcceptanceCoordinator={connectorId:'5'.repeat(32),managedRoleId:'c00000000001',
+    classAclSha256:'a'.repeat(64),forecastGraphSha256:'b'.repeat(64)};
   return plan;
 }
 
@@ -76,6 +77,8 @@ test('rejects a substituted Admin, source or isolated connector, shared roles an
   for (const mutate of [
     p => {p.destination.authAcceptanceCoordinator.connectorId=p.destination.connectors.lythaus_admin;},
     p => {p.destination.authAcceptanceCoordinator.managedRoleId=p.destination.managedProductionRoles.lythaus_admin.roleId;},
+    p => {delete p.destination.authAcceptanceCoordinator.forecastGraphSha256;},
+    p => {p.destination.authAcceptanceCoordinator.classAclSha256=null;},
     p => {p.destination.connectors.lythaus_admin = '4'.repeat(32);},
     p => {p.destination.connectors.lythaus_jobs = p.rollback.connectors.lythaus_runtime;},
     p => {p.destination.connectors.lythaus_jobs = p.destination.isolatedAdminConnector;},
