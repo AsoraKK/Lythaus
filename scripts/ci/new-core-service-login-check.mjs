@@ -101,6 +101,18 @@ export async function inspectServiceLogin(loginClass, env, {
     const main = await githubRead(env,'/git/ref/heads/main',fetchImpl);
     requireCheck(main.ref === 'refs/heads/main' && main.object?.sha === env.GITHUB_SHA,'protected_main_changed');
   }
+  return inspectAuthenticatedService(loginClass,pin,env,readback,fetchImpl,createClient,verifyPeer);
+}
+
+export async function inspectRuntimeGetStep(env, mode) {
+  requireCheck(['before','after'].includes(mode) && !env.LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL,'job_context');
+  const {verifyGetControl} = await import('./new-core-runtime-get-control.mjs');
+  await verifyGetControl(env,mode);
+  const pin = pins.find(p=>p.group==='lythaus_runtime');
+  return inspectAuthenticatedService(pin.group,pin,env,true,fetch,config=>new pg.Client(config),verifiedOriginIssuers);
+}
+
+async function inspectAuthenticatedService(loginClass,pin,env,readback,fetchImpl,createClient,verifyPeer) {
   const auth = planetScaleServiceTokenAuthorizationHeader(env.PLANETSCALE_API_TOKEN);
   await verifyProviderPrimary(destination,auth,fetchImpl);
   const username = await readReviewedProviderLogin({roleId:pin.roleId,providerName:'lythaus-production-' + loginClass.slice('lythaus_'.length)},auth,fetchImpl);

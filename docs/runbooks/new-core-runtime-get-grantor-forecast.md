@@ -10,6 +10,16 @@ After review and merge, the owner can dispatch **New-core existing secret read-o
 
 A successful summary records `RUNTIME_GET_GRANTOR_VERIFIED_READ_ONLY` and proposal SHA-256 `ab5029692042c25c4ba59ae75c2d2d11fab8182263cf1bbf695c4b0ce3c2f66f`. Any missing or already-held target privilege, changed recipient or additional schema access stops the forecast. A later grant decision requires a fresh preflight and separate approval. Runtime then needs a separate authenticated readback and actual Worker-path qualification. [Proposed SQL](../../database/planetscale/proposals/new-core-runtime-news-rewards-reads.sql.proposal)
 
+## One reviewed application
+
+[Forecast run 48872600385](https://github.com/AsoraKK/Lythaus/actions/runs/48872600385/job/150292904323) verified the migration owner and both Runtime denials on protected main `119e7795b2c3872b0267342c8860e93971fae438`. This receipt cannot authorize a grant.
+
+After code review, merge and separate approval of the live packet, the owner dispatches [Grant new-core Runtime News Board and Rewards reads](../../.github/workflows/new-core-runtime-get-apply.yml) once on protected main. Supply the exact reviewed `control_sha`, `packet_sha256=ab5029692042c25c4ba59ae75c2d2d11fab8182263cf1bbf695c4b0ce3c2f66f`, `target=lythaus/lythaus-new-core/main` and `confirm_reads=true`. No redemption INSERT, membership change, Worker, connector or traffic change is included.
+
+Use the run Summary to copy the entire generated line into **Review deployments → production → Comment** for **Grant only the twelve new-core Runtime read privileges**. Check the run ID, packet and commit before selecting **Approve and deploy**. The 30-minute window starts at dispatch. A blank or reused comment fails closed.
+
+Require an independent Runtime denial receipt first. Under the schema lock, the migration owner rechecks the branch, grant authority, recipient and original ACL, executes the three pinned statements in one transaction, and verifies the exact delta and current main before commit. Compare the ACL and membership fingerprints in `RUNTIME_GET_COMMITTED` and `RUNTIME_GET_GRANTS_VERIFIED_READ_ONLY`. The latter uses a fresh Runtime login. A failed or missing commit receipt remains uncertain even if the readback step runs. Never rerun the write. If either receipt is missing or inconsistent, stop and reconcile using the separate read-only workflow below. Production route acceptance remains separate.
+
 ## Independent Runtime readback
 
 After an approved grant attempt, select `inspection=runtime-get-readback` with the same target, schema and read-only confirmation and the current reviewed control SHA. Review **Verify only the new-core Runtime GET grant packet** in the production environment. The checker uses the dedicated Runtime secret and a read-only transaction on the verified primary. It reads no application rows.

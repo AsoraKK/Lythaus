@@ -19,6 +19,7 @@ const ending = 'FROM candidate c CROSS JOIN class a;';
 if (!contract.endsWith(ending)) throw Error('runtime_get_catalog_changed');
 const catalog = contract.slice(0,-ending.length) + `,
   (SELECT count(*)::int FROM effective_acl WHERE item IN (SELECT value::text FROM jsonb_array_elements($4::jsonb))) AS packet_entries,
+  (SELECT count(DISTINCT item)::int FROM effective_acl WHERE item IN (SELECT value::text FROM jsonb_array_elements($4::jsonb))) AS distinct_entries,
   (SELECT encode(sha256(convert_to(string_agg(item,E'\\n' ORDER BY item COLLATE "C"),'UTF8')),'hex') FROM effective_acl
     WHERE item NOT IN (SELECT value::text FROM jsonb_array_elements($4::jsonb))) AS original_acl_sha256
 ` + ending;
@@ -37,19 +38,26 @@ export async function canReadZeroRows(client, select) {
   return true;
 }
 
-export async function readRuntimeGetPermissions(client, pin) {
+export async function readRuntimeRecipientCatalog(client, pin) {
   if (pin.group !== group || pin.roleId !== 'ewk14m4mlqyx'
     || createHash('sha256').update(read('proposals/new-core-runtime-news-rewards-reads.sql.proposal')).digest('hex') !== packetSha256) {
     throw Error('runtime_get_packet_changed');
   }
   const result = await client.query(catalog, ['pscale_api_' + pin.roleId,group,'xwkb9quljkzd',JSON.stringify(expectedEntries)]);
   const row = result.rows[0];
-  if (result.rowCount !== 1 || !row.primary_session || !row.candidate_boundary || !row.class_boundary
+  if (result.rowCount !== 1 || !row.candidate_boundary || !row.class_boundary
     || row.graph_sha256 !== pin.forecastGraphSha256 || row.original_acl_sha256 !== pin.classAclSha256) {
     throw Error('runtime_get_boundary_changed');
   }
   const absent = row.packet_entries === 0 && row.grant_sha256 === pin.classAclSha256;
-  if (!absent && (row.packet_entries !== expectedEntries.length || row.grant_sha256 === pin.classAclSha256)) throw Error('runtime_get_partial_grant');
+  if (!absent && (row.packet_entries !== expectedEntries.length || row.distinct_entries !== expectedEntries.length
+    || row.grant_sha256 === pin.classAclSha256)) throw Error('runtime_get_partial_grant');
+  return {row,absent};
+}
+
+export async function readRuntimeGetPermissions(client, pin) {
+  const {row,absent} = await readRuntimeRecipientCatalog(client,pin);
+  if (!row.primary_session) throw Error('runtime_get_boundary_changed');
   const expectedAccess = !absent;
   for (const [table,names] of Object.entries(columns)) {
     const allowed = await canReadZeroRows(client,'SELECT ' + names.join(',') + ' FROM ' + table + ' LIMIT 0');
