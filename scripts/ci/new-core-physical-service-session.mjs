@@ -1,3 +1,5 @@
+import { deletesMatchReviewedGroup } from './new-core-service-hyperdrive-permissions.mjs';
+
 function check(value,code) { if (!value) throw Error(code); }
 
 // inspect is the same reviewed inspector used for direct qualification.
@@ -12,6 +14,7 @@ export async function inspectPhysicalService({client,pin,inspect}) {
     const {checks} = await inspect(client,pin);
     check(Array.isArray(checks) && checks.filter(c=>c.category==='protected data').length===8
       && checks.some(c=>c.category==='reviewed grant') && checks.some(c=>c.category==='application read')
+      && deletesMatchReviewedGroup(checks)
       && checks.filter(c=>!(c.category==='deletion inventory' && c.privilege==='DELETE') && c.expected!==null)
         .every(c=>c.actual===c.expected),'physical_service_permissions_unqualified');
     await client.query('ROLLBACK');

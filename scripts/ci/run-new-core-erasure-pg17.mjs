@@ -8,6 +8,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import pg from 'pg';
 import { loadApprovedMigrations } from './planetscale-migration-manifest.mjs';
+import { deletesMatchReviewedGroup } from './new-core-service-hyperdrive-permissions.mjs';
 
 // Sorted "kind object privilege" entries from protected run 47844505529, job 146716686316.
 const reviewed = {
@@ -96,6 +97,7 @@ async function grantEntries(config, group, login) {
     assert.equal(session.ok, true);
     const result = await client.query(observation, [group]);
     const grants = result.rows.filter(row => row.category === 'reviewed grant');
+    assert.ok(deletesMatchReviewedGroup(result.rows),group + ' effective deletes must equal its fingerprinted table grants');
     assert.ok(grants.every(row => row.actual === true), group + ' must have each recorded privilege');
     assert.ok(result.rows.filter(row => row.category === 'protected data').every(row => row.actual === row.expected));
     return grants.map(row => [row.kind, row.object, row.privilege].join(' ')).sort();

@@ -4,10 +4,12 @@
 import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { pathToFileURL } from 'node:url';
+import { servingBindingManifest, servingPins } from './prepare-no-import-worker-set.mjs';
+import { caId } from './new-core-admin-hyperdrive-inventory.mjs';
 
 const config = name => JSON.parse(readFileSync(new URL(`../../infrastructure/cloudflare/${name}.json`, import.meta.url), 'utf8'));
 const transition = config('production-database-transition');
-const production = config('native-hyperdrive-production');
+const production = servingBindingManifest();
 const sha = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
 const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const cfId = /^[a-f0-9]{32}$/;
@@ -25,12 +27,14 @@ function keys(value, names) {
     && isDeepStrictEqual(Object.keys(value).sort(), [...names].sort()), 'fields');
 }
 
-function compareConnector(actual, plane, role, login, ca) {
-  keys(actual, ['id','databaseId','branchId','database','originSha256','username','tls','caId','cachingDisabled']);
+function compareConnector(actual, plane, role, login, ca, candidate = false) {
+  keys(actual, ['id','databaseId','branchId','database','originSha256','username','tls','caId','cachingDisabled',
+    ...(candidate ? ['originConnectionLimit'] : [])]);
   check(cfId.test(plane.connectors[role]) && actual.id === plane.connectors[role]
     && actual.databaseId === plane.databaseId && actual.branchId === plane.branchId && actual.database === 'postgres'
     && actual.originSha256 === plane.originSha256 && actual.username === `${login}.${plane.branchId}`
-    && actual.tls === 'verify-full' && id(ca) && actual.caId === ca && actual.cachingDisabled === true, 'connector');
+    && actual.tls === 'verify-full' && ca === caId && actual.caId === ca && actual.cachingDisabled === true
+    && (!candidate || actual.originConnectionLimit === 5), 'connector');
 }
 
 function bindings(rows, labels, connectorIds) {
@@ -50,7 +54,7 @@ function bindings(rows, labels, connectorIds) {
   return byName;
 }
 
-const versionFields = ['version','sourceSha','traffic','mode','moduleSha256','scriptRuntimeSha256','configurationSha256','bindings'];
+const versionFields = ['version','sourceSha','traffic','mode','moduleSha256','scriptRuntimeSha256','configurationSha256','schemaExpectation','bindings'];
 const configDigests = ['scriptRuntimeSha256','configurationSha256'];
 const compatibilityPurposes = new Map([
   ['lythaus-admin-api-development','existing-host-signed-admin-and-response-provenance'],
@@ -105,7 +109,7 @@ export function compareNoImportCandidates(review, observed, plan = transition) {
       && !sourceLogins.has(expected.sourceLogin), 'source_role');
     sourceLogins.add(expected.sourceLogin);
     compareConnector(actual.source,plan.rollback,role,expected.sourceLogin,expected.sourceCa);
-    compareConnector(actual.candidate,plan.destination,role,`pscale_api_${pin.roleId}`,expected.candidateCa);
+    compareConnector(actual.candidate,plan.destination,role,`pscale_api_${pin.roleId}`,expected.candidateCa,true);
     for (const row of [actual.source,actual.candidate]) {
       check(!connectorIds.has(row.id) && row.id !== plan.destination.isolatedAdminConnector, 'reused_connector');
       connectorIds.add(row.id);
@@ -124,6 +128,11 @@ export function compareNoImportCandidates(review, observed, plan = transition) {
     keys(record,['workerId','source','candidate',...(moduleChange ? ['compatibilityReceipt'] : [])]);
     const {source,candidate} = record;
     keys(source,versionFields); keys(candidate,versionFields);
+    const baseline = servingPins(worker);
+    check(pin.sourceVersion === plan.rollback.servingVersionsAtInspection[worker]
+      && pin.sourceSha === baseline.sourceSha && pin.workerId === baseline.workerId, 'source_baseline');
+    check(isDeepStrictEqual(source.schemaExpectation,baseline.schemaExpectation)
+      && isDeepStrictEqual(candidate.schemaExpectation,baseline.schemaExpectation),'schema_expectation');
     check(id(pin.workerId) && pin.workerId === record.workerId && !scriptIds.has(pin.workerId)
       && pin.workerId !== plan.destination.isolatedAdminVersions.workerId, 'worker');
     scriptIds.add(pin.workerId);

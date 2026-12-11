@@ -9,7 +9,9 @@ function fixture(failure) {
   const commands=[], checks=[{category:'reviewed grant',expected:true,actual:true},
     {category:'application read',expected:true,actual:true},
     {category:'protected data',expected:false,actual:failure === 'protected'},
-    {category:'deletion inventory',privilege:'DELETE',expected:false,actual:true},
+    {category:'reviewed grant',kind:'table',object:'fixture.operational',privilege:'DELETE',expected:true,actual:true},
+    {category:'deletion inventory',object:'fixture.operational',privilege:'DELETE',expected:false,actual:true},
+    {category:'deletion inventory',object:'fixture.unrelated',privilege:'DELETE',expected:null,actual:failure==='unreviewed_delete'},
     {category:'deletion inventory',privilege:'TRUNCATE',expected:false,actual:failure === 'truncate'}];
   return {commands,deps:{createClient:async config=>{
     assert.equal(config.ssl.rejectUnauthorized,true); assert.equal(config.ssl.servername,expectedOrigin.host);
@@ -22,7 +24,7 @@ for (const role of ['runtime','jobs','privacy']) test(role+' authenticates and v
   assert.equal(result.protectedBoundary,true); assert.deepEqual(f.commands,['BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY','ROLLBACK','end']);
 });
 test('wrong target, invalid TLS, authentication and protected privilege fail closed',async()=>{
-  for (const failure of ['auth','tls','protected','truncate']) {
+  for (const failure of ['auth','tls','protected','truncate','unreviewed_delete']) {
     const f=fixture(failure); await assert.rejects(()=>qualifyServiceDirect('runtime',url('runtime'),f.deps));
     assert.equal(f.commands.at(-1),'end');
   }

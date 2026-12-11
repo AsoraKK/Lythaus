@@ -4,6 +4,7 @@ import { verifiedOriginIssuers } from './lythaus-new-core-admin-inputs.mjs';
 import { TARGET } from './lythaus-new-core-isolation-review.mjs';
 import { check } from './new-core-admin-hyperdrive-inventory.mjs';
 import { servicePin } from './new-core-service-hyperdrive-create.mjs';
+import { deletesMatchReviewedGroup } from './new-core-service-hyperdrive-permissions.mjs';
 
 const pins = JSON.parse(readFileSync(new URL('../../database/planetscale/verification/new-core-production-service-memberships.json',import.meta.url)));
 export async function qualifyServiceDirect(role,raw,{
@@ -29,6 +30,7 @@ export async function qualifyServiceDirect(role,raw,{
     const checks = result.checks;
     check(Array.isArray(checks) && checks.some(c=>c.category==='protected data')
       && checks.some(c=>c.category==='reviewed grant') && checks.some(c=>c.category==='application read')
+      && deletesMatchReviewedGroup(checks)
       && checks.filter(c=>!(c.category==='deletion inventory' && c.privilege==='DELETE') && c.expected !== null)
         .every(c=>c.actual === c.expected),
     'service_permissions_unqualified');

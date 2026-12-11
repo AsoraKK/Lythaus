@@ -11,7 +11,9 @@ function fixture(mode) {
   const client={on(){},async connect(){calls.push('connect');},async query(q){calls.push(q);},async end(){calls.push('end');}};
   const checks=[...Array.from({length:8},()=>({category:'protected data',expected:false,actual:mode==='denied'})),
     {category:'reviewed grant',expected:true,actual:true},{category:'application read',expected:true,actual:true},
-    {category:'deletion inventory',privilege:'DELETE',expected:false,actual:true}];
+    {category:'reviewed grant',kind:'table',object:'fixture.operational',privilege:'DELETE',expected:true,actual:true},
+    {category:'deletion inventory',object:'fixture.operational',privilege:'DELETE',expected:false,actual:true},
+    {category:'deletion inventory',object:'fixture.unrelated',privilege:'DELETE',expected:null,actual:mode==='unreviewed_delete'}];
   return {calls,client,inspect:async()=>({checks})};
 }
 test('physical session uses a single read-only transaction and protected checks',async()=>{

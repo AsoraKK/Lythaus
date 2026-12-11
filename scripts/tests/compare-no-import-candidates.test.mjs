@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { compareNoImportCandidates } from '../ci/compare-no-import-candidates.mjs';
+import { servingPins } from '../ci/prepare-no-import-worker-set.mjs';
+import { caId } from '../ci/new-core-admin-hyperdrive-inventory.mjs';
 
 const read = file => JSON.parse(readFileSync(new URL(`../../infrastructure/cloudflare/${file}.json`, import.meta.url)));
 const hash = label => createHash('sha256').update(label).digest('hex');
@@ -27,18 +29,22 @@ function fixture() {
     plan.destination.managedProductionRoles[role] = {roleId};
     if (role === 'lythaus_admin') plan.destination.productionAdminDiagnostic.managedRoleId = roleId;
     plan.destination.connectors[role] = 'c'.repeat(31) + i;
-    review.roles[role] = {sourceLogin:role,sourceCa:uuid(20),candidateCa:uuid(21)};
+    review.roles[role] = {sourceLogin:role,sourceCa:caId,candidateCa:caId};
     const descriptor = (plane,login,caId) => ({id:plane.connectors[role],databaseId:plane.databaseId,branchId:plane.branchId,
       database:'postgres',originSha256:plane.originSha256,username:`${login}.${plane.branchId}`,tls:'verify-full',caId,cachingDisabled:true});
-    observed.connectors[role] = {source:descriptor(plan.rollback,role,uuid(20)),candidate:descriptor(plan.destination,'pscale_api_'+roleId,uuid(21))};
+    observed.connectors[role] = {source:descriptor(plan.rollback,role,caId),
+      candidate:{...descriptor(plan.destination,'pscale_api_'+roleId,caId),originConnectionLimit:5}};
   }
   for (const worker of new Set(manifest.bindings.map(row => row.worker))) {
     i++;
-    const pin = {workerId:uuid(i+100),sourceVersion:uuid(i+200),candidateVersion:uuid(i+300),sourceSha:'b'.repeat(40),candidateSha:review.releaseSha};
+    const {sourceSha,workerId,schemaExpectation} = servingPins(worker);
+    const pin = {sourceSha,workerId,sourceVersion:plan.rollback.servingVersionsAtInspection[worker],
+      candidateVersion:uuid(i+300),candidateSha:review.releaseSha};
     review.workers[worker] = pin;
     const backends = plane => manifest.bindings.filter(row=>row.worker===worker).map(row=>({name:row.binding,type:'hyperdrive',
       descriptorSha256:hash('hyperdrive:'+row.binding),id:plane.connectors[row.expectedRoleKey]}));
-    const stable = {mode:'modules',moduleSha256:hash('bundle'+worker),scriptRuntimeSha256:hash('runtime'+worker),configurationSha256:hash('configuration'+worker)};
+    const stable = {mode:'modules',moduleSha256:hash('bundle'+worker),scriptRuntimeSha256:hash('runtime'+worker),
+      configurationSha256:hash('configuration'+worker),schemaExpectation};
     const opaque = {type:'secret_text',name:'PRIVATE_BINDING',descriptorSha256:hash('secret-metadata')};
     observed.workers[worker] = {workerId:pin.workerId,
       source:{...stable,sourceSha:pin.sourceSha,version:pin.sourceVersion,traffic:100,bindings:[opaque,...backends(plan.rollback)]},
@@ -99,7 +105,10 @@ for (const [label, mutate] of Object.entries({
 for (const [label,mutate] of Object.entries({
   'wrong stage release': f=>{f.observed.releaseSha = '0'.repeat(40);},
   'replaced immutable Worker': f=>{f.observed.workers[admin].workerId = uuid(9);},
+  'two matching projections of another physical Worker': f=>{f.observed.workers[admin].workerId = f.review.workers[admin].workerId = uuid(9);},
   'stale reviewed source': f=>{f.review.workers[admin].sourceVersion = uuid(9);},
+  'two matching projections of the wrong original version': f=>{f.observed.workers[admin].source.version = f.review.workers[admin].sourceVersion = uuid(9);},
+  'two matching projections of the wrong serving source': f=>{f.observed.workers[admin].source.sourceSha = f.review.workers[admin].sourceSha = 'b'.repeat(40);},
   'wrong candidate source': f=>{f.observed.workers[admin].candidate.sourceSha = '1'.repeat(40);},
   'serving candidate': f=>{f.observed.workers[admin].candidate.traffic = 1;},
   'split source traffic': f=>{f.observed.workers[admin].source.traffic = 99;},
@@ -107,6 +116,9 @@ for (const [label,mutate] of Object.entries({
   'different mode': f=>{f.observed.workers[admin].candidate.mode = 'service-worker';},
   'different module': f=>{f.observed.workers[admin].candidate.moduleSha256 = hash('module drift');},
   'different configuration': f=>{f.observed.workers[admin].candidate.configurationSha256 = hash('config drift');},
+  'coordinator silently uses the other Workers schema': f=>{
+    f.observed.workers['lythaus-auth-acceptance-coordinator-development'].candidate.schemaExpectation = f.observed.workers[admin].source.schemaExpectation;
+  },
   'unexpected Hyperdrive': f=>{f.observed.workers[admin].candidate.bindings.push({name:'EXTRA',type:'hyperdrive',descriptorSha256:hash('extra')});},
   'changed secret metadata': f=>{f.observed.workers[admin].candidate.bindings.at(-1).descriptorSha256 = hash('changed metadata');},
   'unexpected secret payload field': f=>{f.observed.workers[admin].candidate.bindings.at(-1).value = 'fixture';},
@@ -117,6 +129,9 @@ for (const [label,mutate] of Object.entries({
   'control-only hostname in all receipts': f=>{for (const surface of [f.review.surfaces,f.observed.beforeSurfaces,f.observed.afterSurfaces]) surface.pagesHost = 'control.lythaus.co';},
   'changed privacy primary': f=>{f.observed.connectors.lythaus_privacy.candidate.originSha256 = hash('other primary');},
   'changed Jobs CA': f=>{f.observed.connectors.lythaus_jobs.candidate.caId = uuid(1);},
+  'unapproved CA in both projections': f=>{f.review.roles.lythaus_jobs.candidateCa = f.observed.connectors.lythaus_jobs.candidate.caId = uuid(1);},
+  'unmeasured destination pool limit': f=>{delete f.observed.connectors.lythaus_jobs.candidate.originConnectionLimit;},
+  'larger privacy pool': f=>{f.observed.connectors.lythaus_privacy.candidate.originConnectionLimit = 10;},
   'weak TLS': f=>{f.observed.connectors.lythaus_runtime.candidate.tls = 'require';},
   'cached result': f=>{f.observed.connectors.lythaus_admin.candidate.cachingDisabled = false;},
   'source connector reused': f=>{f.plan.destination.connectors.lythaus_jobs = f.observed.connectors.lythaus_jobs.candidate.id = f.plan.rollback.connectors.lythaus_jobs;},

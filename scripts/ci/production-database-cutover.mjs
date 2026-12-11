@@ -17,7 +17,7 @@ const wrappedRepair = Object.freeze({
   deploymentId:'9a2ebdb2-33e2-4c8c-8315-010140aeb6c0',
 });
 
-const consumers = {
+export const consumers = {
   'lythaus-public-api': { DB_APP_FRESH: 'lythaus_runtime' },
   'lythaus-admin-api': { DB_ADMIN_FRESH: 'lythaus_admin', DB_PRIVACY_FRESH: 'lythaus_privacy' },
   'lythaus-jobs': { DB_JOBS_FRESH: 'lythaus_jobs', DB_PRIVACY_FRESH: 'lythaus_privacy' },
