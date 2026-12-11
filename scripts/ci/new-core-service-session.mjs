@@ -1,4 +1,5 @@
-import { contract, permissions, branch, requirements } from './new-core-service-session-inputs.mjs';
+import { contract, permissions, branch, requirements, getProposalHash, redemptionProposalHash } from './new-core-service-session-inputs.mjs';
+import { columns, connectorEntries, runtimeCatalog } from './new-core-service-session-runtime.mjs';
 
 export const reads = {
   lythaus_runtime: 'SELECT id, expires_at FROM identity.auth_sessions LIMIT 0',
@@ -48,9 +49,21 @@ export async function inspectConnectorSession(client, pin) {
 async function inspectPrivileges(client, pin, cleanCutover) {
   const login = 'pscale_api_' + pin.roleId;
   await verifyServiceIdentity(client,pin);
-  const {rows:[boundary]} = await client.query(contract, [login, pin.group, branch]);
-  requireCheck(boundary?.primary_session && boundary.candidate_boundary && boundary.class_boundary
-    && boundary.grant_sha256 === pin.classAclSha256 && boundary.graph_sha256 === pin.forecastGraphSha256,
+  const runtimeConnector = cleanCutover && pin.group==='lythaus_runtime';
+  const args = [login,pin.group,branch];
+  if (runtimeConnector) {
+    requireCheck(pin.roleId==='ewk14m4mlqyx'
+      && getProposalHash==='ab5029692042c25c4ba59ae75c2d2d11fab8182263cf1bbf695c4b0ce3c2f66f'
+      && redemptionProposalHash==='ce67544d96ea1737bbc22b5d430347fdaad269884323d26118ff53b00ba6f9de',
+    'runtime_proposals_changed');
+    args.push(JSON.stringify(connectorEntries));
+  }
+  const {rowCount,rows:[boundary]} = await client.query(runtimeConnector ? runtimeCatalog(contract) : contract,args);
+  requireCheck(rowCount===1 && boundary?.primary_session && boundary.candidate_boundary && boundary.class_boundary
+    && boundary.graph_sha256 === pin.forecastGraphSha256 && (runtimeConnector
+      ? boundary.original_acl_sha256===pin.classAclSha256 && boundary.grant_sha256!==pin.classAclSha256
+        && boundary.packet_entries===connectorEntries.length && boundary.distinct_entries===connectorEntries.length
+      : boundary.grant_sha256===pin.classAclSha256),
   'session_or_fingerprint');
   const {rows:checks} = await client.query(permissions, [pin.group]);
   requireCheck(checks.filter(c => c.category === 'protected data').length === 8
@@ -61,6 +74,12 @@ async function inspectPrivileges(client, pin, cleanCutover) {
   checks.push({category:'protected read',kind:'column',object:'identity.email_credentials.password_hash',privilege:'SELECT',
     expected:pin.group!=='lythaus_privacy',actual:await canReadZeroRows(client,'SELECT password_hash FROM identity.email_credentials LIMIT 0')});
   if (pin.group === 'lythaus_runtime') {
+    if (runtimeConnector) {
+      for (const [table,names] of Object.entries(columns)) {
+        checks.push({category:'application read',kind:'query',object:table,privilege:'projected SELECT',
+          expected:true,actual:await canReadZeroRows(client,'SELECT '+names.join(',')+' FROM '+table+' LIMIT 0')});
+      }
+    }
     const needed = requirements.flatMap(r => Object.entries(r.columns).flatMap(([privilege, columns]) =>
       columns.map(column => ({schema:r.schema, relation:r.relation, column, privilege, scope:r.scope}))));
     const result = await client.query(`SELECT n.scope AS category,'column' AS kind,

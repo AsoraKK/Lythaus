@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import pg from 'pg';
 import { loadApprovedMigrations } from '../ci/planetscale-migration-manifest.mjs';
 import { inspectSession } from '../ci/new-core-service-login-check.mjs';
+import { inspectConnectorSession } from '../ci/new-core-service-session.mjs';
 import { canReadZeroRows, readRuntimeGetPermissions } from '../ci/new-core-runtime-get-readback.mjs';
 
 const url = new URL(process.env.SYNTHETIC_PG_URL);
@@ -106,7 +107,7 @@ try {
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL search_path=pg_catalog');
       const {checks,monthlyJobs} = await inspectSession(client,fixturePin);
       const probe = denial => verifyPackagedProbe(bundle,p,fixturePin,credentials.get(p.group),checks.length,denial);
-      await probe(p.group==='lythaus_runtime' ? 'physical_service_permissions_unqualified' : undefined);
+      await probe(p.group==='lythaus_runtime' ? 'session_or_fingerprint' : undefined);
       const protectedChecks = checks.filter(c => c.category==='protected data');
       assert.equal(protectedChecks.length,8);
       assert.ok(protectedChecks.every(c=>c.actual===c.expected));
@@ -176,6 +177,11 @@ try {
   const {rows:[before]} = await root.query(contract,[login,runtime.group,'xwkb9quljkzd']);
   const pin = {...runtime,classAclSha256:before.grant_sha256,forecastGraphSha256:before.graph_sha256};
   const reader = await connect(login,credentials.get(runtime.group));
+  async function inspectRuntimeConnector() {
+    await reader.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL search_path=pg_catalog');
+    try { return await inspectConnectorSession(reader,pin); }
+    finally { await reader.query('ROLLBACK'); }
+  }
   async function readback(whichPin=pin) {
     await reader.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL search_path=pg_catalog');
     try { return await readRuntimeGetPermissions(reader,whichPin); }
@@ -216,6 +222,34 @@ try {
       await runAsOwner('GRANT '+grant);
       try { await assert.rejects(readback(),/runtime_get_boundary_changed/); }
       finally { await runAsOwner('REVOKE '+revoke); }
+    }
+    assert.deepEqual(await readback(),after);
+    await verifyPackagedProbe(bundle,runtime,pin,credentials.get(runtime.group),0,'session_or_fingerprint');
+    await runAsOwner(read('proposals/new-core-runtime-reward-redemption.sql.proposal'));
+    try {
+      await assert.rejects(readback(),/runtime_get_boundary_changed/);
+      const {checks}=await inspectRuntimeConnector();
+      assert.equal(checks.filter(c=>c.category==='proposed_additional' && c.actual===true).length,16);
+      assert.equal(checks.filter(c=>c.category==='application read' && c.actual===true).length,3);
+      await verifyPackagedProbe(bundle,runtime,pin,credentials.get(runtime.group),checks.length);
+      for (const [change,undo] of [
+        ['REVOKE INSERT (reward_title) ON trust.reward_redemptions FROM lythaus_runtime',
+          'GRANT INSERT (reward_title) ON trust.reward_redemptions TO lythaus_runtime'],
+        ['GRANT INSERT (status) ON trust.reward_redemptions TO lythaus_runtime',
+          'REVOKE INSERT (status) ON trust.reward_redemptions FROM lythaus_runtime'],
+        ['GRANT SELECT (membership_user_id) ON editorial.publications TO PUBLIC',
+          'REVOKE SELECT (membership_user_id) ON editorial.publications FROM PUBLIC'],
+        ['GRANT INSERT (id) ON trust.reward_redemptions TO lythaus_runtime WITH GRANT OPTION',
+          'REVOKE GRANT OPTION FOR INSERT (id) ON trust.reward_redemptions FROM lythaus_runtime'],
+      ]) {
+        await runAsOwner(change);
+        try { await assert.rejects(inspectRuntimeConnector(),/session_or_fingerprint/); }
+        finally { await runAsOwner(undo); }
+      }
+      assert.deepEqual((await inspectRuntimeConnector()).checks,checks);
+      console.log('Runtime connector qualified the two separate scoped proposals and rejected privilege drift.');
+    } finally {
+      await runAsOwner('REVOKE INSERT (id,user_id,reward_id,reward_level,reward_title) ON trust.reward_redemptions FROM lythaus_runtime');
     }
     assert.deepEqual(await readback(),after);
     await root.query('CREATE ROLE fixture_get_delegate NOLOGIN');

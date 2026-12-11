@@ -1,30 +1,13 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { canReadZeroRows } from './new-core-service-session.mjs';
+import { columns, expectedEntries, group, runtimeCatalog } from './new-core-service-session-runtime.mjs';
 
 export { canReadZeroRows };
 
 const read = path => readFileSync(new URL('../../database/planetscale/' + path, import.meta.url), 'utf8').replaceAll('\r\n','\n');
 const packetSha256 = 'ab5029692042c25c4ba59ae75c2d2d11fab8182263cf1bbf695c4b0ce3c2f66f';
-const group = 'lythaus_runtime';
-const grantor = 'lythaus_migrations';
-const columns = {
-  'editorial.publications': ['id','title','post_id','published_at'],
-  'trust.reward_redemptions': ['id','user_id','reward_id','reward_level','reward_title','redeemed_at','status'],
-};
-const expectedEntries = [['schema','editorial',grantor,group,'USAGE',false],
-  ...Object.entries(columns).flatMap(([table,names]) => names.map(name => ['column',table + '.' + name,grantor,group,'SELECT',false]))];
-
-// Extend only the result projection. Keep the reviewed catalog, PUBLIC defaults
-// and role graph identical to those used for the original credential receipt.
-const contract = read('verification/new-core-managed-production-contract.sql').trimEnd();
-const ending = 'FROM candidate c CROSS JOIN class a;';
-if (!contract.endsWith(ending)) throw Error('runtime_get_catalog_changed');
-const catalog = contract.slice(0,-ending.length) + `,
-  (SELECT count(*)::int FROM effective_acl WHERE item IN (SELECT value::text FROM jsonb_array_elements($4::jsonb))) AS packet_entries,
-  (SELECT encode(sha256(convert_to(string_agg(item,E'\\n' ORDER BY item COLLATE "C"),'UTF8')),'hex') FROM effective_acl
-    WHERE item NOT IN (SELECT value::text FROM jsonb_array_elements($4::jsonb))) AS original_acl_sha256
-` + ending;
+const catalog = runtimeCatalog(read('verification/new-core-managed-production-contract.sql'));
 
 export async function readRuntimeGetPermissions(client, pin) {
   if (pin.group !== group || pin.roleId !== 'ewk14m4mlqyx'
@@ -38,7 +21,8 @@ export async function readRuntimeGetPermissions(client, pin) {
     throw Error('runtime_get_boundary_changed');
   }
   const absent = row.packet_entries === 0 && row.grant_sha256 === pin.classAclSha256;
-  if (!absent && (row.packet_entries !== expectedEntries.length || row.grant_sha256 === pin.classAclSha256)) throw Error('runtime_get_partial_grant');
+  if (!absent && (row.packet_entries !== expectedEntries.length || row.distinct_entries !== expectedEntries.length
+    || row.grant_sha256 === pin.classAclSha256)) throw Error('runtime_get_partial_grant');
   const expectedAccess = !absent;
   for (const [table,names] of Object.entries(columns)) {
     const allowed = await canReadZeroRows(client,'SELECT ' + names.join(',') + ' FROM ' + table + ' LIMIT 0');

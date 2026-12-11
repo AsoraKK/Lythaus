@@ -19,6 +19,16 @@ Worker result. Test each of Runtime, Jobs and Privacy separately and reconcile
 the worker/version and attachment inventories after each test. The actual
 provider-origin TLS and physical role remain unverified until these readbacks.
 
+Keep Runtime's GET check separate from redemption. The protected GET readback
+accepts only the original role graph and ACL plus the one schema and eleven
+column privileges. Verify this state before considering the separate five
+redemption INSERT privileges. The release connector requires both sets. It
+checks both proposal digests, all 17 distinct ACL entries including grantor,
+recipient and grant option, the original ACL after excluding exactly those
+entries and the unchanged membership graph. Both projected SELECTs must
+execute with zero rows. Any intervening permission change requires review.
+No qualification code can apply either proposal.
+
 The separate load Worker defaults to disabled. One invocation holds one
 read-only transaction for at most twenty one-second waits after checking its
 role and primary. `runPhysicalAdmission` is an adapter-based draft, not a
