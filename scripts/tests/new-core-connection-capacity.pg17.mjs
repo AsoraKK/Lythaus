@@ -70,6 +70,7 @@ async function trial(maximum) {
     } finally { unlinkSync(passwordFile); }
     binRun('pg_ctl', ['-D', data, '-l', join(directory, 'server.log'), '-o', [
       '-h 127.0.0.1', '-p ' + config.port, '-c cluster_name=' + cluster,
+      ...(process.platform==='win32'?[]:['-k '+directory]),
       ...(full?['-c ssl=on -c ssl_cert_file=../cert.pem -c ssl_key_file=../key.pem']:[]),
       '-c max_connections=' + maximum, '-c superuser_reserved_connections=3', '-c reserved_connections=0',
       '-c log_min_error_statement=panic', '-c log_statement=none', '-c log_min_messages=panic',
