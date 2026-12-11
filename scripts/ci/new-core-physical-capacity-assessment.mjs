@@ -1,14 +1,21 @@
 import { TARGET } from './lythaus-new-core-isolation-review.mjs';
-import { servicePin } from './new-core-service-hyperdrive-create.mjs';
+import transition from '../../infrastructure/cloudflare/production-database-transition.json' with {type:'json'};
 import { check } from './new-core-admin-hyperdrive-inventory.mjs';
 
-import {capacityLogins,coordinatorPin,poolLimits,maxConnections,workloadSessions,ordinarySlots} from './new-core-physical-capacity-budget.mjs';
+import {capacityLogins,poolLimits,maxConnections,workloadSessions,ordinarySlots} from './new-core-physical-capacity-budget.mjs';
 
 // Assessment only: callers must independently authenticate and bind the evidence
 // to the actual protected run and connector readbacks. This does not launch load.
-export function assessPhysicalCapacity(evidence,pin=coordinatorPin) {
+export function assessPhysicalCapacity(evidence,destination=transition.destination) {
   const names = Object.keys(poolLimits);
-  const coordinatorLogin=capacityLogins(pin).coordinator;
+  const logins = capacityLogins(destination.authAcceptanceCoordinator);
+  const connectors = {isolated:destination.isolatedAdminConnector,coordinator:destination.authAcceptanceCoordinator.connectorId,
+    admin:destination.connectors.lythaus_admin,runtime:destination.connectors.lythaus_runtime,
+    jobs:destination.connectors.lythaus_jobs,privacy:destination.connectors.lythaus_privacy};
+  const sourceIds = Object.values(transition.rollback.connectors);
+  check(connectors.isolated === TARGET.hyperdrive && connectors.admin === '03fc521e96be4ec8a614745a48d09b0d'
+    && names.every(role=>/^[a-f0-9]{32}$/.test(connectors[role]) && !sourceIds.includes(connectors[role]))
+    && new Set(Object.values(connectors)).size === names.length,'capacity_connectors_unpinned');
   const limits = poolLimits;
   check(evidence?.databaseId === '87dbkhprjh30' && evidence.branchId === TARGET.branch
     && evidence.maxConnections === maxConnections && evidence.superReserved === 3 && evidence.reserved === 0
@@ -16,12 +23,10 @@ export function assessPhysicalCapacity(evidence,pin=coordinatorPin) {
   const paths = evidence.paths;
   check(Array.isArray(paths) && paths.length === names.length && new Set(paths.map(p=>p.role)).size === names.length
     && new Set(paths.map(p=>p.connectorId)).size === names.length && names.every(role=>paths.some(p=>
-      p.role===role && /^[a-f0-9]{32}$/.test(p.connectorId) && p.limit===limits[role]
+      p.role===role && p.connectorId===connectors[role] && p.limit===limits[role]
       && p.roleVerified===true && p.targetVerified===true && p.tlsVerified===true && p.cacheDisabled===true
-      && (['runtime','jobs','privacy'].includes(role) ? p.sessionUser===servicePin(role).user
-        : role==='coordinator' ? p.connectorId===pin.connectorId && p.sessionUser===coordinatorLogin+'.'+TARGET.branch
-        : role==='isolated' ? p.connectorId===TARGET.hyperdrive && p.sessionUser==='pscale_api_1rggg2c6gwtc.'+TARGET.branch
-          : p.connectorId==='03fc521e96be4ec8a614745a48d09b0d' && p.sessionUser==='pscale_api_llz7lfnin3rf.'+TARGET.branch))),
+      && p.originUser===logins[role]+'.'+TARGET.branch
+      && p.sessionUser===logins[role] && p.effectiveUser===logins[role])),
   'physical_paths_unverified');
   const samples = evidence.samples;
   const responders = evidence.responderPids;
@@ -31,6 +36,9 @@ export function assessPhysicalCapacity(evidence,pin=coordinatorPin) {
   // The observer supplies one primary snapshot for the pool counts and the
   // independently authenticated responder backends. Never combine separate peaks.
   const overlap = sample => names.every(role=>sample.activeByRole?.[role]===limits[role]);
+  const quiet = sample=>sample.loadTransactions===0 && Number.isSafeInteger(sample.otherClients)
+    && sample.otherClients>=0 && sample.otherClients<=5 && sample.responderPids?.length===0
+    && names.every(role=>sample.activeByRole?.[role]===0);
   check(Array.isArray(samples) && samples.length >= 2 && samples.every(s=>Number.isFinite(Date.parse(s.at))
     && s.primaryObserved===true && s.poolObserved===true && s.waiters===0 && s.errors===0
     && Array.isArray(s.responderPids) && s.responderPids.every(pid=>responders.includes(pid))
@@ -41,6 +49,9 @@ export function assessPhysicalCapacity(evidence,pin=coordinatorPin) {
     && Date.parse(samples.at(-1).at)-Date.parse(samples[0].at) >= 15000
     && samples.every((s,i)=>!i || (Date.parse(s.at)>Date.parse(samples[i-1].at)
       && Date.parse(s.at)-Date.parse(samples[i-1].at)<=15000)),'capacity_samples_unqualified');
+  const firstLoad=samples.findIndex(s=>!quiet(s));
+  check(firstLoad>=2 && Date.parse(samples[firstLoad-1].at)-Date.parse(samples[0].at)>=15000
+    && quiet(samples.at(-1)),'capacity_baseline_or_cleanup_unqualified');
   check(evidence.simultaneous && names.every(role=>evidence.simultaneous[role]===limits[role])
     && evidence.baselineOrdinary === 5 && evidence.ordinaryRespondersAdmitted === 3
     && evidence.responderSessionsIndependent === true && evidence.workloadFailures === 0

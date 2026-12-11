@@ -34,11 +34,16 @@ export async function runPhysicalAdmission({observe,launch,launchResponder,sleep
   try {
     const first=await bounded(observe(controller.signal),5000,'observation_timeout'); sampleOk(first,now());
     check(quiet(first),'load_baseline_busy');
-    await bounded(sleep(15000,controller.signal),17000,'baseline_wait_timeout');
+    await bounded(sleep(7500,controller.signal),10000,'baseline_wait_timeout');
+    const middle=await bounded(observe(controller.signal),5000,'observation_timeout'); sampleOk(middle,now());
+    check(quiet(middle),'load_baseline_busy');
+    await bounded(sleep(7500,controller.signal),10000,'baseline_wait_timeout');
     const second=await bounded(observe(controller.signal),5000,'observation_timeout'); sampleOk(second,now());
     check(quiet(second),'load_baseline_busy');
     check(Date.parse(second.at)-Date.parse(first.at)>=15000,'baseline_samples_too_close');
-    samples.push(first,second);
+    const baselineGap=[Date.parse(middle.at)-Date.parse(first.at),Date.parse(second.at)-Date.parse(middle.at)];
+    check(baselineGap.every(gap=>gap>0 && gap<=15000),'monitor_sampling_gap');
+    samples.push(first,middle,second);
     let overlap=false,last=Date.parse(second.at);
     pending=Object.entries(commitments).flatMap(([role,count])=>Array.from({length:count},async()=>{
       const handle=await bounded(launch(role,controller.signal),10000,'load_launch_timeout');

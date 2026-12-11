@@ -13,11 +13,13 @@ test('an unissued coordinator login or shared Admin identity blocks load before 
 function client(valid=true) {
   const calls=[];
   return {calls,on(){},async connect(){calls.push('connect');},async end(){calls.push('end');},
-    async query(q,values){calls.push([q,values]);return {rows:[{verified:valid}]};}};
+    async query(q,values){calls.push([q,values]);return {rows:valid?[{session_user:values?.[0],effective_user:values?.[0]}]:[]};}};
 }
 for (const role of ['isolated','admin','runtime','jobs','privacy','coordinator']) test(role+' load holds one bounded verified read-only session',async()=>{
   const c=client(), result=await holdLoadSession(c,role,new AbortController().signal,pin);
   assert.equal(result.seconds,20); assert.equal(c.calls.filter(c=>c[0]==='SELECT pg_sleep(1)').length,20);
+  assert.match(result.sessionUser,/^pscale_api_[a-z0-9]{12}$/);
+  assert.equal(result.effectiveUser,result.sessionUser);
   assert.equal(c.calls.at(-1),'end');
 });
 test('wrong identity and cancellation close without a success receipt',async()=>{

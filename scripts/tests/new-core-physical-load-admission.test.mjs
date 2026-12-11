@@ -53,7 +53,7 @@ test('failed observation aborts and drains in-flight abort-aware requests',async
   const base=f.args.observe;
   f.args.observe=async signal=>{
     assert.equal(signal.aborted,false);
-    if (++observations===3) throw Error('fixture monitoring loss');
+    if (++observations===4) throw Error('fixture monitoring loss');
     return base();
   };
   f.args.launch=async (_role,signal)=>({completion:new Promise(resolve=>{

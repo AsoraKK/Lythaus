@@ -11,15 +11,15 @@ export async function holdLoadSession(client,role,signal,pin) {
     await client.connect();
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     await client.query("SET LOCAL application_name='lythaus-capacity-load'");
-    const {rows} = await client.query("SELECT current_database()='postgres' AND NOT pg_is_in_recovery() AND session_user=current_user AND current_user=$1 AND $2=ANY(regexp_split_to_array(current_setting('cluster_name'),'[^a-z0-9]+')) AS verified",[expected[role],branch]);
-    if (rows.length!==1 || rows[0].verified!==true) throw Error('load_identity_mismatch');
+    const {rows} = await client.query("SELECT session_user::text AS session_user,current_user::text AS effective_user WHERE current_database()='postgres' AND NOT pg_is_in_recovery() AND session_user=current_user AND current_user=$1 AND $2=ANY(regexp_split_to_array(current_setting('cluster_name'),'[^a-z0-9]+'))",[expected[role],branch]);
+    if (rows.length!==1 || rows[0].session_user!==expected[role] || rows[0].effective_user!==expected[role]) throw Error('load_identity_mismatch');
     for (let i=0;i<20;i++) {
       if (signal.aborted || failed) throw Error('load_stopped');
       await client.query('SELECT pg_sleep(1)');
     }
     await client.query('ROLLBACK');
     if (failed || signal.aborted) throw Error('load_stopped');
-    return {role,completed:true,seconds:20};
+    return {role,sessionUser:rows[0].session_user,effectiveUser:rows[0].effective_user,completed:true,seconds:20};
   } finally { await client.end(); }
 }
 
