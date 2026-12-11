@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import pg from 'pg';
 import { loadApprovedMigrations } from '../ci/planetscale-migration-manifest.mjs';
 import { inspectSession } from '../ci/new-core-service-login-check.mjs';
+import { canReadZeroRows, readRuntimeGetPermissions } from '../ci/new-core-runtime-get-readback.mjs';
 
 const url = new URL(process.env.SYNTHETIC_PG_URL);
 assert.equal(url.protocol,'postgresql:');
@@ -115,4 +116,58 @@ try {
         deletableRelations:deletes.length,protectedAndOperationalDmlVerified:true,fixtureRollbackVerified:true}));
     } finally { await client.end(); }
   }
+  await root.query('ALTER SCHEMA editorial OWNER TO lythaus_migrations; ALTER TABLE editorial.publications OWNER TO lythaus_migrations; ALTER TABLE trust.reward_redemptions OWNER TO lythaus_migrations; GRANT USAGE ON SCHEMA trust TO lythaus_migrations');
+  const runtime = plans.find(p=>p.group==='lythaus_runtime');
+  const login = 'pscale_api_' + runtime.roleId;
+  const {rows:[before]} = await root.query(contract,[login,runtime.group,'xwkb9quljkzd']);
+  const pin = {...runtime,classAclSha256:before.grant_sha256,forecastGraphSha256:before.graph_sha256};
+  const reader = await connect(login,credentials.get(runtime.group));
+  async function readback(whichPin=pin) {
+    await reader.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL search_path=pg_catalog');
+    try { return await readRuntimeGetPermissions(reader,whichPin); }
+    finally { await reader.query('ROLLBACK'); }
+  }
+  const runAsOwner = async sql => {
+    await root.query('SET ROLE lythaus_migrations');
+    try { await root.query(sql); }
+    finally { await root.query('RESET ROLE'); }
+  };
+  try {
+    const initial = await readback();
+    assert.equal(initial.status,'RUNTIME_GET_GRANTS_ABSENT');
+    assert.equal(initial.deniedReads,2);
+    assert.equal(initial.aclSha256,pin.classAclSha256);
+    assert.equal(initial.membershipSha256,pin.forecastGraphSha256);
+    await reader.query('BEGIN READ ONLY');
+    try {
+      await assert.rejects(canReadZeroRows(reader,'SELECT fixture_missing_column FROM pg_catalog.pg_class LIMIT 0'),{code:'42703'});
+      await assert.rejects(canReadZeroRows(reader,'SELECT 1'),/unexpected_rows/);
+      assert.equal(await canReadZeroRows(reader,'SELECT relname FROM pg_catalog.pg_class LIMIT 0'),true);
+    } finally { await reader.query('ROLLBACK'); }
+    await runAsOwner('GRANT USAGE ON SCHEMA editorial TO lythaus_runtime');
+    await assert.rejects(readback(),/runtime_get_partial_grant/);
+    await runAsOwner(read('proposals/new-core-runtime-news-rewards-reads.sql.proposal'));
+    const after = await readback();
+    assert.equal(after.status,'RUNTIME_GET_GRANTS_VERIFIED_READ_ONLY');
+    assert.equal(after.columnSelects,11);
+    assert.notEqual(after.aclSha256,pin.classAclSha256);
+    assert.equal(after.membershipSha256,pin.forecastGraphSha256);
+    await assert.rejects(readback({...pin,forecastGraphSha256:'0'.repeat(64)}),/runtime_get_boundary_changed/);
+    for (const [grant,revoke] of [
+      ['SELECT (membership_user_id) ON editorial.publications TO PUBLIC','SELECT (membership_user_id) ON editorial.publications FROM PUBLIC'],
+      ['INSERT (id) ON trust.reward_redemptions TO lythaus_runtime','INSERT (id) ON trust.reward_redemptions FROM lythaus_runtime'],
+      ['SELECT (title) ON editorial.publications TO '+login,'SELECT (title) ON editorial.publications FROM '+login],
+      ['SELECT (title) ON editorial.publications TO lythaus_runtime WITH GRANT OPTION','GRANT OPTION FOR SELECT (title) ON editorial.publications FROM lythaus_runtime'],
+    ]) {
+      await runAsOwner('GRANT '+grant);
+      try { await assert.rejects(readback(),/runtime_get_boundary_changed/); }
+      finally { await runAsOwner('REVOKE '+revoke); }
+    }
+    assert.deepEqual(await readback(),after);
+    await root.query('CREATE ROLE fixture_get_delegate NOLOGIN');
+    await runAsOwner('GRANT USAGE ON SCHEMA editorial TO fixture_get_delegate; GRANT SELECT (title) ON editorial.publications TO fixture_get_delegate WITH GRANT OPTION; REVOKE SELECT (title) ON editorial.publications FROM lythaus_runtime');
+    await root.query('SET ROLE fixture_get_delegate; GRANT SELECT (title) ON editorial.publications TO lythaus_runtime; RESET ROLE');
+    await assert.rejects(readback(),/runtime_get_boundary_changed/);
+    console.log('Independent Runtime readback verified the exact GET delta and rejected partial, PUBLIC, direct, write, grantor and grant-option drift.');
+  } finally { await reader.end(); }
 } finally { await root.end(); }
