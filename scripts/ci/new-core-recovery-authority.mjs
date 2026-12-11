@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
@@ -29,24 +30,46 @@ function validateInventory(token, listing) {
   'incomplete_grant_page');
 }
 
+// The service-token API documents direct accesses. The separately authenticated
+// operator verifies the complete inventory, including grouped and bulk grants.
+export function protectedTokenState(token, windowEnd) {
+  requireValue(token?.id === tokenId && (!Object.hasOwn(token, 'type') || token.type === 'ServiceToken')
+    && Date.parse(token.expires_at) > Date.parse(windowEnd), 'protected_token_identity');
+  requireValue(Array.isArray(token.service_token_accesses) && token.oauth_accesses_by_resource == null
+    && (!Object.hasOwn(token, 'bulk_database_accesses') || (Array.isArray(token.bulk_database_accesses)
+      && token.bulk_database_accesses.length === 0)), 'protected_access_inventory');
+  const grouped = Object.hasOwn(token, 'service_token_grants') ? token.service_token_grants : [];
+  requireValue(Array.isArray(grouped), 'protected_group_inventory');
+  const direct = token.service_token_accesses;
+  if (!direct.length) {
+    requireValue(!grouped.length, 'protected_direct_scope_unconfirmed');
+    return 'baseline';
+  }
+  verifyGrantRows(direct, [grouped]);
+  return 'policy';
+}
+
 export function verifyLookupPolicy(token, listing) {
   validateInventory(token, listing);
+  verifyGrantRows(token.service_token_accesses, [token.service_token_grants, listing.data]);
+  requireValue(token.service_token_accesses.length > 0 || listing.data.length > 0, 'lookup_grants_missing');
+}
+
+function verifyGrantRows(direct, groups) {
   const hasDatabaseId = row => row?.resource_id === databaseId && row.resource_type?.toLowerCase() === 'database';
   const inScope = row => hasDatabaseId(row) && row.resource?.id === databaseId
     && row.resource.name === database && row.resource.deleted_at === null;
   const checkAccesses = accesses => requireValue(accesses.length === lookups.length
     && lookups.every(name => accesses.includes(name)), 'lookup_grants_missing_or_extra');
-  const direct = token.service_token_accesses;
   requireValue(direct.every(inScope),'unexpected_scope');
   if (direct.length) checkAccesses(direct.map(row => row.access));
   const groupedInScope = row => hasDatabaseId(row)
     && (Object.hasOwn(row,'resource') ? inScope(row) : direct.length > 0);
-  for (const grouped of [token.service_token_grants, listing.data]) {
+  for (const grouped of groups) {
     if (!grouped.length) continue;
     requireValue(grouped.every(row => groupedInScope(row) && Array.isArray(row.accesses)), 'unexpected_group_scope');
     checkAccesses(grouped.flatMap(row => row.accesses.map(a => typeof a === 'string' ? a : a?.access)));
   }
-  requireValue(direct.length > 0 || listing.data.length > 0, 'lookup_grants_missing');
 }
 
 export function reader(pair, request = fetch) {
@@ -115,7 +138,55 @@ export function approvalFor(env) {
     && safeId(env.BACKUP_ID) && Number.isFinite(Date.parse(env.WINDOW_END))
     && new Date(Date.parse(env.WINDOW_END)).toISOString() === env.WINDOW_END, 'workflow_context');
   return 'I approve GET-only qualification of new-core restore token ' + tokenId + ' for backup ' + env.BACKUP_ID
-    + ', run ' + env.GITHUB_RUN_ID + ' attempt 1, main ' + env.CONTROL_SHA + ', through ' + env.WINDOW_END + '.';
+    + ', run ' + env.GITHUB_RUN_ID + ' attempt 1, main ' + env.CONTROL_SHA + ', through ' + env.WINDOW_END
+    + '. The operator may record both policy observations as GitHub commit comments.';
+}
+
+export function witnessPrefix(env, phase) {
+  requireValue(['baseline','policy'].includes(phase), 'witness_phase');
+  const digest = createHash('sha256').update(approvalFor(env)).digest('hex');
+  return 'Lythaus recovery inventory v1 '+tokenId+' run '+env.GITHUB_RUN_ID+' attempt 1 '+phase+' '+digest+' ';
+}
+
+export function witnessBody(env, phase, observedAt) {
+  const scope = phase === 'baseline' ? 'zero grants' : 'only read_branch and read_backups on 87dbkhprjh30';
+  return witnessPrefix(env,phase) + observedAt + '\n' + scope + '; complete token detail and grant listing.';
+}
+
+export function hasFreshWitness(comments, env, phase, created, now) {
+  requireValue(Array.isArray(comments) && comments.length < 100, 'incomplete_witness_page');
+  const prefix = witnessPrefix(env,phase);
+  const matches = comments.filter(c => c.user?.id === 211295889 && c.body?.startsWith(prefix));
+  if (!matches.length) return false;
+  const [c] = matches;
+  const stamp = c.body.slice(prefix.length).split('\n')[0];
+  const observed = Date.parse(stamp), published = Date.parse(c.created_at);
+  requireValue(matches.length === 1 && c.commit_id === env.CONTROL_SHA && c.user.type === 'User'
+    && c.path == null && c.created_at === c.updated_at && Number.isFinite(observed)
+    && new Date(observed).toISOString() === stamp && observed >= created && observed <= now
+    && now - observed <= 120000 && published >= created && published <= now
+    && published >= observed - 1000 && published <= observed + 30000
+    && c.body === witnessBody(env,phase,stamp), 'invalid_operator_witness');
+  return true;
+}
+
+export async function verifyWitnessedPolicy({env,phase,readPolicy,get,created,clock=Date.now,pause=sleep,samples=18}) {
+  const inWindow = now => now >= created && now - created <= 1800000 && now < Date.parse(env.WINDOW_END);
+  for (let sample=1; sample<=samples; sample++) {
+    requireValue(inWindow(clock()), 'stale_run');
+    const comments = await get('/commits/' + env.CONTROL_SHA + '/comments?per_page=100');
+    const witnessed = hasFreshWitness(comments,env,phase,created,clock());
+    const detail = await readPolicy(org + '/service-tokens/' + tokenId, 'policy_token');
+    const state = protectedTokenState(detail,env.WINDOW_END);
+    requireValue(phase !== 'baseline' || state === 'baseline', 'initial_grants_present');
+    if (witnessed) {
+      requireValue(state === phase, 'witness_and_policy_disagree');
+      requireValue(inWindow(clock()) && hasFreshWitness(comments,env,phase,created,clock()), 'stale_run');
+      return;
+    }
+    if (sample < samples) await pause(5000);
+  }
+  fail('operator_witness_missing');
 }
 
 export async function checkReview(env, get, mode, now = Date.now()) {
@@ -150,12 +221,11 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     };
     const comment = await checkReview(env, gh, mode);
     if (mode === 'plan') appendFileSync(env.GITHUB_STEP_SUMMARY,'### Production deployment review\n\nPaste this exact line into the production review comment within 30 minutes of dispatch.\n\n`' + comment + '`\n');
-    else if (mode === 'baseline') {
-      await verifyZeroGrants(reader(env.PLANETSCALE_API_TOKEN),env.WINDOW_END);
-      appendFileSync(env.GITHUB_STEP_SUMMARY,'Both policy endpoints confirm zero grants for '+tokenId+'.\n');
-    } else if (mode === 'policy') {
-      await inspectTokenPolicy(reader(env.PLANETSCALE_API_TOKEN),env.WINDOW_END,{samples:18});
-      appendFileSync(env.GITHUB_STEP_SUMMARY,'Verified database-scoped grants for '+tokenId+': '+lookups.join(', ')+'.\n');
+    else if (mode === 'baseline' || mode === 'policy') {
+      const run = await gh('/actions/runs/' + env.GITHUB_RUN_ID);
+      await verifyWitnessedPolicy({env,phase:mode,readPolicy:reader(env.PLANETSCALE_API_TOKEN),get:gh,
+        created:Date.parse(run.created_at)});
+      appendFileSync(env.GITHUB_STEP_SUMMARY,'Verified protected token detail and operator inventory for '+mode+'.\n');
     } else {
       const result = await inspectRecoveryReader({backupId:env.BACKUP_ID,windowEnd:env.WINDOW_END,
         lookupToken:env.PLANETSCALE_RESTORE_API_TOKEN,readAsToken:reader(env.PLANETSCALE_RESTORE_API_TOKEN)});
