@@ -141,7 +141,7 @@ export function compareNoImportCandidates(review, observed, plan = transition) {
     check(pin.sourceVersion === plan.rollback.servingVersionsAtInspection[worker]
       && pin.sourceSha === baseline.sourceSha && pin.workerId === baseline.workerId, 'source_baseline');
     const exposure = {deploymentId:pin.sourceDeploymentId,versions:[{version_id:pin.sourceVersion,percentage:100}],
-      workersDev:false,previewsEnabled:false};
+      workersDev:false,previewsEnabled:false,namedPreviewCount:0};
     check(uuid.test(pin.sourceDeploymentId) && !deploymentIds.has(pin.sourceDeploymentId)
       && isDeepStrictEqual(record.beforeExposure,exposure) && isDeepStrictEqual(record.afterExposure,exposure),
     'stage_exposure');

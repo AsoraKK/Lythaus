@@ -52,7 +52,7 @@ function fixture() {
       configurationSha256:hash('configuration'+worker),schemaExpectation};
     const opaque = {type:'secret_text',name:'PRIVATE_BINDING',descriptorSha256:hash('secret-metadata')};
     const exposure = {deploymentId:pin.sourceDeploymentId,versions:[{version_id:pin.sourceVersion,percentage:100}],
-      workersDev:false,previewsEnabled:false};
+      workersDev:false,previewsEnabled:false,namedPreviewCount:0};
     observed.workers[worker] = {workerId:pin.workerId,beforeExposure:exposure,afterExposure:structuredClone(exposure),
       source:{...stable,sourceSha:pin.sourceSha,version:pin.sourceVersion,traffic:100,bindings:[opaque,...backends(plan.rollback)]},
       candidate:{...stable,sourceSha:pin.candidateSha,version:pin.candidateVersion,traffic:0,bindings:[...backends(plan.destination),{...opaque}]}};
@@ -121,6 +121,8 @@ for (const [label,mutate] of Object.entries({
   'overridable zero-percent candidate': f=>{const r=f.observed.workers[admin];r.afterExposure.versions.push({version_id:r.candidate.version,percentage:0});},
   'third version in source deployment': f=>{f.observed.workers[admin].beforeExposure.versions.push({version_id:uuid(90),percentage:0});},
   'same serving version redeployed': f=>{f.observed.workers[admin].afterExposure.deploymentId=uuid(90);},
+  'separately routable Preview': f=>{f.observed.workers[admin].afterExposure.namedPreviewCount=1;},
+  'missing Preview count': f=>{delete f.observed.workers[admin].beforeExposure.namedPreviewCount;},
   'another Worker deployment reused': f=>{const shared=f.review.workers[jobs].sourceDeploymentId;f.review.workers[admin].sourceDeploymentId=shared;
     for(const when of ['beforeExposure','afterExposure']) f.observed.workers[admin][when].deploymentId=shared;},
   'preview URLs enabled after upload': f=>{f.observed.workers[admin].afterExposure.previewsEnabled=true;},
