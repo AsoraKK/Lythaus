@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import pg from 'pg';
 import { APPLICATION_SCHEMAS } from '../ci/product-integrity-schema-contract.mjs';
@@ -10,6 +11,7 @@ import { enrollmentSql } from '../ci/new-core-initial-admin-overlay.mjs';
 import { privateTargetEnvironment } from './new-core-targets.mjs';
 
 const maxDumpBytes = 80 * 1024 * 1024;
+const objectAclQuery = readFileSync(new URL('./new-core-object-acls.sql', import.meta.url), 'utf8');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const requireResult = (condition, reason) => {
   if (!condition) throw Error('recovery_snapshot_' + reason);
@@ -76,6 +78,8 @@ async function inspectSnapshot(client, {role, branch, database, schemas}, inspec
       return result;
     };
     const before = await sequences();
+    const {rows:[objectAcl]} = await client.query(objectAclQuery,[schemas]);
+    requireResult(/^[a-f0-9]{64}$/.test(objectAcl?.digest ?? ''), 'object_acl');
     for (const row of relations.filter(r => r.kind !== 'S')) {
       const {rows:[aggregate]} = await client.query(`SELECT count(*)::text AS count,
         encode(sha256(convert_to(coalesce(string_agg(h,'' ORDER BY h COLLATE "C"),''),'UTF8')),'hex') AS digest
@@ -86,7 +90,8 @@ async function inspectSnapshot(client, {role, branch, database, schemas}, inspec
     try {
       requireResult(JSON.stringify(before) === JSON.stringify(await sequences()), 'sequence_changed');
       return {...result,snapshotAt:point.at.toISOString(),walLsn:point.wal,
-        inventorySha256:hash(JSON.stringify({tableHashes,sequences:before})),tables:tableHashes.length,sequences:before.length};
+        inventorySha256:hash(JSON.stringify({tableHashes,sequences:before,objectAclSha256:objectAcl.digest})),
+        tables:tableHashes.length,sequences:before.length};
     } catch (error) {
       result.dump?.fill(0);
       throw error;

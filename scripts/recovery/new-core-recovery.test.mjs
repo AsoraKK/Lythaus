@@ -161,6 +161,8 @@ test('real PG17 dump, hosted-read adapter, age decryption and guarded isolated t
       query('create database recovery_source');
       query(APPLICATION_SCHEMAS.map(s=>'create schema '+s+';').join('\n')+`
         create table identity.fixture(id int primary key,value bytea not null);
+        create function identity.fixture_read(int) returns int language sql as 'select $1';
+        create function identity.fixture_read(text) returns text language sql as 'select $1';
         insert into identity.fixture values(1,decode('abcd','hex'));
         create table identity.users(id int primary key,status text,deleted_at timestamptz);
         create table identity.admin_memberships(user_id int references identity.users,role text,active boolean,revoked_at timestamptz,access_subject_hmac bytea);
@@ -233,6 +235,18 @@ test('real PG17 dump, hosted-read adapter, age decryption and guarded isolated t
         assert.deepEqual(receipt,{branchId:child.id,inventorySha256:captured.inventorySha256,tables:7,sequences:0,enrollmentPreserved:true});
         for(const id of [source.branchId,'vqa2g2xc9wsl','synthetic099'])
           await assert.rejects(verifyRestoredInventory(verifier,{...pins,target:{...child,id}}),/child_pins|source_session/);
+        for (const [drift,repair] of [
+          ['GRANT SELECT(value) ON identity.fixture TO PUBLIC','REVOKE SELECT(value) ON identity.fixture FROM PUBLIC'],
+          ['ALTER TABLE identity.fixture OWNER TO fixture_reader','ALTER TABLE identity.fixture OWNER TO fixture_owner'],
+          ['REVOKE EXECUTE ON FUNCTION identity.fixture_read(int) FROM PUBLIC','GRANT EXECUTE ON FUNCTION identity.fixture_read(int) TO PUBLIC'],
+          ['ALTER DEFAULT PRIVILEGES IN SCHEMA identity GRANT SELECT ON TABLES TO fixture_reader',
+            'ALTER DEFAULT PRIVILEGES IN SCHEMA identity REVOKE SELECT ON TABLES FROM fixture_reader'],
+        ]) {
+          query(drift);
+          await assert.rejects(verifyRestoredInventory(verifier,pins),/restored_inventory_mismatch/);
+          query(repair);
+          assert.deepEqual(await verifyRestoredInventory(verifier,pins),receipt);
+        }
         query("update identity.fixture set value=decode('eeee','hex')");
         await assert.rejects(verifyRestoredInventory(verifier,pins),/restored_inventory_mismatch/);
         query('insert into identity.email_credentials values(1)');

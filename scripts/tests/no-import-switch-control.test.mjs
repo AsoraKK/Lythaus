@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { transition, verifyAutomaticSourceRollback } from '../ci/production-database-cutover.mjs';
 import { parseProductionDeploymentState } from '../ci/resolve-production-version-state.mjs';
+import { coordinatorRole, destinationConnectors, destinationRole } from '../ci/prepare-no-import-worker-set.mjs';
 
 // Disposable control double only. There is no production adapter or dispatch entry point.
 const readConfig = path => JSON.parse(readFileSync(new URL('../../' + path, import.meta.url), 'utf8')
@@ -13,8 +14,9 @@ const workers = Object.keys(transition.rollback.servingVersionsAtInspection);
 const [publicApi, admin, jobs, coordinator] = workers;
 const origin = {scheme:'postgres', host:'source.fixture.invalid', port:5432, database:'postgres'};
 const source = {...transition.rollback, originSha256:createHash('sha256').update(JSON.stringify(origin)).digest('hex')};
-const syntheticConnectors = {lythaus_runtime:'a'.repeat(32), lythaus_jobs:'b'.repeat(32), lythaus_privacy:'c'.repeat(32)};
-const destination = Object.fromEntries(Object.entries(transition.destination.connectors)
+const syntheticConnectors = {lythaus_runtime:'a'.repeat(32), lythaus_jobs:'b'.repeat(32), lythaus_privacy:'c'.repeat(32),
+  [coordinatorRole]:'e'.repeat(32)};
+const destination = Object.fromEntries(Object.entries(destinationConnectors(transition.destination))
   .map(([role, id]) => [role, id ?? syntheticConnectors[role]]));
 const sourceIds = source.servingVersionsAtInspection;
 const destinationIds = Object.fromEntries(workers.map((worker, index) => [worker, '00000000-0000-4000-8000-00000000000' + index]));
@@ -23,7 +25,8 @@ const candidateTag = 'd'.repeat(40);
 const deployment = id => ({versions:[{version_id:id, percentage:100}]});
 const refs = worker => manifest.bindings.filter(row => row.worker === worker);
 function expectedBindings(worker, connectors) {
-  return refs(worker).map(row => [row.binding, connectors[row.expectedRoleKey]]).sort();
+  return refs(worker).map(row => [row.binding, connectors[connectors === destination
+    ? destinationRole(worker,row.expectedRoleKey) : row.expectedRoleKey]]).sort();
 }
 
 function control(inject = () => {}) {
@@ -144,10 +147,23 @@ test('switches four declared Workers and verifies all six references with admiss
     'lythaus-auth-acceptance-coordinator-development']);
   const s = control();
   assert.equal(await rehearse(s),'DESTINATION_VERIFIED_FENCED');
+  assert.equal(new Set(workers.flatMap(worker=>expectedBindings(worker,destination).map(([,id])=>id))).size,5);
+  assert.notEqual(expectedBindings(coordinator,destination)[0][1],destination.lythaus_admin);
   assert.equal(s.fence,true);
   assert.equal(s.sourceOpen,false);
   assert.equal(s.events.filter(([event]) => event === 'attempt-destination').length,4);
   assert.equal(s.events.some(([event]) => event === 'reopen-source'),false);
+});
+
+test('a coordinator serving the human Admin pool holds all writers for reconciliation', async () => {
+  const s=control((event,worker,state)=>{
+    if(event==='applied-destination' && worker===coordinator)
+      state.metadata.get(destinationIds[coordinator]).resources.bindings[0].id=destination.lythaus_admin;
+  });
+  assert.equal(await rehearse(s),'HOLD');
+  assert.equal(s.fence,true);
+  assert.equal(s.sourceOpen,false);
+  assert.equal(s.events.some(([event])=>event==='attempt-source'),false);
 });
 
 for (const worker of workers) {
