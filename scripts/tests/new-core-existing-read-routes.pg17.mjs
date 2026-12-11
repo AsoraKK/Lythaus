@@ -175,7 +175,7 @@ test('released news and rewards handlers against new-core Runtime permissions', 
       assert.equal(exposed.rowCount, 0, 'unexpected editorial authority through schema USAGE');
       await expectDenied(redeemPath, 'INSERT INTO', rewardTable, 'POST');
     });
-    await t.test('separate existing redemption POST needs five INSERT columns; GET proposal supplies none', {skip: Boolean(process.env.RUNTIME_GET_SOURCE)}, async () => {
+    await t.test('separate existing redemption POST needs five INSERT columns; GET proposal supplies none', async () => {
       const clause = 'INSERT (' + redeemColumns.join(',') + ') ON ' + rewardTable;
       const writeProposal = await readFile(new URL('../../database/planetscale/proposals/new-core-runtime-reward-redemption.sql.proposal', import.meta.url), 'utf8');
       await operator.query(writeProposal);
