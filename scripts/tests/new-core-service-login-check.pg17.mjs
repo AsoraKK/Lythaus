@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { buildPhysicalServiceWorker } from '../ci/build-new-core-physical-service-worker.mjs';
 import { readFileSync } from 'node:fs';
 import pg from 'pg';
 import { loadApprovedMigrations } from '../ci/planetscale-migration-manifest.mjs';
@@ -24,6 +26,39 @@ const outbox = '01900000-0000-7000-8000-000000000003';
 const read = path => readFileSync(new URL('../../database/planetscale/'+path,import.meta.url),'utf8');
 const contract = read('verification/new-core-managed-production-contract.sql');
 const plans = JSON.parse(read('verification/new-core-production-service-memberships.json'));
+const require = createRequire(import.meta.url);
+const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve('wrangler/package.json'))('miniflare');
+const bindingNames = {lythaus_runtime:'DB_APP_FRESH',lythaus_jobs:'DB_JOBS_FRESH',lythaus_privacy:'DB_PRIVACY_FRESH'};
+
+async function verifyPackagedProbe(bundle,pin,fixturePin,password,checkCount,denial) {
+  const connection = new URL(url);
+  connection.username = 'pscale_api_' + pin.roleId;
+  connection.password = password;
+  const secret = randomBytes(32).toString('hex');
+  let script = bundle;
+  for (const key of ['classAclSha256','forecastGraphSha256']) {
+    assert.match(fixturePin[key],/^[0-9a-f]{64}$/);
+    assert.equal(script.split(pin[key]).length,2);
+    script = script.replace(pin[key],fixturePin[key]);
+  }
+  const mf = new Miniflare(convertV4MiniflareOptions({host:'127.0.0.1',modules:true,script,
+    compatibilityDate:'2026-07-27',compatibilityFlags:['nodejs_compat'],
+    hyperdrives:{[bindingNames[pin.group]]:connection.href},
+    bindings:{PHYSICAL_ROLE:pin.group.slice('lythaus_'.length),PHYSICAL_PROBE_SECRET:secret},
+    outboundService:()=>new Response(null,{status:403})}));
+  try {
+    const response = await mf.dispatchFetch('https://private.invalid/',{method:'POST',headers:{authorization:'Bearer '+secret}});
+    const result = await response.json();
+    if (!denial) {
+      assert.deepEqual(result,{role:pin.group,authenticatedReadOnly:true,protectedBoundary:true,checks:checkCount});
+      assert.equal(response.status,200);
+    } else {
+      assert.deepEqual(result,{status:'PHYSICAL_SERVICE_CHECK_FAILED',reason:denial});
+      assert.equal(response.status,503);
+    }
+    assert.equal(response.headers.get('cache-control'),'no-store');
+  } finally { await mf.dispose(); }
+}
 
 async function denied(client,sql) {
   await client.query('SAVEPOINT rejected_operation');
@@ -60,6 +95,7 @@ try {
   await root.query("INSERT INTO identity.admin_memberships(user_id,access_subject_hmac,role) VALUES($1,decode(repeat('11',32),'hex'),'administrator')",[user]);
   await root.query("INSERT INTO system.audit_events(id,action,correlation_id) VALUES($1,'fixture','fixture')",[audit]);
   await root.query('SET search_path=pg_catalog');
+  const bundle = await buildPhysicalServiceWorker();
   for (const p of plans) {
     const login = 'pscale_api_'+p.roleId;
     const {rows:[fingerprints]} = await root.query(contract,[login,p.group,'xwkb9quljkzd']);
@@ -68,6 +104,8 @@ try {
     try {
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL search_path=pg_catalog');
       const {checks,monthlyJobs} = await inspectSession(client,fixturePin);
+      const probe = denial => verifyPackagedProbe(bundle,p,fixturePin,credentials.get(p.group),checks.length,denial);
+      await probe(p.group==='lythaus_runtime' ? 'physical_service_permissions_unqualified' : undefined);
       const protectedChecks = checks.filter(c => c.category==='protected data');
       assert.equal(protectedChecks.length,8);
       assert.ok(protectedChecks.every(c=>c.actual===c.expected));
@@ -79,7 +117,23 @@ try {
       assert.ok(checks.filter(c=>c.category==='deletion inventory' && c.privilege==='TRUNCATE').every(c=>!c.actual));
       if (p.group==='lythaus_jobs') {
         assert.equal(monthlyJobs.schemaInstalled,false);
+        assert.deepEqual(checks.filter(c=>c.category==='monthly jobs').map(c=>c.expected),[true,true,true]);
         assert.deepEqual(checks.filter(c=>c.category==='monthly jobs').map(c=>c.actual),[false,false,false]);
+        await root.query('GRANT SELECT (enabled) ON system.feature_flags TO lythaus_jobs');
+        try {
+          const {rows:[extra]} = await root.query(contract,[login,p.group,'xwkb9quljkzd']);
+          await verifyPackagedProbe(bundle,p,{...fixturePin,classAclSha256:extra.grant_sha256},
+            credentials.get(p.group),checks.length,'physical_service_permissions_unqualified');
+        } finally { await root.query('REVOKE SELECT (enabled) ON system.feature_flags FROM lythaus_jobs'); }
+        for (const name of ['monthly_reputation_sources','monthly_reputation_assessments']) {
+          await root.query('CREATE TABLE trust.'+name+'(id uuid)');
+          try {
+            const {rows:[changed]} = await root.query(contract,[login,p.group,'xwkb9quljkzd']);
+            if (changed.grant_sha256 !== fixturePin.classAclSha256) await probe('session_or_fingerprint');
+            await verifyPackagedProbe(bundle,p,{...fixturePin,classAclSha256:changed.grant_sha256},
+              credentials.get(p.group),checks.length,'monthly_schema_changed');
+          } finally { await root.query('DROP TABLE trust.'+name); }
+        }
       }
       await assert.rejects(inspectSession(client,{...fixturePin,forecastGraphSha256:'0'.repeat(64)}),/session_or_fingerprint/);
       await client.query('ROLLBACK');

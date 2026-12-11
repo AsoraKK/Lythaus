@@ -1,6 +1,6 @@
 import { Client } from 'pg';
 import { databaseClientConfig } from '../../packages/db/src/index.ts';
-import { inspectSession } from './new-core-service-login-check.mjs';
+import { inspectConnectorSession } from './new-core-service-session.mjs';
 import { inspectPhysicalService } from './new-core-physical-service-session.mjs';
 import pins from '../../database/planetscale/verification/new-core-production-service-memberships.json';
 
@@ -19,10 +19,10 @@ export default {
       if (!pin) throw Error('role_pin_missing');
       const client = new Client({...databaseClientConfig(binding),connectionTimeoutMillis:10000,
         statement_timeout:15000,query_timeout:17000});
-      const result = await inspectPhysicalService({client,pin,inspect:inspectSession});
+      const result = await inspectPhysicalService({client,pin,inspect:inspectConnectorSession});
       return Response.json(result,{headers:{'cache-control':'no-store'}});
     } catch (error) {
-      const allowed = ['login_or_group','session_or_fingerprint','physical_service_permissions_unqualified'];
+      const allowed = ['login_or_group','session_or_fingerprint','monthly_schema_changed','physical_service_permissions_unqualified'];
       const reason = error instanceof Error && allowed.includes(error.message) ? error.message : 'unavailable';
       return Response.json({status:'PHYSICAL_SERVICE_CHECK_FAILED',reason},{status:503,headers:{'cache-control':'no-store'}});
     }

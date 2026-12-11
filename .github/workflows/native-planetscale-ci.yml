@@ -11,6 +11,9 @@ on:
     paths:
       - 'database/planetscale/**'
       - 'scripts/ci/new-core-service-login-check.mjs'
+      - 'scripts/ci/new-core-service-session*.mjs'
+      - 'scripts/ci/build-new-core-physical-service-worker.mjs'
+      - 'scripts/ci/new-core-physical-service-*'
       - 'scripts/tests/new-core-service-login-check.pg17.mjs'
       - '.github/workflows/lythaus-new-core-secret-preflight.yml'
       - 'apps/lythaus-public-api/src/auth*.ts'

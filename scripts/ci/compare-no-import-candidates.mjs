@@ -65,6 +65,7 @@ function compareModule(worker, releaseSha, pin, record) {
   const before = record.source.moduleSha256, after = record.candidate.moduleSha256;
   check(digest(before) && digest(after), 'module_digest');
   if (!Object.hasOwn(pin,'moduleCompatibility')) {
+    check(worker !== 'lythaus-jobs-development','monthly_guard_missing');
     check(before === after && !Object.hasOwn(record,'compatibilityReceipt'), 'module_drift');
     return;
   }

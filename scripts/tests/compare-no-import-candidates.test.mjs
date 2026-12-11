@@ -57,7 +57,9 @@ function fixture() {
       source:{...stable,sourceSha:pin.sourceSha,version:pin.sourceVersion,traffic:100,bindings:[opaque,...backends(plan.rollback)]},
       candidate:{...stable,sourceSha:pin.candidateSha,version:pin.candidateVersion,traffic:0,bindings:[...backends(plan.destination),{...opaque}]}};
   }
-  return {plan,review,observed};
+  const candidate = {plan,review,observed};
+  reviewedChange(candidate,jobs,'monthly-policy-guard');
+  return candidate;
 }
 
 test('compares six role-specific replacements only and reports secret values outside evidence scope', () => {
@@ -81,8 +83,16 @@ function reviewedChange(f, worker, purpose) {
 test('compares the two explicitly reviewed compatible module changes in one candidate set', () => {
   const f = fixture();
   reviewedChange(f, admin, 'existing-host-signed-admin-and-response-provenance');
-  reviewedChange(f, jobs, 'monthly-policy-guard');
   assert.equal(compareNoImportCandidates(f.review,f.observed,f.plan).status,'CANDIDATE_PROJECTIONS_CONSISTENT');
+});
+
+test('a binding-only Jobs change cannot ship with the optional monthly schema absent', () => {
+  const f = fixture();
+  const record = f.observed.workers[jobs];
+  delete f.review.workers[jobs].moduleCompatibility;
+  delete record.compatibilityReceipt;
+  record.candidate.moduleSha256 = record.source.moduleSha256;
+  assert.throws(()=>compareNoImportCandidates(f.review,f.observed,f.plan),/monthly_guard_missing/);
 });
 
 for (const [label, mutate] of Object.entries({
@@ -103,7 +113,6 @@ for (const [label, mutate] of Object.entries({
 })) {
   test(`rejects module change with ${label}`, () => {
     const f = fixture();
-    reviewedChange(f,jobs,'monthly-policy-guard');
     mutate(f);
     assert.throws(()=>compareNoImportCandidates(f.review,f.observed,f.plan),/candidate_comparison_/);
   });

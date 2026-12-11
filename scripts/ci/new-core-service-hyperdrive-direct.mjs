@@ -5,12 +5,13 @@ import { TARGET } from './lythaus-new-core-isolation-review.mjs';
 import { check } from './new-core-admin-hyperdrive-inventory.mjs';
 import { servicePin } from './new-core-service-hyperdrive-create.mjs';
 import { deletesMatchReviewedGroup } from './new-core-service-hyperdrive-permissions.mjs';
+import { inspectConnectorSession } from './new-core-service-session.mjs';
 
 const pins = JSON.parse(readFileSync(new URL('../../database/planetscale/verification/new-core-production-service-memberships.json',import.meta.url)));
 export async function qualifyServiceDirect(role,raw,{
   createClient:makeClient = async config => new (await import('pg')).default.Client(config),
   verifyPeer = verifiedOriginIssuers,
-  inspect = async (client,pin) => (await import('./new-core-service-login-check.mjs')).inspectSession(client,pin),
+  inspect = inspectConnectorSession,
 } = {}) {
   const expected = servicePin(role), pin = pins.find(p=>p.group==='lythaus_'+role);
   const parsed = branchQualifiedDatabaseTarget(raw), url = new URL(raw);

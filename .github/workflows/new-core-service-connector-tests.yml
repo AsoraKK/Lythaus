@@ -6,6 +6,7 @@ on:
       - '.github/workflows/new-core-*service*'
       - 'scripts/ci/new-core-physical-*'
       - 'scripts/ci/new-core-service-hyperdrive-*'
+      - 'scripts/ci/new-core-service-session*.mjs'
       - 'scripts/ci/build-new-core-physical-service-worker.mjs'
       - 'scripts/ci/run-new-core-erasure-pg17.mjs'
       - 'scripts/ci/prepare-no-import-worker-set.mjs'
