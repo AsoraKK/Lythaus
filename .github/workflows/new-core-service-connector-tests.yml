@@ -21,6 +21,7 @@ on:
       - 'scripts/tests/new-core-physical-*'
       - 'scripts/tests/new-core-connection-capacity.pg17.mjs'
       - 'scripts/tests/new-core-serving-coordinator.pg17.mjs'
+      - 'scripts/tests/new-core-coordinator-bundle.pg17.mjs'
       - 'scripts/tests/fixtures/new-core-serving-coordinator-completion.patch'
       - 'scripts/tests/fixtures/new-core-coordinator-*'
       - 'scripts/tests/new-core-existing-read-routes.pg17.mjs'
@@ -62,9 +63,12 @@ jobs:
           export SERVING_COORDINATOR_CANDIDATE="$RUNNER_TEMP/serving-coordinator"
           git worktree add --detach "$SERVING_PUBLIC_WORKTREE" 2961ad91f9ad62ff3276f87195b0a7a821b559e1
           git worktree add --detach "$SERVING_COORDINATOR_CANDIDATE" 7f87794ba454f270bda5257b8af76b1f6c4a7013
-          git -C "$SERVING_COORDINATOR_CANDIDATE" apply --index "$GITHUB_WORKSPACE/scripts/tests/fixtures/new-core-serving-coordinator-completion.patch"
           npm ci --prefix "$SERVING_PUBLIC_WORKTREE" --ignore-scripts --no-audit --no-fund
           npm ci --prefix "$SERVING_COORDINATOR_CANDIDATE" --ignore-scripts --no-audit --no-fund
+          npm install --prefix "$RUNNER_TEMP/coordinator-release-cli" --ignore-scripts --no-audit --no-fund wrangler@4.123.0
+          export COORDINATOR_RELEASE_WRANGLER="$RUNNER_TEMP/coordinator-release-cli/node_modules/wrangler/bin/wrangler.js"
+          node scripts/tests/fixtures/new-core-coordinator-bundle.mjs serving "$SERVING_COORDINATOR_CANDIDATE"
+          git -C "$SERVING_COORDINATOR_CANDIDATE" apply --index "$GITHUB_WORKSPACE/scripts/tests/fixtures/new-core-serving-coordinator-completion.patch"
           "$SERVING_PUBLIC_WORKTREE/node_modules/.bin/playwright" install chromium
           node --experimental-strip-types scripts/ci/run-new-core-erasure-pg17.mjs --serving-coordinator
       - name: Verify the serving Runtime GETs and the proposed coordinator release evidence
@@ -74,6 +78,7 @@ jobs:
           export SERVING_PUBLIC_WORKTREE="$RUNNER_TEMP/serving-public"
           node --experimental-strip-types scripts/ci/run-new-core-erasure-pg17.mjs --serving-runtime-gets
           export COORDINATOR_V3_FIXTURE="$SERVING_PUBLIC_WORKTREE"
+          export COORDINATOR_RELEASE_WRANGLER="$RUNNER_TEMP/coordinator-release-cli/node_modules/wrangler/bin/wrangler.js"
           git -C "$COORDINATOR_V3_FIXTURE" apply --index "$GITHUB_WORKSPACE/scripts/tests/fixtures/new-core-coordinator-v3.patch" "$GITHUB_WORKSPACE/scripts/tests/fixtures/new-core-coordinator-v3-fixture.patch"
           node --experimental-strip-types scripts/ci/run-new-core-erasure-pg17.mjs --coordinator-v3
       - name: Measure simultaneous PostgreSQL sessions with the dedicated coordinator pool

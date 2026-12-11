@@ -207,6 +207,7 @@ async function rehearsal(port, password, reduced, containerId) {
       env.ERASURE_FIXTURE_LOGINS=JSON.stringify({...logins,lythaus_auth_acceptance:{user,password:coordinatorPassword}});
       env.CUTOVER_CONTROL_ROOT = process.cwd();
       test('--test-name-pattern=real coordinator',resolve(dir,harness));
+      test('scripts/tests/new-core-coordinator-bundle.pg17.mjs');
       return;
     }
     if (!reduced) {
