@@ -1,0 +1,9 @@
+# Forecast the two production Runtime GET grants
+
+This protected check is for `/api/news-board` and `/api/rewards/me` on `lythaus-new-core/main`, database `87dbkhprjh30`, branch `xwkb9quljkzd`, logical database `postgres`. It uses the existing migration credential in a repeatable-read, read-only transaction. It reads provider metadata and the PostgreSQL catalog.
+
+The proposed SQL grants `lythaus_runtime` USAGE on `editorial`, SELECT on four columns of `editorial.publications`, and SELECT on seven columns of `trust.reward_redemptions`. The forecast verifies the file's SHA-256, ownership, grant authority and effective recipient. It checks whether enabling schema access would also expose existing table, routine, sequence or standalone type privileges.
+
+After review and merge, the owner can dispatch **New-core existing secret read-only preflight** on `main`. Use the current protected `control_sha`, `schema_sha=050b1d1a3e973b367c28eae9617840e5d4816573`, `target=lythaus/lythaus-new-core/main`, `confirm_read_only=true` and `inspection=runtime-get-grantor-forecast`. Approve the **Forecast the new-core Runtime GET grants** production job only after checking its run and SHA. This workflow uses the existing recorded owner review. [Protected workflow](../../.github/workflows/lythaus-new-core-secret-preflight.yml)
+
+A successful summary records `RUNTIME_GET_GRANTOR_VERIFIED_READ_ONLY` and proposal SHA-256 `ab5029692042c25c4ba59ae75c2d2d11fab8182263cf1bbf695c4b0ce3c2f66f`. Any missing or already-held target privilege, changed recipient or additional schema access stops the forecast. A later grant decision requires a fresh preflight and separate approval. Runtime then needs a separate authenticated readback and actual Worker-path qualification. [Proposed SQL](../../database/planetscale/proposals/new-core-runtime-news-rewards-reads.sql.proposal)

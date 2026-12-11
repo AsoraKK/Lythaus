@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import './new-core-runtime-get-grantor.test.mjs';
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
