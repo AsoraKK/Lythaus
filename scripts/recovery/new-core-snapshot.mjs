@@ -12,6 +12,7 @@ import { privateTargetEnvironment } from './new-core-targets.mjs';
 
 const maxDumpBytes = 80 * 1024 * 1024;
 const objectAclQuery = readFileSync(new URL('./new-core-object-acls.sql', import.meta.url), 'utf8');
+const schemaShapeQuery = readFileSync(new URL('./new-core-schema-shape.sql', import.meta.url), 'utf8');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const requireResult = (condition, reason) => {
   if (!condition) throw Error('recovery_snapshot_' + reason);
@@ -80,6 +81,8 @@ async function inspectSnapshot(client, {role, branch, database, schemas}, inspec
     const before = await sequences();
     const {rows:[objectAcl]} = await client.query(objectAclQuery,[schemas]);
     requireResult(/^[a-f0-9]{64}$/.test(objectAcl?.digest ?? ''), 'object_acl');
+    const {rows:[shape]} = await client.query(schemaShapeQuery,[schemas]);
+    requireResult(/^[a-f0-9]{64}$/.test(shape?.digest ?? ''), 'schema_shape');
     for (const row of relations.filter(r => r.kind !== 'S')) {
       const {rows:[aggregate]} = await client.query(`SELECT count(*)::text AS count,
         encode(sha256(convert_to(coalesce(string_agg(h,'' ORDER BY h COLLATE "C"),''),'UTF8')),'hex') AS digest
@@ -90,7 +93,7 @@ async function inspectSnapshot(client, {role, branch, database, schemas}, inspec
     try {
       requireResult(JSON.stringify(before) === JSON.stringify(await sequences()), 'sequence_changed');
       return {...result,snapshotAt:point.at.toISOString(),walLsn:point.wal,
-        inventorySha256:hash(JSON.stringify({tableHashes,sequences:before,objectAclSha256:objectAcl.digest})),
+        inventorySha256:hash(JSON.stringify({tableHashes,sequences:before,objectAclSha256:objectAcl.digest,schemaShapeSha256:shape.digest})),
         tables:tableHashes.length,sequences:before.length};
     } catch (error) {
       result.dump?.fill(0);

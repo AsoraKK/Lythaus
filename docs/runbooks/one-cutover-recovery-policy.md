@@ -6,6 +6,8 @@
 
 ### Evidence for a destination-only decision
 
+The source snapshot and each restored child must compute the same inventory digest. The digest covers application rows, sequence state, object owners and ACLs, and PostgreSQL catalog definitions. The disposable PG17 rehearsal detected a missing membership foreign key with unchanged rows and grants. It also rejected a changed routine body, column nullability, index, row policy, trigger mode, sequence increment and sequence ownership. The comparisons run inside the read-only snapshot. Receipts contain digests and counts. Capture new source evidence with this verifier before either real rehearsal. Provider role membership, private keys and referenced object versions require their own evidence. [Catalog comparison](../../scripts/recovery/new-core-schema-shape.sql) · [Restore rehearsal](../../scripts/recovery/new-core-recovery.test.mjs)
+
 | Decision | Evidence the independent reviewer would need |
 | --- | --- |
 | Define the recovery point | Before rehearsal, agree a UTC cutoff, maximum data loss (RPO) in seconds and maximum time to validated service readability (RTO) in seconds. For the new-core native backup and the consistent encrypted logical export, record each actual recovery point and its provider or transaction marker. If the markers differ, reconcile every intervening committed change against a reviewed transaction or application record, or demonstrate that a verified write fence held across both points. An unexplained interval fails the comparison. |

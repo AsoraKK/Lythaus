@@ -161,6 +161,9 @@ test('real PG17 dump, hosted-read adapter, age decryption and guarded isolated t
       query('create database recovery_source');
       query(APPLICATION_SCHEMAS.map(s=>'create schema '+s+';').join('\n')+`
         create table identity.fixture(id int primary key,value bytea not null);
+        create sequence identity.fixture_seq owned by identity.fixture.id;
+        create function identity.fixture_trigger() returns trigger language plpgsql as 'begin return new; end';
+        create trigger keep_fixture before update on identity.fixture for each row execute function identity.fixture_trigger();
         create function identity.fixture_read(int) returns int language sql as 'select $1';
         create function identity.fixture_read(text) returns text language sql as 'select $1';
         insert into identity.fixture values(1,decode('abcd','hex'));
@@ -232,10 +235,20 @@ test('real PG17 dump, hosted-read adapter, age decryption and guarded isolated t
         await verifier.connect();
         const pins={target:child,role:local.PGUSER,expectedInventorySha256:captured.inventorySha256};
         const receipt=await verifyRestoredInventory(verifier,pins);
-        assert.deepEqual(receipt,{branchId:child.id,inventorySha256:captured.inventorySha256,tables:7,sequences:0,enrollmentPreserved:true});
+        assert.deepEqual(receipt,{branchId:child.id,inventorySha256:captured.inventorySha256,tables:7,sequences:1,enrollmentPreserved:true});
         for(const id of [source.branchId,'vqa2g2xc9wsl','synthetic099'])
           await assert.rejects(verifyRestoredInventory(verifier,{...pins,target:{...child,id}}),/child_pins|source_session/);
         for (const [drift,repair] of [
+          ['ALTER TABLE identity.admin_memberships DROP CONSTRAINT admin_memberships_user_id_fkey',
+            'ALTER TABLE identity.admin_memberships ADD FOREIGN KEY (user_id) REFERENCES identity.users(id)'],
+          ["CREATE OR REPLACE FUNCTION identity.fixture_read(int) RETURNS int LANGUAGE sql AS 'select $1 + 1'",
+            "CREATE OR REPLACE FUNCTION identity.fixture_read(int) RETURNS int LANGUAGE sql AS 'select $1'"],
+          ['ALTER TABLE identity.fixture ALTER COLUMN value DROP NOT NULL','ALTER TABLE identity.fixture ALTER COLUMN value SET NOT NULL'],
+          ['CREATE INDEX fixture_value_idx ON identity.fixture(value)','DROP INDEX identity.fixture_value_idx'],
+          ['CREATE POLICY fixture_visibility ON identity.fixture USING (false)','DROP POLICY fixture_visibility ON identity.fixture'],
+          ['ALTER TABLE identity.fixture DISABLE TRIGGER keep_fixture','ALTER TABLE identity.fixture ENABLE TRIGGER keep_fixture'],
+          ['ALTER SEQUENCE identity.fixture_seq INCREMENT BY 2','ALTER SEQUENCE identity.fixture_seq INCREMENT BY 1'],
+          ['ALTER SEQUENCE identity.fixture_seq OWNED BY NONE','ALTER SEQUENCE identity.fixture_seq OWNED BY identity.fixture.id'],
           ['GRANT SELECT(value) ON identity.fixture TO PUBLIC','REVOKE SELECT(value) ON identity.fixture FROM PUBLIC'],
           ['ALTER TABLE identity.fixture OWNER TO fixture_reader','ALTER TABLE identity.fixture OWNER TO fixture_owner'],
           ['REVOKE EXECUTE ON FUNCTION identity.fixture_read(int) FROM PUBLIC','GRANT EXECUTE ON FUNCTION identity.fixture_read(int) TO PUBLIC'],
