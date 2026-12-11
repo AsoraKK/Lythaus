@@ -23,7 +23,9 @@ const plan={windowStart:'2026-12-10T17:30:00.000Z',windowEnd:'2026-12-10T19:30:0
   budget:{status:'WITHIN_PROPOSED_CEILING',ceilingUsd:10,totalUpperUsd:8.1},
   targets:['native','r2'].map(k=>({name:'clean-'+k+'-20261210-a',region:'eu-central',cluster:'PS_5_AWS_ARM',replicas:0,
     minimumStorageGiB:26,maximumStorageGiB:26,iops:3000,throughputMiBs:125}))};
-const child={name:plan.targets[1].name,id:'synthetic012',deleted_at:null,kind:'postgresql',region:{slug:'eu-central'},deletion_protected:false};
+const child={name:plan.targets[1].name,id:'synthetic012',deleted_at:null,kind:'postgresql',region:{slug:'eu-central'},deletion_protected:false,
+  cluster_name:'PS_5_AWS_ARM',replicas:0,has_replicas:false,has_read_only_replicas:false,storage_type:'gp3',
+  minimum_storage_bytes:26*2**30,maximum_storage_bytes:26*2**30,storage_iops:3000,storage_throughput_mibs:125};
 const uri='postgresql://fixture_owner.synthetic012:synthetic@aws-eu-central-1-2.pg.psdb.cloud:5432/postgres?sslmode=verify-full';
 const key='held/new-core/fixture/archive.age';
 const href='https://e5b7ae46e04698f507b7e4b3d4ef1af0.eu.r2.cloudflarestorage.com/lythaus-cutover-recovery-eu/'+key+
@@ -54,6 +56,16 @@ test('uncertain creates reconcile once without repeating the POST',async()=>{
   await assert.rejects(createTarget(plan,'r2',{getByName:async()=>child,create:()=>assert.fail()},now),/name_in_use/);
   let read=0;
   assert.deepEqual(await createTarget(plan,'r2',{getByName:async()=>++read===1?null:child,create:async()=>child},now),{id:child.id,name:child.name});
+});
+test('a provider-created child outside the quoted configuration stops after one creation',async()=>{
+  for(const drift of [{cluster_name:'PS_10_AWS_ARM'},{replicas:1},{has_read_only_replicas:true},{storage_type:'io2'},
+    {minimum_storage_bytes:20*2**30},{maximum_storage_bytes:32*2**30},{storage_iops:6000},{storage_throughput_mibs:undefined}]){
+    let reads=0,posts=0;
+    await assert.rejects(createTarget(plan,'r2',{getByName:async()=>++reads===1?null:{...child,...drift},
+      create:async()=>{posts++;return child;}},now),/child_cost_configuration/);
+    assert.equal(posts,1);
+    assert.equal(reads,2);
+  }
 });
 test('only pinned branch-qualified TLS target is eligible for SQL',()=>{
   assert.equal(privateTargetEnvironment(uri,child).PGSSLMODE,'verify-full');

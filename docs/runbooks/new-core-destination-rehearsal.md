@@ -1,5 +1,13 @@
 # New-core rehearsal admission
 
+## Private version observation
+
+The recovery executor needs the R2 upload version before and after the signed read. The REST list exposes an ETag, size and modification time. A private Workers R2 binding exposes the upload version through `head()`. The 11 December account inventory examined settings for all nine listed Workers and found zero bindings to `lythaus-cutover-recovery-eu`. [R2 list response](https://developers.cloudflare.com/api/r2/objects/methods/list/) · [R2 Workers metadata](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/)
+
+The proposed `RecoveryObjectVersion` service entry point takes no arguments. Its configuration fixes the classification, backup ID and rehearsal run ID. It returns only the version and byte count for the resulting object. The HTTP handler returns 404. The disposable workerd test retrieves the expected bytes, replaces the object with identical bytes during a second read, and checks that the new version invalidates that retrieval despite the unchanged ETag. Ordinary application Workers have no binding to the reader.
+
+For a hosted rehearsal, the protected controller still needs a privately reachable, reviewed way to call this entry point. Review caller identity, bucket jurisdiction, time limit, cost and teardown together. Keep it out of all serving Worker configurations. No hosted reader, object or decryption-key handoff exists from this fixture. Independently read each disposable PostgreSQL child's actual SKU, replicas, volume bounds, IOPS and throughput before opening SQL. A mismatch stops further work and requires reconciliation of the already-created child under its cleanup deadline.
+
 The source for both restores is `lythaus/lythaus-new-core/main`, database `87dbkhprjh30`, branch `xwkb9quljkzd`, logical database `postgres`. A protected provider read must establish the branch and selected backup independently. The clean cutover preserves old-core and its legal hold.
 
 ## First protected check

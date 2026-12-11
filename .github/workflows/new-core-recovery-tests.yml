@@ -27,6 +27,8 @@ jobs:
       - run: npm ci --prefix scripts/recovery --ignore-scripts --no-audit --no-fund
       - name: Verify policy, inventory and deployment review contracts
         run: node --test scripts/tests/one-cutover-recovery*.test.mjs scripts/tests/new-core-recovery-authority.test.mjs
+      - name: Verify private object generation readback on disposable R2
+        run: node --test scripts/recovery/new-core-object-version-reader.test.mjs
       - name: Round-trip an encrypted synthetic dump over local TLS
         run: |
           set -euo pipefail

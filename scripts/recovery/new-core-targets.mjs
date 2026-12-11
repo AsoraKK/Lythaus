@@ -49,6 +49,11 @@ export async function createTarget(plan, kind, api, now=Date.now()) {
   check(created?.name===body.name && validId(created.id) && ![sourceBranch,'vqa2g2xc9wsl'].includes(created.id)
     && saved?.id===created.id && saved.name===body.name && saved.deleted_at===null
     && saved.kind==='postgresql' && saved.region?.slug===body.region && saved.deletion_protected===false,'child_readback');
+  check(saved.cluster_name===body.cluster_size && saved.replicas===body.replicas
+    && saved.has_replicas===false && saved.has_read_only_replicas===false && saved.storage_type==='gp3'
+    && saved.minimum_storage_bytes===body.storage.minimum_storage_bytes && saved.maximum_storage_bytes===body.storage.maximum_storage_bytes
+    && saved.storage_iops===body.storage.storage_iops && saved.storage_throughput_mibs===body.storage.storage_throughput_mibs,
+  'child_cost_configuration_requires_reconciliation');
   return {id:created.id,name:body.name};
 }
 
