@@ -146,6 +146,10 @@ jobs:
         env:
           SYNTHETIC_PG_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
         run: node --test scripts/tests/planetscale-migration-role-probe-pg17.test.mjs
+      - name: Forecast the two Runtime GET privileges on disposable PostgreSQL 17
+        env:
+          PLANETSCALE_PG17_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/lythaus_auth_test_post_control
+        run: node --test scripts/tests/new-core-runtime-get-grantor.test.mjs scripts/tests/new-core-runtime-get-grantor.postgres.mjs
       - name: Verify read-only mapped product privilege preflight
         env:
           PLANETSCALE_PG17_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/lythaus_auth_test_post_control
