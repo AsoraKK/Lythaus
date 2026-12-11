@@ -41,17 +41,20 @@ test('exact serving Public and proposed coordinator complete synthetic challenge
     [{marker:'disposable-erasure',major:17}]);
   const restoreDns=localFixtureDns();t.after(restoreDns);
   const secret=()=>randomBytes(32).toString('base64'), hex=()=>randomBytes(32).toString('hex');
-  const password=hex(), login='fixture_coordinator_completion';
+  const password=hex(), login='fixture_coordinator_completion', adminLogin='fixture_human_admin';
   await root.query("CREATE ROLE "+login+" LOGIN NOINHERIT PASSWORD '"+password+"'");
-  await root.query('GRANT USAGE ON SCHEMA identity,system,moderation TO '+login);
-  async function grant(relations) {
+  const adminPassword=hex();
+  await root.query("CREATE ROLE "+adminLogin+" LOGIN NOINHERIT PASSWORD '"+adminPassword+"'");
+  await root.query('GRANT USAGE ON SCHEMA identity,system,moderation TO '+adminLogin);
+  await root.query('GRANT USAGE ON SCHEMA system TO '+login);
+  async function grant(recipient,relations) {
     for(const [table,verbs] of Object.entries(relations)) for(const [verb,cols] of Object.entries(verbs)) {
       assert.match(table,/^[a-z_]+\.[a-z_]+$/);assert.ok(['SELECT','UPDATE','INSERT'].includes(verb));
       assert.ok(cols.every(c=>/^[a-z_]+$/.test(c)));
-      await root.query('GRANT '+verb+' ('+cols.join(',')+') ON '+table+' TO '+login);
+      await root.query('GRANT '+verb+' ('+cols.join(',')+') ON '+table+' TO '+recipient);
     }
   }
-  await grant(contract.initialAdminOnly);
+  await grant(adminLogin,contract.initialAdminOnly);
   const binding=(user,pass)=>{const u=new URL(url);u.hostname=fixtureHost;u.username=user;u.password=pass;u.searchParams.set('sslmode','disable');return {connectionString:u.href};};
   const runtime=JSON.parse(process.env.ERASURE_FIXTURE_LOGINS).lythaus_runtime;
   const version=uuidv7(), readiness=hex(), encryption=secret(), hmac=secret(), rootOrigin='https://admin.lythaus.co';
@@ -81,15 +84,30 @@ test('exact serving Public and proposed coordinator complete synthetic challenge
   };
   t.after(()=>{globalThis.fetch=previous;});
   const now=new Date().toISOString();
-  const create=(releaseSha=pubSha)=>coordinator.fetch(new Request(base+'/runs',{method:'POST',headers:{'content-type':'application/json','x-lythaus-readiness-token':readiness},
+  const create=(releaseSha=pubSha,env=coordEnv)=>coordinator.fetch(new Request(base+'/runs',{method:'POST',headers:{'content-type':'application/json','x-lythaus-readiness-token':readiness},
     body:JSON.stringify({releaseSha,candidateSourceSha:pubSha,candidateWorker:'lythaus-public-api-development',candidateVersion:version,
-      candidateUploadedAt:now,candidateStagedAt:now})}),coordEnv);
+      candidateUploadedAt:now,candidateStagedAt:now})}),env);
   await assert.rejects(create,e=>e.code==='42501');
   const runs='system.production_auth_acceptance_runs', eventsTable='system.production_auth_acceptance_events';
-  await grant({
+  await grant(login,{
     [runs]:{SELECT:contract.relations[runs].SELECT,INSERT:contract.relations[runs].INSERT,UPDATE:['status']},
     [eventsTable]:{INSERT:contract.relations[eventsTable].INSERT,SELECT:['run_id','event_type']},
   });
+  await assert.rejects(()=>create(pubSha,{...coordEnv,DB_ADMIN_FRESH:binding(adminLogin,adminPassword)}),e=>e.code==='42501');
+  const separateUrl=new URL(url);separateUrl.username=login;separateUrl.password=password;
+  const scoped=new pg.Client({connectionString:separateUrl.href});
+  await scoped.connect();
+  try {
+    assert.equal((await scoped.query('SELECT session_user')).rows[0].session_user,login);
+    for (const statement of [
+      'SELECT id FROM identity.admin_memberships LIMIT 0',
+      'SELECT token_hash FROM identity.email_verification_tokens LIMIT 0',
+      'SELECT token_hash FROM identity.password_reset_tokens LIMIT 0',
+      'SELECT id FROM system.transactional_email_outbox LIMIT 0',
+      'DELETE FROM system.production_auth_acceptance_events WHERE false',
+      'SET ROLE '+adminLogin,
+    ]) await assert.rejects(()=>scoped.query(statement),e=>e.code==='42501');
+  } finally {await scoped.end();}
   for(const table of ['identity.email_verification_tokens','identity.password_reset_tokens']) {
     const result=await root.query("SELECT has_column_privilege($1,$2,'token_hash','SELECT') AS allowed",[login,table]);
     assert.equal(result.rows[0].allowed,false);

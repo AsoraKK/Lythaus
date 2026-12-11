@@ -1,9 +1,9 @@
-const expected = Object.freeze({isolated:'pscale_api_1rggg2c6gwtc',admin:'pscale_api_llz7lfnin3rf',
-  runtime:'pscale_api_ewk14m4mlqyx',jobs:'pscale_api_hmrt4jathnoj',privacy:'pscale_api_vh7k6gc2ep8n'});
+import {capacityLogins} from './new-core-physical-capacity-budget.mjs';
 const branch = 'xwkb9quljkzd';
 // One invocation holds one origin transaction, never application data. No more
 // than 20 one-second waits; a disconnect ends the transaction and is a failure.
-export async function holdLoadSession(client,role,signal) {
+export async function holdLoadSession(client,role,signal,pin) {
+  const expected=capacityLogins(pin);
   if (!Object.hasOwn(expected,role)) throw Error('unknown_role');
   let failed=false;
   client.on('error',()=>{failed=true;});
@@ -50,7 +50,8 @@ export async function openOrdinaryResponder(client,signal) {
   } catch(error) {await close();throw error;}
 }
 
-export async function readCapacityPrimary(observer,responderPids=[]) {
+export async function readCapacityPrimary(observer,responderPids=[],pin) {
+  const expected=capacityLogins(pin);
   if (!Array.isArray(responderPids) || responderPids.length>3 || new Set(responderPids).size!==responderPids.length
     || !responderPids.every(pid=>Number.isSafeInteger(pid) && pid>0)) throw Error('invalid_responder_pids');
   await observer.query('SELECT pg_stat_clear_snapshot()');

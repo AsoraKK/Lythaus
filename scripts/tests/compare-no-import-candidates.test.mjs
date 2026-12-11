@@ -35,6 +35,10 @@ function fixture() {
     observed.connectors[role] = {source:descriptor(plan.rollback,role,caId),
       candidate:{...descriptor(plan.destination,'pscale_api_'+roleId,caId),originConnectionLimit:5}};
   }
+  const coordPin=plan.destination.authAcceptanceCoordinator={connectorId:'b'.repeat(32),managedRoleId:'c00000000001'};
+  review.roles.lythaus_auth_acceptance={candidateCa:caId};
+  observed.connectors.lythaus_auth_acceptance={candidate:{...observed.connectors.lythaus_admin.candidate,
+    id:coordPin.connectorId,username:'pscale_api_'+coordPin.managedRoleId+'.'+plan.destination.branchId}};
   for (const worker of new Set(manifest.bindings.map(row => row.worker))) {
     i++;
     const {sourceSha,workerId,schemaExpectation} = servingPins(worker);
@@ -42,7 +46,8 @@ function fixture() {
       candidateVersion:uuid(i+300),candidateSha:review.releaseSha};
     review.workers[worker] = pin;
     const backends = plane => manifest.bindings.filter(row=>row.worker===worker).map(row=>({name:row.binding,type:'hyperdrive',
-      descriptorSha256:hash('hyperdrive:'+row.binding),id:plane.connectors[row.expectedRoleKey]}));
+      descriptorSha256:hash('hyperdrive:'+row.binding),id:plane===plan.destination && worker.includes('coordinator')
+        ? coordPin.connectorId : plane.connectors[row.expectedRoleKey]}));
     const stable = {mode:'modules',moduleSha256:hash('bundle'+worker),scriptRuntimeSha256:hash('runtime'+worker),
       configurationSha256:hash('configuration'+worker),schemaExpectation};
     const opaque = {type:'secret_text',name:'PRIVATE_BINDING',descriptorSha256:hash('secret-metadata')};
@@ -126,6 +131,9 @@ for (const [label,mutate] of Object.entries({
   'changed Hyperdrive options': f=>{f.observed.workers[admin].candidate.bindings[0].descriptorSha256 = hash('drift');},
   'changed public Pages': f=>{f.observed.afterSurfaces.pagesSha256 = hash('other build');},
   'changed coordinator route': f=>{f.observed.afterSurfaces.adminRoutes['admin.lythaus.co/api/admin/production-auth-acceptance/*'] = admin;},
+  'coordinator using human Admin pool': f=>{f.observed.workers['lythaus-auth-acceptance-coordinator-development'].candidate.bindings[0].id=f.plan.destination.connectors.lythaus_admin;},
+  'coordinator using human Admin login': f=>{f.plan.destination.authAcceptanceCoordinator.managedRoleId=f.plan.destination.productionAdminDiagnostic.managedRoleId;},
+  'missing coordinator origin readback': f=>{delete f.observed.connectors.lythaus_auth_acceptance;},
   'control-only hostname in all receipts': f=>{for (const surface of [f.review.surfaces,f.observed.beforeSurfaces,f.observed.afterSurfaces]) surface.pagesHost = 'control.lythaus.co';},
   'changed privacy primary': f=>{f.observed.connectors.lythaus_privacy.candidate.originSha256 = hash('other primary');},
   'changed Jobs CA': f=>{f.observed.connectors.lythaus_jobs.candidate.caId = uuid(1);},

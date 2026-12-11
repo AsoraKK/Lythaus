@@ -5,17 +5,19 @@ import { test } from 'node:test';
 import { transition } from '../ci/production-database-cutover.mjs';
 import { checkExistingHostRecoveryTransition, prepareNoImportWorkerSet } from '../ci/prepare-no-import-worker-set.mjs';
 
-const missing = ['lythaus_jobs','lythaus_privacy','lythaus_runtime'];
+const missing = ['lythaus_jobs','lythaus_privacy','lythaus_runtime','lythaus_auth_acceptance'];
 function completeFixture() {
   const plan = structuredClone(transition);
-  missing.forEach((role,index) => {plan.destination.connectors[role] = String(index + 1).repeat(32);});
+  missing.slice(0,3).forEach((role,index) => {plan.destination.connectors[role] = String(index + 1).repeat(32);});
+  plan.destination.authAcceptanceCoordinator={connectorId:'5'.repeat(32),managedRoleId:'c00000000001'};
   return plan;
 }
 
 test('withholds the entire candidate set while even one service has no reviewed connector', () => {
   for (const role of missing) {
     const plan = completeFixture();
-    plan.destination.connectors[role] = null;
+    if (role === 'lythaus_auth_acceptance') plan.destination.authAcceptanceCoordinator.connectorId=null;
+    else plan.destination.connectors[role] = null;
     const packet = prepareNoImportWorkerSet(plan);
     assert.deepEqual(packet.missingRoles,[role]);
     assert.equal(packet.status,'WAITING_FOR_CONNECTOR_IDS');
@@ -41,7 +43,7 @@ test('reconstructs and reverses the six edits from the four exact serving config
       const binding = candidate.hyperdrive[Number(match[1])];
       assert.equal(binding.binding,edit.binding);
       assert.equal(binding.id,edit.from);
-      assert.equal(edit.to,plan.destination.connectors[edit.role]);
+      assert.equal(edit.to,edit.role === 'lythaus_auth_acceptance' ? plan.destination.authAcceptanceCoordinator.connectorId : plan.destination.connectors[edit.role]);
       binding.id = edit.to;
       uses.push(edit.role);
     }
@@ -50,8 +52,9 @@ test('reconstructs and reverses the six edits from the four exact serving config
     for (const edit of w.changes) candidate.hyperdrive.find(b => b.binding === edit.binding).id = edit.from;
     assert.deepEqual(candidate,source);
   }
-  assert.deepEqual(uses.sort(),['lythaus_admin','lythaus_admin','lythaus_jobs','lythaus_privacy','lythaus_privacy','lythaus_runtime']);
+  assert.deepEqual(uses.sort(),['lythaus_admin','lythaus_auth_acceptance','lythaus_jobs','lythaus_privacy','lythaus_privacy','lythaus_runtime']);
   const manifest = packet.candidateManifest;
+  assert.equal(manifest.bindings.find(row=>row.worker.includes('coordinator')).expectedRoleKey,'lythaus_auth_acceptance');
   assert.doesNotThrow(() => checkExistingHostRecoveryTransition(manifest,configs,plan));
   const old = {...manifest,planetScaleDatabase:'lythaus-core'};
   assert.throws(() => checkExistingHostRecoveryTransition(old,configs,plan),/destination_manifest/);
@@ -71,6 +74,8 @@ test('reconstructs and reverses the six edits from the four exact serving config
 
 test('rejects a substituted Admin, source or isolated connector, shared roles and a changed source version', () => {
   for (const mutate of [
+    p => {p.destination.authAcceptanceCoordinator.connectorId=p.destination.connectors.lythaus_admin;},
+    p => {p.destination.authAcceptanceCoordinator.managedRoleId=p.destination.managedProductionRoles.lythaus_admin.roleId;},
     p => {p.destination.connectors.lythaus_admin = '4'.repeat(32);},
     p => {p.destination.connectors.lythaus_jobs = p.rollback.connectors.lythaus_runtime;},
     p => {p.destination.connectors.lythaus_jobs = p.destination.isolatedAdminConnector;},

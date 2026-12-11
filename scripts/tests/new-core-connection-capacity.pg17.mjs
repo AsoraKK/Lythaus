@@ -6,13 +6,14 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import pg from 'pg';
+import {capacityLogins, poolLimits as commitments, originSessions} from '../ci/new-core-physical-capacity-budget.mjs';
 import { runPhysicalAdmission } from '../ci/new-core-physical-load-admission.mjs';
 import { holdLoadSession, openOrdinaryResponder, readCapacityPrimary } from '../ci/new-core-physical-load-session.mjs';
 
 const bin = process.env.ERASURE_PG_BIN;
 assert.ok(bin, 'ERASURE_PG_BIN must name the local PostgreSQL 17 binary directory');
 const marker = 'disposable-cutover-capacity';
-const commitments = { isolated: 10, admin: 5, runtime: 5, jobs: 5, privacy: 5 };
+const pin = {managedRoleId:'c00000000001'};
 
 async function freePort() {
   const server = createServer();
@@ -53,7 +54,7 @@ async function trial(maximum) {
   }
   let receipt;
   try {
-    const full=maximum===41;
+    const full=maximum===46;
     const cluster=full?marker+'-xwkb9quljkzd':marker;
     if (full) {
       execFileSync(process.env.RECOVERY_TEST_OPENSSL || 'openssl',['req','-new','-x509','-nodes','-newkey','rsa:2048','-days','1',
@@ -79,8 +80,7 @@ async function trial(maximum) {
       current_setting('server_version_num')::int / 10000 AS major, current_setting('max_connections')::int AS max,
       current_setting('superuser_reserved_connections')::int AS reserved, current_setting('reserved_connections')::int AS other`)).rows[0];
     assert.deepEqual(identity, { cluster, major: 17, max: maximum, reserved: 3, other: 0 });
-    const loadRoles={isolated:'pscale_api_1rggg2c6gwtc',admin:'pscale_api_llz7lfnin3rf',runtime:'pscale_api_ewk14m4mlqyx',
-      jobs:'pscale_api_hmrt4jathnoj',privacy:'pscale_api_vh7k6gc2ep8n'};
+    const loadRoles=capacityLogins(pin);
     const roles = ['observer', 'other_client', 'emergency', ...Object.keys(commitments),...(full?Object.values(loadRoles):[])];
     for (const role of roles) await root.query('CREATE ROLE ' + role + " LOGIN PASSWORD '" + password + "'");
     await root.query('GRANT pg_read_all_stats TO observer');
@@ -90,7 +90,7 @@ async function trial(maximum) {
     for (let i = 0; i < 4; i++) await connect('other_client');
     const source = Object.entries(commitments).flatMap(([role, size]) => Array(size).fill(role));
     const accepted = (await Promise.all(source.map(admit))).filter(Boolean);
-    assert.equal(accepted.length, Math.min(30, maximum - 3 - 5));
+    assert.equal(accepted.length, Math.min(originSessions, maximum - 3 - 5));
     const workloadFailures = rejected.length;
     const work = Promise.all(accepted.map(client => client.query('SELECT pg_sleep(3)')));
     const countActive = async () => (await observer.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE usename=ANY($1) AND state='active' AND pid<>pg_backend_pid()", [Object.keys(commitments)])).rows[0].n;
@@ -121,12 +121,12 @@ async function trial(maximum) {
       const client=user=>new pg.Client({...config,user});
       const result=await runPhysicalAdmission({
         sleep:ms=>new Promise(ok=>setTimeout(ok,ms)),
-        launch:async(role,signal)=>({completion:holdLoadSession(client(loadRoles[role]),role,signal)}),
+        launch:async(role,signal)=>({completion:holdLoadSession(client(loadRoles[role]),role,signal,pin)}),
         launchResponder:signal=>openOrdinaryResponder(client('emergency'),signal),
-        observe:async(_signal,pids=[])=>({...await readCapacityPrimary(observer,pids),poolObserved:true,waiters:0,errors:0}),
+        observe:async(_signal,pids=[])=>({...await readCapacityPrimary(observer,pids,pin),poolObserved:true,waiters:0,errors:0}),
       });
       assert.equal(result.status,'ORIGIN_AND_RESPONDER_OVERLAP_OBSERVED');
-      assert.equal((await readCapacityPrimary(observer,result.responderPids)).ordinaryUsed,5);
+      assert.equal((await readCapacityPrimary(observer,result.responderPids,pin)).ordinaryUsed,5);
       receipt.responderOverlapVerifiedByPrimary=true;
       receipt.poolWaiterEvidence='SIMULATED_FOR_DISPOSABLE_POSTGRES_ONLY';
     }
@@ -135,10 +135,10 @@ async function trial(maximum) {
     if (existsSync(join(data, 'postmaster.pid'))) binRun('pg_ctl', ['-D', data, '-m', 'fast', '-w', 'stop']);
     assert.equal(dirname(directory), resolve(tmpdir()));
     assert.match(basename(directory), /^lythaus-connection-capacity-[A-Za-z0-9]+$/);
-    rmSync(directory, { recursive: true });
+    rmSync(directory, { recursive: true, maxRetries: 8, retryDelay: 200 });
     assert.equal(existsSync(directory), false);
   }
   return { ...receipt, disposableClusterRemoved: true };
 }
 
-for (const maximum of [25, 40, 41]) console.log(JSON.stringify(await trial(maximum)));
+for (const maximum of [25, 41, 45, 46]) console.log(JSON.stringify(await trial(maximum)));

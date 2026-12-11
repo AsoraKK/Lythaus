@@ -6,18 +6,18 @@ function fixture(failure) {
   let clock=Date.parse('2026-12-10T12:00:00Z');
   const launched=[], signals=[];
   const args={now:()=>clock,sleep:async ms=>{clock+=ms;},observe:async()=>({at:new Date(clock).toISOString(),
-    primaryObserved:true,poolObserved:failure!=='monitor',maxConnections:41,superReserved:3,reserved:0,
-    otherClients:failure==='busy'?6:5,loadTransactions:launched.length?30:0,
-    ordinaryUsed:!launched.length ? (failure==='busy'?6:5) : failure==='headroom' ? 36 : 35,
+    primaryObserved:true,poolObserved:failure!=='monitor',maxConnections:46,superReserved:3,reserved:0,
+    otherClients:failure==='busy'?6:5,loadTransactions:launched.length?35:0,
+    ordinaryUsed:!launched.length ? (failure==='busy'?6:5) : failure==='headroom' ? 41 : 40,
     waiters:failure==='waiter' && launched.length ? 1 : 0,errors:0,
-    activeByRole:!launched.length?{isolated:0,admin:0,runtime:0,jobs:0,privacy:0}
-      :failure==='missing-origin' ? {} : {isolated:10,admin:5,runtime:5,jobs:5,privacy:5}}),
+    activeByRole:!launched.length?{isolated:0,admin:0,runtime:0,jobs:0,privacy:0,coordinator:0}
+      :failure==='missing-origin' ? {} : {isolated:10,admin:5,runtime:5,jobs:5,privacy:5,coordinator:5}}),
     launch:async(role,signal)=>{launched.push(role);signals.push(signal);return {completion:Promise.resolve({completed:true})};}};
   return {args,launched,signals};
 }
-test('admission requires 30 active origin sessions and reports responders untested',async()=>{
+test('admission requires 35 active origin sessions and reports responders untested',async()=>{
   const f=fixture(); const result=await runPhysicalAdmission(f.args);
-  assert.equal(f.launched.length,30); assert.equal(result.responders,'NOT_TESTED');
+  assert.equal(f.launched.length,35); assert.equal(result.responders,'NOT_TESTED');
 });
 test('monitor loss, headroom loss, waiters and unobserved overlap stop',async()=>{
   for (const mode of ['monitor','headroom','waiter','missing-origin','busy']) {
@@ -39,8 +39,8 @@ test('responder identities must overlap the workload in one observed sample and 
       const sample={...await base(signal),responderPids:[]};
       if (!pids) return sample;
       if (closed.size===3) return {...sample,ordinaryUsed:22,loadTransactions:0,
-        responderPids:fault==='unclosed'?pids:[],activeByRole:{isolated:0,admin:0,runtime:0,jobs:0,privacy:0}};
-      return {...sample,ordinaryUsed:38,responderPids:fault==='missing'?pids.slice(1):pids,
+        responderPids:fault==='unclosed'?pids:[],activeByRole:{isolated:0,admin:0,runtime:0,jobs:0,privacy:0,coordinator:0}};
+      return {...sample,ordinaryUsed:43,responderPids:fault==='missing'?pids.slice(1):pids,
         activeByRole:{...sample.activeByRole,admin:fault==='drained'?4:5}};
     };
     if(fault==='none') assert.equal((await runPhysicalAdmission(f.args)).responders,3);
@@ -60,7 +60,7 @@ test('failed observation aborts and drains in-flight abort-aware requests',async
     signal.addEventListener('abort',()=>{drained++;resolve({completed:false});},{once:true});
   })});
   await assert.rejects(()=>runPhysicalAdmission(f.args),/monitoring loss/);
-  assert.equal(drained,30);
+  assert.equal(drained,35);
 });
 test('a stalled observation times out and aborts its signal',async()=>{
   const f=fixture(); let signal;

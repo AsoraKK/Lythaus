@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { pathToFileURL } from 'node:url';
-import { servingBindingManifest, servingPins } from './prepare-no-import-worker-set.mjs';
+import { coordinatorRole, destinationConnectors, destinationRole, servingBindingManifest, servingPins } from './prepare-no-import-worker-set.mjs';
 import { caId } from './new-core-admin-hyperdrive-inventory.mjs';
 
 const config = name => JSON.parse(readFileSync(new URL(`../../infrastructure/cloudflare/${name}.json`, import.meta.url), 'utf8'));
@@ -96,7 +96,8 @@ export function compareNoImportCandidates(review, observed, plan = transition) {
   check(plan.rollback.databaseId === production.planetScaleDatabaseId && plan.rollback.branchId === production.productionBranchId
     && plan.rollback.originSha256 === production.expectedMainOriginFingerprint && plan.destination.databaseId === '87dbkhprjh30'
     && plan.destination.branchId === 'xwkb9quljkzd' && plan.logicalDatabase === 'postgres', 'target');
-  keys(review.roles,roles); keys(observed.connectors,roles);
+  const destinations = destinationConnectors(plan.destination);
+  keys(review.roles,[...roles,coordinatorRole]); keys(observed.connectors,[...roles,coordinatorRole]);
   const connectorIds = new Set(), managedIds = new Set(), sourceLogins = new Set();
   for (const role of roles) {
     const pin = plan.destination.managedProductionRoles[role];
@@ -115,6 +116,14 @@ export function compareNoImportCandidates(review, observed, plan = transition) {
       connectorIds.add(row.id);
     }
   }
+  const coordinator = plan.destination.authAcceptanceCoordinator;
+  check(/^[a-z0-9]{12}$/.test(coordinator?.managedRoleId ?? '') && coordinator.managedRoleId !== '1rggg2c6gwtc'
+    && !managedIds.has(coordinator.managedRoleId) && cfId.test(coordinator.connectorId)
+    && coordinator.connectorId !== plan.destination.isolatedAdminConnector && !connectorIds.has(coordinator.connectorId),'coordinator_pin');
+  keys(review.roles[coordinatorRole],['candidateCa']);
+  keys(observed.connectors[coordinatorRole],['candidate']);
+  compareConnector(observed.connectors[coordinatorRole].candidate,{...plan.destination,connectors:destinations},coordinatorRole,
+    'pscale_api_'+coordinator.managedRoleId,review.roles[coordinatorRole].candidateCa,true);
   keys(review.surfaces,[...surfaceDigests,'pagesHost','adminRoutes']);
   check(review.surfaces.pagesHost === 'admin.lythaus.co' && isDeepStrictEqual(review.surfaces.adminRoutes,adminRoutes)
     && surfaceDigests.every(name => digest(review.surfaces[name]))
@@ -146,8 +155,9 @@ export function compareNoImportCandidates(review, observed, plan = transition) {
     const rows = production.bindings.filter(row => row.worker === worker);
     check(rows.length > 0 && rows.every(row => row.hyperdriveId === plan.rollback.connectors[row.expectedRoleKey]), 'source_manifest');
     const labels = new Map(rows.map(row => [row.binding,row.expectedRoleKey]));
+    const destinationLabels = new Map(rows.map(row => [row.binding,destinationRole(worker,row.expectedRoleKey)]));
     check(labels.size === rows.length && isDeepStrictEqual(bindings(source.bindings,labels,plan.rollback.connectors),
-      bindings(candidate.bindings,labels,plan.destination.connectors)), 'binding_drift');
+      bindings(candidate.bindings,destinationLabels,destinations)), 'binding_drift');
   }
   check(production.bindings.length === 6 && production.bindings.every(row => workers.includes(row.worker)), 'binding_manifest');
   return {status:'CANDIDATE_PROJECTIONS_CONSISTENT',workers:workers.length,databaseBindings:production.bindings.length,

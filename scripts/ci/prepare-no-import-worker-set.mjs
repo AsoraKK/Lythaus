@@ -22,6 +22,13 @@ const physicalWorkers = {
   'lythaus-auth-acceptance-coordinator-development':'5c402d402de54f1194156f24f8a70a56',
 };
 const validId = value => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
+export const coordinatorRole = 'lythaus_auth_acceptance';
+export function destinationRole(worker, sourceRole) {
+  return worker === 'lythaus-auth-acceptance-coordinator-development' ? coordinatorRole : sourceRole;
+}
+export function destinationConnectors(destination) {
+  return {...destination.connectors,[coordinatorRole]:destination.authAcceptanceCoordinator?.connectorId};
+}
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const git = (...args) => execFileSync('git', ['-C',root,...args], {stdio:['ignore','pipe','pipe']});
 const requireMatch = (condition, message) => { if (!condition) throw Error('worker_set_' + message); };
@@ -55,11 +62,16 @@ export function prepareNoImportWorkerSet(plan = transition) {
     && destination.connectors.lythaus_admin === '03fc521e96be4ec8a614745a48d09b0d', 'connector_pins');
   const occupied = new Set([...Object.values(rollback.connectors), destination.isolatedAdminConnector]);
   const missingRoles = [];
-  for (const role of roles) {
-    const id = destination.connectors[role];
+  const connectors = destinationConnectors(destination);
+  for (const [role,id] of Object.entries(connectors)) {
     if (id === null) { missingRoles.push(role); continue; }
     requireMatch(validId(id) && !occupied.has(id), 'connector_alias');
     occupied.add(id);
+  }
+  if (connectors[coordinatorRole] !== null) {
+    const id = destination.authAcceptanceCoordinator.managedRoleId;
+    requireMatch(typeof id === 'string' && /^[a-z0-9]{12}$/.test(id) && id !== '1rggg2c6gwtc'
+      && Object.values(destination.managedProductionRoles).every(other => other?.roleId !== id),'coordinator_login');
   }
   const workers = [];
   for (const [app, bindings] of Object.entries(consumers)) {
@@ -82,9 +94,9 @@ export function prepareNoImportWorkerSet(plan = transition) {
         && row.expectedRoleKey === role && row.hyperdriveId === sourceBindings[name] && row.configPath === path)), 'manifest');
     const candidate = structuredClone(config);
     const changes = candidate.hyperdrive.map((item,index) => {
-      const role = bindings[item.binding];
+      const role = destinationRole(worker,bindings[item.binding]);
       const from = item.id;
-      item.id = destination.connectors[role];
+      item.id = connectors[role];
       return {binding:item.binding,role,from,to:item.id,configPointer:'/hyperdrive/' + index + '/id'};
     });
     workers.push({worker,workerId,sourceVersion:version,sourceSha,path,sourceConfigBlob:blob,schemaExpectation,changes,
@@ -96,8 +108,11 @@ export function prepareNoImportWorkerSet(plan = transition) {
     planetScaleDatabase:destination.database,planetScaleDatabaseId:destination.databaseId,
     productionBranchId:destination.branchId,expectedMainOriginFingerprint:destination.originSha256,
     originFingerprintSource:'LYTHAUS_NEW_CORE_VERIFIER_DATABASE_URL',
-    bindings:manifest.bindings.map(row => ({...row,hyperdriveId:destination.connectors[row.expectedRoleKey],
-      expectedConfigName:'lythaus-new-core-production-' + row.expectedRoleKey.slice('lythaus_'.length)}))};
+    bindings:manifest.bindings.map(row => {
+      const expectedRoleKey = destinationRole(row.worker,row.expectedRoleKey);
+      return {...row,expectedRoleKey,hyperdriveId:connectors[expectedRoleKey],
+        expectedConfigName:'lythaus-new-core-production-' + expectedRoleKey.slice('lythaus_'.length).replaceAll('_','-')};
+    })};
   return {status:missingRoles.length ? 'WAITING_FOR_CONNECTOR_IDS' : 'BINDING_SET_PREPARED',
     accountId:plan.accountId,controlSha:git('rev-parse','HEAD').toString().trim(),
     sourceDatabaseId:rollback.databaseId,sourceBranchId:rollback.branchId,destinationDatabaseId:destination.databaseId,
