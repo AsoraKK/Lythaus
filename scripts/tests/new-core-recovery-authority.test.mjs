@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { parse } from 'yaml';
-import { approvalFor, checkReview, inspectRecoveryReader, inspectTokenPolicy, verifyLookupPolicy } from '../ci/new-core-recovery-authority.mjs';
+import { approvalFor, checkReview, inspectRecoveryReader, inspectTokenPolicy, reader, verifyLookupPolicy, verifyZeroGrants } from '../ci/new-core-recovery-authority.mjs';
 import { REPOSITORY as repo } from '../ci/lythaus-new-core-schema-install-control.mjs';
 
 const now = Date.parse('2026-12-10T16:30:00Z');
@@ -82,6 +82,47 @@ test('grouped grants may omit the resource only when validated direct grants con
     assert.throws(() => verifyLookupPolicy(detail, {...listing, data: [invalid]}));
   }
 });
+test('the baseline identifies the failing policy endpoint and stops before a grant window', async () => {
+  const emptyToken = {...token(), service_token_accesses: []};
+  for (const [failedCall, error] of [[1, /policy_token_http_404/], [2, /policy_grants_http_404/]]) {
+    let calls = 0;
+    const policy = reader('synthetic:fixture', async (url, options) => {
+      assert.equal(options.method, 'GET');
+      calls++;
+      assert.equal(new URL(url).pathname, '/v1' + tokenPath + (calls === 2 ? '/grants' : ''));
+      return calls === failedCall ? {ok:false, status:404} : {ok:true, json:async () => emptyToken};
+    });
+    await assert.rejects(verifyZeroGrants(policy, env.WINDOW_END), error);
+    assert.equal(calls, failedCall);
+  }
+  const baseline = (t,p) => verifyZeroGrants(async path => path === tokenPath ? t : p, env.WINDOW_END);
+  await baseline(emptyToken, page());
+  for (const invalid of [token(), {...emptyToken,service_token_accesses:null}, {...emptyToken,service_token_grants:[{}]},
+    {...emptyToken,bulk_database_accesses:[{}]}, {...emptyToken,oauth_accesses_by_resource:{}},
+    {...emptyToken,id:'other'}, {...emptyToken,expires_at:'2025-01-01T00:00:00Z'}]) {
+    await assert.rejects(baseline(invalid,page()));
+  }
+  for (const invalid of [{...page(),data:[{}]}, {...page(),next_page:2}, {...page(),total_count:1}]) {
+    await assert.rejects(baseline(emptyToken,invalid));
+  }
+});
+test('wait only on confirmed zero grants and fail on partial, excessive or missing authority', async () => {
+  const emptyToken = {...token(),service_token_accesses:[]};
+  async function exercise(tokens, samples = 3) {
+    let reads = 0, pauses = 0;
+    const read = async path => path === tokenPath ? tokens[Math.min(reads++, tokens.length - 1)] : page();
+    const pause = async ms => { assert.equal(ms,5000); pauses++; };
+    await inspectTokenPolicy(read,env.WINDOW_END,{samples,pause});
+    return {reads,pauses};
+  }
+  assert.deepEqual(await exercise([emptyToken,token()]), {reads:2,pauses:1});
+  await assert.rejects(exercise([emptyToken]), /lookup_grants_missing/);
+  for (const wrong of [[{...scope,access:keys[0]}], [...token().service_token_accesses,{...scope,access:'create_branch'}]]) {
+    await assert.rejects(exercise([{...token(),service_token_accesses:wrong}, token()]), /lookup_grants_missing_or_extra/);
+  }
+  await assert.rejects(inspectTokenPolicy(async () => {throw Error('unavailable');},env.WINDOW_END,
+    {samples:3,pause:assert.fail}), /unavailable/);
+});
 test('protected review binds comment to this run, backup, main and half-hour',async()=>{
   const comment=approvalFor(env);
   const main={protected:true,commit:{sha}},runtime={id:123,head_sha:sha,repository:{id:1010752912},head_repository:{id:1010752912},
@@ -89,6 +130,8 @@ test('protected review binds comment to this run, backup, main and half-hour',as
   const review={environments:[{id:18972418184,name:'production'}],state:'approved',user:{id:211295889},comment};
   const gh=(r=review)=>async p=>p.endsWith('/approvals')?[r]:p.endsWith('main')?main:runtime;
   assert.equal(await checkReview(env,gh(),'inspect',now),comment);
+  assert.equal(await checkReview(env,gh(),'baseline',now),comment);
+  await assert.rejects(checkReview(env,gh({...review,comment:''}),'baseline',now),/environment_review/);
   for(const e of [{GITHUB_RUN_ATTEMPT:'2'},{GITHUB_REF_PROTECTED:'false'},{CONTROL_SHA:'f'.repeat(40)},{GITHUB_TRIGGERING_ACTOR:'other'}])
     await assert.rejects(checkReview({...env,...e},gh(),'inspect',now));
   await assert.rejects(checkReview(env,gh({...review,comment:''}),'inspect',now));
@@ -98,6 +141,6 @@ test('protected readback cannot upload release evidence, mutate or obtain a SQL 
   const source=readFileSync(workflow,'utf8'), parsed=parse(source);
   assert.deepEqual(parsed.on.workflow_dispatch.inputs.operation.options,['verify-reader']);
   assert.equal(parsed.jobs.credential.environment,'production');
-  assert.deepEqual([...source.matchAll(/secrets\.([A-Z_]+)/g)].map(x=>x[1]),['PLANETSCALE_API_TOKEN','PLANETSCALE_RESTORE_API_TOKEN']);
+  assert.deepEqual([...source.matchAll(/secrets\.([A-Z_]+)/g)].map(x=>x[1]),['PLANETSCALE_API_TOKEN','PLANETSCALE_API_TOKEN','PLANETSCALE_RESTORE_API_TOKEN']);
   assert.doesNotMatch(source,/upload-artifact|workflow_call|contents: write|pg_restore|DATABASE_URL/);
 });
