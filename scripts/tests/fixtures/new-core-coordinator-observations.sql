@@ -1,12 +1,14 @@
+BEGIN;
 DO $fixture$
 BEGIN
-  IF current_database() <> 'lythaus_auth_test_erasure' OR current_setting('cluster_name') <> 'disposable-erasure' THEN
+  IF current_database() <> 'lythaus_auth_test_erasure' OR current_setting('cluster_name') <> 'disposable-erasure'
+     OR session_user <> 'lythaus_migrations' OR current_user <> session_user
+     OR (SELECT rolsuper OR rolcreaterole FROM pg_roles WHERE rolname=current_user) THEN
     RAISE EXCEPTION 'coordinator fixture requires disposable PostgreSQL';
   END IF;
 END
 $fixture$;
 
-CREATE ROLE lythaus_auth_acceptance NOLOGIN NOINHERIT;
 GRANT USAGE ON SCHEMA system TO lythaus_auth_acceptance;
 GRANT SELECT (id,release_sha,candidate_worker,candidate_version,candidate_uploaded_at,candidate_staged_at,
               created_at,expires_at,status,context_lookup_hmac,context_ciphertext,context_encryption_key_version,
@@ -78,3 +80,4 @@ GRANT SELECT ON system.acceptance_mail_observations,system.acceptance_verificati
 GRANT SELECT (action,target_id,correlation_id,created_at,metadata),
       INSERT (id,action,target_type,target_id,reason_code,correlation_id,metadata)
 ON system.acceptance_audit TO lythaus_auth_acceptance;
+COMMIT;

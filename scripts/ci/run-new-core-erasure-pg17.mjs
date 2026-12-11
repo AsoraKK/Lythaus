@@ -181,7 +181,26 @@ async function rehearsal(port, password, reduced, containerId) {
       assert.equal(git('hash-object','--path',module,module),'881a43c59bfe07ddf1b7fbd97fd2ed0fd1c0d6ac');
       assert.equal(git('hash-object','--path',harness,harness),'8b058e8728ee2aad42d413ad23a500ac12ff3057');
       git('diff','--quiet','HEAD','--','apps','packages','package-lock.json',':(exclude)'+module,':(exclude)'+harness);
-      await root.query(read('scripts/tests/fixtures/new-core-coordinator-observations.sql'));
+      await root.query(read('scripts/tests/fixtures/new-core-coordinator-owners.sql'));
+      const migrationPassword=secret();
+      await root.query("ALTER ROLE lythaus_migrations LOGIN PASSWORD '"+migrationPassword+"'");
+      const migration=await connect({...config,user:'lythaus_migrations',password:migrationPassword});
+      try {
+        await migration.query(read('scripts/tests/fixtures/new-core-coordinator-observations.sql'));
+      } finally { await migration.end(); }
+      const {rows:[views]}=await root.query(`WITH scoped AS (
+        SELECT * FROM pg_class WHERE relnamespace='system'::regnamespace AND relkind='v'
+          AND relname IN ('acceptance_mail_observations','acceptance_verifications','acceptance_mail_discrepancies',
+                          'acceptance_resets','acceptance_accounts','acceptance_audit')
+      ), rights AS (
+        SELECT c.relowner,a.grantee FROM scoped c CROSS JOIN LATERAL aclexplode(c.relacl) a UNION ALL
+        SELECT c.relowner,a.grantee FROM scoped c JOIN pg_attribute col ON col.attrelid=c.oid
+          CROSS JOIN LATERAL aclexplode(col.attacl) a
+      ) SELECT count(*)::int AS installed,
+        bool_and(relowner='lythaus_migrations'::regrole AND coalesce('security_barrier=true'=ANY(reloptions), false)) AS owned_barriers,
+        NOT EXISTS (SELECT FROM rights WHERE grantee NOT IN (relowner,'lythaus_auth_acceptance'::regrole)) AS scoped_acl
+      FROM scoped`);
+      assert.deepEqual(views,{installed:6,owned_barriers:true,scoped_acl:true});
       const user = 'fixture_v3_coordinator';
       await root.query("CREATE ROLE "+user+" LOGIN NOINHERIT PASSWORD '"+coordinatorPassword+"'");
       await root.query('GRANT lythaus_auth_acceptance TO '+user+' WITH INHERIT TRUE, SET FALSE, ADMIN FALSE');
