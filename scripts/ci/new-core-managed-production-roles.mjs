@@ -146,6 +146,44 @@ export const inspectInitialPrivateDelivery = (env, dependencies) => inspectAdmin
 export const inspectInitialForecast = (env, dependencies) => inspectAdminCredential(env,'forecast',dependencies);
 export const inspectDirectAdmin = (env, dependencies) => inspectAdminCredential(env,'direct',dependencies);
 
+export async function withReadOnlyMigrationOwner(env, inspect, {
+  target=destination, fetchImpl=fetch, parseTarget=branchQualifiedDatabaseTarget,
+  createClient=async config=>new (await import('pg')).default.Client(config), verifyPeer=verifiedOriginIssuers,
+}={}) {
+  const owner='lythaus_migrations';
+  const auth = planetScaleServiceTokenAuthorizationHeader(env.PLANETSCALE_API_TOKEN);
+  await verifyProviderPrimary(target,auth,fetchImpl);
+  const raw = env.LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL;
+  const parsed = parseTarget(raw);
+  requireEvidence(Boolean(new URL(raw).password) && parsed.role === owner && parsed.branchId === TARGET.branch
+    && parsed.sqlDatabaseName === 'postgres' && parsed.originFingerprint === TARGET.origin && parsed.origin.port === 5432);
+  const client = await createClient({...adminDatabaseConnectionConfig(raw),
+    options:'-c default_transaction_read_only=on -c search_path=pg_catalog',
+    statement_timeout:15000, query_timeout:17000, connectionTimeoutMillis:10000});
+  let connectionFailed = false;
+  client.on('error', () => { connectionFailed = true; });
+  let result;
+  try {
+    await client.connect();
+    verifyPeer(client.connection.stream,parsed.origin.host);
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const {rows} = await client.query(`SELECT current_database()='postgres' AND NOT pg_is_in_recovery()
+      AND current_setting('server_version_num')::int/10000=17 AND current_user=session_user AND current_user=$1
+      AND $2=ANY(regexp_split_to_array(current_setting('cluster_name'),'[^a-z0-9]+'))
+      AND current_setting('transaction_read_only')='on' AS primary_session,
+      rolcanlogin AND rolvaliduntil='infinity'::timestamptz
+      AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR rolinherit)
+      AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member=r.oid)
+      AND NOT pg_has_role(current_user,'postgres','SET') AS scoped_migration_owner
+      FROM pg_roles r WHERE rolname=current_user`,[owner,TARGET.branch]);
+    requireEvidence(rows.length === 1 && rows[0].primary_session === true && rows[0].scoped_migration_owner === true);
+    result=await inspect(client);
+    await client.query('ROLLBACK');
+  } finally {await client.end();}
+  requireEvidence(!connectionFailed);
+  return result;
+}
+
 export async function inspectInitialMigrationGrantor(env,{
   target = destination, fetchImpl = fetch, parseTarget = branchQualifiedDatabaseTarget,
   createClient = async config => new (await import('pg')).default.Client(config), verifyPeer = verifiedOriginIssuers,
@@ -160,37 +198,11 @@ export async function inspectInitialMigrationGrantor(env,{
     requireEvidence(await verifyCustody(env,target.initialAdminPrivateDelivery,pin.roleId)
       && await verifySource(env,proposal,identity)
       && await verifySource(env,proposal,identity,undefined,'after'));
-    const auth = planetScaleServiceTokenAuthorizationHeader(env.PLANETSCALE_API_TOKEN);
-    await verifyProviderPrimary(target,auth,fetchImpl);
-    const raw = env.LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL;
-    const parsed = parseTarget(raw);
-    requireEvidence(Boolean(new URL(raw).password) && parsed.role === owner && parsed.branchId === TARGET.branch
-      && parsed.sqlDatabaseName === 'postgres' && parsed.originFingerprint === TARGET.origin && parsed.origin.port === 5432);
-    const client = await createClient({...adminDatabaseConnectionConfig(raw),
-      options:'-c default_transaction_read_only=on -c search_path=pg_catalog',
-      statement_timeout:15000, query_timeout:17000, connectionTimeoutMillis:10000});
-    let connectionFailed = false;
-    client.on('error', () => { connectionFailed = true; });
-    try {
-      await client.connect();
-      verifyPeer(client.connection.stream,parsed.origin.host);
-      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-      const {rows} = await client.query(`SELECT current_database()='postgres' AND NOT pg_is_in_recovery()
-        AND current_setting('server_version_num')::int/10000=17 AND current_user=session_user AND current_user=$1
-        AND $2=ANY(regexp_split_to_array(current_setting('cluster_name'),'[^a-z0-9]+'))
-        AND current_setting('transaction_read_only')='on' AS primary_session,
-        rolcanlogin AND rolvaliduntil='infinity'::timestamptz
-        AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR rolinherit)
-        AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member=r.oid)
-        AND NOT pg_has_role(current_user,'postgres','SET') AS scoped_migration_owner
-        FROM pg_roles r WHERE rolname=current_user`,[owner,TARGET.branch]);
-      requireEvidence(rows.length === 1 && rows[0].primary_session === true && rows[0].scoped_migration_owner === true);
-      const actual = await readForecast(client,proposal.before);
+    await withReadOnlyMigrationOwner(env,async client=>{
+      const actual=await readForecast(client,proposal.before);
       requireEvidence(actual.databaseGrantor === 'postgres' && actual.schemaGrantor === owner && actual.columnGrantor === owner
         && sourceDigest('after',identity,actual) === sourceDigest('after',identity,proposal.after));
-      await client.query('ROLLBACK');
-    } finally { await client.end(); }
-    requireEvidence(!connectionFailed);
+    },{target,fetchImpl,parseTarget,createClient,verifyPeer});
     return {scope,passed:true,identity,owner,forecastDigest:sourceDigest('after',identity,proposal.after)};
   } catch {
     return {scope,passed:false};

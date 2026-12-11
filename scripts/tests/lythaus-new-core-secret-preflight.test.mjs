@@ -168,9 +168,18 @@ test('workflow is dispatch-only, gated, limited to read permissions and injects 
   const secretRefs = job => [...JSON.stringify(job).matchAll(/secrets\.([A-Z0-9_]+)/g)].map(match=>match[1]);
   const original = workflow.jobs['inspect-existing-inputs'];
   const delivery = workflow.jobs['inspect-initial-production-admin'];
-  assert.deepEqual(Object.keys(workflow.jobs),['verify-gate','inspect-existing-inputs','inspect-production-roles','inspect-managed-production-roles','inspect-service-logins','inspect-initial-production-admin','inspect-initial-production-admin-grants']);
+  assert.deepEqual(Object.keys(workflow.jobs),['verify-gate','inspect-existing-inputs','inspect-production-roles','inspect-managed-production-roles','inspect-service-logins','inspect-runtime-get-grantor','inspect-initial-production-admin','inspect-initial-production-admin-grants']);
   assert.deepEqual(workflow.on.workflow_dispatch.inputs.inspection.options,
-    ['schema-preflight','installed-production-roles','managed-production-roles','initial-production-admin','initial-production-admin-delivery','initial-production-admin-forecast','initial-production-admin-migration-grantor','post-stage-3-direct-admin','production-service-logins']);
+    ['schema-preflight','installed-production-roles','managed-production-roles','initial-production-admin','initial-production-admin-delivery','initial-production-admin-forecast','initial-production-admin-migration-grantor','post-stage-3-direct-admin','production-service-logins','runtime-get-grantor-forecast']);
+  const forecast=workflow.jobs['inspect-runtime-get-grantor'];
+  assert.equal(forecast.if,"inputs.inspection == 'runtime-get-grantor-forecast'");
+  assert.equal(forecast.needs,'verify-gate');
+  assert.equal(forecast.environment,'production');
+  assert.deepEqual(secretRefs(forecast),['PLANETSCALE_API_TOKEN','LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL']);
+  const review=forecast.steps.findIndex(step=>step.run?.includes('requireApproval:true'));
+  const inspection=forecast.steps.findIndex(step=>secretRefs(step).length);
+  assert.ok(review>=0 && inspection>review);
+  assert.equal(forecast.steps[inspection].run,'node scripts/ci/new-core-runtime-get-grantor.mjs');
   const serviceJob=workflow.jobs['inspect-service-logins'];
   assert.equal(serviceJob.environment,'production');
   assert.equal(serviceJob.needs,'verify-gate');
@@ -224,7 +233,7 @@ test('inspection modes are dispatch-only and isolate their respective secret inp
   assert.equal(choice.default,'schema-preflight');
   assert.equal(choice.required,false);
   assert.deepEqual(choice.options,['schema-preflight','installed-production-roles','managed-production-roles',
-    'initial-production-admin','initial-production-admin-delivery','initial-production-admin-forecast','initial-production-admin-migration-grantor','post-stage-3-direct-admin','production-service-logins']);
+    'initial-production-admin','initial-production-admin-delivery','initial-production-admin-forecast','initial-production-admin-migration-grantor','post-stage-3-direct-admin','production-service-logins','runtime-get-grantor-forecast']);
   assert.deepEqual(refs(workflow.jobs['verify-gate']),[]);
   assert.equal(production.if, "inputs.inspection == 'installed-production-roles'");
   assert.equal(production.needs, 'verify-gate');
@@ -241,7 +250,7 @@ test('inspection modes are dispatch-only and isolate their respective secret inp
   const grants = workflow.jobs['inspect-initial-production-admin-grants'];
   assert.equal(grants.if, "inputs.inspection == 'initial-production-admin'");
   assert.deepEqual(Object.keys(workflow.jobs).sort(),['verify-gate','inspect-existing-inputs','inspect-production-roles',
-    'inspect-managed-production-roles','inspect-service-logins','inspect-initial-production-admin','inspect-initial-production-admin-grants'].sort());
+    'inspect-managed-production-roles','inspect-service-logins','inspect-runtime-get-grantor','inspect-initial-production-admin','inspect-initial-production-admin-grants'].sort());
   {
     const job = grants;
     assert.equal(job.needs,'verify-gate');
