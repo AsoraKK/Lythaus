@@ -223,6 +223,8 @@ test('the authenticated reader requests only new-core metadata and requires a pr
     assert.deepEqual(visited,new Set(paths.keys()));return assessment;
   }
   assert.deepEqual((await read()).blockers,f.nativeAssessment.blockers);
+  assert.equal((await read()).backup.startedAt,nativeInputs().backup.started_at);
+  assert.equal((await read(raw=>delete raw.backup.started_at)).backup.startedAt,null);
   for (const change of [
     n=>{n.branch.deletion_protected=false;},n=>{n.backup.protected=false;},n=>{n.backup.state='pending';},
     n=>{n.backup.expires_at=time('09:59');},n=>{n.restoreEvidenceRecord.sourceBranch.id='vqa2g2xc9wsl';},

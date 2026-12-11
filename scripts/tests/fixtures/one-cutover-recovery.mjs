@@ -22,7 +22,7 @@ function nativeInputs() {
   artifact.sha256 = hash(artifact.bytes);
   const branch = { id:destination.branchId, name:'main', kind:'postgresql', state:'ready', ready:true, production:true,
     deleted_at:null, deletion_protected:true };
-  const backup = { id:'newbackup123', state:'success', created_at:time('06:00'), completed_at:time('08:00'),
+  const backup = { id:'newbackup123', state:'success', created_at:time('06:00'), started_at:time('06:01'),completed_at:time('08:00'),
     expires_at:expiry, protected:true, deleted_at:null, database_branch:{id:branch.id,name:'main',deleted_at:null} };
   const record = { schemaVersion:'lythaus-0021-restore-evidence-v1', sourceBranch:{id:branch.id,name:'main'},
     selectedBackupId:backup.id, restoredBranch:{id:'nativetgt123',state:'ready',createdAt:time('08:06')},
@@ -88,7 +88,9 @@ function fixture(change = () => {}) {
   const packet = Buffer.from(JSON.stringify(p)), packetSha256 = hash(packet);
   const comments = oneCutoverApprovalComments({...p,packetSha256});
   const approve = (id,comment,approvedAt) => ({id,ownerId:owner,environmentId,state:'approved',comment,approvedAt});
-  return { context:{...context}, now, nativeAssessment:assessPlanetScaleBackupEvidence(native), packet, packetSha256,
+  const nativeAssessment=assessPlanetScaleBackupEvidence(native);
+  nativeAssessment.backup.startedAt=native.backup.started_at;
+  return { context:{...context}, now, nativeAssessment, packet, packetSha256,
     evidenceReview:{id:100, reviewerId:p.reviewerId,comment:oneCutoverEvidenceReviewComment(packetSha256),reviewedAt:time('08:50')},
     approvals:[approve(101,comments.risk,time('09:05')), approve(102,comments.cutover,time('09:10'))] };
 }
