@@ -204,6 +204,26 @@ async function rehearsal(port, password, reduced, containerId) {
       const user = 'fixture_v3_coordinator';
       await root.query("CREATE ROLE "+user+" LOGIN NOINHERIT PASSWORD '"+coordinatorPassword+"'");
       await root.query('GRANT lythaus_auth_acceptance TO '+user+' WITH INHERIT TRUE, SET FALSE, ADMIN FALSE');
+      const {checkCoordinatorFixture}=await import('../tests/fixtures/new-core-coordinator-boundary.mjs');
+      const observer=await connect({...config,user,password:coordinatorPassword});
+      try {
+        const verify=()=>checkCoordinatorFixture(observer,observation);
+        await verify();
+        for (const [change,undo,reason] of [
+          ['GRANT lythaus_admin TO '+user,'REVOKE lythaus_admin FROM '+user,/coordinator login boundary/],
+          ['GRANT SELECT(id) ON system.audit_events TO lythaus_auth_acceptance',
+            'REVOKE SELECT(id) ON system.audit_events FROM lythaus_auth_acceptance',/coordinator grants changed/],
+          ['ALTER VIEW system.acceptance_accounts SET (security_barrier=false)',
+            'ALTER VIEW system.acceptance_accounts SET (security_barrier=true)',/coordinator views changed/],
+          ['GRANT SELECT ON system.transactional_email_outbox TO PUBLIC',
+            'REVOKE SELECT ON system.transactional_email_outbox FROM PUBLIC',/coordinator raw data exposure/],
+        ]) {
+          await root.query(change);
+          try { await assert.rejects(verify,reason); } finally { await root.query(undo); }
+        }
+        await verify();
+        console.log('Verified dedicated coordinator, 76 grants, six views and four rejected drift cases');
+      } finally { await observer.end(); }
       env.ERASURE_FIXTURE_LOGINS=JSON.stringify({...logins,lythaus_auth_acceptance:{user,password:coordinatorPassword}});
       env.CUTOVER_CONTROL_ROOT = process.cwd();
       test('--test-name-pattern=real coordinator',resolve(dir,harness));

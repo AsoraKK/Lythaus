@@ -38,9 +38,12 @@ WITH relations AS (
 SELECT 'reviewed grant' AS category, kind, object, privilege, true AS expected, actual FROM asserted
 UNION ALL SELECT 'protected data','table',object,privilege,expected,actual FROM sensitive
 UNION ALL SELECT 'protected data','routine','identity.bootstrap_first_administrator','EXECUTE',false,
-  has_function_privilege(current_user,'identity.bootstrap_first_administrator(uuid,bytea,uuid,text)','EXECUTE')
+  has_function_privilege(current_user,(SELECT p.oid FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+    WHERE n.nspname='identity' AND p.proname='bootstrap_first_administrator'
+      AND oidvectortypes(p.proargtypes)='uuid, bytea, uuid, text'),'EXECUTE')
 UNION ALL SELECT 'credential boundary','column','identity.email_credentials.password_hash','SELECT',
-  $1 IN ('lythaus_runtime','lythaus_jobs'),has_column_privilege(current_user,'identity.email_credentials','password_hash','SELECT')
+  $1 IN ('lythaus_runtime','lythaus_jobs'),has_column_privilege(current_user,
+    (SELECT oid FROM relations WHERE nspname='identity' AND relname='email_credentials'),'password_hash','SELECT')
 UNION ALL SELECT 'hold boundary','table','privacy.legal_holds','SELECT',$1='lythaus_privacy',
   has_table_privilege(current_user,r.oid,'SELECT') FROM relations r WHERE r.nspname='privacy' AND r.relname='legal_holds'
 UNION ALL SELECT 'deletion inventory','table',format('%I.%I',r.nspname,r.relname),p.privilege,
