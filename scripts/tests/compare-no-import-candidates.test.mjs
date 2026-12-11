@@ -42,7 +42,7 @@ function fixture() {
   for (const worker of new Set(manifest.bindings.map(row => row.worker))) {
     i++;
     const {sourceSha,workerId,schemaExpectation} = servingPins(worker);
-    const pin = {sourceSha,workerId,sourceVersion:plan.rollback.servingVersionsAtInspection[worker],
+    const pin = {sourceSha,workerId,sourceDeploymentId:uuid(i+400),sourceVersion:plan.rollback.servingVersionsAtInspection[worker],
       candidateVersion:uuid(i+300),candidateSha:review.releaseSha};
     review.workers[worker] = pin;
     const backends = plane => manifest.bindings.filter(row=>row.worker===worker).map(row=>({name:row.binding,type:'hyperdrive',
@@ -51,7 +51,9 @@ function fixture() {
     const stable = {mode:'modules',moduleSha256:hash('bundle'+worker),scriptRuntimeSha256:hash('runtime'+worker),
       configurationSha256:hash('configuration'+worker),schemaExpectation};
     const opaque = {type:'secret_text',name:'PRIVATE_BINDING',descriptorSha256:hash('secret-metadata')};
-    observed.workers[worker] = {workerId:pin.workerId,
+    const exposure = {deploymentId:pin.sourceDeploymentId,versions:[{version_id:pin.sourceVersion,percentage:100}],
+      workersDev:false,previewsEnabled:false};
+    observed.workers[worker] = {workerId:pin.workerId,beforeExposure:exposure,afterExposure:structuredClone(exposure),
       source:{...stable,sourceSha:pin.sourceSha,version:pin.sourceVersion,traffic:100,bindings:[opaque,...backends(plan.rollback)]},
       candidate:{...stable,sourceSha:pin.candidateSha,version:pin.candidateVersion,traffic:0,bindings:[...backends(plan.destination),{...opaque}]}};
   }
@@ -116,6 +118,14 @@ for (const [label,mutate] of Object.entries({
   'two matching projections of the wrong serving source': f=>{f.observed.workers[admin].source.sourceSha = f.review.workers[admin].sourceSha = 'b'.repeat(40);},
   'wrong candidate source': f=>{f.observed.workers[admin].candidate.sourceSha = '1'.repeat(40);},
   'serving candidate': f=>{f.observed.workers[admin].candidate.traffic = 1;},
+  'overridable zero-percent candidate': f=>{const r=f.observed.workers[admin];r.afterExposure.versions.push({version_id:r.candidate.version,percentage:0});},
+  'third version in source deployment': f=>{f.observed.workers[admin].beforeExposure.versions.push({version_id:uuid(90),percentage:0});},
+  'same serving version redeployed': f=>{f.observed.workers[admin].afterExposure.deploymentId=uuid(90);},
+  'another Worker deployment reused': f=>{const shared=f.review.workers[jobs].sourceDeploymentId;f.review.workers[admin].sourceDeploymentId=shared;
+    for(const when of ['beforeExposure','afterExposure']) f.observed.workers[admin][when].deploymentId=shared;},
+  'preview URLs enabled after upload': f=>{f.observed.workers[admin].afterExposure.previewsEnabled=true;},
+  'workers.dev ingress enabled before upload': f=>{f.observed.workers[jobs].beforeExposure.workersDev=true;},
+  'unobserved preview configuration': f=>{delete f.observed.workers[admin].afterExposure.previewsEnabled;},
   'split source traffic': f=>{f.observed.workers[admin].source.traffic = 99;},
   'different runtime': f=>{f.observed.workers[admin].candidate.scriptRuntimeSha256 = hash('runtime drift');},
   'different mode': f=>{f.observed.workers[admin].candidate.mode = 'service-worker';},

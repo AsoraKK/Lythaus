@@ -129,17 +129,23 @@ export function compareNoImportCandidates(review, observed, plan = transition) {
     && surfaceDigests.every(name => digest(review.surfaces[name]))
     && isDeepStrictEqual(observed.beforeSurfaces,review.surfaces) && isDeepStrictEqual(observed.afterSurfaces,review.surfaces), 'surface_drift');
   keys(review.workers,workers); keys(observed.workers,workers);
-  const scriptIds = new Set(), versionIds = new Set();
+  const scriptIds = new Set(), versionIds = new Set(), deploymentIds = new Set();
   for (const worker of workers) {
     const pin = review.workers[worker], record = observed.workers[worker];
     const moduleChange = Object.hasOwn(pin,'moduleCompatibility');
-    keys(pin,['workerId','sourceVersion','sourceSha','candidateVersion','candidateSha',...(moduleChange ? ['moduleCompatibility'] : [])]);
-    keys(record,['workerId','source','candidate',...(moduleChange ? ['compatibilityReceipt'] : [])]);
+    keys(pin,['workerId','sourceDeploymentId','sourceVersion','sourceSha','candidateVersion','candidateSha',...(moduleChange ? ['moduleCompatibility'] : [])]);
+    keys(record,['workerId','beforeExposure','afterExposure','source','candidate',...(moduleChange ? ['compatibilityReceipt'] : [])]);
     const {source,candidate} = record;
     keys(source,versionFields); keys(candidate,versionFields);
     const baseline = servingPins(worker);
     check(pin.sourceVersion === plan.rollback.servingVersionsAtInspection[worker]
       && pin.sourceSha === baseline.sourceSha && pin.workerId === baseline.workerId, 'source_baseline');
+    const exposure = {deploymentId:pin.sourceDeploymentId,versions:[{version_id:pin.sourceVersion,percentage:100}],
+      workersDev:false,previewsEnabled:false};
+    check(uuid.test(pin.sourceDeploymentId) && !deploymentIds.has(pin.sourceDeploymentId)
+      && isDeepStrictEqual(record.beforeExposure,exposure) && isDeepStrictEqual(record.afterExposure,exposure),
+    'stage_exposure');
+    deploymentIds.add(pin.sourceDeploymentId);
     check(isDeepStrictEqual(source.schemaExpectation,baseline.schemaExpectation)
       && isDeepStrictEqual(candidate.schemaExpectation,baseline.schemaExpectation),'schema_expectation');
     check(id(pin.workerId) && pin.workerId === record.workerId && !scriptIds.has(pin.workerId)
