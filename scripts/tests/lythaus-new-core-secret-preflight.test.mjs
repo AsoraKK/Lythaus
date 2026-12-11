@@ -35,6 +35,27 @@ function githubFixture() {
     return Response.json(address.includes('/approvals') ? approvals : address.includes('deployment-branch-policies') ? policies : gate);
   }};
 }
+test('Runtime GET readback rejects a different login, workflow, main revision or missing production review before opening SQL',async()=>{
+  const env={...context(),GITHUB_JOB:'inspect-runtime-get-readback',REQUESTED_INSPECTION:'runtime-get-readback',
+    GITHUB_WORKFLOW_SHA:'a'.repeat(40),GITHUB_WORKFLOW_REF:repository+'/.github/workflows/lythaus-new-core-secret-preflight.yml@refs/heads/main'};
+  const github=githubFixture();
+  const calls=[];
+  const deps={fetchImpl:async(address,init)=>{
+    calls.push(address);
+    if (address.endsWith('/git/ref/heads/main')) return Response.json({ref:'refs/heads/main',object:{sha:'b'.repeat(40)}});
+    return github.fetchImpl(address,init);
+  },createClient(){assert.fail('Runtime connection opened before admission');}};
+  await assert.rejects(inspectServiceLogin('lythaus_jobs',env,deps),/job_context/);
+  await assert.rejects(inspectServiceLogin('lythaus_runtime',{...env,GITHUB_WORKFLOW_SHA:'b'.repeat(40)},deps),/job_context/);
+  await assert.rejects(inspectServiceLogin('lythaus_runtime',{...env,REQUESTED_INSPECTION:'runtime-get-grantor-forecast'},deps),/job_context/);
+  assert.equal(calls.length,0);
+  await assert.rejects(inspectServiceLogin('lythaus_runtime',env,deps),/protected_main_changed/);
+  await assert.rejects(inspectServiceLogin('lythaus_runtime',{...env,GITHUB_JOB:'inspect-runtime-get-grantor',
+    REQUESTED_INSPECTION:'runtime-get-grantor-forecast'},deps),/protected_main_changed/);
+  assert.ok(calls.every(address=>address.startsWith('https://api.github.com/')));
+  github.approvals.length=0;
+  await assert.rejects(inspectServiceLogin('lythaus_runtime',env,deps),/owner_review_not_recorded/);
+});
 test('service credentials require owner review, matching provider identity, hostname-verified TLS and read-only SQL',async()=>{
   const host='aws-eu-central-1-2.pg.psdb.cloud', branch='xwkb9quljkzd', id='hmrt4jathnoj';
   const username='pscale_api_'+id+'.'+branch;
@@ -168,18 +189,31 @@ test('workflow is dispatch-only, gated, limited to read permissions and injects 
   const secretRefs = job => [...JSON.stringify(job).matchAll(/secrets\.([A-Z0-9_]+)/g)].map(match=>match[1]);
   const original = workflow.jobs['inspect-existing-inputs'];
   const delivery = workflow.jobs['inspect-initial-production-admin'];
-  assert.deepEqual(Object.keys(workflow.jobs),['verify-gate','inspect-existing-inputs','inspect-production-roles','inspect-managed-production-roles','inspect-service-logins','inspect-runtime-get-grantor','inspect-initial-production-admin','inspect-initial-production-admin-grants']);
+  assert.deepEqual(Object.keys(workflow.jobs),['verify-gate','inspect-existing-inputs','inspect-production-roles','inspect-managed-production-roles','inspect-service-logins','inspect-runtime-get-grantor','inspect-runtime-get-readback','inspect-initial-production-admin','inspect-initial-production-admin-grants']);
   assert.deepEqual(workflow.on.workflow_dispatch.inputs.inspection.options,
-    ['schema-preflight','installed-production-roles','managed-production-roles','initial-production-admin','initial-production-admin-delivery','initial-production-admin-forecast','initial-production-admin-migration-grantor','post-stage-3-direct-admin','production-service-logins','runtime-get-grantor-forecast']);
+    ['schema-preflight','installed-production-roles','managed-production-roles','initial-production-admin','initial-production-admin-delivery','initial-production-admin-forecast','initial-production-admin-migration-grantor','post-stage-3-direct-admin','production-service-logins','runtime-get-grantor-forecast','runtime-get-readback']);
   const forecast=workflow.jobs['inspect-runtime-get-grantor'];
   assert.equal(forecast.if,"inputs.inspection == 'runtime-get-grantor-forecast'");
   assert.equal(forecast.needs,'verify-gate');
   assert.equal(forecast.environment,'production');
-  assert.deepEqual(secretRefs(forecast),['PLANETSCALE_API_TOKEN','LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL']);
+  const forecastSteps=forecast.steps.filter(step=>secretRefs(step).length);
+  assert.deepEqual(forecastSteps.map(secretRefs),[['PLANETSCALE_API_TOKEN','LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL'],
+    ['PLANETSCALE_API_TOKEN','LYTHAUS_NEW_CORE_RUNTIME_DATABASE_URL']]);
+  assert.equal(forecastSteps[1].run,'node scripts/ci/new-core-service-login-check.mjs lythaus_runtime');
+  assert.equal(forecastSteps[1]['continue-on-error'],undefined);
+  assert.equal(forecastSteps[1].if,undefined);
   const review=forecast.steps.findIndex(step=>step.run?.includes('requireApproval:true'));
   const inspection=forecast.steps.findIndex(step=>secretRefs(step).length);
   assert.ok(review>=0 && inspection>review);
   assert.equal(forecast.steps[inspection].run,'node scripts/ci/new-core-runtime-get-grantor.mjs');
+  const getReadback=workflow.jobs['inspect-runtime-get-readback'];
+  assert.equal(getReadback.if,"inputs.inspection == 'runtime-get-readback'");
+  assert.equal(getReadback.environment,'production');
+  assert.equal(getReadback.needs,'verify-gate');
+  assert.deepEqual(secretRefs(getReadback),['PLANETSCALE_API_TOKEN','LYTHAUS_NEW_CORE_RUNTIME_DATABASE_URL']);
+  assert.equal(getReadback.steps[review].run,forecast.steps[review].run);
+  assert.equal(getReadback.steps[inspection].run,'node scripts/ci/new-core-service-login-check.mjs lythaus_runtime');
+  assert.deepEqual(secretRefs(getReadback.steps[inspection]),secretRefs(getReadback));
   const serviceJob=workflow.jobs['inspect-service-logins'];
   assert.equal(serviceJob.environment,'production');
   assert.equal(serviceJob.needs,'verify-gate');
@@ -233,7 +267,7 @@ test('inspection modes are dispatch-only and isolate their respective secret inp
   assert.equal(choice.default,'schema-preflight');
   assert.equal(choice.required,false);
   assert.deepEqual(choice.options,['schema-preflight','installed-production-roles','managed-production-roles',
-    'initial-production-admin','initial-production-admin-delivery','initial-production-admin-forecast','initial-production-admin-migration-grantor','post-stage-3-direct-admin','production-service-logins','runtime-get-grantor-forecast']);
+    'initial-production-admin','initial-production-admin-delivery','initial-production-admin-forecast','initial-production-admin-migration-grantor','post-stage-3-direct-admin','production-service-logins','runtime-get-grantor-forecast','runtime-get-readback']);
   assert.deepEqual(refs(workflow.jobs['verify-gate']),[]);
   assert.equal(production.if, "inputs.inspection == 'installed-production-roles'");
   assert.equal(production.needs, 'verify-gate');
@@ -250,7 +284,7 @@ test('inspection modes are dispatch-only and isolate their respective secret inp
   const grants = workflow.jobs['inspect-initial-production-admin-grants'];
   assert.equal(grants.if, "inputs.inspection == 'initial-production-admin'");
   assert.deepEqual(Object.keys(workflow.jobs).sort(),['verify-gate','inspect-existing-inputs','inspect-production-roles',
-    'inspect-managed-production-roles','inspect-service-logins','inspect-runtime-get-grantor','inspect-initial-production-admin','inspect-initial-production-admin-grants'].sort());
+    'inspect-managed-production-roles','inspect-service-logins','inspect-runtime-get-grantor','inspect-runtime-get-readback','inspect-initial-production-admin','inspect-initial-production-admin-grants'].sort());
   {
     const job = grants;
     assert.equal(job.needs,'verify-gate');
