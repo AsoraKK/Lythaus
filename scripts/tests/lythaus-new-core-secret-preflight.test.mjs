@@ -43,8 +43,11 @@ test('Runtime GET readback rejects a different login, workflow, main revision or
   },createClient(){assert.fail('Runtime connection opened before admission');}};
   await assert.rejects(inspectServiceLogin('lythaus_jobs',env,deps),/job_context/);
   await assert.rejects(inspectServiceLogin('lythaus_runtime',{...env,GITHUB_WORKFLOW_SHA:'b'.repeat(40)},deps),/job_context/);
+  await assert.rejects(inspectServiceLogin('lythaus_runtime',{...env,REQUESTED_INSPECTION:'runtime-get-grantor-forecast'},deps),/job_context/);
   assert.equal(calls.length,0);
   await assert.rejects(inspectServiceLogin('lythaus_runtime',env,deps),/protected_main_changed/);
+  await assert.rejects(inspectServiceLogin('lythaus_runtime',{...env,GITHUB_JOB:'inspect-runtime-get-grantor',
+    REQUESTED_INSPECTION:'runtime-get-grantor-forecast'},deps),/protected_main_changed/);
   assert.ok(calls.every(address=>address.startsWith('https://api.github.com/')));
   github.approvals.length=0;
   await assert.rejects(inspectServiceLogin('lythaus_runtime',env,deps),/owner_review_not_recorded/);
@@ -189,7 +192,12 @@ test('workflow is dispatch-only, gated, limited to read permissions and injects 
   assert.equal(forecast.if,"inputs.inspection == 'runtime-get-grantor-forecast'");
   assert.equal(forecast.needs,'verify-gate');
   assert.equal(forecast.environment,'production');
-  assert.deepEqual(secretRefs(forecast),['PLANETSCALE_API_TOKEN','LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL']);
+  const forecastSteps=forecast.steps.filter(step=>secretRefs(step).length);
+  assert.deepEqual(forecastSteps.map(secretRefs),[['PLANETSCALE_API_TOKEN','LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL'],
+    ['PLANETSCALE_API_TOKEN','LYTHAUS_NEW_CORE_RUNTIME_DATABASE_URL']]);
+  assert.equal(forecastSteps[1].run,'node scripts/ci/new-core-service-login-check.mjs lythaus_runtime');
+  assert.equal(forecastSteps[1]['continue-on-error'],undefined);
+  assert.equal(forecastSteps[1].if,undefined);
   const review=forecast.steps.findIndex(step=>step.run?.includes('requireApproval:true'));
   const inspection=forecast.steps.findIndex(step=>secretRefs(step).length);
   assert.ok(review>=0 && inspection>review);

@@ -23,6 +23,20 @@ const catalog = contract.slice(0,-ending.length) + `,
     WHERE item NOT IN (SELECT value::text FROM jsonb_array_elements($4::jsonb))) AS original_acl_sha256
 ` + ending;
 
+export async function canReadZeroRows(client, select) {
+  await client.query('SAVEPOINT read_probe');
+  try {
+    if ((await client.query(select)).rowCount !== 0) throw Error('unexpected_rows');
+  } catch (error) {
+    await client.query('ROLLBACK TO SAVEPOINT read_probe');
+    if (error.code !== '42501') throw error;
+    return false;
+  } finally {
+    await client.query('RELEASE SAVEPOINT read_probe');
+  }
+  return true;
+}
+
 export async function readRuntimeGetPermissions(client, pin) {
   if (pin.group !== group || pin.roleId !== 'ewk14m4mlqyx'
     || createHash('sha256').update(read('proposals/new-core-runtime-news-rewards-reads.sql.proposal')).digest('hex') !== packetSha256) {
@@ -34,14 +48,15 @@ export async function readRuntimeGetPermissions(client, pin) {
     || row.graph_sha256 !== pin.forecastGraphSha256 || row.original_acl_sha256 !== pin.classAclSha256) {
     throw Error('runtime_get_boundary_changed');
   }
-  if (row.packet_entries === 0 && row.grant_sha256 === pin.classAclSha256) {
-    return {status:'RUNTIME_GET_GRANTS_ABSENT',packetSha256};
-  }
-  if (row.packet_entries !== expectedEntries.length || row.grant_sha256 === pin.classAclSha256) throw Error('runtime_get_partial_grant');
+  const absent = row.packet_entries === 0 && row.grant_sha256 === pin.classAclSha256;
+  if (!absent && (row.packet_entries !== expectedEntries.length || row.grant_sha256 === pin.classAclSha256)) throw Error('runtime_get_partial_grant');
+  const expectedAccess = !absent;
   for (const [table,names] of Object.entries(columns)) {
-    const probe = await client.query('SELECT ' + names.join(',') + ' FROM ' + table + ' LIMIT 0');
-    if (probe.rowCount !== 0) throw Error('runtime_get_unexpected_rows');
+    const allowed = await canReadZeroRows(client,'SELECT ' + names.join(',') + ' FROM ' + table + ' LIMIT 0');
+    if (allowed !== expectedAccess) throw Error('runtime_get_effective_access_changed');
   }
+  if (absent) return {status:'RUNTIME_GET_GRANTS_ABSENT',packetSha256,aclSha256:row.grant_sha256,
+    membershipSha256:row.graph_sha256,deniedReads:Object.keys(columns).length};
   return {status:'RUNTIME_GET_GRANTS_VERIFIED_READ_ONLY',packetSha256,aclSha256:row.grant_sha256,
     membershipSha256:row.graph_sha256,schemaUsage:1,columnSelects:11};
 }

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import pg from 'pg';
 import { loadApprovedMigrations } from '../ci/planetscale-migration-manifest.mjs';
 import { inspectSession } from '../ci/new-core-service-login-check.mjs';
-import { readRuntimeGetPermissions } from '../ci/new-core-runtime-get-readback.mjs';
+import { canReadZeroRows, readRuntimeGetPermissions } from '../ci/new-core-runtime-get-readback.mjs';
 
 const url = new URL(process.env.SYNTHETIC_PG_URL);
 assert.equal(url.protocol,'postgresql:');
@@ -133,7 +133,17 @@ try {
     finally { await root.query('RESET ROLE'); }
   };
   try {
-    assert.equal((await readback()).status,'RUNTIME_GET_GRANTS_ABSENT');
+    const initial = await readback();
+    assert.equal(initial.status,'RUNTIME_GET_GRANTS_ABSENT');
+    assert.equal(initial.deniedReads,2);
+    assert.equal(initial.aclSha256,pin.classAclSha256);
+    assert.equal(initial.membershipSha256,pin.forecastGraphSha256);
+    await reader.query('BEGIN READ ONLY');
+    try {
+      await assert.rejects(canReadZeroRows(reader,'SELECT fixture_missing_column FROM pg_catalog.pg_class LIMIT 0'),{code:'42703'});
+      await assert.rejects(canReadZeroRows(reader,'SELECT 1'),/unexpected_rows/);
+      assert.equal(await canReadZeroRows(reader,'SELECT relname FROM pg_catalog.pg_class LIMIT 0'),true);
+    } finally { await reader.query('ROLLBACK'); }
     await runAsOwner('GRANT USAGE ON SCHEMA editorial TO lythaus_runtime');
     await assert.rejects(readback(),/runtime_get_partial_grant/);
     await runAsOwner(read('proposals/new-core-runtime-news-rewards-reads.sql.proposal'));
