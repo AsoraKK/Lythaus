@@ -90,7 +90,13 @@ async function trial(maximum) {
     const observer = await connect('observer');
     for (let i = 0; i < 4; i++) await connect('other_client');
     const source = Object.entries(commitments).flatMap(([role, size]) => Array(size).fill(role));
-    const accepted = (await Promise.all(source.map(admit))).filter(Boolean);
+    // Measure the steady-state ceiling independently of concurrent startup
+    // rejection. The full TLS admission below still launches every origin at once.
+    const accepted = [];
+    for (const role of source) {
+      const client=await admit(role);
+      if (client) accepted.push(client);
+    }
     assert.equal(accepted.length, Math.min(originSessions, maximum - 3 - 5));
     const workloadFailures = rejected.length;
     const work = Promise.all(accepted.map(client => client.query('SELECT pg_sleep(3)')));
@@ -116,7 +122,8 @@ async function trial(maximum) {
     } finally { await work; }
     receipt = { maximum, ordinary: maximum - 3, baselineIncludingObserver: 5, simultaneousRequested: source.length,
       admitted: accepted.length, simultaneouslyActive: active, workloadCapacityErrors: workloadFailures,
-      ordinaryEmergencyRequests: 3, ordinaryEmergencyAdmitted: emergency.length, ordinaryOverflowDenied: true };
+      ordinaryEmergencyRequests: 3, ordinaryEmergencyAdmitted: emergency.length, ordinaryOverflowDenied: true,
+      originEstablishment:'sequential',workloadObservation:'simultaneously_active' };
     if (full) {
       for (const c of [...accepted,...emergency]) {await c.end();clients.splice(clients.indexOf(c),1);}
       const client=user=>new pg.Client({...config,user});
@@ -129,6 +136,7 @@ async function trial(maximum) {
       assert.equal(result.status,'ORIGIN_AND_RESPONDER_OVERLAP_OBSERVED');
       assert.equal((await readCapacityPrimary(observer,result.responderPids,pin)).ordinaryUsed,5);
       receipt.responderOverlapVerifiedByPrimary=true;
+      receipt.concurrentOriginAdmission=result.connections;
       receipt.poolWaiterEvidence='SIMULATED_FOR_DISPOSABLE_POSTGRES_ONLY';
     }
   } finally {
