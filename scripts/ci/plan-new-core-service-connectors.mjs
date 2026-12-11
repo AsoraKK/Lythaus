@@ -60,6 +60,21 @@ export function planServiceConnectors(observation, now = Date.now()) {
       originSha256:destination.originSha256, tls:'verify-full', ca:caId, cachingDisabled:true, originConnectionLimit:5};
   });
   check(proposals.length === 3 && new Set(proposals.map(p => p.name)).size === 3, 'service_set_drift');
+  const coordinator = destination.authAcceptanceCoordinator;
+  const name = 'lythaus-new-core-production-auth-acceptance';
+  const roleId = coordinator.managedRoleId;
+  const login = roleId === null ? null : 'pscale_api_' + roleId;
+  check(roleId === null || (/^[a-z0-9]{12}$/.test(roleId) && !Object.values(destination.managedProductionRoles).some(p => p.roleId === roleId)
+    && roleId !== '1rggg2c6gwtc'), 'coordinator_login_not_dedicated');
+  const candidates = configs.filter(row => row.name.toLowerCase() === name || (login && row.origin.user.split('.')[0] === login));
+  check(candidates.length <= 1 && candidates.every(row => login && row.name === name && verified(row,login,5)
+    && !known.has(row.id)) && (coordinator.connectorId === null || candidates[0]?.id === coordinator.connectorId),
+    'coordinator_name_or_login_mismatch');
+  if (candidates.length) known.add(candidates[0].id);
+  const coordinatorPlan = {name,group:'lythaus_auth_acceptance',login:login && login + '.' + destination.branchId,
+    secret:'production/LYTHAUS_NEW_CORE_AUTH_ACCEPTANCE_DATABASE_URL',id:candidates[0]?.id ?? null,
+    status:!login ? 'AWAITING_DEDICATED_LOGIN' : candidates.length ? 'RECONCILE_EXISTING_BEFORE_ANY_WRITE' : 'ABSENT',
+    originSha256:destination.originSha256,tls:'verify-full',ca:caId,cachingDisabled:true,originConnectionLimit:5};
   for (const row of configs) {
     if (known.has(row.id)) continue;
     check(row.origin.user.endsWith('.' + rollback.branchId)
@@ -68,7 +83,7 @@ export function planServiceConnectors(observation, now = Date.now()) {
   }
   return {status:'READ_ONLY_PLAN', capturedAt, servingCapturedAt, databaseId:destination.databaseId,
     branchId:destination.branchId, database:transition.logicalDatabase, servingWorkers:workers.length,
-    sourceBindings:sourceBindings.length, proposals};
+    sourceBindings:sourceBindings.length, proposals, coordinatorPlan};
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

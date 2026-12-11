@@ -30,6 +30,10 @@ test('three absent production pools yield scoped plans and no mutation; previous
   assert.equal(plan.sourceBindings,6);
   assert.equal(plan.servingWorkers,4);
   assert.equal(plan.proposals.length,3);
+  assert.equal(plan.coordinatorPlan.status,'AWAITING_DEDICATED_LOGIN');
+  assert.equal(plan.coordinatorPlan.login,null);
+  assert.equal(plan.coordinatorPlan.originConnectionLimit,5);
+  assert.equal(plan.coordinatorPlan.name,'lythaus-new-core-production-auth-acceptance');
   assert.ok(plan.proposals.every(p => p.status === 'ABSENT' && p.id === null && p.tls === 'verify-full' && p.originConnectionLimit === 5));
   const p = plan.proposals[0];
   const candidate = pool('a'.repeat(32),p.name,p.login.split('.')[0],expectedOrigin.host,destination.branchId,5);
@@ -56,6 +60,7 @@ for (const [reason, change] of Object.entries({
   unbudgetedNewPool: v=>{v.configs.push({...v.configs.at(-1),id:'b'.repeat(32),name:'other'});v.total++;},
   duplicateLogin: v=>{const c=pool('a'.repeat(32),'lythaus-new-core-production-jobs','pscale_api_hmrt4jathnoj',expectedOrigin.host,destination.branchId,5);
     v.configs.push(c,{...c,id:'c'.repeat(32)});v.total+=2;},
+  coordinatorNameAlreadyInUse: v=>{v.configs[0].name='lythaus-new-core-production-auth-acceptance';},
   wrongCandidateCa: v=>{const c=pool('a'.repeat(32),'lythaus-new-core-production-jobs','pscale_api_hmrt4jathnoj',expectedOrigin.host,destination.branchId,5);
     v.configs.push({...c,ca:null});v.total++;},
 })) {

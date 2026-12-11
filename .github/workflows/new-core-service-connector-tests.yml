@@ -22,6 +22,10 @@ on:
       - 'scripts/tests/new-core-connection-capacity.pg17.mjs'
       - 'scripts/tests/new-core-serving-coordinator.pg17.mjs'
       - 'scripts/tests/fixtures/new-core-serving-coordinator-completion.patch'
+      - 'scripts/tests/fixtures/new-core-coordinator-*'
+      - 'scripts/tests/new-core-existing-read-routes.pg17.mjs'
+      - 'scripts/ci/plan-new-core-service-connectors.mjs'
+      - 'scripts/tests/plan-new-core-service-connectors.test.mjs'
       - 'scripts/tests/new-core-service-hyperdrive-*'
 permissions:
   contents: read
@@ -63,6 +67,15 @@ jobs:
           npm ci --prefix "$SERVING_COORDINATOR_CANDIDATE" --ignore-scripts --no-audit --no-fund
           "$SERVING_PUBLIC_WORKTREE/node_modules/.bin/playwright" install chromium
           node --experimental-strip-types scripts/ci/run-new-core-erasure-pg17.mjs --serving-coordinator
+      - name: Verify the serving Runtime GETs and the proposed coordinator release evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          export SERVING_PUBLIC_WORKTREE="$RUNNER_TEMP/serving-public"
+          node --experimental-strip-types scripts/ci/run-new-core-erasure-pg17.mjs --serving-runtime-gets
+          export COORDINATOR_V3_FIXTURE="$SERVING_PUBLIC_WORKTREE"
+          git -C "$COORDINATOR_V3_FIXTURE" apply --index "$GITHUB_WORKSPACE/scripts/tests/fixtures/new-core-coordinator-v3.patch" "$GITHUB_WORKSPACE/scripts/tests/fixtures/new-core-coordinator-v3-fixture.patch"
+          node --experimental-strip-types scripts/ci/run-new-core-erasure-pg17.mjs --coordinator-v3
       - name: Measure simultaneous PostgreSQL sessions with the dedicated coordinator pool
         run: |
           docker run --rm --network none --user postgres --read-only --tmpfs /tmp:rw,mode=1777 \

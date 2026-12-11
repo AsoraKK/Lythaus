@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import pg from 'pg';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { exportJWK, exportPKCS8, generateKeyPair } from 'jose';
 import { signAccessToken, uuidv7 } from '@lythaus/security';
 import { fixtureHost, localFixtureDns } from '../../packages/db/tests/transaction-socket-fixture.mjs';
-import worker from '../../apps/lythaus-public-api/src/index.ts';
+const source = process.env.RUNTIME_GET_SOURCE ?? fileURLToPath(new URL('../../', import.meta.url));
+const pg = createRequire(resolve(source,'package.json'))('pg');
+const { default: worker } = await import(pathToFileURL(resolve(source,'apps/lythaus-public-api/src/index.ts')).href);
 
 const runtime = 'lythaus_runtime';
 const newsTable = 'editorial.publications';
@@ -39,7 +43,7 @@ test('released news and rewards handlers against new-core Runtime permissions', 
   assert.deepEqual((await client.query('SELECT session_user AS session, current_user AS effective')).rows[0],
     { session: login.user, effective: login.user });
 
-  const config = JSON.parse(await readFile(new URL('../../apps/lythaus-public-api/wrangler.jsonc', import.meta.url), 'utf8'));
+  const config = JSON.parse(await readFile(resolve(source,'apps/lythaus-public-api/wrangler.jsonc'), 'utf8'));
   assert.equal(config.main, 'src/worker.ts');
   assert.ok(config.hyperdrive.some(binding => binding.binding === 'DB_APP_FRESH'));
   assert.equal(config.vars.ENVIRONMENT, 'production');
@@ -171,7 +175,7 @@ test('released news and rewards handlers against new-core Runtime permissions', 
       assert.equal(exposed.rowCount, 0, 'unexpected editorial authority through schema USAGE');
       await expectDenied(redeemPath, 'INSERT INTO', rewardTable, 'POST');
     });
-    await t.test('separate existing redemption POST needs five INSERT columns; GET proposal supplies none', async () => {
+    await t.test('separate existing redemption POST needs five INSERT columns; GET proposal supplies none', {skip: Boolean(process.env.RUNTIME_GET_SOURCE)}, async () => {
       const clause = 'INSERT (' + redeemColumns.join(',') + ') ON ' + rewardTable;
       const writeProposal = await readFile(new URL('../../database/planetscale/proposals/new-core-runtime-reward-redemption.sql.proposal', import.meta.url), 'utf8');
       await operator.query(writeProposal);

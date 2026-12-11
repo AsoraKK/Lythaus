@@ -26,6 +26,8 @@ const database = 'lythaus_auth_test_erasure';
 const marker = 'disposable-erasure';
 const fourPoolOnly = process.argv.includes('--four-pool');
 const coordinatorOnly = process.argv.includes('--serving-coordinator');
+const coordinatorV3 = process.argv.includes('--coordinator-v3');
+const servingRuntimeGets = process.argv.includes('--serving-runtime-gets');
 const physicalOnly = process.argv.includes('--physical-service-only');
 const read = path => readFileSync(path, 'utf8');
 const readSql = file => read('database/planetscale/' + file);
@@ -152,12 +154,40 @@ async function rehearsal(port, password, reduced, containerId) {
     const test = (...args) => execFileSync(process.execPath,
       ['--experimental-strip-types', '--experimental-test-module-mocks', '--test', ...args],
       { env, stdio: 'inherit', windowsHide: true });
+    if (servingRuntimeGets) {
+      const dir = process.env.SERVING_PUBLIC_WORKTREE;
+      assert.ok(dir, 'expected the serving Public checkout');
+      assert.equal(execFileSync('git',['-C',dir,'rev-parse','HEAD'],{encoding:'utf8'}).trim(),'2961ad91f9ad62ff3276f87195b0a7a821b559e1');
+      execFileSync('git',['-C',dir,'diff','--quiet','HEAD','--','apps/lythaus-public-api/src','apps/lythaus-public-api/wrangler.jsonc','packages','package-lock.json']);
+      env.RUNTIME_GET_SOURCE=dir;
+      test('scripts/tests/new-core-existing-read-routes.pg17.mjs');
+      return;
+    }
     if (physicalOnly) {
       test('scripts/tests/new-core-native-service-paths.pg17.mjs','scripts/tests/new-core-physical-service.pg17.mjs');
       return;
     }
     if (coordinatorOnly) {
       test('scripts/tests/new-core-serving-coordinator.pg17.mjs');
+      return;
+    }
+    if (coordinatorV3) {
+      const dir = process.env.COORDINATOR_V3_FIXTURE;
+      assert.ok(dir, 'expected patched coordinator fixture checkout');
+      const git = (...args) => execFileSync('git',['-C',dir,...args],{encoding:'utf8'}).trim();
+      assert.equal(git('rev-parse','HEAD'),'2961ad91f9ad62ff3276f87195b0a7a821b559e1');
+      const module = 'apps/lythaus-auth-acceptance-coordinator/src/index.ts';
+      const harness = 'apps/lythaus-public-api/tests/auth-journey.postgres.mjs';
+      assert.equal(git('hash-object','--path',module,module),'881a43c59bfe07ddf1b7fbd97fd2ed0fd1c0d6ac');
+      assert.equal(git('hash-object','--path',harness,harness),'8b058e8728ee2aad42d413ad23a500ac12ff3057');
+      git('diff','--quiet','HEAD','--','apps','packages','package-lock.json',':(exclude)'+module,':(exclude)'+harness);
+      await root.query(read('scripts/tests/fixtures/new-core-coordinator-observations.sql'));
+      const user = 'fixture_v3_coordinator';
+      await root.query("CREATE ROLE "+user+" LOGIN NOINHERIT PASSWORD '"+coordinatorPassword+"'");
+      await root.query('GRANT lythaus_auth_acceptance TO '+user+' WITH INHERIT TRUE, SET FALSE, ADMIN FALSE');
+      env.ERASURE_FIXTURE_LOGINS=JSON.stringify({...logins,lythaus_auth_acceptance:{user,password:coordinatorPassword}});
+      env.CUTOVER_CONTROL_ROOT = process.cwd();
+      test('--test-name-pattern=real coordinator',resolve(dir,harness));
       return;
     }
     if (!reduced) {
@@ -210,12 +240,13 @@ async function rehearsal(port, password, reduced, containerId) {
     }
   } finally { await root?.end(); }
 }
-if (!fourPoolOnly && !coordinatorOnly && !physicalOnly) {
+const singlePass = fourPoolOnly || coordinatorOnly || coordinatorV3 || physicalOnly || servingRuntimeGets;
+if (!singlePass) {
   execFileSync(process.execPath, ['--experimental-strip-types', '--test',
     'scripts/tests/plan-new-core-service-connectors.test.mjs', 'scripts/tests/no-import-switch-control.test.mjs',
     'scripts/tests/production-first-cutover-safety.test.mjs'], {stdio:'inherit', windowsHide:true});
 }
-for (const reduced of fourPoolOnly || coordinatorOnly || physicalOnly ? [false] : [false, true]) {
+for (const reduced of singlePass ? [false] : [false, true]) {
   const password = secret();
   await disposableServer(password, (port, containerId) => rehearsal(port, password, reduced, containerId));
   console.log('Disposed of PostgreSQL 17 fixture with ' + (reduced ? 'eight unmatched DELETE rights removed' : 'reviewed DELETE rights'));
