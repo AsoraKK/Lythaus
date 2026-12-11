@@ -92,8 +92,9 @@ export async function readNewCoreNativeAssessment(env, packet, {fetchImpl = fetc
   check(db.id === '87dbkhprjh30' && db.name === 'lythaus-new-core' && db.kind === 'postgresql'
     && branch.id === 'xwkb9quljkzd' && backup.id === backupId && backup.database_branch?.id === branch.id, 'checkpoint_identity');
   const input = evidence(backupId, process.cwd());
-  return assessPlanetScaleBackupEvidence({branch, backup, backupId, restoreEvidenceRecord:input.record,
+  const assessment=assessPlanetScaleBackupEvidence({branch, backup, backupId, restoreEvidenceRecord:input.record,
     restoreEvidenceRecordPath:input.recordPath, restoreEvidenceArtifact:input.evidenceArtifact, now});
+  return {...assessment,backup:{...assessment.backup,startedAt:backup.started_at ?? null}};
 }
 
 export async function collectDecision(env, {

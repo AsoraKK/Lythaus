@@ -41,6 +41,21 @@ test('a successful rehearsal cannot carry its signed artifact forward to a diffe
   ]) assert.notEqual(oneCutoverRehearsalDigest(canonical),receipt);
 });
 
+test('native backup start must cover the entire approved window', () => {
+  const f=fixture();
+  const end=Date.parse(JSON.parse(f.packet).windowEnd);
+  f.nativeAssessment.backup.createdAt=new Date(end-25*60*60*1000).toISOString();
+  f.nativeAssessment.backup.startedAt=new Date(end-24*60*60*1000).toISOString();
+  assert.equal(assessOneCutoverRecovery(f).ok,true);
+  for(const started of [new Date(end-24*60*60*1000-1).toISOString(),undefined,null,'invalid',time('08:01')]) {
+    f.nativeAssessment.backup.startedAt=started;
+    assert.equal(assessOneCutoverRecovery(f).ok,false);
+  }
+  f.nativeAssessment.backup.startedAt=time('06:01');
+  f.nativeAssessment.backup.expiresAt=new Date(end).toISOString();
+  assert.equal(assessOneCutoverRecovery(f).ok,false);
+});
+
 test('native backup, restore, scope, review and artifact checks remain mandatory', () => {
   for (const change of [
     (p,n) => {n.backup.protected=false;},(p,n) => {n.backup.expires_at=time('09:50');},

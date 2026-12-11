@@ -84,7 +84,7 @@ export function oneCutoverApprovalComments({ releaseSha, runId, windowStart, win
   };
 }
 
-function checkNative(a, pin, now) {
+function checkNative(a, pin, now, windowEnd) {
   const proof = a?.restoreEvidence;
   requireCheck(a?.ok === false && sameSet(a.blockers, nativeBlockers) && proof?.ok === false && sameSet(proof.blockers, nativeBlockers)
     && sameSet(proof.verifiedScope, nativeScope) && sameSet(proof.unresolvedGates, [INDEPENDENT_RECOVERY_SCOPE])
@@ -97,6 +97,9 @@ function checkNative(a, pin, now) {
     && shaPair(proof.recordSha256, pin.recordSha256) && shaPair(proof.evidenceArtifact?.sha256, pin.artifactSha256)
     && proof.evidenceArtifact.status === 'verified' && shaPair(proof.evidenceSha256, pin.artifactSha256), 'native_pin_mismatch');
   const completed = stamp(a.backup.completedAt), verified = stamp(proof.verifiedAt), reviewed = stamp(proof.review?.reviewedAt);
+  const started = stamp(a.backup.startedAt);
+  requireCheck(stamp(a.backup.createdAt) <= started && started <= completed
+    && windowEnd - started <= MAX_NATIVE_RECOVERY_EVIDENCE_AGE_MS, 'native_start_outside_window');
   requireCheck(completed >= now - MAX_NATIVE_RECOVERY_EVIDENCE_AGE_MS && completed <= verified && verified <= reviewed
     && reviewed <= now && now < stamp(a.backup.expiresAt), 'native_expired');
   return reviewed;
@@ -203,7 +206,7 @@ function verify({ context:c, nativeAssessment, packet, packetSha256, approvals, 
     && shaPair(c.transitionSha256, p.transitionSha256), 'release_or_transition_mismatch');
   const start = stamp(p.windowStart), end = stamp(p.windowEnd);
   requireCheck(Number.isSafeInteger(now) && start <= now && now < end && end - start <= MAX_NATIVE_RECOVERY_EVIDENCE_AGE_MS, 'window');
-  const nativeReviewed = checkNative(nativeAssessment, p.native, now);
+  const nativeReviewed = checkNative(nativeAssessment, p.native, now, end);
   requireCheck(fields(p.rehearsal, 'runId controlSha artifactId artifactSha256 evidenceSha256') && gid(p.rehearsal.runId)
     && typeof p.rehearsal.controlSha === 'string' && /^[a-f0-9]{40}$/.test(p.rehearsal.controlSha)
     && p.rehearsal.runId !== c.runId && gid(p.rehearsal.artifactId) && hex(p.rehearsal.artifactSha256)
@@ -211,7 +214,7 @@ function verify({ context:c, nativeAssessment, packet, packetSha256, approvals, 
   requireCheck(fields(p.objectives, 'maxRpoSeconds maxRtoSeconds') && count(p.objectives.maxRpoSeconds) && positive(p.objectives.maxRtoSeconds)
     && positive(p.operatorId) && positive(p.reviewerId) && p.operatorId !== p.reviewerId && p.reviewerId !== owner, 'reviewer_or_objectives');
   checkStorage(p.storage);
-  requireCheck(end <= stamp(nativeAssessment.backup.expiresAt), 'checkpoint_expires_during_window');
+  requireCheck(end < stamp(nativeAssessment.backup.expiresAt), 'checkpoint_expires_during_window');
   const restored = checkPair(p, nativeAssessment, now);
   requireCheck(stamp(p.restores.native.restoreFinishedAt) <= stamp(nativeAssessment.restoreEvidence.verifiedAt), 'native_readback_time');
   const reviewed = stamp(evidenceReview?.reviewedAt);
