@@ -6,6 +6,7 @@ on:
       - '.github/workflows/new-core-*recovery*.yml'
       - 'scripts/recovery/**'
       - 'scripts/ci/*recovery-authority.mjs'
+      - 'scripts/ci/new-core-recovery-policy-witness.mjs'
       - 'scripts/ci/one-cutover-recovery-*.mjs'
       - 'scripts/tests/*recovery-authority.test.mjs'
       - 'scripts/tests/one-cutover-recovery*.test.mjs'
