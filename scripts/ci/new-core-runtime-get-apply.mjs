@@ -8,6 +8,8 @@ import { destination, verifyProviderPrimary } from './new-core-managed-productio
 import { packet, reviewedStatements, verifyGetControl } from './new-core-runtime-get-control.mjs';
 import { readGetGrantForecast } from './new-core-runtime-get-grantor.mjs';
 import { readRuntimeRecipientCatalog } from './new-core-runtime-get-readback.mjs';
+import * as redemptionControl from './new-core-runtime-redemption-control.mjs';
+import { requireRedemptionBaseline, redemptionCatalog } from './new-core-runtime-redemption-privileges.mjs';
 import { inspectRuntimeGetStep } from './new-core-service-login-check.mjs';
 import { adminDatabaseConnectionConfig, branchQualifiedDatabaseTarget } from './planetscale-0021-target-identity.mjs';
 
@@ -23,7 +25,15 @@ const scope = `SELECT current_database()='postgres' AND NOT pg_is_in_recovery()
   AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member=r.oid)
   AND NOT pg_has_role(current_user,'postgres','SET') AS scoped FROM pg_roles r WHERE rolname=current_user`;
 
-export async function commitRuntimeReads(client,control,pin=pins.find(p=>p.group==='lythaus_runtime')) {
+const runtime = pins.find(p=>p.group==='lythaus_runtime');
+export function commitRuntimeReads(client,control,pin=runtime) {
+  return commitPacket(client,control,pin,false);
+}
+export function commitRuntimeRedemption(client,control,pin=runtime) {
+  return commitPacket(client,control,pin,true);
+}
+
+async function commitPacket(client,control,pin,redemption) {
   let disconnected = false;
   let open = false;
   let sent = false;
@@ -32,7 +42,7 @@ export async function commitRuntimeReads(client,control,pin=pins.find(p=>p.group
     if (!control.withinWindow() || disconnected) throw Error('window_or_connection_closed');
   };
   try {
-    const statements = reviewedStatements();
+    const statements = redemption ? redemptionControl.reviewedStatements() : reviewedStatements();
     check();
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ WRITE');
     open = true;
@@ -44,20 +54,26 @@ export async function commitRuntimeReads(client,control,pin=pins.find(p=>p.group
     const {rows:[lock]} = await client.query("SELECT pg_try_advisory_xact_lock(hashtext('lythaus-schema-migrations')) AS ok");
     if (!lock?.ok) throw Error('schema_operation_active');
     await client.query('LOCK TABLE editorial.publications, trust.reward_redemptions IN ACCESS SHARE MODE');
-    const forecast = await readGetGrantForecast(client);
-    if (forecast.packetSha256 !== packet || !(await readRuntimeRecipientCatalog(client,pin)).absent) {
-      throw Error('recipient_changed');
+    if (redemption) {
+      await requireRedemptionBaseline(client,pin);
+    } else {
+      const forecast = await readGetGrantForecast(client);
+      if (forecast.packetSha256 !== packet || !(await readRuntimeRecipientCatalog(client,pin)).absent) {
+        throw Error('recipient_changed');
+      }
     }
     for (const sql of statements) {
       check();
       if ((await client.query(sql)).command !== 'GRANT') throw Error('unexpected_grant_command');
     }
-    const {absent,row} = await readRuntimeRecipientCatalog(client,pin);
+    const {absent,row} = redemption ? {row:await redemptionCatalog(client,pin)} : await readRuntimeRecipientCatalog(client,pin);
     if (absent) throw Error('missing_delta');
     await control.recheck();
     check();
     sent = true;
     if ((await client.query('COMMIT')).command !== 'COMMIT' || disconnected) throw Error('commit_unconfirmed');
+    if (redemption) return {status:'REDEMPTION_COMMITTED',packetSha256:redemptionControl.packet,
+      aclSha256:row.grant_sha256,membershipSha256:row.graph_sha256,columnInserts:5};
     return {status:'RUNTIME_GET_COMMITTED',packetSha256:packet,aclSha256:row.grant_sha256,
       membershipSha256:row.graph_sha256,schemaUsage:1,columnSelects:11};
   } catch (error) {
@@ -67,8 +83,12 @@ export async function commitRuntimeReads(client,control,pin=pins.find(p=>p.group
   }
 }
 
-async function apply(env) {
-  const review = () => verifyGetControl(env,'apply');
+export function applyRuntimeRedemption(env) {
+  return apply(env,true);
+}
+
+async function apply(env,redemption=false) {
+  const review = () => redemption ? redemptionControl.verifyRedemptionControl(env,'apply') : verifyGetControl(env,'apply');
   const control = await review();
   const raw = env.LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL;
   const parsed = branchQualifiedDatabaseTarget(raw);
@@ -81,7 +101,7 @@ async function apply(env) {
   try {
     await client.connect();
     verifiedOriginIssuers(client.connection.stream,parsed.origin.host);
-    return await commitRuntimeReads(client,{...control,recheck:review});
+    return await commitPacket(client,{...control,recheck:review},runtime,redemption);
   } finally { await client.end(); }
 }
 
