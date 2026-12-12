@@ -6,8 +6,8 @@ import { githubRead } from './planetscale-native-restore-evidence.mjs';
 import { packet as getPacket } from './new-core-runtime-get-control.mjs';
 
 const workflow = '.github/workflows/new-core-runtime-redemption-apply.yml';
-const getRun = '48936467070';
-const getRunJob = '150510958414';
+const getRun = '48941733301';
+const getRunJob = '150528155550';
 const getRunSha = '33a7968bfb3f3e24265395cf6115ac77afb35e2e';
 const owner = 211295889;
 const environmentId = 18972418184;
@@ -52,6 +52,15 @@ export async function verifyRedemptionControl(env, mode, {
   if (ref?.ref !== 'refs/heads/main' || ref.object?.sha !== env.GITHUB_SHA
     || !matches(current,id,workflow,env.GITHUB_SHA) || current.status !== 'in_progress'
     || !withinWindow()) throw Error('source_or_window_changed');
+  requireGetEvidence(prior,job,reviews);
+  if (review?.existing_owner_review_gate_verified !== true || (!plan && review.owner_approval_recorded !== true)) {
+    throw Error('get_readback_or_review_missing');
+  }
+  return {comment,withinWindow,expires:new Date(expires).toISOString()};
+}
+
+// Check the pinned, completed GET job separately from the new operation's review.
+export function requireGetEvidence(prior,job,reviews) {
   const passed = name => job?.steps?.some(step=>step.name===name && step.conclusion==='success');
   if (!matches(prior,getRun,'.github/workflows/new-core-runtime-get-apply.yml',getRunSha)
     || prior.status !== 'completed' || prior.conclusion !== 'success'
@@ -62,11 +71,9 @@ export async function verifyRedemptionControl(env, mode, {
     || !passed('Recheck grantor and recipient and commit only the reviewed GET privileges')
     || !passed('Independently read back as Runtime even if the commit reply was lost')
     || !Array.isArray(reviews) || !reviews.some(r=>r.state==='approved' && r.user?.id===owner && r.comment===getApproval
-      && r.environments?.some(e=>e.id===environmentId && e.name==='production'))
-    || review?.existing_owner_review_gate_verified !== true || (!plan && review.owner_approval_recorded !== true)) {
+      && r.environments?.some(e=>e.id===environmentId && e.name==='production'))) {
     throw Error('get_readback_or_review_missing');
   }
-  return {comment,withinWindow,expires:new Date(expires).toISOString()};
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

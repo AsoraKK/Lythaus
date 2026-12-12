@@ -22,19 +22,19 @@ function fixture(mode) {
     GITHUB_JOB:mode==='plan'?'plan':'apply',REQUESTED_PACKET:packet,CONFIRM_REDEMPTION:'true'};
   const current = {id:101,repository:{id:1010752912},path,head_branch:'main',head_sha:sha,event:'workflow_dispatch',
     run_attempt:1,actor,triggering_actor:actor,created_at:'2026-12-12T08:00:00Z',status:'in_progress'};
-  const prior = {...current,id:48936467070,path:'.github/workflows/new-core-runtime-get-apply.yml',
+  const prior = {...current,id:48941733301,path:'.github/workflows/new-core-runtime-get-apply.yml',
     head_sha:getSha,status:'completed',conclusion:'success'};
-  const job = {id:150510958414,run_id:prior.id,head_sha:getSha,run_attempt:1,status:'completed',conclusion:'success',
+  const job = {id:150528155550,run_id:prior.id,head_sha:getSha,run_attempt:1,status:'completed',conclusion:'success',
     name:'Grant only the twelve new-core Runtime read privileges',steps:[
       {name:'Require the original Runtime ACL and both denials',conclusion:'success'},
       {name:'Recheck grantor and recipient and commit only the reviewed GET privileges',conclusion:'success'},
       {name:'Independently read back as Runtime even if the commit reply was lost',conclusion:'success'}]};
   const reviews = [{state:'approved',user:actor,
-    comment:'Approve new-core Runtime GET grants ab5029692042c25c4ba59ae75c2d2d11fab8182263cf1bbf695c4b0ce3c2f66f at '+getSha+' run 48936467070',
+    comment:'Approve new-core Runtime GET grants ab5029692042c25c4ba59ae75c2d2d11fab8182263cf1bbf695c4b0ce3c2f66f at '+getSha+' run 48941733301',
     environments:[{id:18972418184,name:'production'}]}];
   const ref = {ref:'refs/heads/main',object:{sha}};
-  const map = {'/git/ref/heads/main':ref,'/actions/runs/101':current,'/actions/runs/48936467070':prior,
-    '/actions/jobs/150510958414':job,'/actions/runs/48936467070/approvals':reviews};
+  const map = {'/git/ref/heads/main':ref,'/actions/runs/101':current,'/actions/runs/48941733301':prior,
+    '/actions/jobs/150528155550':job,'/actions/runs/48941733301/approvals':reviews};
   const state = {elapsed:0,approval:comment,env,current,prior,job,reviews,ref};
   state.run = () => verifyRedemptionControl(env,mode,{read:async key=>map[key],now:()=>Date.parse(current.created_at)+state.elapsed,
     gate:async options=>{
@@ -73,6 +73,8 @@ test('redemption stops on changed main, operator, target, packet, inherited appr
     f=>f.env.REQUESTED_TARGET='other',f=>f.env.REQUESTED_PACKET='0'.repeat(64),f=>f.ref.object.sha=getSha,
     f=>f.current.actor={id:2},f=>f.current.status='completed',f=>f.prior.triggering_actor={id:2},
     f=>f.prior.run_attempt=2,f=>f.prior.head_sha=sha,f=>f.prior.conclusion='failure',f=>f.job.id++,
+    f=>f.prior.id=48936467070,f=>f.job.id=150510958414,f=>f.job.conclusion='cancelled',
+    f=>f.job.run_attempt=2,f=>f.job.head_sha=sha,f=>f.reviews[0].comment=f.reviews[0].comment.replace('48941733301','48936467070'),
     f=>f.job.steps[0].conclusion='failure',f=>f.job.steps[1].conclusion='skipped',f=>f.job.steps[2].conclusion='failure',
     f=>f.reviews[0].comment+=' ',f=>f.prior.status='waiting',f=>f.job.steps.pop(),f=>f.job.run_id++,f=>f.reviews.pop(),
     f=>f.reviews[0].environments[0].id++,f=>f.reviews[0].user={id:1},
