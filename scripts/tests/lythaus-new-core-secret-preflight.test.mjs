@@ -26,9 +26,11 @@ test('coordinator inspection binds both review checks to owner, production and t
   const env={...context(),GITHUB_JOB:'inspect-coordinator-owner',REQUESTED_INSPECTION:'coordinator-owner-inventory',
     GITHUB_WORKFLOW_SHA:context().GITHUB_SHA,
     GITHUB_WORKFLOW_REF:'AsoraKK/Lythaus/.github/workflows/lythaus-new-core-secret-preflight.yml@refs/heads/main'};
-  for(const fault of ['gate','inspect','wrong-job','unreviewed','stale','moved','rerun','wrong-mode','wrong-choice']){
+  const observed={status:'COORDINATOR_CATALOG_CHECKED_READ_ONLY',ordinarySlots:22,failed:[]};
+  for(const fault of ['gate','inspect','visible','invalid','missing','wrong-job','unreviewed','stale','moved','rerun','wrong-mode','wrong-choice']){
     let opened=0,checks=0;
     const opts={...env};
+    if(!['gate','missing'].includes(fault)) opts.COORDINATOR_SECRET_VISIBLE=fault==='visible'?'true':fault==='invalid'?'private-sentinel':'false';
     if(fault==='wrong-job') opts.GITHUB_JOB='inspect-runtime-get-grantor';
     if(fault==='rerun') opts.GITHUB_RUN_ATTEMPT='2';
     if(fault==='wrong-choice') opts.REQUESTED_INSPECTION='runtime-get-grantor-forecast';
@@ -43,12 +45,17 @@ test('coordinator inspection binds both review checks to owner, production and t
         assert.equal(suffix,'/git/ref/heads/main');
         return {ref:'refs/heads/main',object:{sha:fault==='stale' || (fault==='moved' && opened)?'b'.repeat(40):e.GITHUB_SHA}};
       },
-      session:async(e,inspect)=>{opened++;assert.equal(inspect,inspectCoordinatorCatalog);return 'observed';},
+      session:async(e,inspect)=>{opened++;assert.equal(inspect,inspectCoordinatorCatalog);return observed;},
     });
     if(fault==='gate') {assert.equal(await run(),undefined);assert.equal(checks,1);}
-    else if(fault==='inspect') {assert.equal(await run(),'observed');assert.equal(checks,2);}
+    else if(fault==='inspect') {assert.deepEqual(await run(),{...observed,coordinatorSecretVisible:false});assert.equal(checks,2);}
+    else if(fault==='visible') {
+      assert.deepEqual(await run(),{status:'COORDINATOR_RECONCILIATION_REQUIRED',coordinatorSecretVisible:true,
+        ordinarySlots:22,failed:['existing_coordinator_secret']});
+    }
+    else if(['invalid','missing'].includes(fault)) await assert.rejects(run,/^Error: visibility_unverified$/);
     else await assert.rejects(run);
-    assert.equal(opened,['moved','inspect'].includes(fault)?1:0);
+    assert.equal(opened,['moved','inspect','visible'].includes(fault)?1:0);
   }
 });
 test('invalid or additional catalog data never reaches the coordinator summary',async()=>{
@@ -241,7 +248,10 @@ test('workflow is dispatch-only, gated, limited to read permissions and injects 
   assert.equal(coordinator.steps.at(-2).run,'node scripts/ci/new-core-coordinator-inventory.mjs gate');
   assert.equal(coordinator.steps.at(-1).run,'node scripts/ci/new-core-coordinator-inventory.mjs inspect');
   assert.deepEqual(coordinator.steps.filter(step=>secretRefs(step).length),[coordinator.steps.at(-1)]);
-  assert.deepEqual(secretRefs(coordinator),['PLANETSCALE_API_TOKEN','LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL']);
+  assert.deepEqual(secretRefs(coordinator),['PLANETSCALE_API_TOKEN','LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL',
+    'LYTHAUS_NEW_CORE_AUTH_ACCEPTANCE_DATABASE_URL']);
+  assert.equal(coordinator.steps.at(-1).env.COORDINATOR_SECRET_VISIBLE,
+    "${{ secrets.LYTHAUS_NEW_CORE_AUTH_ACCEPTANCE_DATABASE_URL != '' }}");
   const forecast=workflow.jobs['inspect-runtime-get-grantor'];
   assert.equal(forecast.if,"inputs.inspection == 'runtime-get-grantor-forecast'");
   assert.equal(forecast.needs,'verify-gate');

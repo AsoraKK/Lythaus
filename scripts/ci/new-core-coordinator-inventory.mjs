@@ -32,9 +32,15 @@ export async function inventory(env,mode,{review=verifyProductionReviewGate,read
   };
   await gate();
   if (mode==='gate') return;
+  // Actions resolves this to a boolean. A false result cannot prove the name
+  // is free or that the private operator is able to save a credential.
+  if (!['false','true'].includes(env.COORDINATOR_SECRET_VISIBLE)) throw Error('visibility_unverified');
+  const coordinatorSecretVisible=env.COORDINATOR_SECRET_VISIBLE==='true';
   const result=await session(env,inspectCoordinatorCatalog);
   await gate();
-  return result;
+  const failed=coordinatorSecretVisible?[...result.failed,'existing_coordinator_secret']:result.failed;
+  return {...result,coordinatorSecretVisible,failed,
+    status:failed.length?'COORDINATOR_RECONCILIATION_REQUIRED':result.status};
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
