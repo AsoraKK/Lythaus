@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import pg from 'pg';
 import './new-core-runtime-get-grantor.postgres.mjs';
+import './new-core-coordinator-inventory.postgres.mjs';
 import { inspectProductPrivileges, PRODUCT_PRIVILEGE_REQUIREMENTS } from '../ci/product-privilege-preflight.mjs';
 import { publicationControlTarget } from '../ci/run-publication-pg17.mjs';
 
