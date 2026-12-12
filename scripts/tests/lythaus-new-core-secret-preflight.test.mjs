@@ -26,18 +26,32 @@ function context() {
     GITHUB_SHA:'a'.repeat(40), REQUESTED_CONTROL_SHA:'a'.repeat(40), REQUESTED_SCHEMA_SHA:SCHEMA_SHA,
     REQUESTED_TARGET:'lythaus/lythaus-new-core/main', CONFIRM_READ_ONLY:'true', GITHUB_RUN_ID:'12345', GH_TOKEN:'synthetic-private-token' };
 }
-test('coordinator view forecast requires one exact production decision and unchanged main and provider',async()=>{
+test('coordinator view forecast requires one exact production decision and unchanged main and provider',async t=>{
   const env={...context(),GITHUB_JOB:'inspect-coordinator-views',REQUESTED_INSPECTION:'coordinator-view-forecast',
     GITHUB_WORKFLOW_SHA:context().GITHUB_SHA,PLANETSCALE_API_TOKEN:'synthetic:token',
     GITHUB_WORKFLOW_REF:'AsoraKK/Lythaus/.github/workflows/lythaus-new-core-secret-preflight.yml@refs/heads/main'};
   const comment='Forecast new-core coordinator views read-only at '+env.GITHUB_SHA+' run '+env.GITHUB_RUN_ID;
   assert.equal(forecastReview(env),comment);
-  for(const fault of ['ok','gate','unapproved','moved','after','provider','replaced','attempt','job','source','mode']){
+  const id='zz9u4vjqr8j6';
+  const http=t.mock.method(globalThis,'fetch',async()=>{throw Error('unexpected_request');});
+  for(const fault of ['ok','gate','unapproved','moved','after','provider','replaced','network',
+    'session','catalog','inventory','attempt','job','source','mode']){
     const input={...env};
     let reads=0,checks=0,opened=0,providers=0;
     if(fault==='attempt') input.GITHUB_RUN_ATTEMPT='2';
     if(fault==='job') input.GITHUB_JOB='inspect-coordinator-owner';
     if(fault==='source') input.GITHUB_WORKFLOW_SHA='b'.repeat(40);
+    const {role}=deliveryFixture(id);
+    http.mock.mockImplementation(async(url,options)=>{
+      providers++;
+      assert.equal(url,'https://api.planetscale.com/v1/organizations/lythaus/databases/lythaus-new-core/branches/main/roles/'+id);
+      assert.equal(options.method,'GET');
+      assert.equal(options.redirect,'error');
+      assert.equal(options.headers.Authorization,input.PLANETSCALE_API_TOKEN);
+      if(fault==='network') throw Error('synthetic-sensitive-network-error');
+      if(fault==='provider'||(fault==='replaced'&&providers===2)) role.inherited_roles=['postgres'];
+      return {status:200,url,json:async()=>role};
+    });
     const check=()=>reviewForecast(input,fault==='gate'?'gate':fault==='mode'?'apply':'inspect',{
       review:async args=>{
         assert.equal(args.approvalComment,comment);
@@ -51,13 +65,14 @@ test('coordinator view forecast requires one exact production decision and uncha
         const drift=fault==='moved'||(fault==='after'&&reads===2);
         return {ref:'refs/heads/main',object:{sha:drift?'b'.repeat(40):input.GITHUB_SHA}};
       },
-      provider:async pin=>{
-        providers++;
-        assert.equal(pin.providerName,'lythaus-production-auth-acceptance');
-        if(fault==='provider'||(fault==='replaced'&&providers===2)) return 'wrong';
-        return 'pscale_api_'+pin.roleId;
-      },
-      session:async()=>{ opened++;return 'synthetic'; }
+      session:async(_env,inspect)=>{
+        assert.equal(providers,1);
+        opened++;
+        if(fault==='session') throw Error('synthetic-sensitive-session-error');
+        if(fault==='catalog') return inspect({query:async()=>{throw Error('synthetic-sensitive-catalog-error');}});
+        if(fault==='inventory') return inspect({query:async()=>({rows:[]})});
+        return 'synthetic';
+      }
     });
     if(fault==='ok'){
       assert.equal(await check(),'synthetic');
@@ -66,8 +81,13 @@ test('coordinator view forecast requires one exact production decision and uncha
       assert.equal(await check(),undefined);
       assert.deepEqual([checks,reads,providers,opened],[1,1,0,0]);
     } else {
-      await assert.rejects(check());
-      assert.equal(opened,['after','replaced'].includes(fault)?1:0);
+      const stage={unapproved:'review_before',moved:'review_before',after:'review_after',
+        network:'provider_before',provider:'provider_before',replaced:'provider_after',
+        session:'migration_session',catalog:'catalog',inventory:'inventory'}[fault];
+      await assert.rejects(check(),error=>!stage||error.message===stage);
+      const before=['provider','network'].includes(fault),after=['after','replaced'].includes(fault);
+      assert.equal(opened,after||['session','catalog','inventory'].includes(fault)?1:0);
+      assert.equal(providers,after?2:before?1:opened);
     }
   }
 });
@@ -121,8 +141,8 @@ test('invalid or additional catalog data never reaches the coordinator summary',
   assert.equal(result.failed.length,8);
   assert.doesNotMatch(JSON.stringify(result),/sensitive|unrelated/);
 });
-function deliveryFixture() {
-  const roleId='fixture00001',login='pscale_api_'+roleId,username=login+'.'+TARGET.branch;
+function deliveryFixture(roleId='fixture00001') {
+  const login='pscale_api_'+roleId,username=login+'.'+TARGET.branch;
   const env={...context(),GITHUB_JOB:'inspect-coordinator-delivery',REQUESTED_INSPECTION:'coordinator-private-delivery',
     COORDINATOR_ROLE_ID:roleId,GITHUB_WORKFLOW_SHA:context().GITHUB_SHA,PLANETSCALE_API_TOKEN:'fixture:fake',
     SERVICE_DATABASE_URL:'postgresql://'+username+':fixture@fixture.invalid/postgres?sslmode=verify-full',
