@@ -4,7 +4,9 @@
 
 All six serving bindings remain on `lythaus-core/main`. The isolated Admin sign-in and database health check passed on `lythaus-new-core/main`. Production Admin still requires a signed check on its own hostname.
 
-The [Runtime read grant](https://github.com/AsoraKK/Lythaus/actions/runs/48941733301/job/150528155550) committed one schema usage and eleven column reads. The independent readback reproduced the committed ACL and original role membership fingerprints. The five redemption INSERT permissions require separate approval.
+The [Runtime read grant](https://github.com/AsoraKK/Lythaus/actions/runs/48941733301/job/150528155550) committed one schema usage and eleven column reads. The independent readback reproduced the committed ACL and original role membership fingerprints.
+
+The [separately approved redemption job](https://github.com/AsoraKK/Lythaus/actions/runs/48955701942/job/150573164628) on protected main `f4ace8dd` checked the exact GET state, then committed INSERT on `id`, `user_id`, `reward_id`, `reward_level` and `reward_title` of `trust.reward_redemptions` for `lythaus_runtime`. The independent Runtime session verified all 17 entries and matched the committed ACL and membership fingerprints. No reward rows were written. The [expired dispatch](https://github.com/AsoraKK/Lythaus/actions/runs/48951459035) was cancelled with zero approvals and no production steps. Do not replay either grant. Actual redemption through the serving Worker remains unverified.
 
 The [Privacy creation job](https://github.com/AsoraKK/Lythaus/actions/runs/48949341894/job/150552689450) on protected main `3dddaee8` verified the direct session and created one unattached connector. Cloudflare independently returned the same named configuration in list and detail reads, with the approved login and primary, verify-full TLS, caching disabled and an origin connection limit of five. The [staging inventory](../../infrastructure/cloudflare/new-core-unbound-service-pins.json) and [release inventory](../../infrastructure/cloudflare/production-database-transition.json) must agree. A missing or replaced pinned connector stops the planner.
 
