@@ -10,7 +10,8 @@ import { test } from 'node:test';
 import { generateIdentity, identityToRecipient } from 'age-encryption';
 import { encryptSnapshot, recoverSnapshot, retrieveFromR2, source, uploadOnce } from './new-core-archive.mjs';
 import { createTarget, privateTargetEnvironment, restoreInOneTransaction, targetBodies } from './new-core-targets.mjs';
-import { captureNewCore, dumpFromSnapshot, qualifyTemporaryReader, readSnapshot, verifyRestoredInventory } from './new-core-snapshot.mjs';
+import { captureNewCore, dumpFromSnapshot, qualifyTemporaryReader, readSnapshot, snapshotManifestFields, verifyRestoredInventory } from './new-core-snapshot.mjs';
+import { APPROVED_MIGRATIONS } from '../ci/planetscale-migration-manifest.mjs';
 import { APPLICATION_SCHEMAS } from '../ci/product-integrity-schema-contract.mjs';
 import { restoreLogicalArchive } from './new-core-logical-restore.mjs';
 
@@ -173,6 +174,10 @@ test('real PG17 dump, hosted-read adapter, age decryption and guarded isolated t
         create table identity.provider_links(user_id int references identity.users);
         create table system.feature_flags(flag_key text,enabled boolean);
         create table system.audit_events(action text,actor_id int,target_type text,target_id int);
+        create table system.schema_migrations(version text primary key,checksum text not null);
+        insert into system.schema_migrations values ${APPROVED_MIGRATIONS.map(m=>"('"+m.name+"','"+m.appliedSha256+"')").join(',')};
+        create table privacy.legal_holds(id int primary key,active boolean not null);
+        insert into privacy.legal_holds values(1,true),(2,false);
         insert into identity.users values(1,'locked',null);
         insert into identity.admin_memberships values(1,'administrator',true,null,decode(repeat('ab',32),'hex'));
         insert into system.feature_flags values('identity.first_admin_bootstrap_consumed',true);
@@ -189,11 +194,21 @@ test('real PG17 dump, hosted-read adapter, age decryption and guarded isolated t
           return dumpFromSnapshot({pgBin:bin,environment:{...local,PGDATABASE:src.database},snapshot,schemas:src.schemas});
         });
       } finally { await reader.end(); }
-      assert.equal(captured.tables,7);
+      assert.equal(captured.tables,9);
+      const facts=captured.databaseFacts;
+      assert.match(facts.schemaSha256,/^[a-f0-9]{64}$/);
+      assert.match(facts.aclSha256,/^[a-f0-9]{64}$/);
+      assert.deepEqual(facts,{schemaSha256:facts.schemaSha256,aclSha256:facts.aclSha256,
+        totalMemberships:1,activeAdministrators:1,completionEvents:1,consumedLatches:1,
+        activeHolds:1,migrationsVerified:22,foreignKeys:3,enrollmentPreserved:true});
       assert.equal(query("SELECT encode(value,'hex') FROM identity.fixture WHERE id=1",src.database),'eeee');
       const {dump}=captured;
       const input=material(dump), identity=await generateIdentity();
-      input.manifest.inventorySha256=captured.inventorySha256;
+      assert.throws(()=>snapshotManifestFields(captured,'reviewed-unheld'),/manifest_hold_classification/);
+      const fields=snapshotManifestFields(captured,'held-or-unclassified');
+      assert.equal(Object.hasOwn(fields,'dump'),false);
+      assert.throws(()=>snapshotManifestFields({...captured,dumpSha256:sha('different')},'held-or-unclassified'),/manifest_source/);
+      Object.assign(input.manifest,fields);
       const {ciphertext,receipt}=await encryptSnapshot(input,await identityToRecipient(identity));
       const pin={...receipt,key,version:'pg-fixture'};
       const archive=await recoverSnapshot(pin,identity,p=>retrieveFromR2(p,href,async()=>({version:p.version,bytes:p.bytes}),
@@ -212,15 +227,24 @@ test('real PG17 dump, hosted-read adapter, age decryption and guarded isolated t
         try {await client.connect();return await verifyRestoredInventory(client,{target,role:read.role,expectedInventorySha256});}
         finally {await client.end();}
       };
-      const inputs={target:child,pin,identity,writerUrl:uri,readerUrl,pgBin:bin,cleanupAt:plan.cleanupDecisionAt,
+      const inputs={target:child,pin,identity,sourceFacts:facts,writerUrl:uri,readerUrl,pgBin:bin,cleanupAt:plan.cleanupDecisionAt,
         readObject:p=>retrieveFromR2(p,href,async()=>({version:p.version,bytes:p.bytes}),
           {request:async()=>new Response(ciphertext,{headers:{'Content-Length':p.bytes}}),now})};
       const operations={clock:()=>now,restore:opts=>restoreInOneTransaction({...opts,run:runner}),readback};
       await assert.rejects(restoreLogicalArchive({...inputs,readerUrl:uri},operations),/separate_reader_required/);
+      for (const field of ['schemaSha256','aclSha256']) {
+        await assert.rejects(restoreLogicalArchive({...inputs,sourceFacts:{...facts,[field]:sha('different')}},
+          {...operations,restore:()=>assert.fail('must stop before restoring')}),/source_facts_mismatch/);
+      }
       const result=await restoreLogicalArchive(inputs,operations);
       assert.equal(result.inventorySha256,captured.inventorySha256);
+      assert.deepEqual(result.databaseFacts,facts);
       assert.equal(result.enrollmentPreserved,true);
       assert.equal(result.objectVersion,pin.version);
+      await assert.rejects(restoreLogicalArchive(inputs,{...operations,
+        restore:()=>{throw Error('recovery_target_outcome_requires_independent_readback');},
+        readback:async args=>({...await readback(args),databaseFacts:{...facts,activeHolds:0}})}),
+      /readback_mismatch_reconcile/);
       assert.equal(query("select encode(value,'hex') from identity.fixture where id=1"),'abcd');
       let attempts=0,observations=0;
       await assert.rejects(restoreLogicalArchive(inputs,{...operations,
@@ -235,7 +259,14 @@ test('real PG17 dump, hosted-read adapter, age decryption and guarded isolated t
         await verifier.connect();
         const pins={target:child,role:local.PGUSER,expectedInventorySha256:captured.inventorySha256};
         const receipt=await verifyRestoredInventory(verifier,pins);
-        assert.deepEqual(receipt,{branchId:child.id,inventorySha256:captured.inventorySha256,tables:7,sequences:1,enrollmentPreserved:true});
+        assert.deepEqual(receipt,{branchId:child.id,inventorySha256:captured.inventorySha256,tables:9,sequences:1,
+          enrollmentPreserved:true,databaseFacts:facts});
+        query("insert into system.schema_migrations values('unexpected','drift')");
+        await assert.rejects(verifyRestoredInventory(verifier,pins),/migration_ledger/);
+        query("delete from system.schema_migrations where version='unexpected'");
+        query("alter table identity.fixture add constraint synthetic_unvalidated foreign key (id) references identity.users(id) not valid");
+        await assert.rejects(verifyRestoredInventory(verifier,pins),/hold_or_foreign_key_inventory/);
+        query("alter table identity.fixture drop constraint synthetic_unvalidated");
         for(const id of [source.branchId,'vqa2g2xc9wsl','synthetic099'])
           await assert.rejects(verifyRestoredInventory(verifier,{...pins,target:{...child,id}}),/child_pins|source_session/);
         for (const [drift,repair] of [
