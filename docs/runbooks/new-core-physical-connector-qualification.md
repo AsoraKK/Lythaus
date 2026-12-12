@@ -31,6 +31,10 @@ No qualification code can apply either proposal.
 
 ## Dedicated sign-in coordinator
 
+The [coordinator permission proposal](../../database/planetscale/proposals/new-core-auth-acceptance-views.json) contains only the five grant statements and six security-barrier view definitions from the PG17 fixture. To reproduce the statement digest, join its lines with LF and append one final LF. The [comparison test](../../scripts/tests/new-core-service-hyperdrive-coordinator-packet.test.mjs) expands each grant and matches the 76 permissions to the direct inspector. The view digest covers PostgreSQL's stored definitions, owners and options and requires a separate readback.
+
+This file is review data. No live executor reads it. It excludes the fixture's setup, role creation, membership changes and transaction controls. A future protected operation must verify the exact primary, migration owner, default ACLs, empty dedicated group and absent views before applying any statement. Check the resulting grants, views and all service boundaries in the same transaction. Keep the provider login, private delivery and membership decisions separate and verify the effective ACL and graph independently before pinning them.
+
 The coordinator keeps the binding name `DB_ADMIN_FRESH`. Its dedicated
 Hyperdrive name is `lythaus-new-core-production-auth-acceptance`. Use only
 the provider role `lythaus-production-auth-acceptance` and protected
