@@ -16,12 +16,13 @@ const owner={id:211295889};
 const sha='b'.repeat(40),sourceSha='4ed814d30ed49aa60fdb14aa49f7df7bd8b2c508';
 const comment='Approve six new-core coordinator views and 76 privileges on the empty group only at '+sha
   +' run 101 forecast '+forecastSha256;
-const repo='AsoraKK/Lythaus';
+const repo=new URL('https://github.com/AsoraKK/Lythaus/').pathname.slice(1,-1);
+const ownerLogin=repo.split('/')[0];
 
 function fixture(mode) {
   const env={GITHUB_ACTIONS:'true',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_REPOSITORY:repo,
     GITHUB_REPOSITORY_ID:'1010752912',GITHUB_REF:'refs/heads/main',GITHUB_REF_PROTECTED:'true',
-    GITHUB_RUN_ATTEMPT:'1',GITHUB_ACTOR:'AsoraKK',GITHUB_ACTOR_ID:String(owner.id),GITHUB_TRIGGERING_ACTOR:'AsoraKK',
+    GITHUB_RUN_ATTEMPT:'1',GITHUB_ACTOR:ownerLogin,GITHUB_ACTOR_ID:String(owner.id),GITHUB_TRIGGERING_ACTOR:ownerLogin,
     GITHUB_SHA:sha,REQUESTED_CONTROL_SHA:sha,REQUESTED_SCHEMA_SHA:SCHEMA_SHA,REQUESTED_TARGET:'lythaus/lythaus-new-core/main',
     GITHUB_RUN_ID:'101',GITHUB_WORKFLOW_SHA:sha,GITHUB_WORKFLOW_REF:repo+'/'+path+'@refs/heads/main',
     GITHUB_JOB:mode==='plan'?'plan':'install',REQUESTED_PACKET:receipt.packetSha256,
