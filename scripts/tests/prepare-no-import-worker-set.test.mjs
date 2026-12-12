@@ -14,6 +14,27 @@ function completeFixture() {
   return plan;
 }
 
+test('the five known destinations leave the coordinator unassigned and the full release withheld', () => {
+  const packet = prepareNoImportWorkerSet();
+  assert.deepEqual(packet.missingRoles,['lythaus_auth_acceptance']);
+  assert.equal(packet.status,'WAITING_FOR_CONNECTOR_IDS');
+  assert.equal(packet.candidateManifest,null);
+  assert.equal(packet.workers.length,4);
+  assert.ok(packet.workers.every(w=>w.candidateConfigSha256===null));
+  const edits = packet.workers.flatMap(w=>w.changes);
+  assert.equal(edits.length,6);
+  const pending = edits.filter(row=>row.to===null);
+  assert.equal(pending.length,1);
+  assert.equal(pending[0].binding,'DB_ADMIN_FRESH');
+  assert.equal(pending[0].role,'lythaus_auth_acceptance');
+  for (const row of edits.filter(e=>e.to!==null)) {
+    assert.equal(row.to,transition.destination.connectors[row.role]);
+    assert.ok(!Object.values(transition.rollback.connectors).includes(row.to));
+    assert.notEqual(row.to,transition.destination.isolatedAdminConnector);
+  }
+  assert.equal(edits.filter(row=>row.to===transition.destination.connectors.lythaus_admin).length,1);
+});
+
 test('withholds the entire candidate set while even one service has no reviewed connector', () => {
   for (const role of missing) {
     const plan = completeFixture();

@@ -29,7 +29,7 @@ function fixture() {
   return {accountId:transition.accountId,capturedAt:at,servingCapturedAt:at,total:configs.length,configs,workers};
 }
 
-test('only unpinned services can be absent and an existing pool requires reconciliation', () => {
+test('each of the three staged service pools is present and requires reconciliation before any write', () => {
   const view = fixture();
   const run = () => planServiceConnectors(view,now);
   const plan = run();
@@ -44,29 +44,21 @@ test('only unpinned services can be absent and an existing pool requires reconci
     const role = proposal.name.replace('lythaus-new-core-production-','');
     const pin = destination.connectors['lythaus_'+role];
     assert.equal(proposal.id,pin);
-    assert.equal(proposal.status,pin === null ? 'ABSENT' : 'RECONCILE_EXISTING_BEFORE_ANY_WRITE');
+    assert.match(pin,/^[0-9a-f]{32}$/);
+    assert.equal(proposal.status,'RECONCILE_EXISTING_BEFORE_ANY_WRITE');
     assert.equal(proposal.tls,'verify-full');
     assert.equal(proposal.originConnectionLimit,5);
   }
-  const p = plan.proposals.find(p => p.status === 'ABSENT');
-  if (!p) return;
-  const candidate = pool('a'.repeat(32),p.name,p.login.split('.')[0],expectedOrigin.host,destination.branchId,5);
-  view.configs.push(candidate);
-  view.total++;
-  const observed = run().proposals.find(item=>item.name===p.name);
-  assert.equal(observed.status,'RECONCILE_EXISTING_BEFORE_ANY_WRITE');
-  assert.equal(observed.id,candidate.id);
+  const candidate = view.configs.find(row=>row.id===destination.connectors.lythaus_runtime);
   candidate.name = 'different-name';
   assert.throws(run,/existing_name_or_login_mismatch/);
 });
 
 test('a missing or replaced staged service must stop before a new creation can be proposed', () => {
   const {connectors} = destination;
-  assert.match(connectors.lythaus_privacy,/^[0-9a-f]{32}$/);
-  assert.match(connectors.lythaus_jobs,/^[0-9a-f]{32}$/);
-  assert.notEqual(connectors.lythaus_jobs,connectors.lythaus_privacy);
+  assert.equal(new Set([...Object.values(connectors),destination.isolatedAdminConnector]).size,5);
   for (const id of [connectors.lythaus_privacy,connectors.lythaus_jobs,connectors.lythaus_runtime]) {
-    if (id === null) continue;
+    assert.match(id,/^[0-9a-f]{32}$/);
     const view = fixture();
     const row = view.configs.find(item => item.id === id);
     row.id = 'd'.repeat(32);

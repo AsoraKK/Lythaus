@@ -129,7 +129,7 @@
       "servingDeploymentId": "9a2ebdb2-33e2-4c8c-8315-010140aeb6c0"
     },
     "connectors": {
-      "lythaus_runtime": null,
+      "lythaus_runtime": "ef74d89767024f0db38d0e8f2d0f4fcf",
       "lythaus_admin": "03fc521e96be4ec8a614745a48d09b0d",
       "lythaus_jobs": "1b237e9640524e6b9fca71c5f1afb9aa",
       "lythaus_privacy": "b24857faaf624f139d87ffdec0ab71d8"

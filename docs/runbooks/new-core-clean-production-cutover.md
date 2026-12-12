@@ -12,7 +12,11 @@ The [Privacy creation job](https://github.com/AsoraKK/Lythaus/actions/runs/48949
 
 The [Jobs creation job](https://github.com/AsoraKK/Lythaus/actions/runs/48949799139/job/150554162811) passed on the same protected SHA. Its direct check required the optional monthly schema to be absent and the three flag reads denied. The provider readback confirmed the dedicated pool and no serving attachments. Keep the monthly policy guard and the separate queue and scheduled execution checks mandatory.
 
-Four of the six destination binding IDs are known. The proposed map assigns Admin and Privacy pools to the Admin API, and Jobs and Privacy pools to Jobs. Runtime and the auth acceptance coordinator have no connector IDs. Each staged pool still requires qualification through the private Worker, real service behavior and simultaneous capacity evidence. Keep the release blocked until the coordinator has its own approved login and connector, all destination IDs are pinned, signed access works, and the recovery and writer controls pass.
+The [Runtime creation job](https://github.com/AsoraKK/Lythaus/actions/runs/48955912514/job/150573886125) on protected main `f4ace8dd` passed on its first attempt. The protected job verified the direct Runtime session and the new pool twice. At 09:35 and 09:36 UTC Cloudflare independently confirmed the exact approved login, primary, CA, verify-full TLS, disabled caching and origin limit of five. Both observations found zero serving attachments to the new pool.
+
+Five destination binding IDs are known. The proposed map assigns Admin and Privacy to the Admin API, Jobs and Privacy to Jobs, and Runtime to Public. Only the auth acceptance coordinator lacks a dedicated destination login and connector. The binding name stays `DB_ADMIN_FRESH` on the coordinator. Never substitute the human Admin connector. The draft withholds all four candidate configuration digests and the release manifest while this entry is missing.
+
+Between 09:36:14 and 09:36:29 UTC on 12 December the five existing new-core pools returned no pool-size observations or completion events. Waiters and checkout errors remain unknown. Require a private Worker check for each service, real application behavior, fresh simultaneous capacity evidence with emergency headroom, signed Admin acceptance, recovery evidence and writer controls before switching.
 
 ## 11 December 2026 readiness
 
