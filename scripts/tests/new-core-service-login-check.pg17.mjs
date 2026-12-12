@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import pg from 'pg';
 import { loadApprovedMigrations } from '../ci/planetscale-migration-manifest.mjs';
 import { inspectSession } from '../ci/new-core-service-login-check.mjs';
+import { commitRuntimeReads } from '../ci/new-core-runtime-get-apply.mjs';
 import { canReadZeroRows, readRuntimeGetPermissions } from '../ci/new-core-runtime-get-readback.mjs';
 
 const url = new URL(process.env.SYNTHETIC_PG_URL);
@@ -146,7 +147,41 @@ try {
     } finally { await reader.query('ROLLBACK'); }
     await runAsOwner('GRANT USAGE ON SCHEMA editorial TO lythaus_runtime');
     await assert.rejects(readback(),/runtime_get_partial_grant/);
-    await runAsOwner(read('proposals/new-core-runtime-news-rewards-reads.sql.proposal'));
+    await runAsOwner('REVOKE USAGE ON SCHEMA editorial FROM lythaus_runtime');
+    const secret = randomBytes(32).toString('hex');
+    await root.query("ALTER ROLE lythaus_migrations LOGIN VALID UNTIL 'infinity' PASSWORD '"+secret+"'");
+    const attempt = async ({recheck=async()=>{},withinWindow=()=>true,loseReply=false,expected=pin}={}) => {
+      const grantor = await connect('lythaus_migrations',secret);
+      if (loseReply) {
+        const query = grantor.query.bind(grantor);
+        grantor.query = async (...args) => {
+          const result = await query(...args);
+          if (args[0] === 'COMMIT') throw Error('synthetic lost reply');
+          return result;
+        };
+      }
+      try { return await commitRuntimeReads(grantor,{recheck,withinWindow},expected); }
+      finally { await grantor.end(); }
+    };
+    await root.query("BEGIN; SELECT pg_advisory_xact_lock(hashtext('lythaus-schema-migrations'))");
+    try { await assert.rejects(attempt(),/schema_operation_active/); }
+    finally { await root.query('ROLLBACK'); }
+    await assert.rejects(attempt({expected:{...pin,classAclSha256:'0'.repeat(64)}}),/runtime_get_boundary_changed/);
+    let current=true;
+    await assert.rejects(attempt({withinWindow:()=>current,recheck:async()=>{current=false;}}),/window_or_connection_closed/);
+    await assert.rejects(attempt({recheck:async()=>{throw Error('main moved');}}),/main moved/);
+    assert.deepEqual(await readback(),initial);
+    const committed = await attempt();
+    assert.equal(committed.status,'RUNTIME_GET_COMMITTED');
+    assert.equal((await readback()).aclSha256,committed.aclSha256);
+    await runAsOwner('REVOKE SELECT (id,title,post_id,published_at) ON editorial.publications FROM lythaus_runtime; '+
+      'REVOKE SELECT (id,user_id,reward_id,reward_level,reward_title,redeemed_at,status) ON trust.reward_redemptions FROM lythaus_runtime; '+
+      'REVOKE USAGE ON SCHEMA editorial FROM lythaus_runtime');
+    assert.deepEqual(await readback(),initial);
+    await assert.rejects(attempt({loseReply:true}),/commit_outcome_unknown/);
+    await assert.rejects(attempt(),/runtime_get_preconditions_changed/);
+    assert.equal((await readback()).aclSha256,committed.aclSha256);
+    console.log('Runtime GET transaction verified contention, ACL drift, expiry, rollback, commit, lost reply and replay refusal.');
     const after = await readback();
     assert.equal(after.status,'RUNTIME_GET_GRANTS_VERIFIED_READ_ONLY');
     assert.equal(after.columnSelects,11);
