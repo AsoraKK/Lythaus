@@ -134,7 +134,7 @@ export function checkCapacity(row) {
   return {at:new Date(row.sampled).toISOString(),ordinary:22,total,isolated,production,other};
 }
 
-async function capacity(config) {
+export async function capacity(config) {
   const {Client} = (await import('pg')).default;
   const client = new Client(config);
   let failed = false;

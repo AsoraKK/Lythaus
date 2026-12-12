@@ -1,0 +1,6 @@
+BEGIN;
+
+GRANT INSERT (id, user_id, reward_id, reward_level, reward_title)
+  ON trust.reward_redemptions TO lythaus_runtime;
+
+COMMIT;
