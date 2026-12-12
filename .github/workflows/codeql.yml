@@ -53,7 +53,7 @@ jobs:
         with:
           languages: javascript-typescript
           queries: security-extended
-      - uses: github/codeql-action/analyze@cdf488f595d80d6e07e03d4674febd5ab45fa938
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934
         with:
           upload: ${{ steps.code_scanning.outputs.upload }}
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
