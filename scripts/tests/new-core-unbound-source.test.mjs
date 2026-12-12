@@ -5,6 +5,7 @@ import database from '../../infrastructure/cloudflare/production-database-transi
 import pins from '../../infrastructure/cloudflare/new-core-unbound-service-pins.json' with {type:'json'};
 import {servingPins,stagingRoles,transition,verifyStagingSource} from '../ci/new-core-unbound-source.mjs';
 import {servicePin} from '../ci/new-core-service-hyperdrive-create.mjs';
+import {receipt} from '../ci/new-core-coordinator-view-control.mjs';
 
 test('live pin set always includes six references without changing release configuration',()=>{
   const original=structuredClone(source);
@@ -32,14 +33,18 @@ test('live pin set always includes six references without changing release confi
   }
 });
 
-test('staging uses the three reviewed provider identities while the coordinator stays closed',()=>{
+test('staging requires the dedicated coordinator and its exact membership projection',()=>{
   const original=database.destination.managedProductionRoles;
   const candidate=structuredClone(pins.destination.serviceLogins);
   const roles=stagingRoles(original,candidate);
   for (const role of ['jobs','privacy','runtime']) {
     assert.equal(servicePin(role).user,'pscale_api_'+roles['lythaus_'+role].roleId+'.'+transition.destination.branchId);
   }
-  assert.throws(()=>servicePin('coordinator'),/coordinator_role_unpinned/);
+  assert.deepEqual(pins.destination.authAcceptanceCoordinator,{
+    connectorId:null,managedRoleId:receipt.roleId,classAclSha256:receipt.roles.coordinator.projected,
+    forecastGraphSha256:receipt.roles.coordinator.separateMembershipForecast,
+  });
+  assert.equal(servicePin('coordinator').user,'pscale_api_'+receipt.roleId+'.'+transition.destination.branchId);
   assert.throws(()=>stagingRoles({...original,lythaus_jobs:roles.lythaus_admin},candidate),/unbound_service_login_drift/);
   candidate.lythaus_jobs.roleId=roles.lythaus_admin.roleId;
   assert.throws(()=>stagingRoles(original,candidate),/unbound_service_login_drift/);
