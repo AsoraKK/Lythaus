@@ -8,7 +8,9 @@ The [Runtime read grant](https://github.com/AsoraKK/Lythaus/actions/runs/4894173
 
 The [Privacy creation job](https://github.com/AsoraKK/Lythaus/actions/runs/48949341894/job/150552689450) on protected main `3dddaee8` verified the direct session and created one unattached connector. Cloudflare independently returned the same named configuration in list and detail reads, with the approved login and primary, verify-full TLS, caching disabled and an origin connection limit of five. The [staging inventory](../../infrastructure/cloudflare/new-core-unbound-service-pins.json) and [release inventory](../../infrastructure/cloudflare/production-database-transition.json) must agree. A missing or replaced pinned connector stops the planner.
 
-Each staged pool still requires qualification through the private Worker, real service behavior and simultaneous capacity evidence. Keep the release blocked until the coordinator has its own approved login and connector, all destination IDs are pinned, signed access works, and the recovery and writer controls pass.
+The [Jobs creation job](https://github.com/AsoraKK/Lythaus/actions/runs/48949799139/job/150554162811) passed on the same protected SHA. Its direct check required the optional monthly schema to be absent and the three flag reads denied. The provider readback confirmed the dedicated pool and no serving attachments. Keep the monthly policy guard and the separate queue and scheduled execution checks mandatory.
+
+Four of the six destination binding IDs are known. The proposed map assigns Admin and Privacy pools to the Admin API, and Jobs and Privacy pools to Jobs. Runtime and the auth acceptance coordinator have no connector IDs. Each staged pool still requires qualification through the private Worker, real service behavior and simultaneous capacity evidence. Keep the release blocked until the coordinator has its own approved login and connector, all destination IDs are pinned, signed access works, and the recovery and writer controls pass.
 
 ## 11 December 2026 readiness
 

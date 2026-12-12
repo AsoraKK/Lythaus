@@ -63,6 +63,8 @@ test('only unpinned services can be absent and an existing pool requires reconci
 test('a missing or replaced staged service must stop before a new creation can be proposed', () => {
   const {connectors} = destination;
   assert.match(connectors.lythaus_privacy,/^[0-9a-f]{32}$/);
+  assert.match(connectors.lythaus_jobs,/^[0-9a-f]{32}$/);
+  assert.notEqual(connectors.lythaus_jobs,connectors.lythaus_privacy);
   for (const id of [connectors.lythaus_privacy,connectors.lythaus_jobs,connectors.lythaus_runtime]) {
     if (id === null) continue;
     const view = fixture();
