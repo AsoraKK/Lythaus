@@ -14,6 +14,7 @@ import { branchQualifiedDatabaseTarget } from '../ci/planetscale-0021-target-ide
 import { inspectServiceLogin } from '../ci/new-core-service-login-check.mjs';
 import { inventory, inspectCoordinatorCatalog } from '../ci/new-core-coordinator-inventory.mjs';
 import { deliveryReview, verifyDelivery } from '../ci/new-core-coordinator-delivery.mjs';
+import { forecastReview,reviewForecast } from '../ci/new-core-coordinator-view-review.mjs';
 import { SCHEMA_SHA, INPUTS, assertContext, verifyExistingGate,
   inspectSqlInput, inspectExistingSecrets } from '../ci/lythaus-new-core-secret-preflight.mjs';
 
@@ -27,6 +28,52 @@ function context() {
     GITHUB_SHA:'a'.repeat(40), REQUESTED_CONTROL_SHA:'a'.repeat(40), REQUESTED_SCHEMA_SHA:SCHEMA_SHA,
     REQUESTED_TARGET:'lythaus/lythaus-new-core/main', CONFIRM_READ_ONLY:'true', GITHUB_RUN_ID:'12345', GH_TOKEN:'synthetic-private-token' };
 }
+test('coordinator view forecast requires one exact production decision and unchanged main and provider',async()=>{
+  const env={...context(),GITHUB_JOB:'inspect-coordinator-views',REQUESTED_INSPECTION:'coordinator-view-forecast',
+    GITHUB_WORKFLOW_SHA:context().GITHUB_SHA,PLANETSCALE_API_TOKEN:'synthetic:token',
+    GITHUB_WORKFLOW_REF:'AsoraKK/Lythaus/.github/workflows/lythaus-new-core-secret-preflight.yml@refs/heads/main'};
+  const comment='Forecast new-core coordinator views read-only at '+env.GITHUB_SHA+' run '+env.GITHUB_RUN_ID;
+  assert.equal(forecastReview(env),comment);
+  for(const fault of ['ok','gate','unapproved','moved','after','provider','replaced','attempt','job','source','mode']){
+    const input={...env};
+    let reads=0,checks=0,opened=0,providers=0;
+    if(fault==='attempt') input.GITHUB_RUN_ATTEMPT='2';
+    if(fault==='job') input.GITHUB_JOB='inspect-coordinator-owner';
+    if(fault==='source') input.GITHUB_WORKFLOW_SHA='b'.repeat(40);
+    const check=()=>reviewForecast(input,fault==='gate'?'gate':fault==='mode'?'apply':'inspect',{
+      review:async args=>{
+        assert.equal(args.approvalComment,comment);
+        assert.equal(args.environmentId,18972418184);
+        assert.equal(args.requireApproval,true);
+        checks++;
+        if(fault==='unapproved') throw Error('unapproved');
+      },
+      read:async()=>{
+        reads++;
+        const drift=fault==='moved'||(fault==='after'&&reads===2);
+        return {ref:'refs/heads/main',object:{sha:drift?'b'.repeat(40):input.GITHUB_SHA}};
+      },
+      provider:async pin=>{
+        providers++;
+        assert.equal(pin.providerName,'lythaus-production-auth-acceptance');
+        if(fault==='provider'||(fault==='replaced'&&providers===2)) return 'wrong';
+        return 'pscale_api_'+pin.roleId;
+      },
+      session:async()=>{ opened++;return 'synthetic'; }
+    });
+    if(fault==='ok'){
+      assert.equal(await check(),'synthetic');
+      assert.deepEqual([checks,reads,providers,opened],[2,2,2,1]);
+    } else if(fault==='gate'){
+      assert.equal(await check(),undefined);
+      assert.deepEqual([checks,reads,providers,opened],[1,1,0,0]);
+    } else {
+      await assert.rejects(check());
+      assert.equal(opened,['after','replaced'].includes(fault)?1:0);
+    }
+  }
+});
+
 test('coordinator inspection binds both review checks to owner, production and the same protected head',async()=>{
   const env={...context(),GITHUB_JOB:'inspect-coordinator-owner',REQUESTED_INSPECTION:'coordinator-owner-inventory',
     GITHUB_WORKFLOW_SHA:context().GITHUB_SHA,
@@ -326,9 +373,19 @@ test('workflow is dispatch-only, gated, limited to read permissions and injects 
   const secretRefs = job => [...JSON.stringify(job).matchAll(/secrets\.([A-Z0-9_]+)/g)].map(match=>match[1]);
   const original = workflow.jobs['inspect-existing-inputs'];
   const delivery = workflow.jobs['inspect-initial-production-admin'];
-  assert.deepEqual(Object.keys(workflow.jobs),['verify-gate','inspect-existing-inputs','inspect-production-roles','inspect-managed-production-roles','inspect-service-logins','inspect-runtime-get-grantor','inspect-runtime-get-readback','inspect-coordinator-owner','inspect-coordinator-delivery','inspect-initial-production-admin','inspect-initial-production-admin-grants']);
+  assert.deepEqual(Object.keys(workflow.jobs),['verify-gate','inspect-existing-inputs','inspect-production-roles','inspect-managed-production-roles','inspect-service-logins','inspect-runtime-get-grantor','inspect-runtime-get-readback','inspect-coordinator-owner','inspect-coordinator-views','inspect-coordinator-delivery','inspect-initial-production-admin','inspect-initial-production-admin-grants']);
   assert.deepEqual(workflow.on.workflow_dispatch.inputs.inspection.options,
-    ['schema-preflight','installed-production-roles','managed-production-roles','initial-production-admin','initial-production-admin-delivery','initial-production-admin-forecast','initial-production-admin-migration-grantor','post-stage-3-direct-admin','production-service-logins','runtime-get-grantor-forecast','runtime-get-readback','coordinator-owner-inventory','coordinator-private-delivery']);
+    ['schema-preflight','installed-production-roles','managed-production-roles','initial-production-admin','initial-production-admin-delivery','initial-production-admin-forecast','initial-production-admin-migration-grantor','post-stage-3-direct-admin','production-service-logins','runtime-get-grantor-forecast','runtime-get-readback','coordinator-owner-inventory','coordinator-view-forecast','coordinator-private-delivery']);
+  const views=workflow.jobs['inspect-coordinator-views'];
+  assert.equal(views.if,"inputs.inspection == 'coordinator-view-forecast'");
+  assert.equal(views.needs,'verify-gate');
+  assert.equal(views.environment,'production');
+  assert.equal(views.steps[0].with['persist-credentials'],false);
+  assert.equal(views.steps.at(-2).run,'node scripts/ci/new-core-coordinator-view-review.mjs gate');
+  assert.equal(views.steps.at(-1).run,'node scripts/ci/new-core-coordinator-view-review.mjs inspect');
+  assert.equal(workflow.jobs['verify-gate'].steps.at(-2).run,'node scripts/ci/new-core-coordinator-view-review.mjs plan');
+  assert.deepEqual(views.steps.filter(step=>secretRefs(step).length),[views.steps.at(-1)]);
+  assert.deepEqual(secretRefs(views),['PLANETSCALE_API_TOKEN','LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL']);
   const privateCheck=workflow.jobs['inspect-coordinator-delivery'];
   assert.equal(privateCheck.if,"inputs.inspection == 'coordinator-private-delivery'");
   assert.equal(privateCheck.needs,'verify-gate');
@@ -426,7 +483,7 @@ test('inspection modes are dispatch-only and isolate their respective secret inp
   assert.equal(choice.default,'schema-preflight');
   assert.equal(choice.required,false);
   assert.deepEqual(choice.options,['schema-preflight','installed-production-roles','managed-production-roles',
-    'initial-production-admin','initial-production-admin-delivery','initial-production-admin-forecast','initial-production-admin-migration-grantor','post-stage-3-direct-admin','production-service-logins','runtime-get-grantor-forecast','runtime-get-readback','coordinator-owner-inventory','coordinator-private-delivery']);
+    'initial-production-admin','initial-production-admin-delivery','initial-production-admin-forecast','initial-production-admin-migration-grantor','post-stage-3-direct-admin','production-service-logins','runtime-get-grantor-forecast','runtime-get-readback','coordinator-owner-inventory','coordinator-view-forecast','coordinator-private-delivery']);
   assert.deepEqual(refs(workflow.jobs['verify-gate']),[]);
   assert.equal(production.if, "inputs.inspection == 'installed-production-roles'");
   assert.equal(production.needs, 'verify-gate');
@@ -443,7 +500,8 @@ test('inspection modes are dispatch-only and isolate their respective secret inp
   const grants = workflow.jobs['inspect-initial-production-admin-grants'];
   assert.equal(grants.if, "inputs.inspection == 'initial-production-admin'");
   assert.deepEqual(Object.keys(workflow.jobs).sort(),['verify-gate','inspect-existing-inputs','inspect-production-roles',
-    'inspect-managed-production-roles','inspect-service-logins','inspect-runtime-get-grantor','inspect-runtime-get-readback','inspect-coordinator-owner','inspect-coordinator-delivery','inspect-initial-production-admin','inspect-initial-production-admin-grants'].sort());
+    'inspect-managed-production-roles','inspect-service-logins','inspect-runtime-get-grantor','inspect-runtime-get-readback','inspect-coordinator-owner','inspect-coordinator-views','inspect-coordinator-delivery','inspect-initial-production-admin','inspect-initial-production-admin-grants'].sort());
+  assert.deepEqual(refs(workflow.jobs['inspect-coordinator-views']),['PLANETSCALE_API_TOKEN','LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL']);
   {
     const job = grants;
     assert.equal(job.needs,'verify-gate');
