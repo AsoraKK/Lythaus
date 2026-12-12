@@ -8,7 +8,8 @@ import { loadApprovedMigrations } from '../ci/planetscale-migration-manifest.mjs
 import { inspectSession } from '../ci/new-core-service-login-check.mjs';
 import { inspectConnectorSession } from '../ci/new-core-service-session.mjs';
 import { coordinatorServicePin } from '../ci/new-core-service-session-coordinator.mjs';
-import { commitRuntimeReads } from '../ci/new-core-runtime-get-apply.mjs';
+import { commitRuntimeReads, commitRuntimeRedemption } from '../ci/new-core-runtime-get-apply.mjs';
+import { readRuntimeRedemption } from '../ci/new-core-runtime-redemption-privileges.mjs';
 import { canReadZeroRows, readRuntimeGetPermissions } from '../ci/new-core-runtime-get-readback.mjs';
 
 const url = new URL(process.env.SYNTHETIC_PG_URL);
@@ -213,7 +214,7 @@ try {
     await runAsOwner('REVOKE USAGE ON SCHEMA editorial FROM lythaus_runtime');
     const secret = randomBytes(32).toString('hex');
     await root.query("ALTER ROLE lythaus_migrations LOGIN VALID UNTIL 'infinity' PASSWORD '"+secret+"'");
-    const attempt = async ({recheck=async()=>{},withinWindow=()=>true,loseReply=false,expected=pin}={}) => {
+    const attempt = async ({recheck=async()=>{},withinWindow=()=>true,loseReply=false,expected=pin,commit=commitRuntimeReads}={}) => {
       const grantor = await connect('lythaus_migrations',secret);
       if (loseReply) {
         const query = grantor.query.bind(grantor);
@@ -223,9 +224,11 @@ try {
           return result;
         };
       }
-      try { return await commitRuntimeReads(grantor,{recheck,withinWindow},expected); }
+      try { return await commit(grantor,{recheck,withinWindow},expected); }
       finally { await grantor.end(); }
     };
+    const redeem = overrides=>attempt({commit:commitRuntimeRedemption,...overrides});
+    await assert.rejects(redeem(),/get_readback_required/);
     await root.query("BEGIN; SELECT pg_advisory_xact_lock(hashtext('lythaus-schema-migrations'))");
     try { await assert.rejects(attempt(),/schema_operation_active/); }
     finally { await root.query('ROLLBACK'); }
@@ -263,33 +266,73 @@ try {
     }
     assert.deepEqual(await readback(),after);
     await verifyPackagedProbe(bundle,runtime,pin,credentials.get(runtime.group),0,'session_or_fingerprint');
-    await runAsOwner(read('proposals/new-core-runtime-reward-redemption.sql.proposal'));
-    try {
-      await assert.rejects(readback(),/runtime_get_boundary_changed/);
-      const {checks}=await inspectRuntimeConnector();
-      assert.equal(checks.filter(c=>c.category==='proposed_additional' && c.actual===true).length,16);
-      assert.equal(checks.filter(c=>c.category==='application read' && c.actual===true).length,3);
-      await verifyPackagedProbe(bundle,runtime,pin,credentials.get(runtime.group),checks.length);
-      for (const [change,undo] of [
-        ['REVOKE INSERT (reward_title) ON trust.reward_redemptions FROM lythaus_runtime',
-          'GRANT INSERT (reward_title) ON trust.reward_redemptions TO lythaus_runtime'],
-        ['GRANT INSERT (status) ON trust.reward_redemptions TO lythaus_runtime',
-          'REVOKE INSERT (status) ON trust.reward_redemptions FROM lythaus_runtime'],
-        ['GRANT SELECT (membership_user_id) ON editorial.publications TO PUBLIC',
-          'REVOKE SELECT (membership_user_id) ON editorial.publications FROM PUBLIC'],
-        ['GRANT INSERT (id) ON trust.reward_redemptions TO lythaus_runtime WITH GRANT OPTION',
-          'REVOKE GRANT OPTION FOR INSERT (id) ON trust.reward_redemptions FROM lythaus_runtime'],
-      ]) {
-        await runAsOwner(change);
-        try { await assert.rejects(inspectRuntimeConnector(),/session_or_fingerprint/); }
-        finally { await runAsOwner(undo); }
-      }
-      assert.deepEqual((await inspectRuntimeConnector()).checks,checks);
-      console.log('Runtime connector qualified the two separate scoped proposals and rejected privilege drift.');
-    } finally {
-      await runAsOwner('REVOKE INSERT (id,user_id,reward_id,reward_level,reward_title) ON trust.reward_redemptions FROM lythaus_runtime');
-    }
+    const redemptionRead = async () => {
+      await reader.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL search_path=pg_catalog');
+      try { return await readRuntimeRedemption(reader,pin); }
+      finally { await reader.query('ROLLBACK'); }
+    };
+    await assert.rejects(redemptionRead(),/redemption_delta_changed/);
+    await root.query('SET ROLE postgres; CREATE ROLE fixture_extra_runtime LOGIN NOINHERIT; '+
+      'GRANT lythaus_runtime TO fixture_extra_runtime WITH INHERIT TRUE, SET FALSE, ADMIN FALSE GRANTED BY postgres; RESET ROLE');
+    await assert.rejects(redeem(),/runtime_get_boundary_changed/);
+    await root.query('SET ROLE postgres; REVOKE lythaus_runtime FROM fixture_extra_runtime GRANTED BY postgres; RESET ROLE');
+    await runAsOwner('GRANT INSERT (id) ON trust.reward_redemptions TO lythaus_runtime');
+    await assert.rejects(redeem(),/runtime_get_boundary_changed/);
+    await assert.rejects(redemptionRead(),/redemption_delta_changed/);
+    await runAsOwner('REVOKE INSERT (id) ON trust.reward_redemptions FROM lythaus_runtime');
+    current=true;
+    await assert.rejects(redeem({withinWindow:()=>current,recheck:async()=>{current=false;}}),/window_or_connection_closed/);
     assert.deepEqual(await readback(),after);
+    const undo = () => runAsOwner('REVOKE INSERT (id,user_id,reward_id,reward_level,reward_title) ON trust.reward_redemptions FROM lythaus_runtime');
+    const granted = await redeem();
+    assert.equal(granted.status,'REDEMPTION_COMMITTED');
+    const observed = await redemptionRead();
+    assert.deepEqual(observed,{...granted,status:'REDEMPTION_VERIFIED_READ_ONLY'});
+    assert.equal(observed.columnInserts,5);
+    const routeSql = 'INSERT INTO trust.reward_redemptions (id, user_id, reward_id, reward_level, reward_title) '+
+      'VALUES ($1, $2, $3, $4, $5) ON CONFLICT (user_id, reward_id) DO NOTHING RETURNING redeemed_at';
+    const worker = readFileSync(new URL('../../apps/lythaus-public-api/src/index.ts',import.meta.url),'utf8');
+    assert.ok(worker.replace(/\s+/g,' ').includes(routeSql));
+    const values = ['01900000-0000-7000-8000-000000000004',user,'fixture-reward',1,'Fixture'];
+    await reader.query('BEGIN');
+    try {
+      assert.equal((await reader.query(routeSql,values)).rowCount,1);
+      assert.equal((await reader.query(routeSql,values)).rowCount,0);
+      await denied(reader,"UPDATE trust.reward_redemptions SET status='other'");
+      await denied(reader,"INSERT INTO trust.reward_redemptions(status) VALUES('other')");
+    } finally { await reader.query('ROLLBACK'); }
+    assert.equal((await root.query('SELECT count(*)::int AS n FROM trust.reward_redemptions')).rows[0].n,0);
+    await assert.rejects(readback(),/runtime_get_boundary_changed/);
+    const {checks}=await inspectRuntimeConnector();
+    assert.equal(checks.filter(c=>c.category==='proposed_additional' && c.actual===true).length,16);
+    assert.equal(checks.filter(c=>c.category==='application read' && c.actual===true).length,3);
+    await verifyPackagedProbe(bundle,runtime,pin,credentials.get(runtime.group),checks.length);
+    for (const [change,revert] of [
+      ['REVOKE INSERT (reward_title) ON trust.reward_redemptions FROM lythaus_runtime',
+        'GRANT INSERT (reward_title) ON trust.reward_redemptions TO lythaus_runtime'],
+      ['GRANT INSERT (status) ON trust.reward_redemptions TO lythaus_runtime',
+        'REVOKE INSERT (status) ON trust.reward_redemptions FROM lythaus_runtime'],
+      ['GRANT SELECT (membership_user_id) ON editorial.publications TO PUBLIC',
+        'REVOKE SELECT (membership_user_id) ON editorial.publications FROM PUBLIC'],
+      ['GRANT INSERT (id) ON trust.reward_redemptions TO lythaus_runtime WITH GRANT OPTION',
+        'REVOKE GRANT OPTION FOR INSERT (id) ON trust.reward_redemptions FROM lythaus_runtime'],
+    ]) {
+      await runAsOwner(change);
+      try {
+        await assert.rejects(inspectRuntimeConnector(),/session_or_fingerprint/);
+        await assert.rejects(redemptionRead(),/redemption_delta_changed/);
+      }
+      finally { await runAsOwner(revert); }
+    }
+    assert.deepEqual((await inspectRuntimeConnector()).checks,checks);
+    console.log('Runtime connector qualified the two separate scoped proposals and rejected privilege drift.');
+    await undo();
+    await assert.rejects(redeem({loseReply:true}),/commit_outcome_unknown/);
+    assert.deepEqual(await redemptionRead(),observed);
+    await assert.rejects(redeem(),/runtime_get_boundary_changed/);
+    await undo();
+    assert.deepEqual(await readback(),after);
+    console.log('Redemption transaction verified GET prerequisite, partial and excess denial, rollback, independent readback, lost reply and replay refusal.');
     await root.query('CREATE ROLE fixture_get_delegate NOLOGIN');
     await runAsOwner('GRANT USAGE ON SCHEMA editorial TO fixture_get_delegate; GRANT SELECT (title) ON editorial.publications TO fixture_get_delegate WITH GRANT OPTION; REVOKE SELECT (title) ON editorial.publications FROM lythaus_runtime');
     await root.query('SET ROLE fixture_get_delegate; GRANT SELECT (title) ON editorial.publications TO lythaus_runtime; RESET ROLE');

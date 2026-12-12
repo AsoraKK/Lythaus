@@ -52,6 +52,15 @@ export async function inspectRuntimeGetStep(env, mode) {
   return inspectAuthenticatedService(pin.group,pin,env,true,fetch,config=>new pg.Client(config),verifiedOriginIssuers);
 }
 
+export async function inspectRuntimeRedemptionStep(env,mode) {
+  requireCheck(['before','after'].includes(mode) && !env.LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL,'job_context');
+  const {verifyRedemptionControl} = await import('./new-core-runtime-redemption-control.mjs');
+  await verifyRedemptionControl(env,mode);
+  const pin = pins.find(p=>p.group==='lythaus_runtime');
+  return inspectAuthenticatedService(pin.group,pin,env,mode==='after'?'redemption':true,fetch,
+    config=>new pg.Client(config),verifiedOriginIssuers);
+}
+
 async function inspectAuthenticatedService(loginClass,pin,env,readback,fetchImpl,createClient,verifyPeer) {
   const auth = planetScaleServiceTokenAuthorizationHeader(env.PLANETSCALE_API_TOKEN);
   await verifyProviderPrimary(destination,auth,fetchImpl);
@@ -71,7 +80,10 @@ async function inspectAuthenticatedService(loginClass,pin,env,readback,fetchImpl
     verifyPeer(client.connection.stream,parsed.origin.host);
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     let report;
-    if (readback) {
+    if (readback==='redemption') {
+      const {readRuntimeRedemption} = await import('./new-core-runtime-redemption-privileges.mjs');
+      report = await readRuntimeRedemption(client,pin);
+    } else if (readback) {
       await verifyServiceIdentity(client,pin);
       report = await readRuntimeGetPermissions(client,pin);
     } else {

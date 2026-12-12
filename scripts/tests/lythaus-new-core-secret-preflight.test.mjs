@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import './new-core-managed-production-roles.test.mjs';
 import './new-core-production-admin-stage-2.test.mjs';
 import './new-core-runtime-get-apply.test.mjs';
+import './new-core-runtime-redemption.test.mjs';
 import './new-core-admin-hyperdrive.test.mjs';
 import fs from 'node:fs';
 import test from 'node:test';
