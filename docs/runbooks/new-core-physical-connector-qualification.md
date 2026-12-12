@@ -74,8 +74,21 @@ primary sample. Both readings must be at most 15 seconds old at admission.
 An aggregate zero cannot compensate for an absent pool. The adapter must
 independently verify no unintended route, preview or attachment exists before
 and after the run. Missing, stale, partial or unattributable observations stop
-admission. This repository currently contains no such trusted hosted adapter or
-protected deployment and invocation workflow.
+admission. The [pool observer](../../scripts/ci/new-core-physical-pool-observer.mjs)
+is a candidate for the observation step only. Supply the approved six IDs,
+a dedicated analytics reader, and the separately authenticated primary observer.
+For each ID it reads Cloudflare Analytics SQL across the preceding 15 seconds
+and checks both pool states and completion events before sampling the primary.
+It rejects missing, sampled, truncated, stale or unattributable results, any
+waiter and any event except a completed query. The older of the two streams
+determines the sample time. An idle pool with no events stops the check.
+It cannot establish provider ingestion completeness. The protected invocation,
+real time delivery guarantee and independent attachment checks remain open.
+
+At 00:47:44 UTC on 12 December 2026 neither existing new-core connector
+returned any pool rows or events in the preceding 15 seconds. An earlier
+15-minute read included sampled pool records. These observations cannot
+qualify admission. Establish a timely unsampled source before requesting load.
 
 The requester must separately approve the exact Worker build and connector IDs,
 private staging and cleanup, restart window, bounded load, monitoring, response
