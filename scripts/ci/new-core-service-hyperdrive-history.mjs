@@ -19,6 +19,27 @@ async function list(read, endpoint) {
     check(data.workflow_runs.length > 0,'run_inventory_incomplete');
   }
 }
+// The same read-only reconciliation is pinned in isolated-credential-gate.mjs.
+// Its reviewed code requires its original main SHA before any provider access.
+// Prove that it is still idle and superseded on each scan, including before creation.
+async function verifyIdleReconciliation(run,read) {
+  const sha='aaabc72bd0633c906fcb59db6b95f315d4416dca';
+  check(run.workflow_id===422884540 && run.path==='.github/workflows/new-core-isolated-setup.yml'
+    && run.event==='workflow_dispatch' && run.head_branch==='main' && run.head_sha===sha
+    && run.run_attempt===1 && run.status==='waiting' && run.conclusion===null && run.repository?.id===1010752912
+    && run.actor?.id===211295889 && run.triggering_actor?.id===211295889
+    && run.display_title==='reconcile-isolated-repair admin-new-core-test.lythaus.co at '+sha+' from 45758911466',
+  'competing_operation');
+  const [ref,job,reviews]=await Promise.all([
+    read('/git/ref/heads/main'),read('/actions/jobs/141052946952'),read('/actions/runs/46168974843/approvals'),
+  ]);
+  check(ref?.ref==='refs/heads/main' && /^[0-9a-f]{40}$/.test(ref.object?.sha ?? '') && ref.object.sha!==sha
+    && job?.id===141052946952 && job.run_id===run.id && job.run_attempt===1 && job.head_sha===sha
+    && job.name==='Owner review for isolated setup' && job.status==='waiting' && job.conclusion===null
+    && Array.isArray(job.steps) && job.steps.length===0 && Array.isArray(reviews) && reviews.length===0,
+  'competing_operation');
+}
+
 export async function checkServiceHistory(role,runId,read) {
   servicePin(role);
   const history = await list(read,'/actions/workflows/new-core-production-service-hyperdrive.yml/runs');
@@ -34,14 +55,22 @@ export async function checkServiceHistory(role,runId,read) {
         && step.started_at && step.conclusion !== 'skipped') || job.steps.some(step=>step.name===preflightStep
         && step.conclusion==='success'))),'prior_service_write_reconcile_first');
   }
+  await checkServiceConcurrency(runId,read);
+  return true;
+}
+
+export async function checkServiceConcurrency(runId,read) {
   for (const status of ['in_progress','queued','pending','waiting','requested']) {
     const active = await list(read,'/actions/runs?status='+status);
     for (const run of active) {
       if (String(run.id) === String(runId) || run.path === '.github/workflows/planetscale-account-audit.yml') continue;
+      if (status==='waiting' && run.id===46168974843) {
+        await verifyIdleReconciliation(run,read);
+        continue;
+      }
       check(typeof run.path === 'string' && !/new-core|deploy|release|cutover|migration|hyperdrive|connector|restore|production/i.test(run.path),
         'competing_operation');
     }
   }
-  return true;
 }
 export { workflow, writeStep, preflightStep };
