@@ -1,5 +1,15 @@
 # Clean production database cutover
 
+## 12 December 2026 staging
+
+All six serving bindings remain on `lythaus-core/main`. The isolated Admin sign-in and database health check passed on `lythaus-new-core/main`. Production Admin still requires a signed check on its own hostname.
+
+The [Runtime read grant](https://github.com/AsoraKK/Lythaus/actions/runs/48941733301/job/150528155550) committed one schema usage and eleven column reads. The independent readback reproduced the committed ACL and original role membership fingerprints. The five redemption INSERT permissions require separate approval.
+
+The [Privacy creation job](https://github.com/AsoraKK/Lythaus/actions/runs/48949341894/job/150552689450) on protected main `3dddaee8` verified the direct session and created one unattached connector. Cloudflare independently returned the same named configuration in list and detail reads, with the approved login and primary, verify-full TLS, caching disabled and an origin connection limit of five. The [staging inventory](../../infrastructure/cloudflare/new-core-unbound-service-pins.json) and [release inventory](../../infrastructure/cloudflare/production-database-transition.json) must agree. A missing or replaced pinned connector stops the planner.
+
+Each staged pool still requires qualification through the private Worker, real service behavior and simultaneous capacity evidence. Keep the release blocked until the coordinator has its own approved login and connector, all destination IDs are pinned, signed access works, and the recovery and writer controls pass.
+
 ## 11 December 2026 readiness
 
 ### Runtime and coordinator qualification

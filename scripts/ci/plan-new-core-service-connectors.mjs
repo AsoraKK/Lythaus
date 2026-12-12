@@ -54,6 +54,8 @@ export function planServiceConnectors(observation, now = Date.now()) {
     const login = 'pscale_api_' + roleId;
     const matches = configs.filter(row => row.name.toLowerCase() === name || row.origin.user.split('.')[0] === login);
     check(matches.length <= 1 && matches.every(row => row.name === name && verified(row, login, 5)), 'existing_name_or_login_mismatch');
+    const pinned = destination.connectors[group];
+    check(pinned === null || (matches.length === 1 && matches[0].id === pinned), 'staged_connector_id_drift');
     if (matches.length) known.add(matches[0].id);
     return {name, login:login + '.' + destination.branchId, secret:'production/LYTHAUS_NEW_CORE_' + role.toUpperCase() + '_DATABASE_URL',
       id:matches[0]?.id ?? null, status:matches.length ? 'RECONCILE_EXISTING_BEFORE_ANY_WRITE' : 'ABSENT',
