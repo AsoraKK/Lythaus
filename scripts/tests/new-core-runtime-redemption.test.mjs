@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import YAML from 'yaml';
-import { packet, reviewedStatements, verifyRedemptionControl } from '../ci/new-core-runtime-redemption-control.mjs';
+import { packet, reviewedStatements, verifyRedemptionControl, requireVerifiedGetBaseline } from '../ci/new-core-runtime-redemption-control.mjs';
 import { inspectRuntimeRedemptionStep } from '../ci/new-core-service-login-check.mjs';
 import { SCHEMA_SHA } from '../ci/lythaus-new-core-secret-preflight.mjs';
 
@@ -12,6 +12,22 @@ const actor = {id:211295889};
 const sha = 'a'.repeat(40);
 const getSha = '33a7968bfb3f3e24265395cf6115ac77afb35e2e';
 const comment = 'Approve new-core Runtime redemption inserts '+packet+' at '+sha+' run 101';
+
+test('the separate grant requires the exact post-GET Runtime readback from the reviewed job',()=>{
+  const readback = {
+    status:'RUNTIME_GET_GRANTS_VERIFIED_READ_ONLY',schemaUsage:1,columnSelects:11,
+    packetSha256:'ab5029692042c25c4ba59ae75c2d2d11fab8182263cf1bbf695c4b0ce3c2f66f',
+    aclSha256:'4f9ea6d868e8fd49a50b62e8d9d369968818c9bbeaad1d2ade99433f8d7a13fc',
+    membershipSha256:'dcbaac7659193021c8751631d03fead37197aa9af93b50a5e243e9549ac69e8c',
+  };
+  assert.doesNotThrow(()=>requireVerifiedGetBaseline(readback));
+  for (const change of [
+    {status:'RUNTIME_GET_GRANTS_ABSENT'},{status:'RUNTIME_GET_COMMITTED'},{schemaUsage:2},{columnSelects:10},
+    {packetSha256:packet},{membershipSha256:'0'.repeat(64)},{aclSha256:undefined},
+    {aclSha256:'f6187743eb3750f3888d7d676ad8382d4fc9d98ee8af2738549867ac6e671442'},
+  ]) assert.throws(()=>requireVerifiedGetBaseline({...readback,...change}),/runtime_get_receipt_changed/);
+});
+
 function fixture(mode) {
   const env = {GITHUB_ACTIONS:'true',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_REPOSITORY:repository,
     GITHUB_REPOSITORY_ID:'1010752912',GITHUB_REF:'refs/heads/main',GITHUB_REF_PROTECTED:'true',

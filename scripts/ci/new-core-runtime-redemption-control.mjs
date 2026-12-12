@@ -14,6 +14,17 @@ const environmentId = 18972418184;
 export const packet = 'ce67544d96ea1737bbc22b5d430347fdaad269884323d26118ff53b00ba6f9de';
 const getApproval = 'Approve new-core Runtime GET grants '+getPacket+' at '+getRunSha+' run '+getRun;
 
+// Job 150528155550 recorded identical commit and independent readback fingerprints.
+// Require a fresh restricted Runtime session to reproduce that state before migration.
+export function requireVerifiedGetBaseline(receipt) {
+  if (receipt?.status!=='RUNTIME_GET_GRANTS_VERIFIED_READ_ONLY' || receipt.packetSha256!==getPacket
+    || receipt.schemaUsage!==1 || receipt.columnSelects!==11
+    || receipt.aclSha256!=='4f9ea6d868e8fd49a50b62e8d9d369968818c9bbeaad1d2ade99433f8d7a13fc'
+    || receipt.membershipSha256!=='dcbaac7659193021c8751631d03fead37197aa9af93b50a5e243e9549ac69e8c') {
+    throw Error('runtime_get_receipt_changed');
+  }
+}
+
 export function reviewedStatements() {
   const sql = readFileSync(new URL('../../database/planetscale/proposals/new-core-runtime-reward-redemption.sql.proposal',
     import.meta.url),'utf8').replaceAll('\r\n','\n');
