@@ -1,0 +1,96 @@
+name: Grant new-core Runtime News Board and Rewards reads
+
+on:
+  workflow_dispatch:
+    inputs:
+      control_sha:
+        description: Exact reviewed main SHA
+        required: true
+        type: string
+      packet_sha256:
+        description: Approved Runtime GET packet SHA-256
+        required: true
+        type: string
+      target:
+        required: true
+        type: choice
+        options: [lythaus/lythaus-new-core/main]
+      confirm_reads:
+        description: Grant only one schema USAGE and eleven column SELECTs to lythaus_runtime
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  REQUESTED_CONTROL_SHA: ${{ inputs.control_sha }}
+  REQUESTED_SCHEMA_SHA: '050b1d1a3e973b367c28eae9617840e5d4816573'
+  REQUESTED_TARGET: ${{ inputs.target }}
+  REQUESTED_PACKET: ${{ inputs.packet_sha256 }}
+  CONFIRM_READS: ${{ inputs.confirm_reads }}
+  NODE_OPTIONS: ''
+  NODE_DEBUG: ''
+
+concurrency:
+  group: lythaus-new-core-schema-only
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22'
+      - name: Pin the protected forecast and generate the exact owner comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/new-core-runtime-get-control.mjs plan
+
+  apply:
+    name: Grant only the twelve new-core Runtime read privileges
+    needs: plan
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify the recorded production review before credential injection
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/new-core-runtime-get-control.mjs review
+      - id: before
+        name: Require the original Runtime ACL and both denials
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
+          SERVICE_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_RUNTIME_DATABASE_URL }}
+        run: node scripts/ci/new-core-runtime-get-apply.mjs before
+      - name: Recheck grantor and recipient and commit only the reviewed GET privileges
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
+          LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL }}
+        run: node scripts/ci/new-core-runtime-get-apply.mjs apply
+      - name: Independently read back as Runtime even if the commit reply was lost
+        if: ${{ !cancelled() && steps.before.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
+          SERVICE_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_RUNTIME_DATABASE_URL }}
+        run: node scripts/ci/new-core-runtime-get-apply.mjs after
