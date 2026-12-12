@@ -1,0 +1,96 @@
+name: Install the six new-core coordinator views
+on:
+  workflow_dispatch:
+    inputs:
+      control_sha:
+        description: Exact protected main commit
+        required: true
+        type: string
+      packet_sha256:
+        description: Reviewed SQL packet digest
+        required: true
+        type: string
+      forecast_sha256:
+        description: Reviewed read-only forecast digest
+        required: true
+        type: string
+      target:
+        description: New-core primary
+        required: true
+        type: choice
+        options: [lythaus/lythaus-new-core/main]
+      confirm_views:
+        description: Six views and 76 privileges for the empty group only. No service membership.
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: lythaus-new-core-schema-only
+  cancel-in-progress: false
+
+env:
+  REQUESTED_CONTROL_SHA: ${{ inputs.control_sha }}
+  REQUESTED_SCHEMA_SHA: '050b1d1a3e973b367c28eae9617840e5d4816573'
+  REQUESTED_TARGET: ${{ inputs.target }}
+  REQUESTED_PACKET: ${{ inputs.packet_sha256 }}
+  REQUESTED_FORECAST: ${{ inputs.forecast_sha256 }}
+  CONFIRM_VIEWS: ${{ inputs.confirm_views }}
+  NODE_OPTIONS: ''
+  NODE_DEBUG: ''
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22'
+      - name: Verify the completed forecast and generate the exact review comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/new-core-coordinator-view-control.mjs plan
+
+  install:
+    name: Install six coordinator views and grant only to the empty group
+    needs: plan
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify production review before credential injection
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/new-core-coordinator-view-control.mjs review
+      - id: install
+        name: Match all six projections and verify the empty group before commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
+          LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL }}
+        run: node scripts/ci/new-core-coordinator-view-install.mjs apply
+      - name: Verify in a separate read-only session even if the commit reply was lost
+        if: ${{ !cancelled() && (steps.install.outcome == 'success' || steps.install.outcome == 'failure') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
+          LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL }}
+          COMMITTED_FORECAST: ${{ steps.install.outputs.verified }}
+        run: node scripts/ci/new-core-coordinator-view-install.mjs after
