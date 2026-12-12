@@ -16,8 +16,26 @@ export function forecastReview(env) {
   return 'Forecast new-core coordinator views read-only at '+env.GITHUB_SHA+' run '+env.GITHUB_RUN_ID;
 }
 
+class ForecastStop extends Error {}
+
+const catalogStops=new Map([
+  ['invalid_inventory','inventory'],['coordinator_group_or_source_drift','group_or_source'],
+  ['coordinator_login_drift','login'],['catalog_cardinality','cardinality'],
+  ['coordinator_projection_drift','projection'],['service_baseline_drift','service_baseline'],
+  ['redemption_delta_changed','runtime_redemption']
+]);
+
+async function atStage(stage,operation) {
+  try { return await operation(); }
+  catch (error) {
+    if (stage==='catalog') throw new ForecastStop(catalogStops.get(error?.message)??stage);
+    if (error instanceof ForecastStop) throw error;
+    throw new ForecastStop(stage);
+  }
+}
+
 export async function reviewForecast(env,mode,{read=githubRead,review=verifyProductionReviewGate,
-  session=withReadOnlyMigrationOwner,provider=readReviewedProviderLogin}={}) {
+  session=withReadOnlyMigrationOwner}={}) {
   const approvalComment=forecastReview(env);
   if (env.GITHUB_JOB!=='inspect-coordinator-views' || !['gate','inspect'].includes(mode)) throw Error('wrong_job');
   const gate=async()=>{
@@ -25,20 +43,21 @@ export async function reviewForecast(env,mode,{read=githubRead,review=verifyProd
     const head=await read(env,'/git/ref/heads/main');
     if (head?.ref!=='refs/heads/main' || head.object?.sha!==env.GITHUB_SHA) throw Error('main_changed');
   };
-  await gate();
+  await atStage('review_before',gate);
   if (mode==='gate') return;
   // The no-secret planning job runs before npm dependencies are installed.
-  const {managedRoleId,forecastViews}=await import('./new-core-coordinator-view-forecast.mjs');
-  const authorization=planetScaleServiceTokenAuthorizationHeader(env.PLANETSCALE_API_TOKEN);
+  const {managedRoleId,forecastViews}=await atStage('load_forecast',()=>import('./new-core-coordinator-view-forecast.mjs'));
+  const authorization=await atStage('provider_input',()=>planetScaleServiceTokenAuthorizationHeader(env.PLANETSCALE_API_TOKEN));
   const check=async()=>{
-    if (await provider({providerName,roleId:managedRoleId},authorization)!=='pscale_api_'+managedRoleId) {
+    const login=await readReviewedProviderLogin({providerName,roleId:managedRoleId},authorization,fetch);
+    if (login!=='pscale_api_'+managedRoleId) {
       throw Error('provider_role_changed');
     }
   };
-  await check();
-  const receipt=await session(env,client=>forecastViews(client));
-  await check();
-  await gate();
+  await atStage('provider_before',check);
+  const receipt=await atStage('migration_session',()=>session(env,client=>atStage('catalog',()=>forecastViews(client))));
+  await atStage('provider_after',check);
+  await atStage('review_after',gate);
   return receipt;
 }
 
@@ -51,8 +70,8 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
       const receipt=await reviewForecast(env,mode);
       if (receipt) appendFileSync(env.GITHUB_STEP_SUMMARY,'~~~json\n'+JSON.stringify(receipt)+'\n~~~\n');
     }
-  } catch {
-    console.error('coordinator_view_forecast_unverified');
+  } catch (error) {
+    console.error('coordinator_view_forecast_unverified',error instanceof ForecastStop?error.message:'context_or_summary');
     process.exitCode=1;
   }
 }

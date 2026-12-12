@@ -31,7 +31,7 @@
     "isolatedSchemaPhase": "clean-install",
     "authAcceptanceCoordinator": {
       "connectorId": null,
-      "managedRoleId": null,
+      "managedRoleId": "zz9u4vjqr8j6",
       "classAclSha256": null,
       "forecastGraphSha256": null
     },

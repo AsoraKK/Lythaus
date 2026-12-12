@@ -50,14 +50,19 @@ test('live pin set always includes six references without changing release confi
   }
 });
 
-test('staging uses the three reviewed provider identities while the coordinator stays closed',()=>{
+test('the delivered coordinator login cannot stage a pool without reviewed permissions',()=>{
+  const coordinator=pins.destination.authAcceptanceCoordinator;
+  assert.deepEqual(coordinator,{connectorId:null,managedRoleId:'zz9u4vjqr8j6',classAclSha256:null,forecastGraphSha256:null});
+  assert.throws(()=>servicePin('coordinator'),/coordinator_permissions_unpinned/);
+});
+
+test('staging uses the three reviewed provider identities',()=>{
   const original=database.destination.managedProductionRoles;
   const candidate=structuredClone(pins.destination.serviceLogins);
   const roles=stagingRoles(original,candidate);
   for (const role of ['jobs','privacy','runtime']) {
     assert.equal(servicePin(role).user,'pscale_api_'+roles['lythaus_'+role].roleId+'.'+transition.destination.branchId);
   }
-  assert.throws(()=>servicePin('coordinator'),/coordinator_role_unpinned/);
   assert.throws(()=>stagingRoles({...original,lythaus_jobs:roles.lythaus_admin},candidate),/unbound_service_login_drift/);
   candidate.lythaus_jobs.roleId=roles.lythaus_admin.roleId;
   assert.throws(()=>stagingRoles(original,candidate),/unbound_service_login_drift/);

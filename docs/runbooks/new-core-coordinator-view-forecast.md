@@ -10,6 +10,8 @@ On the reviewed protected main commit, use the [existing read-only workflow](../
 
 ## Interpreting the result
 
+If the reader stops, the log reports a fixed stage label. The two provider checks surround the read-only migration session. A failure at `provider_before` precedes the SQL connection. A failure at `provider_after` or `review_after` invalidates the result. Never reuse a failed run's approval.
+
 The [proposal](../../database/planetscale/proposals/new-core-auth-acceptance-views.json) is review data from #1172. The production reader parses its fixed digest and projects catalog records. It never executes the statements. It checks the migration owner, seven source relations, default privileges, unused group, unprivileged login, reserved view names and preserved enrollment. A missing permission or mismatched baseline stops the forecast. Keep the 17 Runtime grants and existing Jobs and Privacy checks intact.
 
 PostgreSQL 17 creates a composite type and an array type for each view. The reviewed catalog includes PUBLIC USAGE defaults on these twelve types. That changes every service fingerprint without granting public SELECT on a view. Expect 12 more catalog records each for isolated Admin, production Admin, Jobs, Privacy and Runtime. The coordinator projection includes those 12 plus 76 privileges. The membership forecast is a separate candidate for the one inherited edge without SET or ADMIN. No membership changes in the views step.

@@ -36,8 +36,9 @@ test('each of the three staged service pools is present and requires reconciliat
   assert.equal(plan.sourceBindings,6);
   assert.equal(plan.servingWorkers,4);
   assert.equal(plan.proposals.length,3);
-  assert.equal(plan.coordinatorPlan.status,'AWAITING_DEDICATED_LOGIN');
-  assert.equal(plan.coordinatorPlan.login,null);
+  assert.equal(plan.coordinatorPlan.status,'ABSENT');
+  assert.equal(plan.coordinatorPlan.id,null);
+  assert.equal(plan.coordinatorPlan.login,'pscale_api_zz9u4vjqr8j6.'+destination.branchId);
   assert.equal(plan.coordinatorPlan.originConnectionLimit,5);
   assert.equal(plan.coordinatorPlan.name,'lythaus-new-core-production-auth-acceptance');
   for (const proposal of plan.proposals) {
@@ -52,6 +53,23 @@ test('each of the three staged service pools is present and requires reconciliat
   const candidate = view.configs.find(row=>row.id===destination.connectors.lythaus_runtime);
   candidate.name = 'different-name';
   assert.throws(run,/existing_name_or_login_mismatch/);
+});
+
+test('a pool using the reviewed coordinator login must have its own name and origin',()=>{
+  const data=fixture();
+  const poolId='a'.repeat(32);
+  const candidate=pool(poolId,'lythaus-new-core-production-auth-acceptance','pscale_api_zz9u4vjqr8j6',
+    expectedOrigin.host,destination.branchId,5);
+  data.configs.push(candidate);
+  data.total++;
+  const plan=()=>planServiceConnectors(data,now).coordinatorPlan;
+  assert.equal(plan().status,'RECONCILE_EXISTING_BEFORE_ANY_WRITE');
+  assert.equal(plan().id,poolId);
+  candidate.name='other';
+  assert.throws(plan,/coordinator_name_or_login_mismatch/);
+  candidate.name='lythaus-new-core-production-auth-acceptance';
+  candidate.origin.user='pscale_api_llz7lfnin3rf.'+destination.branchId;
+  assert.throws(plan);
 });
 
 test('a missing or replaced staged service must stop before a new creation can be proposed', () => {
