@@ -14,6 +14,9 @@ on:
       - 'database/planetscale/proposals/new-core-runtime-*.sql.proposal'
       - 'scripts/ci/new-core-admin-hyperdrive*.mjs'
       - 'scripts/ci/new-core-coordinator-group.mjs'
+      - 'scripts/ci/new-core-coordinator-view-*.mjs'
+      - 'database/planetscale/proposals/new-core-auth-acceptance-views.json'
+      - 'scripts/tests/new-core-coordinator-view-forecast.pg17.mjs'
       - 'scripts/tests/new-core-coordinator-group.pg17.mjs'
       - 'scripts/ci/new-core-physical-capacity-budget.mjs'
       - 'scripts/ci/new-core-service-*.mjs'
@@ -47,3 +50,5 @@ jobs:
         run: |
           docker pull postgres@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f
           node --test scripts/tests/new-core-coordinator-group.pg17.mjs
+      - name: Compare the read-only forecast with independently installed synthetic views
+        run: node --test scripts/tests/new-core-coordinator-view-forecast.pg17.mjs
