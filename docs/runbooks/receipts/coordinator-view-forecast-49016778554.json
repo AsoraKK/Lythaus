@@ -1,0 +1,42 @@
+{
+  "status": "COORDINATOR_VIEW_FORECAST_READ_ONLY",
+  "packetSha256": "215c9bb41689ad8d441027e15170f90d1c5278abddbde426eb54efc4838d9959",
+  "ordinarySlots": 22,
+  "roleId": "zz9u4vjqr8j6",
+  "views": 6,
+  "typeEntries": 12,
+  "coordinatorGrants": 76,
+  "roles": {
+    "isolated": {
+      "before": "1b8f182f0b75be5cd4387650831f5e11183d5f6b097c5d9e7f1d9b170fc868ac",
+      "projected": "377e711abec560a7a3b9a7e838f59c6d1428d560844d3ec42299c0ad77f3ef4a",
+      "graph": "dd02601dcb4ec058e5f3ad1c313fafadebe22165c5882e3de2a5bb28690da517"
+    },
+    "admin": {
+      "before": "773451c48c933615b1bb07d7315ec80ea341c928b9b97f8dcef005d15b42d9b9",
+      "projected": "df68e109c93cb5afddcb49474f33d3430a8ee4c55d069b0a8ee5623b1ef06c7d",
+      "graph": "a5cede608a07a4b66e048ce5506c7094234e438e5685b2a3758e54be7c0d4b28"
+    },
+    "jobs": {
+      "before": "f49cec80056f86f1afc8a198add52ef87201b17a22dfc6b6e2c75d547a0a3d1d",
+      "projected": "fe8476a53dbf7d150ded20369c15c28f534089f9661fc5fcc474524f2a0b315f",
+      "graph": "1edb6045dd9c78283bdc5996c2a486d3d2cc9304937267eb1db6cc0d17a9b771"
+    },
+    "privacy": {
+      "before": "a196cb586b2a86317e0a2dc537c4640af9cfb98c90379a681b2a266f46b8dcd2",
+      "projected": "93ddb18186d4c15e59d91d707b07881c51123dd07431a2c42edfc98af3fc6014",
+      "graph": "df821e4e9656851b080c857f8c63cbee3420b557ede2e6f362bf54e49f4608d1"
+    },
+    "runtime": {
+      "before": "f2295d1df1f7a44224fa079e109f60c3a9bba4d3bc9819cc011be57c6cfc709d",
+      "projected": "f3e9d0fe2029956c2eee308f63dcd31ad2829734df718439fb6d41c5c07fb859",
+      "graph": "dcbaac7659193021c8751631d03fead37197aa9af93b50a5e243e9549ac69e8c"
+    },
+    "coordinator": {
+      "before": "12cc5796143b0b2f870d179885c2a9945a3db18b5d2103a5e01dd55b18087719",
+      "projected": "ffa83c887252bab52b260ffd1cb52d23394b0c75e7af62042c2becd9c3b7d9dd",
+      "graph": "fe329ceb5ea4ecdb55e760e8970a733cb6fd77a24e66ba5ebdf2acbe6502687f",
+      "separateMembershipForecast": "64fa12a05042f17c401093ac7832b989c86a94c78541172c7f13da88df677564"
+    }
+  }
+}
