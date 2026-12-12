@@ -1,13 +1,13 @@
 import { query, transaction, type HyperdriveBinding } from '@lythaus/db';
 import type { EnvBindings } from '@lythaus/cloudflare-env';
 import { uuidv7 } from '@lythaus/security';
-import { BETA_POLICY, SAFE_THRESHOLD, authorBetaView, betaResultCurrent, betaAdviceEligible, type BetaResult, type BetaState } from '../../../packages/authenticity/src/beta.ts';
+import { BETA_POLICY, SAFE_THRESHOLD, authorBetaView, betaDisplayStorageKey, betaResultCurrent, betaAdviceEligible, type BetaResult, type BetaState } from '../../../packages/authenticity/src/beta.ts';
 import { readBetaConfig, type BetaConfig } from '../../../packages/authenticity/src/beta-config.ts';
 import { readBoundedJson } from './request-body-policy.ts';
 import type { AdminActor } from './admin-access-runtime-policy.ts';
 
 type Env = EnvBindings & { DB_ADMIN_FRESH: HyperdriveBinding };
-type Row = { case_id:string;owner_id:string;input_hash:string;state:BetaState;revision:number;review_state:string;failure_code:string|null;result:BetaResult|null;created_at:Date;updated_at:Date;expires_at:Date };
+type Row = { case_id:string;owner_id:string;original_key:string;input_hash:string;state:BetaState;revision:number;review_state:string;failure_code:string|null;result:BetaResult|null;created_at:Date;updated_at:Date;expires_at:Date };
 const json = (value:unknown,status=200)=>Response.json(value,{status,headers:{'cache-control':'private, no-store','x-content-type-options':'nosniff'}});
 const evidenceCurrent = (row:Row,config:BetaConfig)=>!row.result || betaResultCurrent(row.result,config,{caseId:row.case_id,inputHash:row.input_hash,revision:row.revision});
 const view = (row:Row,config:BetaConfig)=>authorBetaView({id:row.case_id,state:row.state,reviewState:row.review_state,result:row.result,createdAt:row.created_at.toISOString(),updatedAt:row.updated_at.toISOString(),expiresAt:row.expires_at.toISOString(),evidenceCurrent:evidenceCurrent(row,config)});
@@ -34,7 +34,8 @@ async function routeAdminBeta(request:Request,env:Env,actor:AdminActor):Promise<
   if(request.method==='GET') {
     await query(env.DB_ADMIN_FRESH,`INSERT INTO system.audit_events(id,actor_id,action,target_type,target_id,reason_code,correlation_id,metadata) VALUES($1,$2,'authenticity.beta.read','authenticity_case',$3,'ADMIN_ACCESS',$3::uuid::text,$4::jsonb)`,[uuidv7(),actor.userId,caseId,JSON.stringify({role:actor.role,view:action==='image'?'image':'diagnostics'})]);
     if(action==='image') {
-      const display=await env.MEDIA_QUARANTINE?.get(`beta-display/${row.owner_id}/${row.case_id}.png`);
+      const key=betaDisplayStorageKey(row.owner_id,row.case_id,row.original_key,row.result?.safe?.runId);
+      const display=key ? await env.MEDIA_QUARANTINE?.get(key) : null;
       if(!display) return json({error:'image_unavailable'},404);
       return new Response(display.body,{headers:{'content-type':'image/png','cache-control':'private, no-store','x-content-type-options':'nosniff','content-security-policy':"default-src 'none'; sandbox"}});
     }

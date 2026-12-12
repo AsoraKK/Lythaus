@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { buildPhysicalServiceWorker } from '../ci/build-new-core-physical-service-worker.mjs';
 import { readFileSync } from 'node:fs';
 import pg from 'pg';
 import { loadApprovedMigrations } from '../ci/planetscale-migration-manifest.mjs';
 import { inspectSession } from '../ci/new-core-service-login-check.mjs';
+import { inspectConnectorSession } from '../ci/new-core-service-session.mjs';
+import { coordinatorServicePin } from '../ci/new-core-service-session-coordinator.mjs';
 import { commitRuntimeReads, commitRuntimeRedemption } from '../ci/new-core-runtime-get-apply.mjs';
 import { readRuntimeRedemption } from '../ci/new-core-runtime-redemption-privileges.mjs';
 import { canReadZeroRows, readRuntimeGetPermissions } from '../ci/new-core-runtime-get-readback.mjs';
@@ -27,6 +31,41 @@ const outbox = '01900000-0000-7000-8000-000000000003';
 const read = path => readFileSync(new URL('../../database/planetscale/'+path,import.meta.url),'utf8');
 const contract = read('verification/new-core-managed-production-contract.sql');
 const plans = JSON.parse(read('verification/new-core-production-service-memberships.json'));
+const require = createRequire(import.meta.url);
+const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve('wrangler/package.json'))('miniflare');
+const bindingNames = {lythaus_runtime:'DB_APP_FRESH',lythaus_jobs:'DB_JOBS_FRESH',lythaus_privacy:'DB_PRIVACY_FRESH',
+  lythaus_auth_acceptance:'DB_ADMIN_FRESH'};
+
+async function verifyPackagedProbe(bundle,pin,fixturePin,password,checkCount,denial) {
+  const connection = new URL(url);
+  connection.username = 'pscale_api_' + pin.roleId;
+  connection.password = password;
+  const secret = randomBytes(32).toString('hex');
+  let script = bundle;
+  for (const key of ['classAclSha256','forecastGraphSha256']) {
+    assert.match(fixturePin[key],/^[0-9a-f]{64}$/);
+    assert.equal(script.split(pin[key]).length,2);
+    script = script.replace(pin[key],fixturePin[key]);
+  }
+  const mf = new Miniflare(convertV4MiniflareOptions({host:'127.0.0.1',modules:true,script,
+    compatibilityDate:'2026-07-27',compatibilityFlags:['nodejs_compat'],
+    hyperdrives:{[bindingNames[pin.group]]:connection.href},
+    bindings:{PHYSICAL_ROLE:pin.group==='lythaus_auth_acceptance'?'coordinator':pin.group.slice('lythaus_'.length),
+      PHYSICAL_PROBE_SECRET:secret},
+    outboundService:()=>new Response(null,{status:403})}));
+  try {
+    const response = await mf.dispatchFetch('https://private.invalid/',{method:'POST',headers:{authorization:'Bearer '+secret}});
+    const result = await response.json();
+    if (!denial) {
+      assert.deepEqual(result,{role:pin.group,authenticatedReadOnly:true,protectedBoundary:true,checks:checkCount});
+      assert.equal(response.status,200);
+    } else {
+      assert.deepEqual(result,{status:'PHYSICAL_SERVICE_CHECK_FAILED',reason:denial});
+      assert.equal(response.status,503);
+    }
+    assert.equal(response.headers.get('cache-control'),'no-store');
+  } finally { await mf.dispose(); }
+}
 
 async function denied(client,sql) {
   await client.query('SAVEPOINT rejected_operation');
@@ -63,6 +102,7 @@ try {
   await root.query("INSERT INTO identity.admin_memberships(user_id,access_subject_hmac,role) VALUES($1,decode(repeat('11',32),'hex'),'administrator')",[user]);
   await root.query("INSERT INTO system.audit_events(id,action,correlation_id) VALUES($1,'fixture','fixture')",[audit]);
   await root.query('SET search_path=pg_catalog');
+  const bundle = await buildPhysicalServiceWorker();
   for (const p of plans) {
     const login = 'pscale_api_'+p.roleId;
     const {rows:[fingerprints]} = await root.query(contract,[login,p.group,'xwkb9quljkzd']);
@@ -71,6 +111,8 @@ try {
     try {
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL search_path=pg_catalog');
       const {checks,monthlyJobs} = await inspectSession(client,fixturePin);
+      const probe = denial => verifyPackagedProbe(bundle,p,fixturePin,credentials.get(p.group),checks.length,denial);
+      await probe(p.group==='lythaus_runtime' ? 'session_or_fingerprint' : undefined);
       const protectedChecks = checks.filter(c => c.category==='protected data');
       assert.equal(protectedChecks.length,8);
       assert.ok(protectedChecks.every(c=>c.actual===c.expected));
@@ -82,7 +124,23 @@ try {
       assert.ok(checks.filter(c=>c.category==='deletion inventory' && c.privilege==='TRUNCATE').every(c=>!c.actual));
       if (p.group==='lythaus_jobs') {
         assert.equal(monthlyJobs.schemaInstalled,false);
+        assert.deepEqual(checks.filter(c=>c.category==='monthly jobs').map(c=>c.expected),[true,true,true]);
         assert.deepEqual(checks.filter(c=>c.category==='monthly jobs').map(c=>c.actual),[false,false,false]);
+        await root.query('GRANT SELECT (enabled) ON system.feature_flags TO lythaus_jobs');
+        try {
+          const {rows:[extra]} = await root.query(contract,[login,p.group,'xwkb9quljkzd']);
+          await verifyPackagedProbe(bundle,p,{...fixturePin,classAclSha256:extra.grant_sha256},
+            credentials.get(p.group),checks.length,'physical_service_permissions_unqualified');
+        } finally { await root.query('REVOKE SELECT (enabled) ON system.feature_flags FROM lythaus_jobs'); }
+        for (const name of ['monthly_reputation_sources','monthly_reputation_assessments']) {
+          await root.query('CREATE TABLE trust.'+name+'(id uuid)');
+          try {
+            const {rows:[changed]} = await root.query(contract,[login,p.group,'xwkb9quljkzd']);
+            if (changed.grant_sha256 !== fixturePin.classAclSha256) await probe('session_or_fingerprint');
+            await verifyPackagedProbe(bundle,p,{...fixturePin,classAclSha256:changed.grant_sha256},
+              credentials.get(p.group),checks.length,'monthly_schema_changed');
+          } finally { await root.query('DROP TABLE trust.'+name); }
+        }
       }
       await assert.rejects(inspectSession(client,{...fixturePin,forecastGraphSha256:'0'.repeat(64)}),/session_or_fingerprint/);
       await client.query('ROLLBACK');
@@ -124,6 +182,11 @@ try {
   const {rows:[before]} = await root.query(contract,[login,runtime.group,'xwkb9quljkzd']);
   const pin = {...runtime,classAclSha256:before.grant_sha256,forecastGraphSha256:before.graph_sha256};
   const reader = await connect(login,credentials.get(runtime.group));
+  async function inspectRuntimeConnector() {
+    await reader.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL search_path=pg_catalog');
+    try { return await inspectConnectorSession(reader,pin); }
+    finally { await reader.query('ROLLBACK'); }
+  }
   async function readback(whichPin=pin) {
     await reader.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL search_path=pg_catalog');
     try { return await readRuntimeGetPermissions(reader,whichPin); }
@@ -202,6 +265,7 @@ try {
       finally { await runAsOwner('REVOKE '+revoke); }
     }
     assert.deepEqual(await readback(),after);
+    await verifyPackagedProbe(bundle,runtime,pin,credentials.get(runtime.group),0,'session_or_fingerprint');
     const redemptionRead = async () => {
       await reader.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL search_path=pg_catalog');
       try { return await readRuntimeRedemption(reader,pin); }
@@ -238,9 +302,30 @@ try {
       await denied(reader,"INSERT INTO trust.reward_redemptions(status) VALUES('other')");
     } finally { await reader.query('ROLLBACK'); }
     assert.equal((await root.query('SELECT count(*)::int AS n FROM trust.reward_redemptions')).rows[0].n,0);
-    await runAsOwner('GRANT INSERT (status) ON trust.reward_redemptions TO lythaus_runtime');
-    await assert.rejects(redemptionRead(),/redemption_delta_changed/);
-    await runAsOwner('REVOKE INSERT (status) ON trust.reward_redemptions FROM lythaus_runtime');
+    await assert.rejects(readback(),/runtime_get_boundary_changed/);
+    const {checks}=await inspectRuntimeConnector();
+    assert.equal(checks.filter(c=>c.category==='proposed_additional' && c.actual===true).length,16);
+    assert.equal(checks.filter(c=>c.category==='application read' && c.actual===true).length,3);
+    await verifyPackagedProbe(bundle,runtime,pin,credentials.get(runtime.group),checks.length);
+    for (const [change,revert] of [
+      ['REVOKE INSERT (reward_title) ON trust.reward_redemptions FROM lythaus_runtime',
+        'GRANT INSERT (reward_title) ON trust.reward_redemptions TO lythaus_runtime'],
+      ['GRANT INSERT (status) ON trust.reward_redemptions TO lythaus_runtime',
+        'REVOKE INSERT (status) ON trust.reward_redemptions FROM lythaus_runtime'],
+      ['GRANT SELECT (membership_user_id) ON editorial.publications TO PUBLIC',
+        'REVOKE SELECT (membership_user_id) ON editorial.publications FROM PUBLIC'],
+      ['GRANT INSERT (id) ON trust.reward_redemptions TO lythaus_runtime WITH GRANT OPTION',
+        'REVOKE GRANT OPTION FOR INSERT (id) ON trust.reward_redemptions FROM lythaus_runtime'],
+    ]) {
+      await runAsOwner(change);
+      try {
+        await assert.rejects(inspectRuntimeConnector(),/session_or_fingerprint/);
+        await assert.rejects(redemptionRead(),/redemption_delta_changed/);
+      }
+      finally { await runAsOwner(revert); }
+    }
+    assert.deepEqual((await inspectRuntimeConnector()).checks,checks);
+    console.log('Runtime connector qualified the two separate scoped proposals and rejected privilege drift.');
     await undo();
     await assert.rejects(redeem({loseReply:true}),/commit_outcome_unknown/);
     assert.deepEqual(await redemptionRead(),observed);
@@ -254,4 +339,40 @@ try {
     await assert.rejects(readback(),/runtime_get_boundary_changed/);
     console.log('Independent Runtime readback verified the exact GET delta and rejected partial, PUBLIC, direct, write, grantor and grant-option drift.');
   } finally { await reader.end(); }
+
+  const managedRoleId='c00000000001',coordinatorLogin='pscale_api_'+managedRoleId;
+  const pass=randomBytes(32).toString('hex'),migrationPassword=randomBytes(32).toString('hex');
+  await root.query('SET ROLE postgres; CREATE ROLE lythaus_auth_acceptance NOLOGIN NOINHERIT');
+  await root.query("CREATE ROLE "+coordinatorLogin+" LOGIN NOINHERIT PASSWORD '"+pass+"'");
+  await root.query('GRANT lythaus_auth_acceptance TO '+coordinatorLogin+' WITH INHERIT TRUE, SET FALSE, ADMIN FALSE GRANTED BY postgres');
+  await root.query('RESET ROLE');
+  const fixtureSql=name=>readFileSync(new URL('./fixtures/new-core-coordinator-'+name+'.sql',import.meta.url),'utf8');
+  await root.query(fixtureSql('owners'));
+  await root.query("ALTER ROLE lythaus_migrations LOGIN PASSWORD '"+migrationPassword+"'");
+  const migration=await connect('lythaus_migrations',migrationPassword);
+  try { await migration.query(fixtureSql('observations')); } finally { await migration.end(); }
+  const {rows:[baseline]}=await root.query(contract,[coordinatorLogin,'lythaus_auth_acceptance','xwkb9quljkzd']);
+  const source={managedRoleId,classAclSha256:baseline.grant_sha256,forecastGraphSha256:baseline.graph_sha256};
+  const coordinator=coordinatorServicePin(source);
+  const principal=await connect(coordinatorLogin,pass);
+  try {
+    await principal.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL search_path=pg_catalog');
+    const {checks}=await inspectConnectorSession(principal,coordinator);
+    assert.equal(checks.filter(c=>c.category==='reviewed grant').length,76);
+    assert.equal(checks.filter(c=>c.category==='application read' && c.actual).length,8);
+    assert.equal(checks.filter(c=>c.category==='protected read' && !c.actual).length,6);
+    await principal.query('ROLLBACK');
+    const marker=/authAcceptanceCoordinator:\s*\{[^{}]+\}/g;
+    assert.equal(bundle.match(marker)?.length,1);
+    const candidate=bundle.replace(marker,'authAcceptanceCoordinator: '+JSON.stringify(source));
+    const probe=denial=>verifyPackagedProbe(candidate,coordinator,coordinator,pass,checks.length,denial);
+    await probe();
+    await root.query('ALTER VIEW system.acceptance_accounts SET (security_barrier=false)');
+    try { await probe('coordinator_views_changed'); } finally {
+      await root.query('ALTER VIEW system.acceptance_accounts SET (security_barrier=true)');
+    }
+    await root.query('GRANT SELECT(user_id) ON identity.admin_memberships TO lythaus_auth_acceptance');
+    await probe('session_or_fingerprint');
+    console.log('Coordinator direct and packaged checks verified 76 privileges, eight reads and six denials. View and Admin access drift rejected.');
+  } finally { await principal.end(); }
 } finally { await root.end(); }

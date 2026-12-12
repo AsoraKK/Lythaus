@@ -1,5 +1,6 @@
-import { purgeAlphaMedia, query, reconcileBudgetReservation, scheduleAlphaPurge, transaction, type HyperdriveBinding } from '@lythaus/db';
+import { query, reconcileBudgetReservation, scheduleAlphaPurge, transaction, type HyperdriveBinding } from '@lythaus/db';
 import type { EnvBindings } from '@lythaus/cloudflare-env';
+import type { deleteRecoverySource } from '@lythaus/media/private-recovery';
 import { uuidv7 } from '@lythaus/security';
 import {
   attachAlphaObserver,
@@ -27,7 +28,7 @@ import { createCloudflareVisionObserver, type VisionObserverResult } from '../..
 import { selectResolutionRoute } from '../../../packages/authenticity/src/resolution-gate.ts';
 import type { ModerationAnalysis } from '../../../packages/authenticity/src/moderation.ts';
 
-type AlphaEnv = EnvBindings & { DB_JOBS_FRESH: HyperdriveBinding };
+type AlphaEnv = EnvBindings & { DB_JOBS_FRESH: HyperdriveBinding; ERASURE_RECOVERY?: Parameters<typeof deleteRecoverySource>[0] };
 type AlphaRow = {
   case_id: string;
   owner_id: string;
@@ -312,7 +313,7 @@ async function saveResult(env: AlphaEnv, row: AlphaRow, result: PrivateAlphaResu
   if (!saved.rowCount) throw new Error('alpha_stale');
 }
 
-export async function expireAlphaWork(env: AlphaEnv): Promise<void> {
+export async function expireAlphaWork(env: AlphaEnv) {
   await query(env.DB_JOBS_FRESH, "UPDATE moderation.authenticity_alpha_steps s SET state='ambiguous',error_code='PROVIDER_OUTCOME_UNKNOWN',completed_at=now() FROM moderation.authenticity_alpha a WHERE a.case_id=s.case_id AND s.state='started' AND (a.expires_at<=now() OR a.lease_until<now() OR a.deleted_at IS NOT NULL OR a.state='cancelled')");
   const expired = await query<{ case_id: string; owner_id: string }>(env.DB_JOBS_FRESH, "SELECT case_id,owner_id FROM moderation.authenticity_alpha WHERE expires_at<=now() AND state IN ('uploading','queued','analyzing','paused') AND deleted_at IS NULL");
   for (const row of expired.rows) {
@@ -323,5 +324,4 @@ export async function expireAlphaWork(env: AlphaEnv): Promise<void> {
     }
   }
   await query(env.DB_JOBS_FRESH, "UPDATE moderation.authenticity_alpha SET state='failed',lease_token=NULL,lease_until=NULL,failure_code='RETRY_EXHAUSTED',updated_at=now() WHERE attempts>=3 AND state IN ('queued','analyzing') AND (lease_until IS NULL OR lease_until<now())");
-  await purgeAlphaMedia(env.DB_JOBS_FRESH, env.MEDIA_QUARANTINE);
 }

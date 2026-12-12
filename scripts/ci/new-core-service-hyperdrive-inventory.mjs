@@ -1,6 +1,7 @@
 import { connectorInventory, check } from './new-core-admin-hyperdrive-inventory.mjs';
 import { planServiceConnectors } from './plan-new-core-service-connectors.mjs';
-import { transition, servingPins } from './new-core-unbound-source.mjs';
+import { transition } from './production-database-cutover.mjs';
+import { servingPins } from './prepare-no-import-worker-set.mjs';
 
 export async function readServingExposure(api, name) {
   const {workerId} = servingPins(name);

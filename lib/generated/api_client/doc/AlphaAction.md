@@ -11,5 +11,7 @@ Name | Type | Description | Notes
 **caseId** | **String** |  | [optional]
 **status** | **String** |  | [optional]
 **accepted** | **bool** |  | [optional]
+**sourceCleanup** | **String** |  | [optional]
+**purgeStatus** | **String** |  | [optional]
 
 [[Back to Model list]](../README.md#documentation-for-models) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to README]](../README.md)

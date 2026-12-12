@@ -1,0 +1,92 @@
+name: Disposable new-core connector checks
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/new-core-*service*'
+      - 'scripts/ci/new-core-physical-*'
+      - 'scripts/ci/new-core-service-hyperdrive-*'
+      - 'scripts/ci/new-core-service-session*.mjs'
+      - 'database/planetscale/verification/new-core-service-login-permissions.sql'
+      - 'scripts/ci/build-new-core-physical-service-worker.mjs'
+      - 'scripts/ci/run-new-core-erasure-pg17.mjs'
+      - 'scripts/ci/prepare-no-import-worker-set.mjs'
+      - 'scripts/ci/compare-no-import-candidates.mjs'
+      - 'scripts/ci/production-database-cutover.mjs'
+      - 'scripts/ci/one-cutover-recovery-inputs.mjs'
+      - 'scripts/tests/prepare-no-import-worker-set.test.mjs'
+      - 'scripts/tests/compare-no-import-candidates.test.mjs'
+      - 'scripts/tests/no-import-switch-control.test.mjs'
+      - 'infrastructure/cloudflare/production-database-transition.json'
+      - 'infrastructure/cloudflare/native-hyperdrive-production.json'
+      - 'docs/evidence/production-cutover-bindings-2026-11-30.json'
+      - 'scripts/tests/new-core-physical-*'
+      - 'scripts/tests/new-core-connection-capacity.pg17.mjs'
+      - 'scripts/tests/new-core-serving-coordinator.pg17.mjs'
+      - 'scripts/tests/new-core-coordinator-bundle.pg17.mjs'
+      - 'scripts/tests/fixtures/new-core-serving-coordinator-completion.patch'
+      - 'scripts/tests/fixtures/new-core-coordinator-*'
+      - 'scripts/tests/new-core-existing-read-routes.pg17.mjs'
+      - 'scripts/ci/plan-new-core-service-connectors.mjs'
+      - 'scripts/tests/plan-new-core-service-connectors.test.mjs'
+      - 'scripts/tests/new-core-service-hyperdrive-*'
+permissions:
+  contents: read
+jobs:
+  disposable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22.23.4'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Reconstruct the six binding edits from the two immutable serving sources
+        run: |
+          git fetch --no-tags --depth=1 origin 2961ad91f9ad62ff3276f87195b0a7a821b559e1 7f87794ba454f270bda5257b8af76b1f6c4a7013 44b17fc6344b271e54613d62fc91d75dd634169a
+          node --test scripts/tests/prepare-no-import-worker-set.test.mjs scripts/tests/compare-no-import-candidates.test.mjs scripts/tests/no-import-switch-control.test.mjs
+      - name: Check admission, one-time creation and independent readback
+        run: >-
+          node --test scripts/tests/new-core-service-hyperdrive-*.test.mjs
+          scripts/tests/new-core-physical-*.test.mjs scripts/tests/plan-new-core-service-connectors.test.mjs
+          scripts/tests/new-core-admin-hyperdrive.test.mjs
+      - name: Exercise Workerd bindings against a disposable PostgreSQL 17 server
+        run: |
+          docker pull postgres:17
+          node --experimental-strip-types scripts/ci/run-new-core-erasure-pg17.mjs --physical-service-only
+      - name: Exercise the separate coordinator and Admin logins on the two serving sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          export SERVING_PUBLIC_WORKTREE="$RUNNER_TEMP/serving-public"
+          export SERVING_COORDINATOR_CANDIDATE="$RUNNER_TEMP/serving-coordinator"
+          git worktree add --detach "$SERVING_PUBLIC_WORKTREE" 2961ad91f9ad62ff3276f87195b0a7a821b559e1
+          git worktree add --detach "$SERVING_COORDINATOR_CANDIDATE" 7f87794ba454f270bda5257b8af76b1f6c4a7013
+          npm ci --prefix "$SERVING_PUBLIC_WORKTREE" --ignore-scripts --no-audit --no-fund
+          npm ci --prefix "$SERVING_COORDINATOR_CANDIDATE" --ignore-scripts --no-audit --no-fund
+          npm install --prefix "$RUNNER_TEMP/coordinator-release-cli" --ignore-scripts --no-audit --no-fund wrangler@4.123.0
+          export COORDINATOR_RELEASE_WRANGLER="$RUNNER_TEMP/coordinator-release-cli/node_modules/wrangler/bin/wrangler.js"
+          node scripts/tests/fixtures/new-core-coordinator-bundle.mjs serving "$SERVING_COORDINATOR_CANDIDATE"
+          git -C "$SERVING_COORDINATOR_CANDIDATE" apply --index "$GITHUB_WORKSPACE/scripts/tests/fixtures/new-core-serving-coordinator-completion.patch"
+          "$SERVING_PUBLIC_WORKTREE/node_modules/.bin/playwright" install chromium
+          node --experimental-strip-types scripts/ci/run-new-core-erasure-pg17.mjs --serving-coordinator
+      - name: Verify the serving Runtime GETs and the proposed coordinator release evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          export SERVING_PUBLIC_WORKTREE="$RUNNER_TEMP/serving-public"
+          node --experimental-strip-types scripts/ci/run-new-core-erasure-pg17.mjs --serving-runtime-gets
+          export COORDINATOR_V3_FIXTURE="$SERVING_PUBLIC_WORKTREE"
+          export COORDINATOR_RELEASE_WRANGLER="$RUNNER_TEMP/coordinator-release-cli/node_modules/wrangler/bin/wrangler.js"
+          git -C "$COORDINATOR_V3_FIXTURE" apply --index "$GITHUB_WORKSPACE/scripts/tests/fixtures/new-core-coordinator-v3.patch" "$GITHUB_WORKSPACE/scripts/tests/fixtures/new-core-coordinator-v3-fixture.patch"
+          node --experimental-strip-types scripts/ci/run-new-core-erasure-pg17.mjs --coordinator-v3
+      - name: Measure simultaneous PostgreSQL sessions with the dedicated coordinator pool
+        run: |
+          docker run --rm --network none --user postgres --read-only --tmpfs /tmp:rw,mode=1777 \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/repo,readonly" \
+            --mount "type=bind,src=$(command -v node),dst=/usr/local/bin/node,readonly" \
+            --workdir /repo --env ERASURE_PG_BIN=/usr/lib/postgresql/17/bin \
+            --entrypoint /usr/local/bin/node postgres:17 scripts/tests/new-core-connection-capacity.pg17.mjs

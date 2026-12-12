@@ -131,6 +131,7 @@ jobs:
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/production-cutover/before-owner-activation"
+          node scripts/ci/verify-cloudflare-hyperdrive-targets.mjs --rollback-database --approval-handoff
           mkdir -p "$work"
           npx --yes wrangler@4.123.0 deployments status --name lythaus-public-api-development --json > "$work/public.json"
           npx --yes wrangler@4.123.0 deployments status --name lythaus-admin-api-development --json > "$work/admin.json"
@@ -205,6 +206,7 @@ jobs:
             exit 0
           }
           npx --yes wrangler@4.123.0 deployments status --name lythaus-public-api-development --json > "$work/public.json" || block_rollback_without_verified_live_state
+          node scripts/ci/verify-cloudflare-hyperdrive-targets.mjs --rollback-database --approval-handoff || block_rollback_without_verified_live_state
           npx --yes wrangler@4.123.0 deployments status --name lythaus-admin-api-development --json > "$work/admin.json" || block_rollback_without_verified_live_state
           npx --yes wrangler@4.123.0 deployments status --name lythaus-jobs-development --json > "$work/jobs.json" || block_rollback_without_verified_live_state
           npx --yes wrangler@4.123.0 deployments status --name lythaus-auth-acceptance-coordinator-development --json > "$work/coordinator.json" || block_rollback_without_verified_live_state

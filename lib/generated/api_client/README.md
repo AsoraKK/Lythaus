@@ -97,6 +97,7 @@ Class | Method | HTTP request | Description
 [*AdminApi*](doc/AdminApi.md) | [**adminMonthlyContextReview**](doc/AdminApi.md#adminmonthlycontextreview) | **POST** /admin/reputation/comments/{commentId}/context-review | Record a scoped contextual contribution review
 [*AdminApi*](doc/AdminApi.md) | [**adminOverview**](doc/AdminApi.md#adminoverview) | **GET** /admin/overview | Read bounded owner-only community aggregates
 [*AdminApi*](doc/AdminApi.md) | [**adminPrivacyRequestsList**](doc/AdminApi.md#adminprivacyrequestslist) | **GET** /admin/privacy/requests | List privacy requests
+[*AdminApi*](doc/AdminApi.md) | [**adminPrivacySummary**](doc/AdminApi.md#adminprivacysummary) | **GET** /admin/privacy/summary | Read privacy request and active legal hold counts
 [*AdminApi*](doc/AdminApi.md) | [**adminReviewerQualificationCreate**](doc/AdminApi.md#adminreviewerqualificationcreate) | **POST** /admin/reviewers/{reviewerId}/qualification | Set reviewer qualification state
 [*AdminApi*](doc/AdminApi.md) | [**adminReviewerQualificationUpdate**](doc/AdminApi.md#adminreviewerqualificationupdate) | **PUT** /admin/reviewers/{reviewerId}/qualification | Idempotently set reviewer qualification state
 [*AdminApi*](doc/AdminApi.md) | [**adminUserDelete**](doc/AdminApi.md#adminuserdelete) | **DELETE** /admin/users/{userId} | Request controlled account deletion
@@ -166,6 +167,7 @@ Class | Method | HTTP request | Description
 [*AuthenticityBetaApi*](doc/AuthenticityBetaApi.md) | [**getAuthenticityBetaCase**](doc/AuthenticityBetaApi.md#getauthenticitybetacase) | **GET** /authenticity/cases/{caseId} | Read a private case
 [*AuthenticityBetaApi*](doc/AuthenticityBetaApi.md) | [**getAuthenticityBetaImage**](doc/AuthenticityBetaApi.md#getauthenticitybetaimage) | **GET** /authenticity/cases/{caseId}/image | Read the private display derivative
 [*AuthenticityBetaApi*](doc/AuthenticityBetaApi.md) | [**listAuthenticityBetaCases**](doc/AuthenticityBetaApi.md#listauthenticitybetacases) | **GET** /authenticity/cases | List your private beta cases
+[*AuthenticityBetaApi*](doc/AuthenticityBetaApi.md) | [**putAuthenticityBetaCaseBytes**](doc/AuthenticityBetaApi.md#putauthenticitybetacasebytes) | **PUT** /authenticity/cases/{caseId}/bytes | Store image bytes for a pending case
 [*AuthenticityPrivateAlphaApi*](doc/AuthenticityPrivateAlphaApi.md) | [**cancelAuthenticityPrivateAlphaCase**](doc/AuthenticityPrivateAlphaApi.md#cancelauthenticityprivatealphacase) | **POST** /authenticity/alpha/cases/{caseId}/cancel | Cancel private alpha processing
 [*AuthenticityPrivateAlphaApi*](doc/AuthenticityPrivateAlphaApi.md) | [**createAuthenticityPrivateAlphaCase**](doc/AuthenticityPrivateAlphaApi.md#createauthenticityprivatealphacase) | **POST** /authenticity/alpha/cases | Create a text, image or mixed private alpha case
 [*AuthenticityPrivateAlphaApi*](doc/AuthenticityPrivateAlphaApi.md) | [**deleteAuthenticityPrivateAlphaCase**](doc/AuthenticityPrivateAlphaApi.md#deleteauthenticityprivatealphacase) | **DELETE** /authenticity/alpha/cases/{caseId} | Delete a private alpha case
@@ -173,6 +175,7 @@ Class | Method | HTTP request | Description
 [*AuthenticityPrivateAlphaApi*](doc/AuthenticityPrivateAlphaApi.md) | [**getAuthenticityPrivateAlphaCase**](doc/AuthenticityPrivateAlphaApi.md#getauthenticityprivatealphacase) | **GET** /authenticity/alpha/cases/{caseId} | Get a private alpha result
 [*AuthenticityPrivateAlphaApi*](doc/AuthenticityPrivateAlphaApi.md) | [**getAuthenticityPrivateAlphaImage**](doc/AuthenticityPrivateAlphaApi.md#getauthenticityprivatealphaimage) | **GET** /authenticity/alpha/cases/{caseId}/image | Get a private alpha image
 [*AuthenticityPrivateAlphaApi*](doc/AuthenticityPrivateAlphaApi.md) | [**listAuthenticityPrivateAlphaCases**](doc/AuthenticityPrivateAlphaApi.md#listauthenticityprivatealphacases) | **GET** /authenticity/alpha/cases | List private alpha cases
+[*AuthenticityPrivateAlphaApi*](doc/AuthenticityPrivateAlphaApi.md) | [**putAuthenticityPrivateAlphaCaseBytes**](doc/AuthenticityPrivateAlphaApi.md#putauthenticityprivatealphacasebytes) | **PUT** /authenticity/alpha/cases/{caseId}/bytes | Store image bytes for a pending case
 [*AuthenticityPrivateAlphaApi*](doc/AuthenticityPrivateAlphaApi.md) | [**requestAuthenticityPrivateAlphaAdvice**](doc/AuthenticityPrivateAlphaApi.md#requestauthenticityprivatealphaadvice) | **POST** /authenticity/alpha/cases/{caseId}/advice | Request one bounded GPT-OSS explanation
 [*AuthenticityPrivateAlphaApi*](doc/AuthenticityPrivateAlphaApi.md) | [**requestAuthenticityPrivateAlphaReview**](doc/AuthenticityPrivateAlphaApi.md#requestauthenticityprivatealphareview) | **POST** /authenticity/alpha/cases/{caseId}/review | Request private alpha review
 [*AuthenticityPrivateAlphaApi*](doc/AuthenticityPrivateAlphaApi.md) | [**submitAuthenticityPrivateAlphaFeedback**](doc/AuthenticityPrivateAlphaApi.md#submitauthenticityprivatealphafeedback) | **POST** /authenticity/alpha/cases/{caseId}/feedback | Submit private alpha feedback
@@ -311,6 +314,7 @@ Class | Method | HTTP request | Description
  - [AdminOverviewGaps](doc/AdminOverviewGaps.md)
  - [AdminOverviewMetrics](doc/AdminOverviewMetrics.md)
  - [AdminOverviewProviders](doc/AdminOverviewProviders.md)
+ - [AdminPrivacySummary](doc/AdminPrivacySummary.md)
  - [AdminUser](doc/AdminUser.md)
  - [AdminUserDeletionResponse](doc/AdminUserDeletionResponse.md)
  - [AdminUserDetail200Response](doc/AdminUserDetail200Response.md)
@@ -438,6 +442,7 @@ Class | Method | HTTP request | Description
  - [LegacyRefreshTokenRequest](doc/LegacyRefreshTokenRequest.md)
  - [LegalHoldCreate](doc/LegalHoldCreate.md)
  - [LegalHoldResponse](doc/LegalHoldResponse.md)
+ - [LegalHoldResponseRecoveryCopies](doc/LegalHoldResponseRecoveryCopies.md)
  - [MediaUploadBytesResponse](doc/MediaUploadBytesResponse.md)
  - [MediaUploadFinaliseResponse](doc/MediaUploadFinaliseResponse.md)
  - [MediaUploadSessionCreateRequest](doc/MediaUploadSessionCreateRequest.md)

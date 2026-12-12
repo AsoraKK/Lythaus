@@ -99,6 +99,10 @@ void main() {
         expect(options.headers['Idempotency-Key'], isNotEmpty);
         if (options.uri.path.endsWith('/cases')) {
           expect(
+            options.uri.queryParameters['uploadTransport'],
+            'protected-v1',
+          );
+          expect(
             options.data['checksumSha256'],
             sha256.convert(input).toString(),
           );

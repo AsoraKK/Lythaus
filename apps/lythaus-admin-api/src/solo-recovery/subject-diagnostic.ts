@@ -1,4 +1,4 @@
-import { transaction, type DatabaseClient, type HyperdriveBinding } from '@lythaus/db';
+import { databaseClientConfig, transaction, type DatabaseClient, type HyperdriveBinding } from '@lythaus/db';
 import { hmacLookup } from '@lythaus/security';
 import { verifiedHumanAccessIdentity } from './human-access.ts';
 import {
@@ -28,6 +28,7 @@ export const SUBJECT_DIAGNOSTIC_SESSION_SQL = `SELECT current_database() AS data
 interface Env {
   WORKER_VERSION?: { id?: string; tag?: string };
   DB_ADMIN_FRESH: HyperdriveBinding;
+  DB_ADMIN_NEW_CORE_DIAGNOSTIC?: HyperdriveBinding;
   ACCESS_SUBJECT_HMAC_KEY?: string;
   ADMIN_SUBJECT_DIAGNOSTIC_HUMAN_PIN?: string;
   ACCESS_JWKS_URL?: string;
@@ -181,16 +182,25 @@ export async function handleSubjectDiagnostic(request: Request, env: Env, deps: 
     ));
     if (humanPin !== env.ADMIN_SUBJECT_DIAGNOSTIC_HUMAN_PIN) return unavailable();
 
-    const connection = env.DB_ADMIN_FRESH.connectionString;
-    if (!isPlatformHyperdriveUrl(new URL(connection))) {
-      const target = await hyperdriveTarget(connection);
-      if (target.branchId !== policy.databaseTarget.branchId || target.databaseName !== policy.databaseTarget.databaseName
-        || target.originFingerprint !== policy.databaseTarget.originFingerprint
-        || target.roleFingerprint !== policy.databaseTarget.roleFingerprint) return unavailable();
+    const newCore = policy.databaseTarget.branchId === 'xwkb9quljkzd';
+    const binding = newCore ? env.DB_ADMIN_NEW_CORE_DIAGNOSTIC : env.DB_ADMIN_FRESH;
+    if (!binding) return unavailable();
+    if (newCore) {
+      if (policy.origin !== 'https://admin.lythaus.co'
+        || policy.databaseTarget.originFingerprint !== '30458dae9a257fc30c567ae95f44975fc766233fb11fc15d2542399bbdcd3558'
+        || 'connectionString' in databaseClientConfig(binding)) return unavailable();
+    } else {
+      const connection = binding.connectionString;
+      if (!isPlatformHyperdriveUrl(new URL(connection))) {
+        const target = await hyperdriveTarget(connection);
+        if (target.branchId !== policy.databaseTarget.branchId || target.databaseName !== policy.databaseTarget.databaseName
+          || target.originFingerprint !== policy.databaseTarget.originFingerprint
+          || target.roleFingerprint !== policy.databaseTarget.roleFingerprint) return unavailable();
+      }
     }
     const checksum = await sha256Hex(Uint8Array.from(atob(hmacLookup(identity.subject, env.ACCESS_SUBJECT_HMAC_KEY)),
       char => char.charCodeAt(0)));
-    const membership = await (deps.run ?? transaction)(env.DB_ADMIN_FRESH, async client => {
+    const membership = await (deps.run ?? transaction)(binding, async client => {
       await client.query('SET TRANSACTION READ ONLY');
       const session = await client.query<AdminRecoverySessionRow>(SUBJECT_DIAGNOSTIC_SESSION_SQL, [policy.databaseTarget.branchId]);
       if (session.rowCount !== 1) throw new Error('subject_diagnostic_database_identity_invalid');
@@ -202,6 +212,9 @@ export async function handleSubjectDiagnostic(request: Request, env: Env, deps: 
       }
       const suffix = '.' + policy.databaseTarget.branchId;
       const role = username.endsWith(suffix) ? username.slice(0, -suffix.length) : username;
+      if (newCore && (!/^pscale_api_[a-z0-9]{12}$/.test(role) || role !== username)) {
+        throw new Error('subject_diagnostic_database_identity_invalid');
+      }
       if (await sha256Hex(new TextEncoder().encode('lythaus-admin-diagnostic-role:v1:' + role)) !== policy.databaseTarget.roleFingerprint) {
         throw new Error('subject_diagnostic_database_identity_invalid');
       }

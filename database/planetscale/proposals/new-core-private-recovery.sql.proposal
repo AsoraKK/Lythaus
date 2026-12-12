@@ -1,0 +1,111 @@
+-- Review only. Provision the dedicated credentialless group separately.
+CREATE SCHEMA private_recovery;
+REVOKE ALL ON SCHEMA private_recovery FROM PUBLIC;
+CREATE TABLE private_recovery.namespace (
+  singleton boolean PRIMARY KEY CHECK (singleton),
+  secret bytea NOT NULL CHECK (octet_length(secret)=32)
+);
+DO $install$
+DECLARE extension_schema text;
+BEGIN
+  SELECT n.nspname INTO STRICT extension_schema FROM pg_catalog.pg_extension e
+    JOIN pg_catalog.pg_namespace n ON n.oid=e.extnamespace WHERE e.extname='pgcrypto';
+  EXECUTE format('INSERT INTO private_recovery.namespace(singleton,secret) VALUES(true,%I.gen_random_bytes(32))',extension_schema);
+  EXECUTE format($definition$
+    CREATE FUNCTION private_recovery.tag(domain text,value text) RETURNS bytea
+    LANGUAGE sql STABLE STRICT SECURITY DEFINER SET search_path=pg_catalog AS $body$
+      SELECT %I.hmac(convert_to(domain || ':' || value,'UTF8'),secret,'sha256')
+      FROM private_recovery.namespace WHERE singleton
+    $body$ $definition$,extension_schema);
+END $install$;
+CREATE TABLE private_recovery.objects (
+  id uuid PRIMARY KEY,
+  bucket text NOT NULL CHECK (bucket IN ('quarantine','approved','exports')),
+  key_tag bytea NOT NULL, subject_tag bytea NOT NULL,
+  source_key text, subject uuid, source_version text, copy_version text,
+  sha text, size integer CHECK (size BETWEEN 0 AND 16777216), content_type text, metadata jsonb,
+  phase text NOT NULL CHECK (phase IN ('writing','ready','copying','deleting','removed','purging','purged','empty')),
+  held boolean NOT NULL DEFAULT false,
+  touched_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  removed_at timestamptz, lease_until timestamptz, inspected_at timestamptz,
+  UNIQUE (bucket,key_tag)
+);
+CREATE INDEX private_recovery_subject ON private_recovery.objects(subject_tag);
+CREATE INDEX private_recovery_sweep ON private_recovery.objects(phase,touched_at) WHERE NOT held;
+CREATE TABLE private_recovery.hold_objects (
+  hold_id uuid NOT NULL, object_id uuid NOT NULL REFERENCES private_recovery.objects(id),
+  disposition text NOT NULL CHECK (disposition IN ('protected','pending','irrecoverable')),
+  PRIMARY KEY (hold_id,object_id)
+);
+CREATE FUNCTION private_recovery.subject_lock(subject_id uuid) RETURNS void
+LANGUAGE sql VOLATILE STRICT SET search_path = pg_catalog AS $$
+  SELECT pg_advisory_xact_lock(hashtextextended('private-recovery:' || subject_id::text,0))
+$$;
+CREATE FUNCTION private_recovery.capture_hold() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+BEGIN
+  PERFORM private_recovery.subject_lock(NEW.subject_id);
+  UPDATE private_recovery.objects SET held=true
+    WHERE subject_tag=private_recovery.tag('subject', NEW.subject_id::text)
+      AND phase NOT IN ('purging','purged','empty');
+  INSERT INTO private_recovery.hold_objects(hold_id,object_id,disposition)
+    SELECT NEW.id,id,CASE WHEN phase='purged' THEN 'irrecoverable'
+      WHEN phase IN ('writing','purging') THEN 'pending' ELSE 'protected' END
+    FROM private_recovery.objects WHERE subject_tag=private_recovery.tag('subject',NEW.subject_id::text) AND phase<>'empty'
+    ON CONFLICT (hold_id,object_id) DO NOTHING;
+  RETURN NULL;
+END $$;
+CREATE TRIGGER private_recovery_capture_hold AFTER INSERT OR UPDATE OF active,subject_id ON privacy.legal_holds
+  FOR EACH ROW WHEN (NEW.active) EXECUTE FUNCTION private_recovery.capture_hold();
+CREATE FUNCTION privacy.erasure_hold_recovery_status(hold_uuid uuid)
+RETURNS TABLE(protected integer,pending integer,irrecoverable integer)
+LANGUAGE sql STABLE STRICT SECURITY DEFINER SET search_path=pg_catalog AS $$
+  SELECT count(*) FILTER (WHERE disposition='protected')::integer,
+    count(*) FILTER (WHERE disposition='pending')::integer,count(*) FILTER (WHERE disposition='irrecoverable')::integer
+  FROM private_recovery.hold_objects WHERE hold_id=hold_uuid
+$$;
+CREATE FUNCTION private_recovery.owner_matches(family text, generation uuid, subject_id uuid, source_key text, run uuid, writing boolean)
+RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+BEGIN
+  IF writing AND NOT EXISTS (SELECT FROM identity.users WHERE id=subject_id AND status='active' AND deleted_at IS NULL) THEN
+    RETURN false;
+  END IF;
+  CASE family
+    WHEN 'quarantine' THEN RETURN EXISTS(SELECT FROM media.upload_sessions s WHERE s.id=generation AND s.user_id=subject_id
+      AND s.object_key=source_key AND (NOT writing OR (s.status='pending' AND s.expires_at>clock_timestamp())));
+    WHEN 'approved' THEN RETURN EXISTS(SELECT FROM media.upload_sessions s WHERE s.id=generation AND s.user_id=subject_id
+      AND s.purpose='standard' AND (NOT writing OR (s.status IN ('pending','queued') AND s.expires_at>clock_timestamp())));
+    WHEN 'exports' THEN RETURN EXISTS(SELECT FROM privacy.requests r WHERE r.id=generation AND r.subject_id=owner_matches.subject_id
+      AND r.request_type='export' AND (NOT writing OR r.state NOT IN ('completed','failed','cancelled')));
+    WHEN 'alpha-original' THEN RETURN EXISTS(SELECT FROM moderation.authenticity_alpha a WHERE a.case_id=generation
+      AND a.owner_id=subject_id AND a.original_key=source_key AND (NOT writing OR (a.deleted_at IS NULL AND a.state='uploading')));
+    WHEN 'beta-original' THEN RETURN EXISTS(SELECT FROM moderation.authenticity_beta b WHERE b.case_id=generation
+      AND b.owner_id=subject_id AND b.original_key=source_key AND (NOT writing OR (b.deleted_at IS NULL AND b.state='uploading')));
+    WHEN 'beta-display' THEN RETURN EXISTS(SELECT FROM moderation.authenticity_beta b JOIN moderation.authenticity_beta_steps s
+      ON s.case_id=b.case_id WHERE b.case_id=generation AND b.owner_id=subject_id AND s.id=run AND s.step='safe'
+      AND (NOT writing OR (b.deleted_at IS NULL AND b.state NOT IN ('cancelled','expired','deleted'))));
+    ELSE RETURN false;
+  END CASE;
+END $$;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA private_recovery FROM PUBLIC;
+REVOKE ALL ON FUNCTION privacy.erasure_hold_recovery_status(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION privacy.erasure_hold_recovery_status(uuid) TO lythaus_privacy;
+GRANT USAGE ON SCHEMA private_recovery TO lythaus_erasure_recovery;
+GRANT SELECT ON private_recovery.objects TO lythaus_erasure_recovery;
+GRANT INSERT (id,bucket,key_tag,subject_tag,source_key,subject,sha,size,content_type,metadata,phase),
+      UPDATE (phase,source_version,copy_version,touched_at,lease_until,removed_at,inspected_at,source_key,subject,sha,size,content_type,metadata)
+  ON private_recovery.objects TO lythaus_erasure_recovery;
+GRANT SELECT (object_id,disposition),UPDATE (disposition)
+  ON private_recovery.hold_objects TO lythaus_erasure_recovery;
+GRANT EXECUTE ON FUNCTION private_recovery.tag(text,text),private_recovery.subject_lock(uuid),
+  private_recovery.owner_matches(text,uuid,uuid,text,uuid,boolean) TO lythaus_erasure_recovery;
+CREATE FUNCTION private_recovery.attach_active_holds(object_uuid uuid) RETURNS void
+LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$
+  INSERT INTO private_recovery.hold_objects(hold_id,object_id,disposition)
+    SELECT h.id,o.id,'pending' FROM private_recovery.objects o JOIN privacy.legal_holds h ON o.subject=h.subject_id
+    WHERE o.id=object_uuid AND h.active AND o.phase='writing' ON CONFLICT DO NOTHING;
+  UPDATE private_recovery.objects o SET held=true WHERE o.id=object_uuid
+    AND EXISTS(SELECT FROM private_recovery.hold_objects k WHERE k.object_id=o.id)
+$$;
+REVOKE ALL ON FUNCTION private_recovery.attach_active_holds(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION private_recovery.attach_active_holds(uuid) TO lythaus_erasure_recovery;

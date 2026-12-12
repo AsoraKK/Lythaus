@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { planServiceConnectors } from '../ci/plan-new-core-service-connectors.mjs';
-import { transition } from '../ci/new-core-unbound-source.mjs';
+import { transition } from '../ci/production-database-cutover.mjs';
 import { caId, expectedOrigin } from '../ci/new-core-admin-hyperdrive-inventory.mjs';
 import { RESTORE } from '../ci/planetscale-native-restore-contract.mjs';
 
 const {destination,rollback} = transition;
-const manifest = JSON.parse(readFileSync(new URL('../../infrastructure/cloudflare/new-core-unbound-service-pins.json',import.meta.url)));
+const manifest = JSON.parse(readFileSync(new URL('../../infrastructure/cloudflare/native-hyperdrive-production.json',import.meta.url)));
 const at = '2026-12-08T20:04:14Z', now = Date.parse(at);
 function pool(id,name,login,host,branch,limit) {
   return {id,name,origin:{...expectedOrigin,host,user:login+'.'+branch},tls:'verify-full',ca:caId,
@@ -18,12 +18,18 @@ function fixture() {
     pool(id,group,RESTORE[group.slice(8)],'aws-eu-central-1-1.pg.psdb.cloud',rollback.branchId,20));
   configs.push(pool(destination.isolatedAdminConnector,'lythaus-new-core','pscale_api_1rggg2c6gwtc',expectedOrigin.host,destination.branchId,10),
     pool(destination.connectors.lythaus_admin,'lythaus-new-core-production-admin','pscale_api_llz7lfnin3rf',expectedOrigin.host,destination.branchId,5));
+  for (const role of ['privacy','jobs','runtime']) {
+    const key = 'lythaus_' + role;
+    const id = destination.connectors[key];
+    if (id !== null) configs.push(pool(id,'lythaus-new-core-production-'+role,
+      'pscale_api_'+destination.managedProductionRoles[key].roleId,expectedOrigin.host,destination.branchId,5));
+  }
   const workers = Object.entries(rollback.servingVersionsAtInspection).map(([name,id]) => ({name,versions:[{id,percent:100,
     databases:manifest.bindings.filter(b=>b.worker===name).map(b=>({key:b.binding,id:b.hyperdriveId}))}]}));
   return {accountId:transition.accountId,capturedAt:at,servingCapturedAt:at,total:configs.length,configs,workers};
 }
 
-test('three absent production pools yield scoped plans and no mutation; previously created pool is reconciled', () => {
+test('each of the three staged service pools is present and requires reconciliation before any write', () => {
   const view = fixture();
   const run = () => planServiceConnectors(view,now);
   const plan = run();
@@ -34,15 +40,33 @@ test('three absent production pools yield scoped plans and no mutation; previous
   assert.equal(plan.coordinatorPlan.login,null);
   assert.equal(plan.coordinatorPlan.originConnectionLimit,5);
   assert.equal(plan.coordinatorPlan.name,'lythaus-new-core-production-auth-acceptance');
-  assert.ok(plan.proposals.every(p => p.status === 'ABSENT' && p.id === null && p.tls === 'verify-full' && p.originConnectionLimit === 5));
-  const p = plan.proposals[0];
-  const candidate = pool('a'.repeat(32),p.name,p.login.split('.')[0],expectedOrigin.host,destination.branchId,5);
-  view.configs.push(candidate);
-  view.total++;
-  assert.equal(run().proposals[0].status,'RECONCILE_EXISTING_BEFORE_ANY_WRITE');
-  assert.equal(run().proposals[0].id,candidate.id);
+  for (const proposal of plan.proposals) {
+    const role = proposal.name.replace('lythaus-new-core-production-','');
+    const pin = destination.connectors['lythaus_'+role];
+    assert.equal(proposal.id,pin);
+    assert.match(pin,/^[0-9a-f]{32}$/);
+    assert.equal(proposal.status,'RECONCILE_EXISTING_BEFORE_ANY_WRITE');
+    assert.equal(proposal.tls,'verify-full');
+    assert.equal(proposal.originConnectionLimit,5);
+  }
+  const candidate = view.configs.find(row=>row.id===destination.connectors.lythaus_runtime);
   candidate.name = 'different-name';
   assert.throws(run,/existing_name_or_login_mismatch/);
+});
+
+test('a missing or replaced staged service must stop before a new creation can be proposed', () => {
+  const {connectors} = destination;
+  assert.equal(new Set([...Object.values(connectors),destination.isolatedAdminConnector]).size,5);
+  for (const id of [connectors.lythaus_privacy,connectors.lythaus_jobs,connectors.lythaus_runtime]) {
+    assert.match(id,/^[0-9a-f]{32}$/);
+    const view = fixture();
+    const row = view.configs.find(item => item.id === id);
+    row.id = 'd'.repeat(32);
+    assert.throws(()=>planServiceConnectors(view,now),/staged_connector_id_drift/);
+    view.configs = view.configs.filter(item=>item !== row);
+    view.total--;
+    assert.throws(()=>planServiceConnectors(view,now),/staged_connector_id_drift/);
+  }
 });
 
 for (const [reason, change] of Object.entries({

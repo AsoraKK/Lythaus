@@ -5,6 +5,24 @@ import database from '../../infrastructure/cloudflare/production-database-transi
 import pins from '../../infrastructure/cloudflare/new-core-unbound-service-pins.json' with {type:'json'};
 import {servingPins,stagingRoles,transition,verifyStagingSource} from '../ci/new-core-unbound-source.mjs';
 import {servicePin} from '../ci/new-core-service-hyperdrive-create.mjs';
+import {servingPins as releaseWorker,destinationRole} from '../ci/prepare-no-import-worker-set.mjs';
+
+test('the release and unbound connector reviews must identify the same workers, source pools and destination roles',()=>{
+  for (const key of ['accountId','logicalDatabase','rollback']) assert.deepEqual(pins[key],database[key]);
+  for (const key of ['isolatedAdminConnector','connectors','authAcceptanceCoordinator']) {
+    assert.deepEqual(pins.destination[key],database.destination[key]);
+  }
+  for (const [role,login] of Object.entries(pins.destination.serviceLogins)) {
+    assert.deepEqual(login,database.destination.managedProductionRoles[role]);
+  }
+  assert.equal(source.bindings.length,6);
+  const roles = [];
+  for (const {worker,expectedRoleKey} of source.bindings) {
+    assert.equal(servingPins(worker).workerId,releaseWorker(worker).workerId);
+    roles.push(destinationRole(worker,expectedRoleKey));
+  }
+  assert.deepEqual(roles.sort(),['lythaus_admin','lythaus_auth_acceptance','lythaus_jobs','lythaus_privacy','lythaus_privacy','lythaus_runtime']);
+});
 
 test('live pin set always includes six references without changing release configuration',()=>{
   const original=structuredClone(source);

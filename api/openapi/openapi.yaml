@@ -81,6 +81,8 @@ paths:
     $ref: './authenticity-beta.yaml#/paths/~1authenticity~1cases'
   /authenticity/cases/{caseId}:
     $ref: './authenticity-beta.yaml#/paths/~1authenticity~1cases~1{caseId}'
+  /authenticity/cases/{caseId}/bytes:
+    $ref: './authenticity-beta.yaml#/paths/~1authenticity~1cases~1{caseId}~1bytes'
   /authenticity/cases/{caseId}/finalise:
     $ref: './authenticity-beta.yaml#/paths/~1authenticity~1cases~1{caseId}~1finalise'
   /authenticity/cases/{caseId}/feedback:
@@ -107,6 +109,8 @@ paths:
     $ref: './authenticity-private-alpha.yaml#/paths/~1authenticity~1alpha~1cases'
   /authenticity/alpha/cases/{caseId}:
     $ref: './authenticity-private-alpha.yaml#/paths/~1authenticity~1alpha~1cases~1{caseId}'
+  /authenticity/alpha/cases/{caseId}/bytes:
+    $ref: './authenticity-private-alpha.yaml#/paths/~1authenticity~1alpha~1cases~1{caseId}~1bytes'
   /authenticity/alpha/cases/{caseId}/finalise:
     $ref: './authenticity-private-alpha.yaml#/paths/~1authenticity~1alpha~1cases~1{caseId}~1finalise'
   /authenticity/alpha/cases/{caseId}/feedback:
@@ -1404,6 +1408,8 @@ paths:
     $ref: './product-integrity.yaml#/paths/~1admin~1health'
   /admin/privacy/requests:
     $ref: './product-integrity.yaml#/paths/~1admin~1privacy~1requests'
+  /admin/privacy/summary:
+    $ref: './product-integrity.yaml#/paths/~1admin~1privacy~1summary'
   /admin/moderation/cases:
     $ref: './product-integrity.yaml#/paths/~1admin~1moderation~1cases'
   /admin/audit:

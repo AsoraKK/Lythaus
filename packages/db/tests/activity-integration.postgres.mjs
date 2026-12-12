@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { before, after, test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import pg from 'pg';
 import { generateKeyPair, exportJWK, exportPKCS8 } from 'jose';
 import { createAccessIssuer } from '../../../scripts/tests/fixtures/cloudflare-access-assertions.mjs';
@@ -139,8 +139,12 @@ test('actual Access-authenticated Admin route audits repeated correlation and re
 });
 
 test('actual public rate exhaustion and revoked token version cannot enter the analytics handler',async()=>{
-  await sql("UPDATE system.rate_limit_windows SET request_count=10000 WHERE scope <> 'admin-api'");
-  assert.equal((await call(actorA)).status,429);
+  const clientIp = '2001:db8::42';
+  const subjectHash = createHash('sha256').update(`public-api:${clientIp}`).digest('hex');
+  await sql(`INSERT INTO system.rate_limit_windows (scope, subject_hash, window_started_at, request_count, expires_at)
+    SELECT 'public-api', $1, started_at, 120, started_at + interval '2 minutes'
+    FROM generate_series(date_trunc('minute', now()), date_trunc('minute', now()) + interval '1 minute', interval '1 minute') AS started_at`, [subjectHash]);
+  assert.equal((await call(actorA, 'GET', undefined, undefined, { 'cf-connecting-ip': clientIp })).status, 429);
   await sql('DELETE FROM system.rate_limit_windows');
   await sql('UPDATE identity.users SET token_version=token_version+1 WHERE id=$1',[actorB]);
   assert.equal((await call(actorB)).status,401);
@@ -151,7 +155,13 @@ test('native export includes subject dates, retention preserves holds, and delet
   assert.equal((await call(actorA,'POST',renderBody(state),'/api/analytics/activity')).status,200);
   const params=await privacyRequest(actorA,'export'), result=await workflow.run('export',params);
   assert.equal(result.status,'complete',JSON.stringify(result));
-  const passport=JSON.parse(await (await (await workflow.bucket('PRIVATE_EXPORTS')).get(`exports/${actorA}/${params.requestId}.json`)).text());
+  const manifest = await sql('SELECT object_key, package_hash FROM privacy.export_manifests WHERE request_id=$1', [params.requestId]);
+  assert.equal(manifest.rowCount, 1, 'The completed export must publish exactly one manifest');
+  const object = await (await workflow.bucket('PRIVATE_EXPORTS')).get(manifest.rows[0].object_key);
+  assert.ok(object, 'The published manifest must resolve to a private export object');
+  const json = await object.text();
+  assert.equal(createHash('sha256').update(json, 'utf8').digest('hex'), manifest.rows[0].package_hash);
+  const passport = JSON.parse(json);
   assert.deepEqual(passport.accountActivityMeasurement.activeDates,[new Date().toISOString().slice(0,10)]);
   assert.equal(passport.profile.id, actorA);
   await sql(`INSERT INTO privacy.account_active_days(user_id,active_day,consent_id,expires_at)
@@ -162,9 +172,25 @@ test('native export includes subject dates, retention preserves holds, and delet
   await sql('UPDATE privacy.legal_holds SET active=false WHERE id=$1',[held]);
   retention=await workflow.run('retention',{runId:uuidv7()}); assert.equal(retention.status,'complete',JSON.stringify(retention));
   assert.equal((await sql('SELECT count(*)::integer AS count FROM privacy.account_active_days WHERE user_id=$1',[actorA])).rows[0].count,1);
-  const deletion=await workflow.run('delete',await privacyRequest(actorA,'delete')); assert.equal(deletion.status,'complete',JSON.stringify(deletion));
-  assert.equal((await sql('SELECT count(*)::integer AS count FROM privacy.account_active_days WHERE user_id=$1',[actorA])).rows[0].count,0);
-  assert.equal((await sql('SELECT count(*)::integer AS count FROM privacy.activity_measurement_consents WHERE user_id=$1',[actorA])).rows[0].count,0);
+  const heldDeletion = await privacyRequest(actorA, 'delete');
+  const pending = await workflow.run('delete', heldDeletion);
+  assert.equal(pending.status, 'errored');
+  assert.equal(pending.error.message, 'privacy_deletion_on_hold');
+  const preserved = await (await workflow.bucket('PRIVATE_EXPORTS')).get(manifest.rows[0].object_key);
+  assert.ok(preserved, 'Releasing the hold must preserve the export pending reconciliation');
+  assert.equal(await preserved.text(), json);
+  assert.notEqual((await sql('SELECT state FROM privacy.requests WHERE id=$1', [heldDeletion.requestId])).rows[0].state, 'completed');
+
+  const unheld = uuidv7();
+  await sql('INSERT INTO identity.users(id) VALUES($1)', [unheld]);
+  const consent = await choice(unheld, true);
+  assert.equal((await call(unheld, 'POST', renderBody(consent), '/api/analytics/activity')).status, 200);
+  const ordinaryExport = await workflow.run('export', await privacyRequest(unheld, 'export'));
+  assert.equal(ordinaryExport.status, 'complete', JSON.stringify(ordinaryExport));
+  const deletion=await workflow.run('delete',await privacyRequest(unheld,'delete')); assert.equal(deletion.status,'complete',JSON.stringify(deletion));
+  assert.equal(deletion.output.state, 'completed');
+  assert.equal((await sql('SELECT count(*)::integer AS count FROM privacy.account_active_days WHERE user_id=$1',[unheld])).rows[0].count,0);
+  assert.equal((await sql('SELECT count(*)::integer AS count FROM privacy.activity_measurement_consents WHERE user_id=$1',[unheld])).rows[0].count,0);
   assert.ok((await sql('SELECT count(*)::integer AS count FROM privacy.activity_measurement_consents WHERE user_id=$1',[actorB])).rows[0].count>0);
   assert.ok(workflow.steps.some(step=>step.name==='purge-account-activity-for-deletion'&&step.state==='succeeded'));
 });

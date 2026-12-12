@@ -501,14 +501,26 @@ test('DSR recursive event cleanup matches only exact subject UUID values and pre
 
 test('account deletion fences standard upload sessions before private-media purge', () => {
   const deletion = between(jobs, 'export class AccountDeleteWorkflow', 'export class AccountExportWorkflow');
-  const fence = deletion.indexOf("step.do('fence-standard-media-sessions-for-deletion'");
-  const purge = deletion.indexOf("step.do('purge-media-and-mark-locator'");
+  const fence = deletion.indexOf("runStep('fence-standard-media-sessions-for-deletion'");
+  const purge = deletion.indexOf("runStep('purge-media-and-mark-locator'");
   assert.ok(fence >= 0 && purge > fence, 'session fence must complete before storage purge');
   const fenceStep = deletion.slice(fence, purge);
   assert.match(fenceStep, /UPDATE media\.upload_sessions SET status = 'expired'[\s\S]*WHERE user_id = \$1 AND purpose = 'standard' AND status IN \('pending', 'queued'\)/);
   const purgeStep = deletion.slice(purge);
   assert.match(purgeStep, /SELECT id, object_key FROM media\.upload_sessions WHERE user_id = \$1 AND purpose = 'standard'/);
-  assert.match(purgeStep, /MEDIA_QUARANTINE\.delete\(upload\.object_key\)[\s\S]*MEDIA_APPROVED\.delete\(`approved\/\$\{subjectId\}\/\$\{upload\.id\}\.webp`\)/);
+  const guardedDelete = between(jobs, 'async function deleteUnheldObject', 'function mediaStorage');
+  assert.ok(guardedDelete.includes("await deleteRecoverySource(env.ERASURE_RECOVERY, { bucket, key, subjectId }) === 'held'"));
+  assert.ok(guardedDelete.includes("throw new Error('privacy_deletion_on_hold')"));
+  assert.doesNotMatch(purgeStep, /(?:MEDIA_APPROVED|MEDIA_QUARANTINE|PRIVATE_EXPORTS)\.delete\(/);
+  const quarantine = purgeStep.indexOf("await deleteUnheldObject(this.env, 'quarantine', subjectId, upload.object_key)");
+  const derivative = purgeStep.indexOf("await deleteUnheldObject(this.env, 'approved', subjectId, derivative)");
+  assert.ok(quarantine >= 0 && derivative > quarantine);
+  const erasure = fs.readFileSync(path.join(root, 'apps/lythaus-erasure-recovery/src/erasure.ts'), 'utf8');
+  const erase = between(erasure, 'export async function eraseSource', 'export async function reconcilePrivatePurge');
+  const admission = erase.indexOf("await admitted(deps, ref, pinned, 'copying', 'deleting', copy.version)");
+  const verify = erase.indexOf('await readObject(deps.vault, row.id, row, true, row.copy_version)', admission);
+  const remove = erase.indexOf('await bucket.delete(ref.key)');
+  assert.ok(admission >= 0 && verify > admission && remove > verify);
 });
 
 test('Workers bound request and R2 bytes before materializing untrusted payloads', () => {
@@ -532,7 +544,7 @@ test('Workers bound request and R2 bytes before materializing untrusted payloads
 test('retention database mutations and their audit/ledger effects commit together after idempotent R2 deletion', () => {
   const retention = between(jobs, 'export class RetentionCleanupWorkflow', 'export class AppealLifecycleWorkflow');
   assert.match(retention, /const redactedPosts = await transaction\(this\.env\.DB_JOBS_FRESH, async \(client\) => \{[\s\S]*UPDATE content\.posts[\s\S]*INSERT INTO system\.audit_events/);
-  assert.match(retention, /for \(const object of objects\.rows\) await this\.env\.MEDIA_APPROVED\.delete\(object\.object_key\);[\s\S]*const deletedMedia = await transaction\(this\.env\.DB_JOBS_FRESH, async \(client\) => \{[\s\S]*UPDATE media\.objects[\s\S]*UPDATE media\.storage_ledger[\s\S]*INSERT INTO system\.audit_events/);
+  assert.match(retention, /for \(const object of objects\.rows\) await deleteUnheldObject\(this\.env, mediaStorage\(object\.object_key\), candidate\.user_id, object\.object_key\);[\s\S]*const deletedMedia = await transaction\(this\.env\.DB_JOBS_FRESH, async \(client\) => \{[\s\S]*UPDATE media\.objects[\s\S]*UPDATE media\.storage_ledger[\s\S]*INSERT INTO system\.audit_events/);
 });
 
 test('workflow consumer retries treat an existing deterministic workflow instance as already started', () => {

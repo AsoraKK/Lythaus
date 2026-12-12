@@ -6,6 +6,30 @@
 
 ### Evidence for a destination-only decision
 
+The [database reader](../../scripts/recovery/new-core-snapshot.mjs) now measures
+the migration ledger, validated foreign-key count, schema and ACL digests,
+active hold count, original administrator, enrollment latch and audit completion
+in one repeatable-read transaction on each database. A failed check prevents
+source capture or restored-child acceptance. Compare each child with the source
+at its own recovery point. Use the captured snapshot's `buildManifest` with
+the privately witnessed key versions, objects and hold classification. Active
+holds require the held prefix. A zero hold count alone cannot classify an object.
+
+The [logical restore](../../scripts/recovery/new-core-logical-restore.mjs)
+needs `sourceFacts` from that source capture's `databaseFacts`. It checks
+the decrypted manifest against the source before writing a child, then compares
+its independently read database facts and inventory. Stop and reconcile on a
+mismatch or uncertain commit. Do not rerun the restore to resolve ambiguity.
+Keep connection strings, raw dumps, decrypted bytes and key material private.
+
+These measurements are one part of the recovery evidence. The foreign-key
+count covers catalog validation state. The role graph, dependent objects,
+key recovery, scoped application read, delivery restrictions, actual elapsed
+times and independent review each need separate evidence. No release decision
+or protected restore operation is enabled by this change.
+
+The source snapshot and each restored child must compute the same inventory digest. The digest covers application rows, sequence state, object owners and ACLs, and PostgreSQL catalog definitions. The disposable PG17 rehearsal detected a missing membership foreign key with unchanged rows and grants. It also rejected a changed routine body, column nullability, index, row policy, trigger mode, sequence increment and sequence ownership. The comparisons run inside the read-only snapshot. Receipts contain digests and counts. Capture new source evidence with this verifier before either real rehearsal. Provider role membership, private keys and referenced object versions require their own evidence. [Catalog comparison](../../scripts/recovery/new-core-schema-shape.sql) · [Restore rehearsal](../../scripts/recovery/new-core-recovery.test.mjs)
+
 | Decision | Evidence the independent reviewer would need |
 | --- | --- |
 | Define the recovery point | Before rehearsal, agree a UTC cutoff, maximum data loss (RPO) in seconds and maximum time to validated service readability (RTO) in seconds. For the new-core native backup and the consistent encrypted logical export, record each actual recovery point and its provider or transaction marker. If the markers differ, reconcile every intervening committed change against a reviewed transaction or application record, or demonstrate that a verified write fence held across both points. An unexplained interval fails the comparison. |

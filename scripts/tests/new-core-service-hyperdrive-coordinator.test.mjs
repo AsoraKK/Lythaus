@@ -5,7 +5,7 @@ import test from 'node:test';
 import YAML from 'yaml';
 
 const fixture={connectorId:null,managedRoleId:'c00000000001',classAclSha256:'a'.repeat(64),forecastGraphSha256:'b'.repeat(64)};
-const manifest=new URL('../../infrastructure/cloudflare/new-core-unbound-service-pins.json',import.meta.url);
+const manifest=new URL('../../infrastructure/cloudflare/production-database-transition.json',import.meta.url);
 const transition=JSON.parse(readFileSync(manifest,'utf8'));
 transition.destination.authAcceptanceCoordinator=fixture;
 const hook=registerHooks({load(url,context,next) {

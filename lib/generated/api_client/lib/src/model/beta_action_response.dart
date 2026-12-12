@@ -3,6 +3,7 @@
 //
 
 // ignore_for_file: unused_element
+import 'package:built_collection/built_collection.dart';
 import 'package:built_value/built_value.dart';
 import 'package:built_value/serializer.dart';
 
@@ -11,12 +12,22 @@ part 'beta_action_response.g.dart';
 /// BetaActionResponse
 ///
 /// Properties:
+/// * [sourceCleanup]
+/// * [purgeStatus]
 /// * [caseId]
 /// * [status]
 /// * [accepted]
 /// * [publicationEligible]
 @BuiltValue()
 abstract class BetaActionResponse implements Built<BetaActionResponse, BetaActionResponseBuilder> {
+  @BuiltValueField(wireName: r'sourceCleanup')
+  BetaActionResponseSourceCleanupEnum? get sourceCleanup;
+  // enum sourceCleanupEnum {  pending,  };
+
+  @BuiltValueField(wireName: r'purgeStatus')
+  BetaActionResponsePurgeStatusEnum? get purgeStatus;
+  // enum purgeStatusEnum {  pending,  completed,  };
+
   @BuiltValueField(wireName: r'caseId')
   String? get caseId;
 
@@ -52,6 +63,20 @@ class _$BetaActionResponseSerializer implements PrimitiveSerializer<BetaActionRe
     BetaActionResponse object, {
     FullType specifiedType = FullType.unspecified,
   }) sync* {
+    if (object.sourceCleanup != null) {
+      yield r'sourceCleanup';
+      yield serializers.serialize(
+        object.sourceCleanup,
+        specifiedType: const FullType(BetaActionResponseSourceCleanupEnum),
+      );
+    }
+    if (object.purgeStatus != null) {
+      yield r'purgeStatus';
+      yield serializers.serialize(
+        object.purgeStatus,
+        specifiedType: const FullType(BetaActionResponsePurgeStatusEnum),
+      );
+    }
     if (object.caseId != null) {
       yield r'caseId';
       yield serializers.serialize(
@@ -103,6 +128,20 @@ class _$BetaActionResponseSerializer implements PrimitiveSerializer<BetaActionRe
       final key = serializedList[i] as String;
       final value = serializedList[i + 1];
       switch (key) {
+        case r'sourceCleanup':
+          final valueDes = serializers.deserialize(
+            value,
+            specifiedType: const FullType(BetaActionResponseSourceCleanupEnum),
+          ) as BetaActionResponseSourceCleanupEnum;
+          result.sourceCleanup = valueDes;
+          break;
+        case r'purgeStatus':
+          final valueDes = serializers.deserialize(
+            value,
+            specifiedType: const FullType(BetaActionResponsePurgeStatusEnum),
+          ) as BetaActionResponsePurgeStatusEnum;
+          result.purgeStatus = valueDes;
+          break;
         case r'caseId':
           final valueDes = serializers.deserialize(
             value,
@@ -158,4 +197,32 @@ class _$BetaActionResponseSerializer implements PrimitiveSerializer<BetaActionRe
     );
     return result.build();
   }
+}
+
+class BetaActionResponseSourceCleanupEnum extends EnumClass {
+
+  @BuiltValueEnumConst(wireName: r'pending')
+  static const BetaActionResponseSourceCleanupEnum pending = _$betaActionResponseSourceCleanupEnum_pending;
+
+  static Serializer<BetaActionResponseSourceCleanupEnum> get serializer => _$betaActionResponseSourceCleanupEnumSerializer;
+
+  const BetaActionResponseSourceCleanupEnum._(String name): super(name);
+
+  static BuiltSet<BetaActionResponseSourceCleanupEnum> get values => _$betaActionResponseSourceCleanupEnumValues;
+  static BetaActionResponseSourceCleanupEnum valueOf(String name) => _$betaActionResponseSourceCleanupEnumValueOf(name);
+}
+
+class BetaActionResponsePurgeStatusEnum extends EnumClass {
+
+  @BuiltValueEnumConst(wireName: r'pending')
+  static const BetaActionResponsePurgeStatusEnum pending = _$betaActionResponsePurgeStatusEnum_pending;
+  @BuiltValueEnumConst(wireName: r'completed')
+  static const BetaActionResponsePurgeStatusEnum completed = _$betaActionResponsePurgeStatusEnum_completed;
+
+  static Serializer<BetaActionResponsePurgeStatusEnum> get serializer => _$betaActionResponsePurgeStatusEnumSerializer;
+
+  const BetaActionResponsePurgeStatusEnum._(String name): super(name);
+
+  static BuiltSet<BetaActionResponsePurgeStatusEnum> get values => _$betaActionResponsePurgeStatusEnumValues;
+  static BetaActionResponsePurgeStatusEnum valueOf(String name) => _$betaActionResponsePurgeStatusEnumValueOf(name);
 }

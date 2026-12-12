@@ -57,10 +57,15 @@ test('full-stack recovery and focus changes stay outside the reviewed app-only i
       ['scripts/tests/flutter-auth.browser.mjs', '465a16a277b069612dce18529ace9d897aa22828', '57493139d5d9f247b69c271f1ff3975a8561f87f'],
       ['scripts/tests/flutter-auth.browser.mjs', 'acb42105796a23b568fe5918136fd343e6adda82', '465a16a277b069612dce18529ace9d897aa22828'],
     ];
+    const recoveryTrees = [
+      ['lib/features/authenticity', '580709ab135b740dee9a1da5821d5d36565f6539', 'ce1e7efdf2635a918381321b714562946acf1aa1'],
+      ['test/features/authenticity', '29be37bfeb066ae980d8e8a21fb8a2b22c4f1fb5', '0febc72aad98c705a7f7c6bdf19b399c59390cf8'],
+      ['lib/generated/api_client', 'ccf1e6ce41200e2dc9c4552311efb7adb1d48281', 'bf54845f304d4f84ea589fb5df9185363a15a203'],
+    ];
     git('read-tree', 'HEAD');
     git('add', '--', 'lib/core/config/web_release_reload_gate.dart',
       'test/core/config/web_release_reload_gate_test.dart',
-      ...fullStackChanges.map(([file]) => file));
+      ...fullStackChanges.map(([file]) => file), ...recoveryTrees.map(([dir]) => dir));
     const candidateTree = git('write-tree');
     for (const name of ['lib', 'test', 'scripts/tests/flutter-auth.browser.mjs']) {
       const entries = structuredClone(REVIEWED_APP_INPUTS);
@@ -68,6 +73,11 @@ test('full-stack recovery and focus changes stay outside the reviewed app-only i
       assert.throws(() => assertReviewedEntries(entries), /reviewed app input/, name);
     }
     // Restore only the exact prior identities in the temporary index.
+    for (const [dir, prior, candidate] of recoveryTrees) {
+      assert.equal(git('rev-parse', `${candidateTree}:${dir}`), candidate, dir);
+      git('rm', '--cached', '-r', '-q', '--', dir);
+      git('read-tree', `--prefix=${dir}/`, prior);
+    }
     // A fresh squash checkout may lack their contents, but a Git tree records hashes.
     for (const [file, prior, current] of fullStackChanges) {
       assert.equal(git('ls-files', '--stage', '--', file), `100644 ${current} 0\t${file}`);
@@ -138,7 +148,7 @@ test('the full-stack ws fix preserves both prior locks apart from the audited de
 
 test('the full-stack CI workflow preserves the browser regression and remains outside app-only qualification', () => {
   const predecessor = execFileSync('git', ['show', '68a1828881f32f98b3a11cefc327bdebfed66a4f:.github/workflows/ci.yml'], { encoding: 'utf8' });
-  const current = readFileSync('.github/workflows/ci.yml', 'utf8');
+  const current = readFileSync('.github/workflows/ci.yml', 'utf8').replaceAll('\r\n', '\n');
   const addition = '      - name: Verify app-only browser acceptance against a synthetic API\n'
     + '        env:\n          APP_ONLY_AUTH_SYNTHETIC_ARTIFACT: ${{ github.workspace }}/build/web\n'
     + '        run: node --test --test-timeout=120000 scripts/tests/app-only-auth.browser.mjs\n';
@@ -147,10 +157,35 @@ test('the full-stack CI workflow preserves the browser regression and remains ou
   assert.ok(current.includes(addition + nextStep));
   const cutoverPolicyStep = '      - name: Test the one-cutover policy and its evidence reader\n'
     + '        run: node --test scripts/tests/one-cutover-recovery*.test.mjs\n';
+  const extensionsStep = '      - run: npm run validate:planetscale-extensions\n';
   assert.equal(current.split(cutoverPolicyStep).length - 1, 1);
-  assert.equal(blobHash(current), 'ead23e8b8c584c4afd51d0559dcf52a57cc34acc');
-  const protectedWorkflow = current.replace(cutoverPolicyStep, '');
-  assert.equal(blobHash(protectedWorkflow), '156a34a9e57b959254bfb9fd7d73b271cdc882d2');
+  assert.ok(current.includes(cutoverPolicyStep + extensionsStep));
+  const connectorWorkflow = current.replace(cutoverPolicyStep, '');
+  const cutoverStep = '      - run: node --test scripts/tests/production-database-cutover.test.mjs\n';
+  const diagnosticTest = '          scripts/tests/new-core-admin-diagnostic-target.test.mjs\n';
+  assert.equal(blobHash(connectorWorkflow), '1451dc37252200f7afb2148150a444c8976d0c42', 'exact reviewed connector workflow');
+  const erasure = '      - name: Verify new-core service workflows against the recorded grants on disposable PG17\n'
+    + '        run: node scripts/ci/run-new-core-erasure-pg17.mjs\n';
+  const ownerStep = '      - name: Prepare a disposable non-bootstrap postgres owner for managed-role tests\n';
+  assert.equal(current.split(erasure).length - 1, 1);
+  assert.ok(current.includes(erasure + ownerStep));
+  const cutoverWorkflow = connectorWorkflow.replace(erasure, '');
+  assert.equal(blobHash(cutoverWorkflow), 'c97a13ef94f42f54a7d9ef9a10d5dfa8a688c2e7', 'exact prior full-stack workflow');
+  const fixtureStart = cutoverWorkflow.indexOf('      - name: Verify managed production role qualification on a disposable PostgreSQL 17 primary\n');
+  const fixtureEnd = cutoverWorkflow.indexOf(ownerStep);
+  assert.ok(fixtureStart >= 0 && fixtureEnd > fixtureStart);
+  const managedFixture = cutoverWorkflow.slice(fixtureStart, fixtureEnd);
+  assert.equal(blobHash(managedFixture), 'd4cb6a1733e0669dcaec3086b88b1dfc4464859f', 'exact disposable PG17 step');
+  assert.ok(managedFixture.includes('run_fixture postgres scripts/tests/new-core-managed-role-inventory.pg17.mjs\n'));
+  assert.ok(managedFixture.includes('run_fixture fixture_root scripts/tests/new-core-production-service-memberships.pg17.mjs\n'));
+  const previousCutoverWorkflow = cutoverWorkflow.replace(managedFixture, '')
+    .replace(' scripts/tests/new-core-managed-production-roles.test.mjs\n', '\n');
+  assert.equal(blobHash(previousCutoverWorkflow), 'c67393d574dffc9d9801f81b302258646d6c7757', 'exact prior cutover workflow');
+  const protectedMain = previousCutoverWorkflow.replace(cutoverStep, '').replace(diagnosticTest, '');
+  assert.equal(blobHash(protectedMain), '156a34a9e57b959254bfb9fd7d73b271cdc882d2', 'exact protected-main workflow');
+  assert.equal(protectedMain.split(extensionsStep).length - 1, 1);
+  assert.equal(blobHash(protectedMain.replace(extensionsStep, cutoverPolicyStep + extensionsStep)),
+    'ead23e8b8c584c4afd51d0559dcf52a57cc34acc', 'exact reviewed recovery workflow');
   // Reverse the 12 reviewed artifact-action upgrades and the synthetic step to
   // recover the exact archived QA workflow, including all step positions.
   const currentAction = 'uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9';
@@ -161,7 +196,7 @@ test('the full-stack CI workflow preserves the browser regression and remains ou
   const priorRehearsal = '      - name: Verify the exact full Admin module for isolated staging\n'
     + '        run: bash scripts/ci/build-isolated-enrollment-module.sh\n';
   assert.equal(current.split(auditedRehearsal).length - 1, 1);
-  const archivedQa = protectedWorkflow.replace(auditedRehearsal, priorRehearsal)
+  const archivedQa = protectedMain.replace(auditedRehearsal, priorRehearsal)
     .replaceAll(currentAction, priorAction).replace(addition, '');
   assert.equal(blobHash(archivedQa), '2b9440cc882d47c2e9fe14b8f549742c251840a7');
   assert.equal(blobHash(predecessor.replace(nextStep, addition + nextStep)), REVIEWED_APP_INPUTS['.github/workflows/ci.yml'][2]);

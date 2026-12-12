@@ -16,6 +16,8 @@ on:
       - 'scripts/ci/new-core-physical-capacity-budget.mjs'
       - 'scripts/ci/new-core-service-*.mjs'
       - 'scripts/ci/new-core-unbound-source.mjs'
+      - 'scripts/ci/prepare-no-import-worker-set.mjs'
+      - 'scripts/ci/production-database-cutover.mjs'
       - 'scripts/ci/plan-new-core-service-connectors.mjs'
       - 'scripts/tests/new-core-service-hyperdrive-*.test.mjs'
       - 'scripts/tests/plan-new-core-service-connectors.test.mjs'

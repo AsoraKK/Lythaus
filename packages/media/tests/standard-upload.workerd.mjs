@@ -19,6 +19,8 @@ test('actual standard-upload handlers, Queue dispatcher and local private R2', {
     const sql = input.text.replace(/\s+/g, ' ').trim(), values = input.values;
     if (beforeQuery) await beforeQuery(sql, values);
     if (sql === 'SELECT 1') return result([{}]);
+    if (sql.includes("'media-upload-generation'")) return result([{}]);
+    if (sql.includes("'media-source-reconciliation'")) return result([{}]);
     if (sql.startsWith('INSERT INTO system.consumer_inbox')) {
       if (state.inbox) return result([]);
       state.inbox = 'processing'; return result([{}]);
@@ -129,12 +131,12 @@ test('actual standard-upload handlers, Queue dispatcher and local private R2', {
     beforeQuery = undefined;
     const id = randomUUID(), user_id = randomUUID();
     state = { account: { status: 'active', deleted_at: null }, ledgerReserved: status === 'expired' ? 0 : png.length, ledgerRejected: 0,
-      ledgerUploaded: 0, ledgerApproved: 0, session: { id, user_id, object_key: `quarantine/${user_id}/${id}`, expected_bytes: png.length,
+      ledgerUploaded: 0, ledgerApproved: 0, session: { id, user_id, object_key: `quarantine/${user_id}/${id}/g1`, expected_bytes: png.length,
       checksum_sha256: digest(png), content_type: 'image/png', purpose: 'standard', status, unexpired: true,
       expires_at: new Date(Date.now() + 10 * 60 * 1000).toISOString(), cleanupDue: false, quarantine_deleted_at: null, ...overrides },
       inbox: null, objects: [], variants: [], evidence: [], activity: [], outbox: [], ledgerWrites: 0, rejections: 0 };
     if (status === 'queued' || overrides.withObject !== false) {
-      await fixture.quarantine.put(state.session.object_key, png, { httpMetadata: { contentType: 'image/png' } });
+      await fixture.seedObject('quarantine', state.session.object_key, png, { httpMetadata: { contentType: 'image/png' } });
     }
     fixture.statements.length = 0;
     return { userId: state.session.user_id, sessionId: state.session.id,
@@ -249,7 +251,7 @@ test('actual standard-upload handlers, Queue dispatcher and local private R2', {
       assert.equal(wrongChecksum.status, 400);
       assert.equal(await fixture.quarantine.head(originalKey), null);
       const uploaded = await fixture.upload(receipt.uploadUrl, userId, png);
-      assert.equal(uploaded.status, 201);
+      assert.equal(uploaded.status, 201, uploaded.ok ? undefined : await uploaded.text());
       const finalised = await fixture.request('/fixture/finalise', input);
       assert.equal(finalised.status, 200);
       assert.deepEqual(await queue(input), { ack: 1, retry: 0, imageCalls: 1 });
@@ -329,7 +331,7 @@ test('actual standard-upload handlers, Queue dispatcher and local private R2', {
       ];
       for (const [label, overrides] of invalid) {
         const input = await seed();
-        const key = `approved/${input.userId}/${input.sessionId}.webp`;
+        const key = `approved/${input.userId}/${input.sessionId}/g1.webp`;
         assert.deepEqual(await queue({ ...input, ...overrides }), { ack: 0, retry: 1, imageCalls: 1 }, label);
         assert.equal(state.session.status, 'queued', label);
         assert.equal(state.objects.length, 0, label);
@@ -495,16 +497,16 @@ test('actual standard-upload handlers, Queue dispatcher and local private R2', {
       assert.equal(state.inbox, null);
       assert.equal(state.objects.length, 0);
     });
-    await t.test('rewritten source bytes fail checksum before decoder, settlement and cleanup are idempotent', async () => {
+    await t.test('rewritten source fails checksum and remains preserved across cleanup retries', async () => {
       const input = await seed();
       const changed = png.slice(); changed[11] = 1;
       await fixture.quarantine.put(state.session.object_key, changed);
       assert.deepEqual(await queue({ ...input, failDelete: true }), { ack: 0, retry: 1, imageCalls: 0 });
       assert.equal(state.session.status, 'rejected');
       assert.equal(state.rejections, 1);
-      assert.deepEqual(await queue(input), { ack: 1, retry: 0, imageCalls: 0 });
+      assert.deepEqual(await queue(input), { ack: 0, retry: 1, imageCalls: 0 });
       assert.equal(state.rejections, 1);
-      assert.equal(await fixture.quarantine.head(state.session.object_key), null);
+      assert.deepEqual(new Uint8Array(await (await fixture.quarantine.get(state.session.object_key)).arrayBuffer()),changed);
       assert.equal(state.objects.length, 0);
     });
     await t.test('private-purpose sessions never decode or create review objects', async () => {
@@ -515,8 +517,8 @@ test('actual standard-upload handlers, Queue dispatcher and local private R2', {
     });
     await t.test('expired queue work releases quota and retries both private bucket deletions', async () => {
       const input = await seed('queued', { unexpired: false });
-      const key = `approved/${input.userId}/${input.sessionId}.webp`;
-      await fixture.approved.put(key, png);
+      const key = `approved/${input.userId}/${input.sessionId}/g1.webp`;
+      await fixture.seedObject('approved', key, png);
       assert.deepEqual(await queue({ ...input, failApprovedDelete: true }), { ack: 0, retry: 1, imageCalls: 0 });
       assert.equal(state.session.status, 'expired');
       assert.equal(state.ledgerReserved, 0);
@@ -529,8 +531,8 @@ test('actual standard-upload handlers, Queue dispatcher and local private R2', {
     await t.test('deleted-account queue work is fenced before Images and removes private orphans', async () => {
       const input = await seed();
       state.account = { status: 'deleted', deleted_at: new Date().toISOString() };
-      const key = `approved/${input.userId}/${input.sessionId}.webp`;
-      await fixture.approved.put(key, png);
+      const key = `approved/${input.userId}/${input.sessionId}/g1.webp`;
+      await fixture.seedObject('approved', key, png);
       assert.deepEqual(await queue(input), { ack: 1, retry: 0, imageCalls: 0 });
       assert.equal(state.session.status, 'expired');
       assert.equal(state.ledgerReserved, 0);
@@ -545,7 +547,7 @@ test('actual standard-upload handlers, Queue dispatcher and local private R2', {
       assert.deepEqual(await queue({ ...input, transformed: [0, 1, 2] }), { ack: 0, retry: 1, imageCalls: 1 });
       assert.deepEqual(await queue({ ...input, oversizedTransform: true }), { ack: 1, retry: 0, imageCalls: 1 });
       assert.equal(state.objects.length, 0);
-      assert.equal(await fixture.approved.head(`approved/${input.userId}/${input.sessionId}.webp`), null);
+      assert.equal(await fixture.approved.head(`approved/${input.userId}/${input.sessionId}/g1.webp`), null);
     });
     await t.test('invalid dimensions reject before transform, including fractional and negative values', async () => {
       for (const dimensions of [{ width: -1, height: 1 }, { width: 1.5, height: 1 }, { width: 40000001, height: 1 }]) {
@@ -557,9 +559,9 @@ test('actual standard-upload handlers, Queue dispatcher and local private R2', {
     });
     await t.test('already-expired session state skips Images and repeats private cleanup', async () => {
       const input = await seed();
-      beforeQuery = sql => { if (sql.includes('FROM media.upload_sessions') && sql.includes('FOR UPDATE NOWAIT')) state.session.status = 'expired'; };
-      const key = `approved/${input.userId}/${input.sessionId}.webp`;
-      await fixture.approved.put(key, png);
+      beforeQuery = sql => { if (sql.includes('SELECT user_id, content_type, expected_bytes') && sql.includes('FROM media.upload_sessions')) state.session.status = 'expired'; };
+      const key = `approved/${input.userId}/${input.sessionId}/g1.webp`;
+      await fixture.seedObject('approved', key, png);
       assert.deepEqual(await queue(input), { ack: 1, retry: 0, imageCalls: 0 });
       assert.equal(state.objects.length, 0);
       assert.equal(state.evidence.length, 0);
