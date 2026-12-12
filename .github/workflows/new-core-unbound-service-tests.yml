@@ -13,6 +13,8 @@ on:
       - 'database/planetscale/verification/new-core-production-service-memberships.json'
       - 'database/planetscale/proposals/new-core-runtime-*.sql.proposal'
       - 'scripts/ci/new-core-admin-hyperdrive*.mjs'
+      - 'scripts/ci/new-core-coordinator-group.mjs'
+      - 'scripts/tests/new-core-coordinator-group.pg17.mjs'
       - 'scripts/ci/new-core-physical-capacity-budget.mjs'
       - 'scripts/ci/new-core-service-*.mjs'
       - 'scripts/ci/new-core-unbound-source.mjs'
@@ -41,3 +43,7 @@ jobs:
           node --test scripts/tests/new-core-service-hyperdrive-*.test.mjs
           scripts/tests/plan-new-core-service-connectors.test.mjs
           scripts/tests/new-core-unbound-source.test.mjs
+      - name: Verify empty group creation without a superuser grantor on isolated PostgreSQL 17
+        run: |
+          docker pull postgres@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f
+          node --test scripts/tests/new-core-coordinator-group.pg17.mjs
