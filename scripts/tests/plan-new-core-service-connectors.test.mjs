@@ -30,8 +30,8 @@ test('three absent production pools yield scoped plans and no mutation; previous
   assert.equal(plan.sourceBindings,6);
   assert.equal(plan.servingWorkers,4);
   assert.equal(plan.proposals.length,3);
-  assert.equal(plan.coordinatorPlan.status,'AWAITING_DEDICATED_LOGIN');
-  assert.equal(plan.coordinatorPlan.login,null);
+  assert.equal(plan.coordinatorPlan.status,'ABSENT');
+  assert.equal(plan.coordinatorPlan.login,'pscale_api_'+destination.authAcceptanceCoordinator.managedRoleId+'.'+destination.branchId);
   assert.equal(plan.coordinatorPlan.originConnectionLimit,5);
   assert.equal(plan.coordinatorPlan.name,'lythaus-new-core-production-auth-acceptance');
   assert.ok(plan.proposals.every(p => p.status === 'ABSENT' && p.id === null && p.tls === 'verify-full' && p.originConnectionLimit === 5));

@@ -14,6 +14,7 @@ import {commitCoordinatorViews} from '../ci/new-core-coordinator-view-transactio
 import {expectedDelta,projectedCatalog} from '../ci/new-core-coordinator-view-projection.mjs';
 import {contract,branch} from '../ci/new-core-service-session-inputs.mjs';
 import {verifyCoordinatorViews} from '../ci/new-core-service-session-coordinator.mjs';
+import {verifyMembership} from './new-core-coordinator-membership-fixture.mjs';
 import packet from '../../database/planetscale/proposals/new-core-auth-acceptance-views.json' with {type:'json'};
 
 const docker=args=>execFileSync('docker',args,{encoding:'utf8',timeout:25000}).trim();
@@ -29,7 +30,7 @@ test('reject changes to the reviewed statements, target, and catalog',()=>{
   assert.throws(()=>projectedCatalog(contract+' '));
 });
 
-for (const scenario of ['confirmed commit','rollback and lost commit reply']) {
+for (const scenario of ['confirmed commit','rollback and lost commit reply','coordinator membership']) {
   test('private disposable PostgreSQL 17 verifies '+scenario,()=>exerciseViews(scenario));
 }
 
@@ -127,6 +128,11 @@ async function exerciseViews(scenario) {
     const control={withinWindow:()=>true,recheck:async()=>true,forecastSha256:forecastDigest(receipt),
       packetSha256:packet.statementsSha256};
     const apply=(options={},snapshot=receipt,client=writer)=>commitCoordinatorViews(client,{...control,...options},snapshot,pins);
+    if (scenario==='coordinator membership') {
+      await apply();
+      await readBack();
+      return await verifyMembership({run,open,receipt,logins});
+    }
     if (scenario==='confirmed commit') {
       const committed=await apply();
       assert.equal(committed.status,'COORDINATOR_VIEWS_COMMITTED_WITHOUT_MEMBERSHIP');
