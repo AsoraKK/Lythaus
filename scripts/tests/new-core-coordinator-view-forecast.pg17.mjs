@@ -9,9 +9,12 @@ import pg from 'pg';
 import {loadApprovedMigrations} from '../ci/planetscale-migration-manifest.mjs';
 import {capacityLogins} from '../ci/new-core-physical-capacity-budget.mjs';
 import {forecastViews,managedRoleId} from '../ci/new-core-coordinator-view-forecast.mjs';
+import {forecastDigest,installedCoordinatorViews} from '../ci/new-core-coordinator-view-readback.mjs';
+import {commitCoordinatorViews} from '../ci/new-core-coordinator-view-transaction.mjs';
 import {expectedDelta,projectedCatalog} from '../ci/new-core-coordinator-view-projection.mjs';
 import {contract,branch} from '../ci/new-core-service-session-inputs.mjs';
 import {verifyCoordinatorViews} from '../ci/new-core-service-session-coordinator.mjs';
+import {verifyMembership} from './new-core-coordinator-membership-fixture.mjs';
 import packet from '../../database/planetscale/proposals/new-core-auth-acceptance-views.json' with {type:'json'};
 
 const docker=args=>execFileSync('docker',args,{encoding:'utf8',timeout:25000}).trim();
@@ -27,7 +30,11 @@ test('reject changes to the reviewed statements, target, and catalog',()=>{
   assert.throws(()=>projectedCatalog(contract+' '));
 });
 
-test('only a private disposable cluster receives the proposed statements',async()=>{
+for (const scenario of ['confirmed commit','rollback and lost commit reply','coordinator membership']) {
+  test('private disposable PostgreSQL 17 verifies '+scenario,()=>exerciseViews(scenario));
+}
+
+async function exerciseViews(scenario) {
   const host=mkdtempSync(join(tmpdir(),'lythaus-views-'));
   const uid=process.getuid(),gid=process.getgid();
   const clients=[];
@@ -58,7 +65,7 @@ test('only a private disposable cluster receives the proposed statements',async(
       AND current_setting('server_version_num')::int/10000=17 AND current_user='fixture_root'
       AND inet_server_addr() IS NULL AND to_regnamespace('identity') IS NULL AS disposable`);
     assert.equal(target.rows[0].disposable,true);
-    await run('CREATE ROLE postgres CREATEROLE; ALTER DATABASE postgres OWNER TO postgres; SET ROLE postgres; CREATE ROLE lythaus_migrations LOGIN NOINHERIT');
+    await run("CREATE ROLE postgres CREATEROLE; ALTER DATABASE postgres OWNER TO postgres; SET ROLE postgres; CREATE ROLE lythaus_migrations LOGIN NOINHERIT VALID UNTIL 'infinity'");
     for (const [key,group] of Object.entries(groups)) {
       await run('CREATE ROLE '+group+' NOLOGIN NOINHERIT; CREATE ROLE '+logins[key]+' LOGIN NOINHERIT');
       if (key!=='coordinator') await run('GRANT '+group+' TO '+logins[key]+' WITH INHERIT TRUE, SET FALSE, ADMIN FALSE GRANTED BY postgres');
@@ -96,6 +103,12 @@ test('only a private disposable cluster receives the proposed statements',async(
       finally { await owner.query('ROLLBACK'); }
     };
     const receipt=await inspect();
+    const readBack=async (review=receipt)=>{
+      await owner.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      try {return await installedCoordinatorViews(owner,review);}
+      finally {await owner.query('ROLLBACK');}
+    };
+    await assert.rejects(readBack(),/boundary_drift/);
     assert.equal(receipt.status,'COORDINATOR_VIEW_FORECAST_READ_ONLY');
     assert.equal(Object.keys(receipt.roles).length,6);
     assert.doesNotMatch(JSON.stringify(receipt),/pscale_api_|postgres:|@|SELECT|INSERT|UPDATE/);
@@ -111,8 +124,103 @@ test('only a private disposable cluster receives the proposed statements',async(
       await run(repair);
     }
     assert.deepEqual(await inspect(),receipt);
-    await owner.query('BEGIN;\n'+packet.statements.join('\n')+'\nCOMMIT;');
+    const writer=await open('lythaus_migrations');
+    const control={withinWindow:()=>true,recheck:async()=>true,forecastSha256:forecastDigest(receipt),
+      packetSha256:packet.statementsSha256};
+    const apply=(options={},snapshot=receipt,client=writer)=>commitCoordinatorViews(client,{...control,...options},snapshot,pins);
+    if (scenario==='coordinator membership') {
+      await apply();
+      await readBack();
+      return await verifyMembership({run,open,receipt,logins});
+    }
+    if (scenario==='confirmed commit') {
+      const committed=await apply();
+      assert.equal(committed.status,'COORDINATOR_VIEWS_COMMITTED_WITHOUT_MEMBERSHIP');
+      const independent=await readBack();
+      assert.equal(independent.status,'COORDINATOR_VIEWS_VERIFIED_WITHOUT_MEMBERSHIP');
+      assert.deepEqual(independent,{...committed,status:independent.status});
+      assert.equal(independent.serviceMembership,false);
+      await assert.rejects(apply(),/group_or_source_drift/);
+      return;
+    }
+    assert.throws(()=>forecastDigest({...receipt,unexpected:true}),/unreviewed_forecast/);
+    const unexpected=structuredClone(receipt);
+    unexpected.roles.isolated.extra='sensitive';
+    assert.throws(()=>forecastDigest(unexpected),/missing_forecast_fingerprint/);
+    await assert.rejects(apply({forecastSha256:'0'.repeat(64)}),/review_changed/);
+    await assert.rejects(apply({packetSha256:'0'.repeat(64)}),/review_changed/);
+    await assert.rejects(apply({withinWindow:()=>false}),/window_or_connection_closed/);
+    const changed=structuredClone(receipt);
+    changed.roles.admin.graph='c'.repeat(64);
+    await assert.rejects(apply({forecastSha256:forecastDigest(changed)},changed),/forecast_changed/);
+    await run("BEGIN; SELECT pg_advisory_xact_lock(hashtext('lythaus-schema-migrations'))");
+    try {await assert.rejects(apply(),/schema_operation_active/);}
+    finally {await run('ROLLBACK');}
+    let reviews=0;
+    await assert.rejects(apply({recheck:async()=>++reviews===1}),/review_changed/);
+    assert.equal(reviews,2);
+    assert.deepEqual(await inspect(),receipt);
+    let live=true;
+    const intercept=onQuery=>({on:writer.on.bind(writer),off:writer.off.bind(writer),query:async(sql,...args)=>{
+      const result=await writer.query(sql,...args);
+      await onQuery(sql);
+      return result;
+    }});
+    await assert.rejects(apply({withinWindow:()=>live},receipt,intercept(sql=>{
+      if(sql.startsWith('CREATE VIEW')) live=false;
+    })),/window_or_connection_closed/);
+    assert.equal(live,false);
+    assert.deepEqual(await inspect(),receipt);
+    const listeners=writer.listenerCount('error');
+    await assert.rejects(apply({},receipt,intercept(sql=>{
+      if(sql.startsWith('CREATE VIEW')) writer.emit('error',Error('simulated disconnect'));
+    })),/window_or_connection_closed/);
+    assert.equal(writer.listenerCount('error'),listeners);
+    assert.deepEqual(await inspect(),receipt);
+    await assert.rejects(apply({},receipt,intercept(async sql=>{
+      if(sql.startsWith('CREATE VIEW system.acceptance_accounts ')) {
+        await writer.query('GRANT SELECT ON system.acceptance_accounts TO PUBLIC');
+      }
+    })),/boundary_drift/);
+    assert.deepEqual(await inspect(),receipt);
+    await writer.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ WRITE');
+    await writer.query('SET LOCAL search_path=pg_catalog');
+    await assert.rejects(forecastViews(writer,pins),/group_or_source_drift/);
+    await writer.query('ROLLBACK');
+    let commits=0;
+    await assert.rejects(apply({},receipt,intercept(sql=>{
+      if(sql==='COMMIT') { commits++;throw Error('simulated_lost_reply'); }
+    })),/commit_outcome_unknown/);
+    assert.equal(commits,1);
     await assert.rejects(inspect(),/group_or_source_drift/);
+    const qualified=await readBack();
+    assert.equal(qualified.status,'COORDINATOR_VIEWS_VERIFIED_WITHOUT_MEMBERSHIP');
+    assert.equal(qualified.forecastSha256,control.forecastSha256);
+    await assert.rejects(apply(),/group_or_source_drift/);
+    await writer.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ WRITE');
+    await writer.query('SET LOCAL search_path=pg_catalog');
+    await assert.rejects(installedCoordinatorViews(writer,receipt),/boundary_drift/);
+    await writer.query('ROLLBACK');
+    assert.equal(qualified.serviceMembership,false);
+    await assert.rejects(readBack({...receipt,roleId:'invalid'}),/unreviewed_forecast/);
+    const tampered=structuredClone(receipt);
+    tampered.roles.jobs.projected='b'.repeat(64);
+    await assert.rejects(readBack(tampered),/permission_or_graph_drift/);
+    await run('CREATE ROLE fixture_other NOLOGIN');
+    for (const [fault,repair,reason] of [
+      ['GRANT SELECT ON system.acceptance_accounts TO PUBLIC','REVOKE SELECT ON system.acceptance_accounts FROM PUBLIC',/boundary_drift/],
+      ['GRANT SELECT(id) ON system.acceptance_accounts TO fixture_other','REVOKE SELECT(id) ON system.acceptance_accounts FROM fixture_other',/boundary_drift/],
+      ['GRANT SELECT ON system.acceptance_resets TO lythaus_jobs','REVOKE SELECT ON system.acceptance_resets FROM lythaus_jobs',/boundary_drift/],
+      ['ALTER VIEW system.acceptance_accounts SET (security_barrier=false)','ALTER VIEW system.acceptance_accounts SET (security_barrier=true)',/coordinator_views_changed/],
+      ['GRANT SELECT ON identity.password_reset_tokens TO lythaus_auth_acceptance','REVOKE SELECT ON identity.password_reset_tokens FROM lythaus_auth_acceptance',/permission_or_graph_drift/],
+      ['ALTER ROLE lythaus_auth_acceptance LOGIN','ALTER ROLE lythaus_auth_acceptance NOLOGIN',/boundary_drift/],
+      ['UPDATE identity.admin_memberships SET active=false WHERE active','UPDATE identity.admin_memberships SET active=true WHERE NOT active',/boundary_drift/]
+    ]) {
+      await run(fault);
+      await assert.rejects(readBack(),reason);
+      await run(repair);
+    }
+    assert.deepEqual(await readBack(),qualified);
     for(const key of Object.keys(groups)) {
       const after=await measure(key);
       assert.equal(after.grant_sha256,receipt.roles[key].projected);
@@ -120,6 +228,7 @@ test('only a private disposable cluster receives the proposed statements',async(
     }
     await run('SET ROLE postgres; GRANT lythaus_auth_acceptance TO '+logins.coordinator+' WITH INHERIT TRUE, SET FALSE, ADMIN FALSE GRANTED BY postgres; RESET ROLE');
     const connected=await measure('coordinator');
+    await assert.rejects(readBack(),/boundary_drift/);
     assert.equal(connected.graph_sha256,receipt.roles.coordinator.separateMembershipForecast);
     const login=await open(logins.coordinator);
     await login.query('SET search_path=pg_catalog');
@@ -130,4 +239,4 @@ test('only a private disposable cluster receives the proposed statements',async(
     if (/^[a-f0-9]{64}$/.test(id)) docker(['stop','--time','3',id]);
     rmSync(host,{recursive:true,force:true});
   }
-});
+}

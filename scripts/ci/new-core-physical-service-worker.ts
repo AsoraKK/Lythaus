@@ -1,6 +1,6 @@
 import { Client } from 'pg';
 import { databaseClientConfig } from '../../packages/db/src/index.ts';
-import { inspectConnectorSession } from './new-core-service-session.mjs';
+import { inspectConnectorSession, inspectInstalledViewSession } from './new-core-service-session.mjs';
 import { inspectPhysicalService } from './new-core-physical-service-session.mjs';
 import { coordinatorServicePin } from './new-core-service-session-coordinator.mjs';
 import pins from '../../database/planetscale/verification/new-core-production-service-memberships.json';
@@ -20,7 +20,8 @@ export default {
       if (!pin) throw Error('role_pin_missing');
       const client = new Client({...databaseClientConfig(binding),connectionTimeoutMillis:10000,
         statement_timeout:15000,query_timeout:17000});
-      const result = await inspectPhysicalService({client,pin,inspect:inspectConnectorSession});
+      const inspect = role==='coordinator' ? inspectConnectorSession : inspectInstalledViewSession;
+      const result = await inspectPhysicalService({client,pin,inspect});
       return Response.json(result,{headers:{'cache-control':'no-store'}});
     } catch (error) {
       const allowed = ['login_or_group','session_or_fingerprint','monthly_schema_changed','physical_service_permissions_unqualified',

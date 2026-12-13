@@ -32,8 +32,8 @@
     "authAcceptanceCoordinator": {
       "connectorId": null,
       "managedRoleId": "zz9u4vjqr8j6",
-      "classAclSha256": null,
-      "forecastGraphSha256": null
+      "classAclSha256": "ffa83c887252bab52b260ffd1cb52d23394b0c75e7af62042c2becd9c3b7d9dd",
+      "forecastGraphSha256": "64fa12a05042f17c401093ac7832b989c86a94c78541172c7f13da88df677564"
     },
     "initialAdminPrivateDelivery": {
       "databaseId": "87dbkhprjh30",

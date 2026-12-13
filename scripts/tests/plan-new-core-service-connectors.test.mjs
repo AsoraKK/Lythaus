@@ -38,7 +38,7 @@ test('each of the three staged service pools is present and requires reconciliat
   assert.equal(plan.proposals.length,3);
   assert.equal(plan.coordinatorPlan.status,'ABSENT');
   assert.equal(plan.coordinatorPlan.id,null);
-  assert.equal(plan.coordinatorPlan.login,'pscale_api_zz9u4vjqr8j6.'+destination.branchId);
+  assert.equal(plan.coordinatorPlan.login,'pscale_api_'+destination.authAcceptanceCoordinator.managedRoleId+'.'+destination.branchId);
   assert.equal(plan.coordinatorPlan.originConnectionLimit,5);
   assert.equal(plan.coordinatorPlan.name,'lythaus-new-core-production-auth-acceptance');
   for (const proposal of plan.proposals) {

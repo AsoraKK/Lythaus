@@ -5,6 +5,7 @@ import database from '../../infrastructure/cloudflare/production-database-transi
 import pins from '../../infrastructure/cloudflare/new-core-unbound-service-pins.json' with {type:'json'};
 import {servingPins,stagingRoles,transition,verifyStagingSource} from '../ci/new-core-unbound-source.mjs';
 import {servicePin} from '../ci/new-core-service-hyperdrive-create.mjs';
+import {receipt} from '../ci/new-core-coordinator-view-control.mjs';
 import {servingPins as releaseWorker,destinationRole} from '../ci/prepare-no-import-worker-set.mjs';
 
 test('the release and unbound connector reviews must identify the same workers, source pools and destination roles',()=>{
@@ -50,19 +51,18 @@ test('live pin set always includes six references without changing release confi
   }
 });
 
-test('the delivered coordinator login cannot stage a pool without reviewed permissions',()=>{
-  const coordinator=pins.destination.authAcceptanceCoordinator;
-  assert.deepEqual(coordinator,{connectorId:null,managedRoleId:'zz9u4vjqr8j6',classAclSha256:null,forecastGraphSha256:null});
-  assert.throws(()=>servicePin('coordinator'),/coordinator_permissions_unpinned/);
-});
-
-test('staging uses the three reviewed provider identities',()=>{
+test('staging requires the dedicated coordinator and its exact membership projection',()=>{
   const original=database.destination.managedProductionRoles;
   const candidate=structuredClone(pins.destination.serviceLogins);
   const roles=stagingRoles(original,candidate);
   for (const role of ['jobs','privacy','runtime']) {
     assert.equal(servicePin(role).user,'pscale_api_'+roles['lythaus_'+role].roleId+'.'+transition.destination.branchId);
   }
+  assert.deepEqual(pins.destination.authAcceptanceCoordinator,{
+    connectorId:null,managedRoleId:receipt.roleId,classAclSha256:receipt.roles.coordinator.projected,
+    forecastGraphSha256:receipt.roles.coordinator.separateMembershipForecast,
+  });
+  assert.equal(servicePin('coordinator').user,'pscale_api_'+receipt.roleId+'.'+transition.destination.branchId);
   assert.throws(()=>stagingRoles({...original,lythaus_jobs:roles.lythaus_admin},candidate),/unbound_service_login_drift/);
   candidate.lythaus_jobs.roleId=roles.lythaus_admin.roleId;
   assert.throws(()=>stagingRoles(original,candidate),/unbound_service_login_drift/);

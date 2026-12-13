@@ -6,6 +6,9 @@ on:
     paths:
       - '.github/workflows/new-core-unbound-service-tests.yml'
       - '.github/workflows/new-core-production-service-hyperdrive.yml'
+      - '.github/workflows/new-core-coordinator-views.yml'
+      - 'docs/runbooks/receipts/coordinator-view-forecast-49016778554.json'
+      - 'scripts/tests/new-core-coordinator-view-control.test.mjs'
       - 'infrastructure/cloudflare/new-core-unbound-service-pins.json'
       - 'infrastructure/cloudflare/native-hyperdrive-production.json'
       - 'infrastructure/cloudflare/production-database-transition.json'
@@ -14,9 +17,11 @@ on:
       - 'database/planetscale/proposals/new-core-runtime-*.sql.proposal'
       - 'scripts/ci/new-core-admin-hyperdrive*.mjs'
       - 'scripts/ci/new-core-coordinator-group.mjs'
+      - 'scripts/ci/new-core-coordinator-membership.mjs'
       - 'scripts/ci/new-core-coordinator-view-*.mjs'
       - 'database/planetscale/proposals/new-core-auth-acceptance-views.json'
       - 'scripts/tests/new-core-coordinator-view-forecast.pg17.mjs'
+      - 'scripts/tests/new-core-coordinator-membership-fixture.mjs'
       - 'scripts/tests/new-core-coordinator-group.pg17.mjs'
       - 'scripts/ci/new-core-physical-capacity-budget.mjs'
       - 'scripts/ci/new-core-service-*.mjs'
@@ -48,6 +53,7 @@ jobs:
           node --test scripts/tests/new-core-service-hyperdrive-*.test.mjs
           scripts/tests/plan-new-core-service-connectors.test.mjs
           scripts/tests/new-core-unbound-source.test.mjs
+          scripts/tests/new-core-coordinator-view-control.test.mjs
       - name: Verify empty group creation without a superuser grantor on isolated PostgreSQL 17
         run: |
           docker pull postgres@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f

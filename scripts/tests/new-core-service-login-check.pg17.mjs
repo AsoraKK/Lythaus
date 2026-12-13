@@ -6,7 +6,8 @@ import { readFileSync } from 'node:fs';
 import pg from 'pg';
 import { loadApprovedMigrations } from '../ci/planetscale-migration-manifest.mjs';
 import { inspectSession } from '../ci/new-core-service-login-check.mjs';
-import { inspectConnectorSession } from '../ci/new-core-service-session.mjs';
+import { inspectConnectorSession, inspectInstalledViewSession } from '../ci/new-core-service-session.mjs';
+import { runtimeCatalog, connectorEntries } from '../ci/new-core-service-session-runtime.mjs';
 import { coordinatorServicePin } from '../ci/new-core-service-session-coordinator.mjs';
 import { commitRuntimeReads, commitRuntimeRedemption } from '../ci/new-core-runtime-get-apply.mjs';
 import { readRuntimeRedemption } from '../ci/new-core-runtime-redemption-privileges.mjs';
@@ -102,7 +103,14 @@ try {
   await root.query("INSERT INTO identity.admin_memberships(user_id,access_subject_hmac,role) VALUES($1,decode(repeat('11',32),'hex'),'administrator')",[user]);
   await root.query("INSERT INTO system.audit_events(id,action,correlation_id) VALUES($1,'fixture','fixture')",[audit]);
   await root.query('SET search_path=pg_catalog');
-  const bundle = await buildPhysicalServiceWorker();
+  const installed = await buildPhysicalServiceWorker();
+  // Retain the original pre-installation scenarios in this fixture only. The
+  // actual worker has no request option to select the older grant contract.
+  const inventory=/^var projectedServices = \{.*\};$/gm;
+  const selector='role === "coordinator" ? inspectConnectorSession : inspectInstalledViewSession';
+  assert.equal(installed.match(inventory)?.length,1);
+  assert.equal(installed.split(selector).length,2);
+  const bundle=installed.replace(inventory,'var projectedServices = {};').replace(selector,'inspectConnectorSession');
   for (const p of plans) {
     const login = 'pscale_api_'+p.roleId;
     const {rows:[fingerprints]} = await root.query(contract,[login,p.group,'xwkb9quljkzd']);
@@ -348,9 +356,44 @@ try {
   await root.query('RESET ROLE');
   const fixtureSql=name=>readFileSync(new URL('./fixtures/new-core-coordinator-'+name+'.sql',import.meta.url),'utf8');
   await root.query(fixtureSql('owners'));
+  // Reconcile the previous negative grantor case, then install both reviewed
+  // Runtime deltas before measuring the synthetic six-view change.
+  await root.query('SET ROLE fixture_get_delegate; REVOKE SELECT (title) ON editorial.publications FROM lythaus_runtime; RESET ROLE');
+  await runAsOwner('GRANT SELECT (title) ON editorial.publications TO lythaus_runtime');
+  await runAsOwner(read('proposals/new-core-runtime-reward-redemption.sql.proposal'));
+  const projections={},originals={};
+  for (const p of plans) {
+    const entries=p.group==='lythaus_runtime'?connectorEntries:[];
+    const {rows:[measured]}=await root.query(runtimeCatalog(contract),
+      ['pscale_api_'+p.roleId,p.group,'xwkb9quljkzd',JSON.stringify(entries)]);
+    assert.equal(measured.distinct_entries,entries.length);
+    originals[p.group]={...p,classAclSha256:measured.original_acl_sha256,forecastGraphSha256:measured.graph_sha256};
+    projections[p.group]={before:measured.grant_sha256,graph:measured.graph_sha256};
+  }
   await root.query("ALTER ROLE lythaus_migrations LOGIN PASSWORD '"+migrationPassword+"'");
   const migration=await connect('lythaus_migrations',migrationPassword);
   try { await migration.query(fixtureSql('observations')); } finally { await migration.end(); }
+  for (const p of plans) {
+    const {rows:[measured]}=await root.query(contract,['pscale_api_'+p.roleId,p.group,'xwkb9quljkzd']);
+    projections[p.group].projected=measured.grant_sha256;
+  }
+  const postViews=installed.replace(inventory,'var projectedServices = '+JSON.stringify(projections)+';');
+  for (const p of plans) {
+    const client=await connect('pscale_api_'+p.roleId,credentials.get(p.group));
+    try {
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL search_path=pg_catalog');
+      const original=originals[p.group];
+      await assert.rejects(inspectConnectorSession(client,original),/session_or_fingerprint/);
+      const {checks}=await inspectInstalledViewSession(client,original,projections);
+      await client.query('ROLLBACK');
+      const probe=denial=>verifyPackagedProbe(postViews,p,original,credentials.get(p.group),checks.length,denial);
+      await probe();
+      await root.query('GRANT SELECT ON system.acceptance_accounts TO '+p.group);
+      try {await probe('session_or_fingerprint');}
+      finally {await root.query('REVOKE SELECT ON system.acceptance_accounts FROM '+p.group);}
+    } finally {await client.end();}
+  }
+  console.log('Three packaged service probes accepted the exact view type entries and rejected extra reads.');
   const {rows:[baseline]}=await root.query(contract,[coordinatorLogin,'lythaus_auth_acceptance','xwkb9quljkzd']);
   const source={managedRoleId,classAclSha256:baseline.grant_sha256,forecastGraphSha256:baseline.graph_sha256};
   const coordinator=coordinatorServicePin(source);
@@ -363,8 +406,8 @@ try {
     assert.equal(checks.filter(c=>c.category==='protected read' && !c.actual).length,6);
     await principal.query('ROLLBACK');
     const marker=/authAcceptanceCoordinator:\s*\{[^{}]+\}/g;
-    assert.equal(bundle.match(marker)?.length,1);
-    const candidate=bundle.replace(marker,'authAcceptanceCoordinator: '+JSON.stringify(source));
+    assert.equal(postViews.match(marker)?.length,1);
+    const candidate=postViews.replace(marker,'authAcceptanceCoordinator: '+JSON.stringify(source));
     const probe=denial=>verifyPackagedProbe(candidate,coordinator,coordinator,pass,checks.length,denial);
     await probe();
     await root.query('ALTER VIEW system.acceptance_accounts SET (security_barrier=false)');

@@ -1,4 +1,5 @@
-import { contract, permissions, branch, requirements, getProposalHash, redemptionProposalHash } from './new-core-service-session-inputs.mjs';
+import { contract, permissions, branch, requirements, getProposalHash, redemptionProposalHash,
+  reviewedViewTypes, projectedServices } from './new-core-service-session-inputs.mjs';
 import { columns, connectorEntries, runtimeCatalog } from './new-core-service-session-runtime.mjs';
 import { coordinatorProbes, verifyCoordinatorViews } from './new-core-service-session-coordinator.mjs';
 
@@ -48,7 +49,15 @@ export async function inspectConnectorSession(client, pin) {
   return inspectPrivileges(client,pin,true);
 }
 
-async function inspectPrivileges(client, pin, cleanCutover) {
+export function inspectInstalledViewSession(client,pin,projections=projectedServices) {
+  const projection=projections[pin.group];
+  requireCheck(['lythaus_jobs','lythaus_privacy','lythaus_runtime'].includes(pin.group)
+    && projection?.graph===pin.forecastGraphSha256 && projection.before!==projection.projected
+    && /^[0-9a-f]{64}$/.test(projection.projected) && /^[0-9a-f]{64}$/.test(projection.before),'view_forecast_changed');
+  return inspectPrivileges(client,pin,true,projection);
+}
+
+async function inspectPrivileges(client, pin, cleanCutover, projection) {
   const login = 'pscale_api_' + pin.roleId;
   await verifyServiceIdentity(client,pin);
   const runtimeConnector = cleanCutover && pin.group==='lythaus_runtime';
@@ -58,13 +67,23 @@ async function inspectPrivileges(client, pin, cleanCutover) {
       && getProposalHash==='ab5029692042c25c4ba59ae75c2d2d11fab8182263cf1bbf695c4b0ce3c2f66f'
       && redemptionProposalHash==='ce67544d96ea1737bbc22b5d430347fdaad269884323d26118ff53b00ba6f9de',
     'runtime_proposals_changed');
-    args.push(JSON.stringify(connectorEntries));
   }
-  const {rowCount,rows:[boundary]} = await client.query(runtimeConnector ? runtimeCatalog(contract) : contract,args);
+  const additions=[...(projection?reviewedViewTypes:[]),...(runtimeConnector?connectorEntries:[])];
+  if (additions.length) args.push(JSON.stringify(additions));
+  const {rowCount,rows:[boundary]} = await client.query(additions.length ? runtimeCatalog(contract) : contract,args);
+  if (projection) {
+    requireCheck(boundary?.grant_sha256===projection.projected,'session_or_fingerprint');
+    if (runtimeConnector) {
+      const {rows:original}=await client.query(runtimeCatalog(contract),[login,pin.group,branch,JSON.stringify(reviewedViewTypes)]);
+      requireCheck(original.length===1 && original[0].original_acl_sha256===projection.before
+        && original[0].grant_sha256===projection.projected && original[0].graph_sha256===projection.graph
+        && original[0].packet_entries===12 && original[0].distinct_entries===12,'session_or_fingerprint');
+    } else requireCheck(projection.before===pin.classAclSha256,'session_or_fingerprint');
+  }
   requireCheck(rowCount===1 && boundary?.primary_session && boundary.candidate_boundary && boundary.class_boundary
-    && boundary.graph_sha256 === pin.forecastGraphSha256 && (runtimeConnector
+    && boundary.graph_sha256 === pin.forecastGraphSha256 && (additions.length
       ? boundary.original_acl_sha256===pin.classAclSha256 && boundary.grant_sha256!==pin.classAclSha256
-        && boundary.packet_entries===connectorEntries.length && boundary.distinct_entries===connectorEntries.length
+        && boundary.packet_entries===additions.length && boundary.distinct_entries===additions.length
       : boundary.grant_sha256===pin.classAclSha256),
   'session_or_fingerprint');
   const {rows:checks} = await client.query(permissions, [pin.group]);

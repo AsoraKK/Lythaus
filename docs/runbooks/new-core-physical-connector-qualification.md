@@ -29,11 +29,19 @@ entries and the unchanged membership graph. Both projected SELECTs must
 execute with zero rows. Any intervening permission change requires review.
 No qualification code can apply either proposal.
 
+The installed views add twelve PostgreSQL type entries to every class.
+The packaged Runtime, Jobs and Privacy checks require their full projected
+ACLs and original membership graphs from the [reviewed forecast](receipts/coordinator-view-forecast-49016778554.json).
+Removing exactly those twelve entries from the comparison must reproduce each
+pre-installation ACL. Runtime also checks that excluding those entries and the
+17 approved Runtime grants reproduces its original login contract. These are
+read-only comparisons. The checks never modify an ACL or accept the old state.
+
 ## Dedicated sign-in coordinator
 
 The [coordinator permission proposal](../../database/planetscale/proposals/new-core-auth-acceptance-views.json) contains only the five grant statements and six security-barrier view definitions from the PG17 fixture. To reproduce the statement digest, join its lines with LF and append one final LF. The [comparison test](../../scripts/tests/new-core-service-hyperdrive-coordinator-packet.test.mjs) expands each grant and matches the 76 permissions to the direct inspector. The view digest covers PostgreSQL's stored definitions, owners and options and requires a separate readback.
 
-This file is review data. No live executor reads it. It excludes the fixture's setup, role creation, membership changes and transaction controls. A future protected operation must verify the exact primary, migration owner, default ACLs, empty dedicated group and absent views before applying any statement. Check the resulting grants, views and all service boundaries in the same transaction. Keep the provider login, private delivery and membership decisions separate and verify the effective ACL and graph independently before pinning them.
+The [installation job](https://github.com/AsoraKK/Lythaus/actions/runs/49040520214/job/150845650726) committed the six views and 76 privileges and verified them in a new session with no service membership. Do not repeat the installation. Follow the [separate membership procedure](new-core-coordinator-membership.md) before qualifying the dedicated login.
 
 The coordinator keeps the binding name `DB_ADMIN_FRESH`. Its dedicated
 Hyperdrive name is `lythaus-new-core-production-auth-acceptance`. Use only
@@ -42,8 +50,10 @@ the provider role `lythaus-production-auth-acceptance` and protected
 the coordinator option until the private credential, SQL permission group,
 view installation and membership have their own approvals and readbacks.
 The managed role ID, exact class ACL and membership graph fingerprints must
-be reviewed on protected main. All three are unset in this draft. Missing
-pins stop the plan before provider credential injection.
+be reviewed on protected main. The three expected values in this draft
+describe the required state after the grant. Require a fresh owner
+readback and the protected direct login checks. The coordinator connector
+ID remains unset until an independently verified creation receipt exists.
 
 The migration owner must own the six projected views. Pin the 76 exact
 privileges, view definitions and options independently of the class ACL.
