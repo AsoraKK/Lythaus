@@ -88,7 +88,7 @@ jobs:
       - name: Validate read-only GitHub controls audit contract
         run: node --test scripts/tests/github-controls-audit.test.mjs
       - name: Validate the owner-reviewed new-core secret preflight without credentials
-        run: node --test scripts/tests/lythaus-new-core-secret-preflight.test.mjs
+        run: node --test scripts/tests/lythaus-new-core-secret-preflight.test.mjs scripts/tests/new-core-managed-production-roles.test.mjs
       - name: Validate schema-install control and receipt reuse without credentials
         run: node --test scripts/tests/lythaus-new-core-schema-install-control.test.mjs
       - name: Validate the isolated admin metadata inspector without credentials
@@ -125,6 +125,38 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci --ignore-scripts --no-audit
+      - name: Verify managed production role qualification on a disposable PostgreSQL 17 primary
+        run: |
+          port=55437
+          node --input-type=module - "$port" <<'JS'
+          import { createServer } from 'node:net';
+          const probe = createServer();
+          probe.on('error', () => { console.error('Disposable PG17 port is unavailable'); process.exitCode = 1; });
+          probe.listen(Number(process.argv[2]), '127.0.0.1', () => probe.close());
+          JS
+          export POSTGRES_PASSWORD
+          POSTGRES_PASSWORD=$(openssl rand -hex 24)
+          run_fixture() (
+            export POSTGRES_USER="$1"
+            fixture=$(docker run --detach --rm --network host --env POSTGRES_USER --env POSTGRES_PASSWORD --env PGPORT="$port" \
+              postgres:17@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f \
+              -c listen_addresses=127.0.0.1 -c port="$port" -c cluster_name=fixture-xwkb9quljkzd)
+            trap 'docker stop "$fixture" >/dev/null' EXIT
+            ready() {
+              docker exec "$fixture" sh -c 'test "$(head -n 1 "$PGDATA/postmaster.pid" 2>/dev/null)" = 1 &&
+                pg_isready -q -h 127.0.0.1 -p "$PGPORT" -U "$POSTGRES_USER" -d postgres'
+            }
+            for ((i=0; i<30; i++)); do
+              if ready; then break; fi
+              sleep 1
+            done
+            ready
+            SYNTHETIC_PG_URL="postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@127.0.0.1:$port/postgres" node "$2"
+          )
+          run_fixture postgres scripts/tests/new-core-managed-role-inventory.pg17.mjs
+          run_fixture fixture_root scripts/tests/new-core-production-service-memberships.pg17.mjs
+      - name: Verify new-core service workflows against the recorded grants on disposable PG17
+        run: node scripts/ci/run-new-core-erasure-pg17.mjs
       - name: Prepare a disposable non-bootstrap postgres owner for managed-role tests
         run: |
           node --input-type=module <<'JS'
@@ -142,6 +174,7 @@ jobs:
           ISOLATED_MANAGED_PG17_PORT: '5432'
         run: node --test scripts/tests/isolated-managed-admin-role.postgres.mjs
       - run: npm run validate:cloudflare-hyperdrive-targets:manifest
+      - run: node --test scripts/tests/production-database-cutover.test.mjs
       - name: Verify migration probe privilege oracle on disposable PG17
         env:
           SYNTHETIC_PG_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
@@ -293,6 +326,7 @@ jobs:
           apps/lythaus-admin-api/tests/solo-recovery-diagnostic.test.mjs
           apps/lythaus-admin-api/tests/new-core-admin-read-errors.test.mjs
           scripts/tests/prepare-subject-diagnostic-policy.test.mjs
+          scripts/tests/new-core-admin-diagnostic-target.test.mjs
           scripts/tests/subject-diagnostic-release-contract.test.mjs
           scripts/tests/admin-runtime-target-pass-fail.test.mjs
           scripts/tests/admin-health-request-receipt.test.mjs

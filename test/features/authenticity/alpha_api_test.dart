@@ -66,6 +66,10 @@ void main() {
         expect(options.headers['Authorization'], 'Bearer alpha-token');
         if (options.uri.path.endsWith('/cases')) {
           expect(
+            options.uri.queryParameters['uploadTransport'],
+            'protected-v1',
+          );
+          expect(
             options.data['checksumSha256'],
             sha256.convert(bytes).toString(),
           );

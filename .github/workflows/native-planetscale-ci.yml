@@ -11,6 +11,9 @@ on:
     paths:
       - 'database/planetscale/**'
       - 'scripts/ci/new-core-service-login-check.mjs'
+      - 'scripts/ci/new-core-service-session*.mjs'
+      - 'scripts/ci/build-new-core-physical-service-worker.mjs'
+      - 'scripts/ci/new-core-physical-service-*'
       - 'scripts/ci/new-core-runtime-get-readback.mjs'
       - 'scripts/tests/new-core-service-login-check.pg17.mjs'
       - '.github/workflows/lythaus-new-core-secret-preflight.yml'
@@ -79,6 +82,7 @@ on:
       - 'apps/lythaus-jobs/src/community-appeals.ts'
       - 'apps/lythaus-jobs/src/index.ts'
       - 'apps/lythaus-jobs/tests/monthly-reputation.postgres.mjs'
+      - 'scripts/tests/new-core-monthly-jobs.pg17.mjs'
       - 'apps/lythaus-jobs/tests/monthly-earning.postgres.mjs'
       - 'apps/lythaus-public-api/tests/community-appeals.postgres.mjs'
       - 'apps/lythaus-jobs/tests/monthly-context.postgres.mjs'
@@ -159,6 +163,12 @@ jobs:
         env:
           PLANETSCALE_PG17_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
         run: npm run validate:planetscale-postgres17
+      - name: Verify clean-schema Jobs queue and deferred reconciliation on disposable PostgreSQL 17
+        env:
+          PLANETSCALE_PG17_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+        run: >-
+          node --experimental-strip-types --experimental-test-module-mocks
+          --test --test-concurrency=1 scripts/tests/new-core-monthly-jobs.pg17.mjs
       - name: Verify membership entitlement boundaries on disposable PostgreSQL 17
         env:
           PLANETSCALE_PG17_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable

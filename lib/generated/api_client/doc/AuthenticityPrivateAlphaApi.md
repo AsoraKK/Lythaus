@@ -16,6 +16,7 @@ Method | HTTP request | Description
 [**getAuthenticityPrivateAlphaCase**](AuthenticityPrivateAlphaApi.md#getauthenticityprivatealphacase) | **GET** /authenticity/alpha/cases/{caseId} | Get a private alpha result
 [**getAuthenticityPrivateAlphaImage**](AuthenticityPrivateAlphaApi.md#getauthenticityprivatealphaimage) | **GET** /authenticity/alpha/cases/{caseId}/image | Get a private alpha image
 [**listAuthenticityPrivateAlphaCases**](AuthenticityPrivateAlphaApi.md#listauthenticityprivatealphacases) | **GET** /authenticity/alpha/cases | List private alpha cases
+[**putAuthenticityPrivateAlphaCaseBytes**](AuthenticityPrivateAlphaApi.md#putauthenticityprivatealphacasebytes) | **PUT** /authenticity/alpha/cases/{caseId}/bytes | Store image bytes for a pending case
 [**requestAuthenticityPrivateAlphaAdvice**](AuthenticityPrivateAlphaApi.md#requestauthenticityprivatealphaadvice) | **POST** /authenticity/alpha/cases/{caseId}/advice | Request one bounded GPT-OSS explanation
 [**requestAuthenticityPrivateAlphaReview**](AuthenticityPrivateAlphaApi.md#requestauthenticityprivatealphareview) | **POST** /authenticity/alpha/cases/{caseId}/review | Request private alpha review
 [**submitAuthenticityPrivateAlphaFeedback**](AuthenticityPrivateAlphaApi.md#submitauthenticityprivatealphafeedback) | **POST** /authenticity/alpha/cases/{caseId}/feedback | Submit private alpha feedback
@@ -63,7 +64,7 @@ Name | Type | Description  | Notes
 [[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
 
 # **createAuthenticityPrivateAlphaCase**
-> AlphaCreateResponse createAuthenticityPrivateAlphaCase(alphaCreateRequest)
+> AlphaCreateResponse createAuthenticityPrivateAlphaCase(alphaCreateRequest, uploadTransport)
 
 Create a text, image or mixed private alpha case
 
@@ -75,9 +76,10 @@ import 'package:lythaus_api_client/api.dart';
 
 final api = LythausApiClient().getAuthenticityPrivateAlphaApi();
 final AlphaCreateRequest alphaCreateRequest = ; // AlphaCreateRequest |
+final String uploadTransport = uploadTransport_example; // String | Use protected-v1 to request an authenticated same-origin upload when available. Send a bearer credential only to the exact same-origin case bytes URL. A signed R2 URL accepts the bytes without application credentials.
 
 try {
-    final response = api.createAuthenticityPrivateAlphaCase(alphaCreateRequest);
+    final response = api.createAuthenticityPrivateAlphaCase(alphaCreateRequest, uploadTransport);
     print(response);
 } catch on DioException (e) {
     print('Exception when calling AuthenticityPrivateAlphaApi->createAuthenticityPrivateAlphaCase: $e\n');
@@ -89,6 +91,7 @@ try {
 Name | Type | Description  | Notes
 ------------- | ------------- | ------------- | -------------
  **alphaCreateRequest** | [**AlphaCreateRequest**](AlphaCreateRequest.md)|  |
+ **uploadTransport** | **String**| Use protected-v1 to request an authenticated same-origin upload when available. Send a bearer credential only to the exact same-origin case bytes URL. A signed R2 URL accepts the bytes without application credentials. | [optional]
 
 ### Return type
 
@@ -301,6 +304,51 @@ This endpoint does not need any parameter.
 ### HTTP request headers
 
  - **Content-Type**: Not defined
+ - **Accept**: application/json
+
+[[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
+
+# **putAuthenticityPrivateAlphaCaseBytes**
+> MediaUploadBytesResponse putAuthenticityPrivateAlphaCaseBytes(caseId, body)
+
+Store image bytes for a pending case
+
+Use the exact same-origin URL returned during protected upload admission. The signed-in case owner can retry identical bytes while the session is pending.
+
+### Example
+```dart
+import 'package:lythaus_api_client/api.dart';
+
+final api = LythausApiClient().getAuthenticityPrivateAlphaApi();
+final String caseId = 38400000-8cf0-11bd-b23e-10b96e4ef00d; // String |
+final MultipartFile body = BINARY_DATA_HERE; // MultipartFile |
+
+try {
+    final response = api.putAuthenticityPrivateAlphaCaseBytes(caseId, body);
+    print(response);
+} catch on DioException (e) {
+    print('Exception when calling AuthenticityPrivateAlphaApi->putAuthenticityPrivateAlphaCaseBytes: $e\n');
+}
+```
+
+### Parameters
+
+Name | Type | Description  | Notes
+------------- | ------------- | ------------- | -------------
+ **caseId** | **String**|  |
+ **body** | **MultipartFile**|  |
+
+### Return type
+
+[**MediaUploadBytesResponse**](MediaUploadBytesResponse.md)
+
+### Authorization
+
+[bearerAuth](../README.md#bearerAuth)
+
+### HTTP request headers
+
+ - **Content-Type**: image/png, image/jpeg
  - **Accept**: application/json
 
 [[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)

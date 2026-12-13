@@ -1,4 +1,4 @@
-import transition from '../../infrastructure/cloudflare/new-core-unbound-service-pins.json' with {type:'json'};
+import transition from '../../infrastructure/cloudflare/production-database-transition.json' with {type:'json'};
 
 export const poolLimits = Object.freeze({isolated:10,admin:5,runtime:5,jobs:5,privacy:5,coordinator:5});
 export const originSessions = Object.values(poolLimits).reduce((sum,limit)=>sum+limit,0);

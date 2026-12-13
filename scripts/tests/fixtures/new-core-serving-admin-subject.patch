@@ -1,0 +1,53 @@
+diff --git a/apps/lythaus-admin-api/src/admin-access-runtime-policy.ts b/apps/lythaus-admin-api/src/admin-access-runtime-policy.ts
+index 0e02f9d8ab9227cf554f02fa58c672583b85ffa4..e1252abd31937e8405e72a8efee18121b3de7939 100644
+--- a/apps/lythaus-admin-api/src/admin-access-runtime-policy.ts
++++ b/apps/lythaus-admin-api/src/admin-access-runtime-policy.ts
+@@ -22,6 +22,8 @@ type AssertionVerifier = (assertion: string, configuration: VerifiedAccessConfig
+ async function verifyAssertion(assertion: string, configuration: VerifiedAccessConfiguration): Promise<{ sub?: string; email?: string }> {
+   const jwks = createRemoteJWKSet(new URL(configuration.ACCESS_JWKS_URL));
+   const verified = await jwtVerify(assertion, jwks, {
++    algorithms: ['RS256'],
++    requiredClaims: ['sub', 'exp'],
+     audience: configuration.ACCESS_AUDIENCES,
+     issuer: configuration.ACCESS_TEAM_DOMAIN ? `https://${configuration.ACCESS_TEAM_DOMAIN}` : undefined,
+   });
+@@ -43,7 +45,7 @@ export async function verifiedAccessSubject(
+   const assertion = request.headers.get('cf-access-jwt-assertion');
+   if (!assertion) throw new Error('access_required');
+   const audiences = parseAccessAudiences(configuration.ACCESS_AUDIENCES);
+-  if (!configuration.ACCESS_JWKS_URL || audiences.length === 0) throw new Error('access_verification_not_configured');
++  if (!configuration.ACCESS_TEAM_DOMAIN?.trim() || !configuration.ACCESS_JWKS_URL || audiences.length === 0) throw new Error('access_verification_not_configured');
+   try {
+     new URL(configuration.ACCESS_JWKS_URL);
+   } catch {
+@@ -59,7 +61,7 @@ export async function verifiedAccessSubject(
+   } catch {
+     throw new Error('access_assertion_invalid');
+   }
+-  const subject = payload.sub ?? payload.email;
+-  if (!subject) throw new Error('access_subject_missing');
++  const subject = payload.sub;
++  if (typeof subject !== 'string' || !subject.trim()) throw new Error('access_subject_missing');
+   return subject;
+ }
+diff --git a/apps/lythaus-admin-api/src/bootstrap-wrapper.ts b/apps/lythaus-admin-api/src/bootstrap-wrapper.ts
+index ffc0e0a58432ef1d6eee825bb1e9104bbd6bee84..24213606c8a7c85a9da7fadb2644bb0c971f7971 100644
+--- a/apps/lythaus-admin-api/src/bootstrap-wrapper.ts
++++ b/apps/lythaus-admin-api/src/bootstrap-wrapper.ts
+@@ -93,6 +93,15 @@ export default {
+     if (new URL(request.url).pathname === BOOTSTRAP_PATH) {
+       return handleFirstAdminBootstrap(request, env);
+     }
+-    return adminWorker.fetch(request, env);
++    const result = await adminWorker.fetch(request, env);
++    if (request.method === 'GET' && result.ok && ['/api/admin/health', '/api/admin/moderation/cases'].includes(new URL(request.url).pathname)
++      && /^[a-f0-9]{40}$/.test(env.WORKER_VERSION?.tag ?? '')
++      && /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(env.WORKER_VERSION?.id ?? '')) {
++      const headers = new Headers(result.headers);
++      headers.set('x-lythaus-source-sha', env.WORKER_VERSION.tag!);
++      headers.set('x-lythaus-worker-version', env.WORKER_VERSION.id);
++      return new Response(result.body, { status: result.status, headers });
++    }
++    return result;
+   },
+ };

@@ -62,7 +62,7 @@ test('actual privacy export includes only the subject’s two channels and legac
   const data = await seed();
   const result = await fixture.run('export', { subjectId: data.subject, requestId: data.requestId });
   assert.equal(result.status, 'complete', JSON.stringify(result));
-  const object = await (await fixture.bucket('PRIVATE_EXPORTS')).get(`exports/${data.subject}/${data.requestId}.json`);
+  const object = await (await fixture.bucket('PRIVATE_EXPORTS')).get(`exports/${data.subject}/${data.requestId}/g1.json`);
   assert.ok(object);
   const passport = await object.json();
   assert.equal(passport.profile.id, data.subject);
@@ -94,7 +94,7 @@ test('missing feedback privileges prevent partial export and deletion', async ()
   try {
     const exportResult = await fixture.run('export', { subjectId: data.subject, requestId: data.requestId });
     assert.equal(exportResult.status, 'errored', JSON.stringify(exportResult));
-    assert.equal(await (await fixture.bucket('PRIVATE_EXPORTS')).get(`exports/${data.subject}/${data.requestId}.json`), null);
+    assert.equal(await (await fixture.bucket('PRIVATE_EXPORTS')).get(`exports/${data.subject}/${data.requestId}/g1.json`), null);
     const deleteResult = await fixture.run('delete', { subjectId: data.subject, requestId: deletion });
     assert.equal(deleteResult.status, 'errored', JSON.stringify(deleteResult));
     assert.equal((await control.query('SELECT count(*)::integer AS n FROM social.contribution_feedback WHERE actor_id=$1', [data.subject])).rows[0].n, 2);

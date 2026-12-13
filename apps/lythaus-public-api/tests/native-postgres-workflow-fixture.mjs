@@ -16,6 +16,13 @@ export async function nativePostgresPrivacyWorkflowFixture(connectionString, { s
   try {
     assert.equal((await installer.query('SELECT current_user AS role')).rows[0].role, 'postgres');
     await installReputationLockFunctionFixture(installer, 'lythaus_jobs');
+    await installer.query('BEGIN');
+    await installer.query("SELECT pg_advisory_xact_lock(hashtext('fixture_private_recovery_install'))");
+    if (!(await installer.query("SELECT to_regnamespace('private_recovery') IS NOT NULL AS installed")).rows[0].installed) {
+      await installer.query("DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='lythaus_erasure_recovery') THEN CREATE ROLE lythaus_erasure_recovery NOLOGIN; END IF; END $$");
+      await installer.query(readFileSync(new URL('../../../database/planetscale/proposals/new-core-private-recovery.sql.proposal',import.meta.url),'utf8'));
+    }
+    await installer.query('COMMIT');
   } finally { await installer.end(); }
   const require = createRequire(new URL('../../../node_modules/wrangler/package.json', import.meta.url));
   const { build } = require('esbuild');
@@ -25,11 +32,11 @@ export async function nativePostgresPrivacyWorkflowFixture(connectionString, { s
   const statements = [];
   const steps = [];
   let sequence = 0;
-  const bundle = await build({ absWorkingDir: root, bundle: true, write: false,
+  const buildOptions = { absWorkingDir: root, bundle: true, write: false,
     format: 'esm', platform: 'node', target: 'es2022', external: ['cloudflare:workers'],
     banner: { js: "import { createRequire } from 'node:module'; const require = createRequire('file:///fixture.mjs');" },
     plugins: [{ name: 'disposable-workflow-postgres-transport', setup(builder) {
-      builder.onLoad({ filter: /packages\/db\/src\/index\.ts$/ }, args => {
+      builder.onLoad({ filter: /packages[\\/]db[\\/]src[\\/]index\.ts$/ }, args => {
         const original = readFileSync(args.path, 'utf8');
         const start = original.indexOf('export async function query<');
         const end = original.indexOf('export function assertVerifyFull(');
@@ -60,9 +67,12 @@ export async function nativePostgresPrivacyWorkflowFixture(connectionString, { s
           }
         ` + original.slice(end) };
       });
-    } }],
+    } }] };
+  const privateWorker = await build({...buildOptions, entryPoints:['apps/lythaus-erasure-recovery/src/worker.ts']});
+  const bundle = await build({...buildOptions,
     stdin: { resolveDir: root, contents: `
-      import { AccountExportWorkflow, AccountDeleteWorkflow, RetentionCleanupWorkflow } from './apps/lythaus-jobs/src/index.ts';
+      import { AccountExportWorkflow, AccountDeleteWorkflow, RetentionCleanupWorkflow, reconcileExpiredExports } from './apps/lythaus-jobs/src/index.ts';
+      import { writeRecoverySource } from '@lythaus/media/private-recovery';
       function boundedStep(step, env, instanceId) {
         async function trace(name, state) {
           await env.FIXTURE_TRACE.fetch('https://fixture.invalid/step', {
@@ -98,6 +108,12 @@ export async function nativePostgresPrivacyWorkflowFixture(connectionString, { s
       }
       export default { async fetch(request, env) {
         const url = new URL(request.url);
+        if (url.pathname === '/__fixture/seed-private-source') {
+          const {ref, body} = await request.json();
+          const service = ref.bucket === 'approved' ? env.ERASURE_RECOVERY : env.FIXTURE_PUBLIC_SOURCES;
+          return Response.json(await writeRecoverySource(service,ref,new TextEncoder().encode(body),ref.bucket === 'approved' ? 'image/webp' : 'image/png'));
+        }
+        if (url.pathname === '/__fixture/expire-exports') { await reconcileExpiredExports(env); return Response.json(true); }
         if (url.pathname === '/__fixture/workflow') {
           const input = await request.json();
           const workflows = { export: env.ACCOUNT_EXPORT, delete: env.ACCOUNT_DELETE, retention: env.RETENTION_CLEANUP };
@@ -120,14 +136,18 @@ export async function nativePostgresPrivacyWorkflowFixture(connectionString, { s
           const bucket = buckets[input.bucket];
           if (!bucket) return Response.json({ error: 'Unknown fixture bucket' }, { status: 400 });
           if (input.action === 'put') {
-            await bucket.put(input.key, input.body, input.options);
-            return Response.json({ stored: true });
+            const object = await bucket.put(input.key, input.body, input.options);
+            return Response.json({ stored: true, version: object.version });
           }
           if (input.action === 'delete') {
             await bucket.delete(input.key);
             return Response.json({ deleted: true });
           }
           if (input.action === 'list') return Response.json(await bucket.list(input.options));
+          if (input.action === 'head') {
+            const object = await bucket.head(input.key);
+            return Response.json(object ? {version:object.version,size:object.size} : null);
+          }
           const object = await bucket.get(input.key);
           return Response.json(object ? { body: await object.text(), httpMetadata: object.httpMetadata } : null);
         }
@@ -135,7 +155,7 @@ export async function nativePostgresPrivacyWorkflowFixture(connectionString, { s
       } };
     ` },
   });
-  const runtime = new Miniflare(convertV4MiniflareOptions({ workers: [{
+  const appWorker = {
     name: 'profile-privacy-workflows-local', modules: true, script: bundle.outputFiles[0].text,
     compatibilityDate: '2026-07-27', compatibilityFlags: ['nodejs_compat'],
     bindings: { DB_PRIVACY_FRESH: { role: 'lythaus_privacy' }, DB_JOBS_FRESH: { role: 'lythaus_jobs' },
@@ -146,18 +166,24 @@ export async function nativePostgresPrivacyWorkflowFixture(connectionString, { s
       ACCOUNT_DELETE: { name: 'profile-delete-local', className: 'FixtureAccountDelete' },
       RETENTION_CLEANUP: { name: 'support-retention-local', className: 'FixtureRetentionCleanup' } },
     serviceBindings: {
+      ERASURE_RECOVERY: {name:'isolated-private-storage',entrypoint:'JobSources'},
+      FIXTURE_PUBLIC_SOURCES: {name:'isolated-private-storage',entrypoint:'PublicSources'},
       FIXTURE_TRACE: async request => {
         const trace = await request.json(); steps.push(trace);
         await onStep?.(trace);
         return new Response(null, { status: 204 });
       },
-      DISPOSABLE_POSTGRES: async request => {
+      DISPOSABLE_POSTGRES: sqlDispatcher(['lythaus_privacy','lythaus_jobs']),
+    },
+  };
+  function sqlDispatcher(roles) {
+    return async request => {
         const input = await request.json();
         const temporary = !input.transactionId;
         let entry = clients.get(input.transactionId);
         try {
           if (temporary) {
-            assert.ok(['lythaus_privacy', 'lythaus_jobs'].includes(input.role));
+            assert.ok(roles.includes(input.role));
             const client = new pg.Client({ connectionString, ssl: false, connectionTimeoutMillis: 5000 });
             await client.connect();
             entry = { client, role: input.role };
@@ -166,6 +192,7 @@ export async function nativePostgresPrivacyWorkflowFixture(connectionString, { s
           }
           assert.ok(entry);
           const { client, role } = entry;
+          assert.ok(roles.includes(role));
           if (input.action === 'begin') {
             await client.query('BEGIN');
             const transactionId = String(++sequence);
@@ -192,8 +219,14 @@ export async function nativePostgresPrivacyWorkflowFixture(connectionString, { s
             await entry?.client.end();
           }
         }
-      },
-    },
+      };
+  }
+  const runtime = new Miniflare(convertV4MiniflareOptions({ workers: [appWorker,{
+    name:'isolated-private-storage',modules:true,script:privateWorker.outputFiles[0].text,
+    compatibilityDate:'2026-07-27',compatibilityFlags:['nodejs_compat'],
+    bindings:{RECOVERY_DB:{role:'lythaus_erasure_recovery'}},
+    r2Buckets:{SOURCE_QUARANTINE:'MEDIA_QUARANTINE',SOURCE_APPROVED:'MEDIA_APPROVED',SOURCE_EXPORTS:'PRIVATE_EXPORTS',RECOVERY_PRIVATE:'PRIVATE_VAULT'},
+    serviceBindings:{DISPOSABLE_POSTGRES:sqlDispatcher(['lythaus_erasure_recovery'])},
   }] }));
   // Route local test access through the worker because Miniflare's getBindings() stalls with Workflows enabled.
   async function fixtureRequest(path, input) {
@@ -209,6 +242,7 @@ export async function nativePostgresPrivacyWorkflowFixture(connectionString, { s
       async put(key, body, options) { return fixtureRequest('/__fixture/r2', { action: 'put', bucket: name, key, body, options }); },
       async delete(key) { return fixtureRequest('/__fixture/r2', { action: 'delete', bucket: name, key }); },
       async list(options) { return fixtureRequest('/__fixture/r2', { action: 'list', bucket: name, options }); },
+      async head(key) { return fixtureRequest('/__fixture/r2', { action: 'head', bucket: name, key }); },
       async get(key) {
         const object = await fixtureRequest('/__fixture/r2', { action: 'get', bucket: name, key });
         return object && { httpMetadata: object.httpMetadata,
@@ -218,6 +252,8 @@ export async function nativePostgresPrivacyWorkflowFixture(connectionString, { s
   }
   return { statements, steps,
     bucket,
+    seedPrivateSource: (ref,body) => fixtureRequest('/__fixture/seed-private-source',{ref,body}),
+    expireExports: () => fixtureRequest('/__fixture/expire-exports', {}),
     async run(kind, params) {
       assert.ok(['export', 'delete', 'retention'].includes(kind));
       const { id } = await fixtureRequest('/__fixture/workflow', { action: 'create', kind, params });

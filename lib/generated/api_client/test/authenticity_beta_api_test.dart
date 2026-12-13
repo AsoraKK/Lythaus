@@ -47,7 +47,7 @@ void main() {
     //
     // Private original-byte upload; at most 10 MiB and 16,777,216 decoded pixels, one RGB PNG/JPEG frame, at least 256 pixels per side. Oversized inputs are rejected without resizing. Source history determines interpretation separately from successful inference.
     //
-    //Future<BetaUpload> createAuthenticityBetaCase(String idempotencyKey, BetaSubmission betaSubmission) async
+    //Future<BetaUpload> createAuthenticityBetaCase(String idempotencyKey, BetaSubmission betaSubmission, { String uploadTransport }) async
     test('test createAuthenticityBetaCase', () async {
       // TODO
     });
@@ -85,6 +85,15 @@ void main() {
     //
     //Future<BetaCaseList> listAuthenticityBetaCases() async
     test('test listAuthenticityBetaCases', () async {
+      // TODO
+    });
+
+    // Store image bytes for a pending case
+    //
+    // Use the exact same-origin URL returned during protected upload admission. The signed-in case owner can retry identical bytes while the session is pending.
+    //
+    //Future<MediaUploadBytesResponse> putAuthenticityBetaCaseBytes(String caseId, MultipartFile body) async
+    test('test putAuthenticityBetaCaseBytes', () async {
       // TODO
     });
 

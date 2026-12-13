@@ -2,12 +2,12 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { caId, check, CheckFailure, expectedOrigin } from './new-core-admin-hyperdrive-inventory.mjs';
-import { transition } from './new-core-unbound-source.mjs';
+import { transition } from './production-database-cutover.mjs';
 import { RESTORE as sourceRolePins } from './planetscale-native-restore-contract.mjs';
 
 const { destination, rollback } = transition;
 const groupPins = JSON.parse(readFileSync(new URL('../../database/planetscale/verification/new-core-production-service-memberships.json', import.meta.url)));
-const sourceBindings = transition.bindings;
+const sourceBindings = JSON.parse(readFileSync(new URL('../../infrastructure/cloudflare/native-hyperdrive-production.json', import.meta.url))).bindings;
 const fingerprint = ({scheme,host,port,database}) =>
   createHash('sha256').update(JSON.stringify({scheme,host,port,database})).digest('hex');
 
@@ -54,6 +54,8 @@ export function planServiceConnectors(observation, now = Date.now()) {
     const login = 'pscale_api_' + roleId;
     const matches = configs.filter(row => row.name.toLowerCase() === name || row.origin.user.split('.')[0] === login);
     check(matches.length <= 1 && matches.every(row => row.name === name && verified(row, login, 5)), 'existing_name_or_login_mismatch');
+    const pinned = destination.connectors[group];
+    check(pinned === null || (matches.length === 1 && matches[0].id === pinned), 'staged_connector_id_drift');
     if (matches.length) known.add(matches[0].id);
     return {name, login:login + '.' + destination.branchId, secret:'production/LYTHAUS_NEW_CORE_' + role.toUpperCase() + '_DATABASE_URL',
       id:matches[0]?.id ?? null, status:matches.length ? 'RECONCILE_EXISTING_BEFORE_ANY_WRITE' : 'ABSENT',

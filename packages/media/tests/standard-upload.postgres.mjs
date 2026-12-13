@@ -76,7 +76,7 @@ test('standard uploads with Workerd, local R2 and unchanged canonical PG17 roles
       effectHandler = undefined;
       effects.length = 0;
       const userId = randomUUID(), sessionId = randomUUID(), eventId = randomUUID();
-      const objectKey = `quarantine/${userId}/${sessionId}`;
+      const objectKey = `quarantine/${userId}/${sessionId}/g1`;
       await admin.query("INSERT INTO identity.users(id,status) VALUES($1,'active')", [userId]);
       await admin.query(`INSERT INTO media.upload_sessions
         (id,user_id,object_key,content_type,expected_bytes,checksum_sha256,expires_at,purpose,status)
@@ -84,7 +84,7 @@ test('standard uploads with Workerd, local R2 and unchanged canonical PG17 roles
       [sessionId, userId, objectKey, contentType, sourceBytes.length,
         createHash('sha256').update(sourceBytes).digest('hex'), purpose, status]);
       await admin.query('INSERT INTO media.storage_ledger(user_id,bytes_reserved) VALUES($1,$2)', [userId, sourceBytes.length]);
-      await fixture.quarantine.put(objectKey, sourceBytes, { httpMetadata: { contentType } });
+      await fixture.seedObject('quarantine', objectKey, sourceBytes, { httpMetadata: { contentType } });
       return { userId, sessionId, objectKey, event: { eventId, eventType: 'media.upload.finalised',
         payload: { uploadSessionId: sessionId, objectKey } } };
     }
@@ -92,6 +92,22 @@ test('standard uploads with Workerd, local R2 and unchanged canonical PG17 roles
     const queue = async input => (await fixture.request('/fixture/queue', input)).json();
     const create = async (userId, sourceBytes = png, contentType = 'image/png') => fixture.request('/fixture/create', { userId,
       upload: { contentType, size: sourceBytes.length, checksumSha256: createHash('sha256').update(sourceBytes).digest('hex') } });
+
+    await t.test('a pre-rollout queued source is durably parked once without processing, overwriting, or erasing it', async () => {
+      const input = await seed('queued');
+      const key = `quarantine/${input.userId}/${input.sessionId}`;
+      await admin.query('UPDATE media.upload_sessions SET object_key=$2 WHERE id=$1',[input.sessionId,key]);
+      const stored = await fixture.quarantine.put(key,png);
+      const legacy = {...input,objectKey:key,event:{...input.event,payload:{uploadSessionId:input.sessionId,objectKey:key}}};
+      for (let delivery=0; delivery<2; delivery++) assert.deepEqual(await queue(legacy),{ack:1,retry:0,imageCalls:0});
+      const parked = await admin.query('SELECT consumer_name,state,event_type,payload FROM system.consumer_inbox WHERE event_id=$1',[input.event.eventId]);
+      assert.deepEqual(parked.rows,[{consumer_name:'media-source-reconciliation',state:'processing',event_type:'media.upload.deferred',
+        payload:{subjectId:input.userId,uploadSessionId:input.sessionId,reason:'legacy_unsealed_source'}}]);
+      assert.equal((await session(input)).status,'queued');
+      assert.equal((await fixture.quarantine.head(key)).version,stored.version);
+      assert.deepEqual(new Uint8Array(await (await fixture.quarantine.get(key)).arrayBuffer()),png);
+      assert.equal((await admin.query('SELECT id FROM media.objects WHERE owner_id=$1',[input.userId])).rowCount,0);
+    });
 
     await t.test('Worker ingress bounds bytes before R2 and retries after a lost SQL transition', async () => {
       const userId = randomUUID();
@@ -422,24 +438,24 @@ test('standard uploads with Workerd, local R2 and unchanged canonical PG17 roles
       await admin.query('UPDATE media.storage_ledger SET bytes_reserved=0,bytes_approved=$2 WHERE user_id=$1', [alpha.userId, 10485760 - png.length]);
       assert.equal((await create(alpha.userId)).status, 201, 'standard admission must not invent a reservation for another purpose');
     });
-    await t.test('Jobs checksum rejection, cleanup failure and redelivery settle once with actual SQL', async () => {
+    await t.test('Jobs rejects a replaced generation once and preserves its bytes across redelivery', async () => {
       const input = await seed('queued');
       const altered = png.slice(); altered[11] = 1;
       await fixture.quarantine.put(input.objectKey, altered);
       assert.deepEqual(await queue({ ...input, failDelete: true }), { ack: 0, retry: 1, imageCalls: 0 });
       assert.equal((await session(input)).status, 'rejected');
-      assert.deepEqual(await queue(input), { ack: 1, retry: 0, imageCalls: 0 });
-      assert.deepEqual(await queue(input), { ack: 1, retry: 0, imageCalls: 0 });
+      assert.deepEqual(await queue(input), { ack: 0, retry: 1, imageCalls: 0 });
+      assert.deepEqual(await queue(input), { ack: 0, retry: 1, imageCalls: 0 });
       const ledger = (await admin.query('SELECT bytes_reserved,bytes_rejected FROM media.storage_ledger WHERE user_id=$1', [input.userId])).rows[0];
       assert.equal(Number(ledger.bytes_reserved), 0); assert.equal(Number(ledger.bytes_rejected), png.length);
-      assert.equal(await fixture.quarantine.head(input.objectKey), null);
+      assert.deepEqual(new Uint8Array(await (await fixture.quarantine.get(input.objectKey)).arrayBuffer()),altered);
     });
     await t.test('an already-expired session only repeats private cleanup', async () => {
       const input = await seed('queued');
-      const key = `approved/${input.userId}/${input.sessionId}.webp`;
-      await fixture.approved.put(key, png);
+      const key = `approved/${input.userId}/${input.sessionId}/g1.webp`;
+      await fixture.seedObject('approved', key, png);
       beforeQuery = async request => {
-        if (request.text.includes('FROM media.upload_sessions') && request.text.includes('FOR UPDATE NOWAIT')) {
+        if (request.text.includes('SELECT user_id, content_type, expected_bytes') && request.text.includes('FROM media.upload_sessions')) {
           beforeQuery = undefined;
           await admin.query("UPDATE media.upload_sessions SET status='expired' WHERE id=$1", [input.sessionId]);
         }
@@ -453,8 +469,8 @@ test('standard uploads with Workerd, local R2 and unchanged canonical PG17 roles
     await t.test('database-time expiry releases quota and removes a stored private orphan', async () => {
       const input = await seed('queued');
       await admin.query("UPDATE media.upload_sessions SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", [input.sessionId]);
-      const key = `approved/${input.userId}/${input.sessionId}.webp`;
-      await fixture.approved.put(key, png);
+      const key = `approved/${input.userId}/${input.sessionId}/g1.webp`;
+      await fixture.seedObject('approved', key, png);
       assert.deepEqual(await queue(input), { ack: 1, retry: 0, imageCalls: 0 });
       assert.equal((await session(input)).status, 'expired');
       const ledger = (await admin.query('SELECT bytes_reserved FROM media.storage_ledger WHERE user_id=$1', [input.userId])).rows[0];
@@ -467,8 +483,8 @@ test('standard uploads with Workerd, local R2 and unchanged canonical PG17 roles
       const input = await seed('queued');
       await admin.query("UPDATE media.upload_sessions SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", [input.sessionId]);
       await admin.query('UPDATE media.storage_ledger SET bytes_reserved=0 WHERE user_id=$1', [input.userId]);
-      const key = `approved/${input.userId}/${input.sessionId}.webp`;
-      await fixture.approved.put(key, png);
+      const key = `approved/${input.userId}/${input.sessionId}/g1.webp`;
+      await fixture.seedObject('approved', key, png);
       assert.deepEqual(await queue(input), { ack: 0, retry: 1, imageCalls: 0 });
       assert.equal((await session(input)).status, 'queued');
       assert.equal(Number((await admin.query('SELECT bytes_reserved FROM media.storage_ledger WHERE user_id=$1', [input.userId])).rows[0].bytes_reserved), 0);
@@ -501,7 +517,7 @@ test('standard uploads with Workerd, local R2 and unchanged canonical PG17 roles
       assert.equal((await session(input)).status, 'queued');
       assert.equal(Number((await admin.query('SELECT bytes_reserved FROM media.storage_ledger WHERE user_id=$1', [input.userId])).rows[0].bytes_reserved), png.length);
       assert.equal((await admin.query('SELECT count(*)::integer AS n FROM media.objects WHERE owner_id=$1', [input.userId])).rows[0].n, 0);
-      const key = `approved/${input.userId}/${input.sessionId}.webp`;
+      const key = `approved/${input.userId}/${input.sessionId}/g1.webp`;
       assert.ok(await fixture.approved.head(key));
       effectHandler = undefined;
       assert.deepEqual(await queue(input), { ack: 1, retry: 0, imageCalls: 0 });
@@ -512,8 +528,8 @@ test('standard uploads with Workerd, local R2 and unchanged canonical PG17 roles
     });
     await t.test('a deleted account cannot process queued media and reclaims private orphans', async () => {
       const input = await seed('queued');
-      const key = `approved/${input.userId}/${input.sessionId}.webp`;
-      await fixture.approved.put(key, png);
+      const key = `approved/${input.userId}/${input.sessionId}/g1.webp`;
+      await fixture.seedObject('approved', key, png);
       await admin.query("UPDATE identity.users SET status='deleted', deleted_at=now() WHERE id=$1", [input.userId]);
       assert.deepEqual(await queue(input), { ack: 1, retry: 0, imageCalls: 0 });
       assert.equal((await session(input)).status, 'expired');
@@ -524,8 +540,8 @@ test('standard uploads with Workerd, local R2 and unchanged canonical PG17 roles
     });
     await t.test('account-deletion session fence makes an in-flight worker retry before external work', async () => {
       const input = await seed('queued');
-      const key = `approved/${input.userId}/${input.sessionId}.webp`;
-      await fixture.approved.put(key, png);
+      const key = `approved/${input.userId}/${input.sessionId}/g1.webp`;
+      await fixture.seedObject('approved', key, png);
       await admin.query('BEGIN');
       await admin.query("UPDATE identity.users SET status='deleted', deleted_at=now() WHERE id=$1", [input.userId]);
       await admin.query(`UPDATE media.upload_sessions SET status='expired'
@@ -545,13 +561,13 @@ test('standard uploads with Workerd, local R2 and unchanged canonical PG17 roles
       expanded.set([82,73,70,70,5,0,0,0,87,69,66,80,0]);
       assert.deepEqual(await queue({ ...input, transformed: Array.from(expanded), aiEnabled: true }), { ack: 1, retry: 0, imageCalls: 1 });
       assert.equal((await session(input)).status, 'rejected');
-      assert.equal(await fixture.approved.head(`approved/${input.userId}/${input.sessionId}.webp`), null);
+      assert.equal(await fixture.approved.head(`approved/${input.userId}/${input.sessionId}/g1.webp`), null);
       const ledger = (await admin.query('SELECT bytes_reserved,bytes_approved,bytes_rejected FROM media.storage_ledger WHERE user_id=$1', [input.userId])).rows[0];
       assert.deepEqual(Object.values(ledger).map(Number), [0, 0, png.length]);
       assert.equal(effects.filter(effect => effect.type === 'beforePut').length, 0);
     });
     for (const delivery of ['different-event', 'reclaimed-event']) {
-      await t.test(`${delivery} cannot repeat Images work while the first transaction owns the session`, async () => {
+      await t.test(`${delivery} cannot repeat Images work while the generation claim is active`, async () => {
         const input = await seed('queued');
         const reached = Promise.withResolvers(), release = Promise.withResolvers();
         effectHandler = async effect => {
@@ -564,7 +580,8 @@ test('standard uploads with Workerd, local R2 and unchanged canonical PG17 roles
           if (delivery === 'reclaimed-event') await admin.query("UPDATE system.consumer_inbox SET claimed_at=now()-interval '6 minutes' WHERE event_id=$1", [event.eventId]);
           assert.deepEqual(await queue({ ...input, event, attempt: 'second' }), { ack: 0, retry: 1, imageCalls: 0 });
           assert.equal(effects.filter(effect => effect.type === 'info').length, 1);
-          assert.ok(failures.some(error => error.code === '55P03' && error.statement.includes('FOR UPDATE NOWAIT')));
+          assert.equal((await admin.query("SELECT count(*)::int AS n FROM system.consumer_inbox WHERE consumer_name='media-upload-generation' AND event_id=$1", [input.sessionId])).rows[0].n, 1);
+          assert.equal(connections.size, 0);
         } finally { release.resolve(); }
         assert.deepEqual(await first, { ack: 0, retry: 1, imageCalls: 1 });
         assert.deepEqual(await queue(input), { ack: 0, retry: 1, imageCalls: 0 });
@@ -575,7 +592,7 @@ test('standard uploads with Workerd, local R2 and unchanged canonical PG17 roles
     await t.test('a persisted derivative is reused after canonical grant failure with zero repeated Images work', async () => {
       const input = await seed('queued');
       assert.deepEqual(await queue({ ...input, aiEnabled: true }), { ack: 0, retry: 1, imageCalls: 1 });
-      const key = `approved/${input.userId}/${input.sessionId}.webp`;
+      const key = `approved/${input.userId}/${input.sessionId}/g1.webp`;
       const stored = await fixture.approved.get(key);
       const original = await stored.arrayBuffer();
       assert.deepEqual(await queue({ ...input, decoderFailure: true, aiEnabled: true }), { ack: 0, retry: 1, imageCalls: 0 });
@@ -591,10 +608,10 @@ test('standard uploads with Workerd, local R2 and unchanged canonical PG17 roles
       const derivativeMetadata = await sharp(derivativeBytes).metadata();
       assert.deepEqual([derivativeMetadata.width, derivativeMetadata.height], [2, 3]);
       const input = await seed('queued', 'standard', jpeg, 'image/jpeg');
-      const key = `approved/${input.userId}/${input.sessionId}.webp`;
+      const key = `approved/${input.userId}/${input.sessionId}/g1.webp`;
       const sourceSha256 = createHash('sha256').update(jpeg).digest('hex');
       const derivativeSha256 = createHash('sha256').update(derivativeBytes).digest('hex');
-      await fixture.approved.put(key, derivativeBytes, {
+      await fixture.seedObject('approved', key, derivativeBytes, {
         httpMetadata: { contentType: 'image/webp' },
         customMetadata: { transform: 'standard-webp-v1', sourceSha256, sourceBytes: String(jpeg.length),
           sourceContentType: 'image/jpeg', sha256: derivativeSha256, width: '3', height: '2' },
@@ -634,19 +651,15 @@ test('standard uploads with Workerd, local R2 and unchanged canonical PG17 roles
     });
     await t.test('an unbound older derivative fails closed without overwrite or decoding', async () => {
       const input = await seed('queued');
-      const key = `approved/${input.userId}/${input.sessionId}.webp`;
-      await fixture.approved.put(key, png);
+      const key = `approved/${input.userId}/${input.sessionId}/g1.webp`;
+      await fixture.seedObject('approved', key, png);
       assert.deepEqual(await queue(input), { ack: 0, retry: 1, imageCalls: 0 });
       assert.deepEqual(new Uint8Array(await (await fixture.approved.get(key)).arrayBuffer()), png);
       assert.equal(effects.length, 0);
     });
-    await t.test('lost transaction and overlapping late PUT cannot overwrite the winning derivative', async () => {
+    await t.test('expired generation claim and overlapping late PUT cannot overwrite the winning derivative', async () => {
       const input = await seed('queued');
       const reached = Promise.withResolvers(), release = Promise.withResolvers();
-      let firstTransaction;
-      beforeQuery = request => {
-        if (!firstTransaction && request.text.includes('FOR UPDATE NOWAIT')) firstTransaction = request.transactionId;
-      };
       effectHandler = async effect => {
         if (effect.type === 'beforePut' && effect.input.attempt === 'stale') { reached.resolve(); await release.promise; }
       };
@@ -654,23 +667,22 @@ test('standard uploads with Workerd, local R2 and unchanged canonical PG17 roles
       const winnerBytes = alternateWebp;
       try {
         await reached.promise;
-        assert.ok(firstTransaction);
-        const backend = connections.get(firstTransaction).processID;
-        assert.equal((await admin.query('SELECT pg_terminate_backend($1) AS terminated', [backend])).rows[0].terminated, true);
+        assert.equal(connections.size, 0);
+        assert.equal((await admin.query("UPDATE system.consumer_inbox SET claimed_at=now()-interval '6 minutes' WHERE consumer_name='media-upload-generation' AND event_id=$1", [input.sessionId])).rowCount,1);
         const event = { ...input.event, eventId: randomUUID() };
         assert.deepEqual(await queue({ ...input, event, attempt: 'winner', transformed: Array.from(winnerBytes) }), { ack: 0, retry: 1, imageCalls: 1 });
       } finally { release.resolve(); }
       assert.deepEqual(await stale, { ack: 0, retry: 1, imageCalls: 1 });
-      const stored = await fixture.approved.get(`approved/${input.userId}/${input.sessionId}.webp`);
+      const stored = await fixture.approved.get(`approved/${input.userId}/${input.sessionId}/g1.webp`);
       assert.deepEqual(new Uint8Array(await stored.arrayBuffer()), winnerBytes);
       assert.equal(effects.filter(effect => effect.type === 'stored').length, 1);
-      assert.equal(effects.filter(effect => effect.type === 'conflict').length, 1);
+      assert.equal(effects.filter(effect => effect.type === 'beforePut').length, 2);
       assert.equal((await session(input)).status, 'queued');
       assert.equal((await admin.query('SELECT count(*)::integer AS n FROM media.objects WHERE owner_id=$1', [input.userId])).rows[0].n, 0);
     });
     await t.test('expiry janitor retries cleanup of an unreferenced derivative after queue retries exhaust', async () => {
       const input = await seed('queued');
-      const derivativeKey = `approved/${input.userId}/${input.sessionId}.webp`;
+      const derivativeKey = `approved/${input.userId}/${input.sessionId}/g1.webp`;
       for (const imageCalls of [1, 0, 0]) {
         beforeQuery = request => {
           if (request.text.includes('INSERT INTO media.objects')) {

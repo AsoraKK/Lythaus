@@ -5,7 +5,7 @@ import pg from 'pg';
 import { encryptField, uuidv7 } from '../../security/src/index.ts';
 import { transaction } from '../src/index.ts';
 import { relayTransactionalEmailOutbox } from '../../../apps/lythaus-jobs/src/transactional-email-runtime.ts';
-import { storePrivateExportObject } from '../../../apps/lythaus-jobs/src/privacy-export-storage.ts';
+import { lockExportPublication, storePrivateExportObject } from '../../../apps/lythaus-jobs/src/privacy-export-storage.ts';
 import { commitResponseProxy, fixtureHost, localFixtureDns } from './transaction-socket-fixture.mjs';
 
 const supplied = new URL(process.env.PLANETSCALE_PG17_TEST_DATABASE_URL ?? 'file:///missing');
@@ -188,41 +188,49 @@ test('actual email caller cannot undo an in-flight synthetic acceptance; the exi
   } finally { release.resolve(); await outcome; await observer.query('DELETE FROM system.transactional_email_outbox WHERE id=$1', [id]); }
 });
 
-for (const mode of ['healthy', 'disconnect', 'aborted', 'in_flight_disconnect']) test(`actual private-export storage helper: ${mode}`, async () => {
+for (const mode of ['healthy', 'disconnect', 'aborted', 'revoked_during_write']) test(`actual private-export storage helper: ${mode}`, async () => {
   const user = uuidv7(), request = uuidv7(), ready = Promise.withResolvers(), release = Promise.withResolvers();
-  const objectKey = `exports/${user}/${request}.json`, bytes = new TextEncoder().encode('{}');
+  const objectKey = `exports/${user}/${request}/g1.json`, bytes = new TextEncoder().encode('{}');
+  const hash = Buffer.from(await crypto.subtle.digest('SHA-256',bytes)).toString('hex');
   await observer.query('INSERT INTO identity.users(id) VALUES($1)', [user]);
   await observer.query("INSERT INTO privacy.requests(id,subject_id,request_type) VALUES($1,$2,'export')", [request, user]);
   let pid, puts = 0;
-  const pending = transaction(binding(undefined, 'lythaus_privacy'), async client => {
+  const db = binding(undefined, 'lythaus_privacy');
+  const pending = transaction(db, async client => {
     pid = client.processID;
     assert.equal((await client.query('SELECT current_user AS role')).rows[0].role, 'lythaus_privacy');
-    await client.query('SELECT state FROM privacy.requests WHERE id=$1 AND subject_id=$2 FOR UPDATE', [request, user]);
-    await client.query('SELECT status,deleted_at FROM identity.users WHERE id=$1 FOR NO KEY UPDATE', [user]);
-    if (mode !== 'in_flight_disconnect') { ready.resolve(); await release.promise; }
+    if (mode !== 'revoked_during_write') { ready.resolve(); await release.promise; }
     if (mode === 'aborted') await assert.rejects(client.query('SELECT 1/0'), error => error.code === '22012');
-    await storePrivateExportObject(client, { put: async (key, body, options) => {
-      puts++; assert.equal(key, objectKey); assert.deepEqual(body, bytes);
-      assert.deepEqual(options, { httpMetadata: { contentType: 'application/json' } });
-      if (mode === 'in_flight_disconnect') { ready.resolve(); await release.promise; }
-      return null;
-    } }, objectKey, bytes);
-    await client.query(`INSERT INTO privacy.export_manifests(id,request_id,object_key,package_hash,expires_at)
-      VALUES($1,$2,$3,'synthetic-package-hash',now()+interval '7 days')
-      ON CONFLICT(request_id,object_key) DO UPDATE SET package_hash=EXCLUDED.package_hash`, [uuidv7(), request, objectKey]);
-    return 'synthetic_export_complete';
+    await lockExportPublication(client,user,request);
+  }).then(async () => {
+    const receipt = await storePrivateExportObject({fetch:async input => {
+      if (new URL(input.url).pathname === '/lookup') return Response.json({state:'unwritten'});
+      assert.equal(new URL(input.url).pathname,'/write');
+      assert.equal(input.headers.get('x-source-key'),objectKey);
+      assert.deepEqual(new Uint8Array(await input.arrayBuffer()),bytes);
+      assert.equal((await observer.query('SELECT FROM pg_stat_activity WHERE pid=$1 AND xact_start IS NOT NULL',[pid])).rowCount,0);
+      puts++;
+      if (mode === 'revoked_during_write') { ready.resolve(); await release.promise; }
+      return Response.json({version:'fixture-version',sha256:hash});
+    }},user,request,bytes);
+    await transaction(db,async client=>{
+      await lockExportPublication(client,user,request);
+      await client.query(`INSERT INTO privacy.export_manifests(id,request_id,object_key,package_hash,expires_at)
+        VALUES($1,$2,$3,$4,now()+interval '7 days')`,[uuidv7(),request,objectKey,receipt.sha256]);
+    });
   });
   const outcome = mode === 'healthy' ? pending : assert.rejects(pending,
-    mode === 'in_flight_disconnect' ? undefined : /database_transaction_unavailable/);
+    mode === 'revoked_during_write' ? /privacy_export_account_unavailable/ : undefined);
   try {
     await ready.promise;
-    if (mode.includes('disconnect')) {
+    if (mode === 'disconnect') {
       await observer.query('SELECT pg_terminate_backend($1)', [pid]); await ended(pid);
       await new Promise(resolve => setImmediate(resolve));
     }
+    if (mode === 'revoked_during_write') await observer.query("UPDATE identity.users SET status='locked' WHERE id=$1",[user]);
     release.resolve(); await outcome; await ended(pid);
-    assert.equal(puts, ['healthy', 'in_flight_disconnect'].includes(mode) ? 1 : 0);
+    assert.equal(puts, ['healthy', 'revoked_during_write'].includes(mode) ? 1 : 0);
     const manifests = (await observer.query('SELECT object_key,package_hash FROM privacy.export_manifests WHERE request_id=$1', [request])).rows;
-    assert.deepEqual(manifests, mode === 'healthy' ? [{ object_key: objectKey, package_hash: 'synthetic-package-hash' }] : []);
+    assert.deepEqual(manifests, mode === 'healthy' ? [{ object_key: objectKey, package_hash: hash }] : []);
   } finally { release.resolve(); await outcome; }
 });

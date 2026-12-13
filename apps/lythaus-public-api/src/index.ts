@@ -15,6 +15,7 @@ import { runClaimedIdempotentWork } from './idempotency-runtime.ts';
 import { handleOwnerContentRead } from './owner-content-reader.ts';
 import { handleBetaApi } from './authenticity-beta.ts';
 import { handleAlphaApi } from './authenticity-alpha.ts';
+import { retainedExportKey, retainedExportPrefix, verifyRetainedExport } from '@lythaus/media/private-recovery';
 import { issueAuthSession, revokeAllAuthSessions, rotateAuthSession } from './auth-session-runtime.ts';
 import { lockLoginAccount, lockRefreshSession } from './auth-account-transaction.ts';
 import { expiredRefreshCookie, optionalRefreshCookie, refreshCookie, sessionTransport, sessionTransportResult, validateAuthRequestOrigin } from './auth-session-transport.ts';
@@ -29,6 +30,7 @@ import { optionalPrivacyRequestType, privacyExportAccessActivity, privacyExportR
 import { normalizeNotificationDevice, normalizeNotificationPreferences } from './notification-policy.ts';
 import { assertTextOnlyPostInput, encodeCursor, enforceContentDeclaration, normalizeCustomFeedRules, pageRequest, reputationBand } from './product-policy.ts';
 import { readStandardMediaStatus } from './standard-media-status.ts';
+import { removeUploadGeneration, storeUploadBytes } from './protected-upload.ts';
 import {
   enforcePostTagLimit,
   normalizeTagSearchQuery,
@@ -1397,7 +1399,7 @@ async function createUploadSession(request: Request, env: Env, user: Principal):
   const quotaBytes = Number(env.MEDIA_QUOTA_BYTES);
   if (!Number.isSafeInteger(quotaBytes) || quotaBytes < 1) throw new Error('storage_quota_not_configured');
   const uploadSessionId = uuidv7();
-  const objectKey = `quarantine/${user.userId}/${uploadSessionId}`;
+  const objectKey = `quarantine/${user.userId}/${uploadSessionId}${env.ERASURE_RECOVERY ? '/g1' : ''}`;
   const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
   await transaction(env.DB_APP_FRESH, async (client) => {
     await client.query(`INSERT INTO media.storage_ledger (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING`, [user.userId]);
@@ -1483,69 +1485,28 @@ async function uploadSessionBytes(request: Request, env: Env, user: Principal, s
     throw error;
   }
 
-  const stored = await transaction<'stored' | 'expired' | 'invalid'>(env.DB_APP_FRESH, async (client) => {
-    const locked = await client.query<{
-      object_key: string; expected_bytes: number; checksum_sha256: string; content_type: string; status: string; unexpired: boolean;
-    }>(
-      `SELECT object_key, expected_bytes, checksum_sha256, content_type, status,
-              expires_at > clock_timestamp() AS unexpired
-         FROM media.upload_sessions
-        WHERE id = $1 AND user_id = $2 AND purpose = 'standard'
-        FOR UPDATE NOWAIT`,
-      [sessionId, user.userId]);
-    const current = locked.rows[0];
-    if (!current) return 'invalid';
-    if (current.status !== 'pending' || current.unexpired !== true) return 'invalid';
-    const active = await client.query<{ status: string; deleted_at: string | null }>(
-      `SELECT status, deleted_at FROM identity.users WHERE id = $1`, [user.userId]);
-    if (!active.rows[0] || active.rows[0].status !== 'active' || active.rows[0].deleted_at !== null) {
-      const expired = await client.query(
-        `UPDATE media.upload_sessions SET status = 'expired'
-          WHERE id = $1 AND user_id = $2 AND purpose = 'standard' AND status = 'pending' RETURNING id`,
-        [sessionId, user.userId]);
-      if (expired.rowCount === 1) {
-        const released = await client.query(
-          `UPDATE media.storage_ledger SET bytes_reserved = bytes_reserved - $1, last_reconciled_at = now()
-            WHERE user_id = $2 AND bytes_reserved >= $1 RETURNING user_id`,
-          [current.expected_bytes, user.userId]);
-        if (released.rowCount !== 1) throw new Error('media_reservation_unavailable');
-      }
-      return 'expired';
+  if (session.object_key === `quarantine/${user.userId}/${sessionId}/g1`) {
+    await storeUploadBytes(env, user.userId, sessionId, 'standard', session, bytes);
+  } else {
+    if (env.ERASURE_RECOVERY || session.object_key !== `quarantine/${user.userId}/${sessionId}`) {
+      return privateResponse(request, env, { error: 'upload_session_invalid' }, { status: 409 });
     }
-
-    const existing = await env.MEDIA_QUARANTINE.get(current.object_key);
-    if (existing) {
-      if (!existing.body) throw new Error('upload_object_conflict');
-      try {
-        await verifyStandardUploadBytes(existing, current);
-      } catch {
-        throw new Error('upload_object_conflict');
-      }
-    } else {
-      const created = await env.MEDIA_QUARANTINE.put(current.object_key, bytes, {
-        onlyIf: { etagDoesNotMatch: '*' },
-        httpMetadata: { contentType: current.content_type },
-        customMetadata: { uploadSessionId: sessionId, checksumSha256: current.checksum_sha256 },
-      });
-      if (!created) {
-        const winner = await env.MEDIA_QUARANTINE.get(current.object_key);
-        if (!winner?.body) throw new Error('upload_object_conflict');
-        try {
-          await verifyStandardUploadBytes(winner, current);
-        } catch {
-          throw new Error('upload_object_conflict');
-        }
-      }
+    const created = await env.MEDIA_QUARANTINE.put(session.object_key, bytes, {
+      onlyIf: { etagDoesNotMatch: '*' }, httpMetadata: { contentType: session.content_type },
+      customMetadata: { uploadSessionId: sessionId, checksumSha256: session.checksum_sha256 },
+    });
+    if (!created) {
+      const winner = await env.MEDIA_QUARANTINE.get(session.object_key);
+      if (!winner?.body) throw new Error('upload_object_conflict');
+      await verifyStandardUploadBytes(winner, session);
     }
-    const observed = await client.query(
-      `UPDATE media.upload_sessions SET observed_bytes = $1
-        WHERE id = $2 AND user_id = $3 AND status = 'pending' AND purpose = 'standard'
-          AND expires_at > clock_timestamp() RETURNING id`,
-      [bytes.byteLength, sessionId, user.userId]);
+    const observed = await query(env.DB_APP_FRESH,
+      `UPDATE media.upload_sessions SET observed_bytes=$1 WHERE id=$2 AND user_id=$3 AND object_key=$4
+        AND purpose='standard' AND status='pending' AND expires_at>clock_timestamp()
+        AND EXISTS (SELECT FROM identity.users u WHERE u.id=$3 AND u.status='active' AND u.deleted_at IS NULL) RETURNING id`,
+      [bytes.byteLength, sessionId, user.userId, session.object_key]);
     if (observed.rowCount !== 1) throw new Error('upload_session_changed');
-    return 'stored';
-  });
-  if (stored !== 'stored') return privateResponse(request, env, { error: 'upload_session_invalid' }, { status: 409 });
+  }
   return privateResponse(request, env, { uploadSessionId: sessionId, status: 'stored' }, { status: 201 });
 }
 
@@ -1568,13 +1529,13 @@ async function finaliseUpload(request: Request, env: Env, user: Principal, sessi
     return privateResponse(request, env, { uploadSessionId: sessionId, status: 'queued', eventId: receipt.rows[0].id });
   }
   if (session.status === 'expired' || session.status === 'rejected' || session.status === 'cancelled') {
-    await env.MEDIA_QUARANTINE.delete(session.object_key);
+    await removeUploadGeneration(env, user.userId, session.object_key);
     throw new Error('upload_session_invalid');
   }
   if (session.status !== 'pending') throw new Error('upload_session_invalid');
   if (session.unexpired !== true) {
     const expired = await expirePendingUploadReservation(env, user.userId, sessionId, Number(session.expected_bytes));
-    if (expired) await env.MEDIA_QUARANTINE.delete(session.object_key);
+    if (expired) await removeUploadGeneration(env, user.userId, session.object_key);
     throw new Error('upload_session_invalid');
   }
   const source = await env.MEDIA_QUARANTINE.get(session.object_key);
@@ -1584,7 +1545,7 @@ async function finaliseUpload(request: Request, env: Env, user: Principal, sessi
   } catch (error) {
     if (error instanceof UploadIntegrityError) {
       const rejected = await rejectUploadReservation(env, user.userId, sessionId, Number(session.expected_bytes));
-      if (rejected) await env.MEDIA_QUARANTINE.delete(session.object_key);
+      if (rejected) await removeUploadGeneration(env, user.userId, session.object_key);
     }
     throw error;
   }
@@ -2690,7 +2651,10 @@ async function downloadPrivacyExport(
   );
   const exportDependencies = requirePrivacyExportDependencies({ manifest: manifest.rows[0], storage: env.PRIVATE_EXPORTS });
   const row = exportDependencies.manifest;
+  const retained = row.object_key.startsWith(retainedExportPrefix);
+  if (retained && row.object_key !== retainedExportKey(user.userId,requestId,row.id)) throw new Error('export_unavailable');
   const object = requirePrivacyExportObject(await exportDependencies.storage.get(row.object_key));
+  const body = retained ? await verifyRetainedExport(object,row.package_hash) : object.body;
   const activity = privacyExportAccessActivity(requestId);
   await transaction(env.DB_APP_FRESH, async (client) => {
     await writeActivity(client, request, user, uuidv7(), {
@@ -2704,7 +2668,7 @@ async function downloadPrivacyExport(
       metadata: { requestType: activity.requestType, requestState: activity.requestState },
     });
   });
-  const result = new Response(object.body, {
+  const result = new Response(body, {
     headers: {
       'cache-control': 'private, no-store',
       'content-disposition': `attachment; filename="lythaus-export-${requestId}.json"`,
@@ -3507,7 +3471,7 @@ async function dispatchBeta(request: Request, env: Env): Promise<Response> {
   const user = await principal(request, env);
   const work = () => handleBetaApi(request, env, user.userId);
   const operation = `beta.${request.method}.${new URL(request.url).pathname}`;
-  const result = request.method === 'GET' ? await work() : await idempotentMutation(request, env, user.userId, operation, work);
+  const result = request.method === 'GET' || request.method === 'PUT' ? await work() : await idempotentMutation(request, env, user.userId, operation, work);
   const origin = corsOrigin(request, env);
   if (origin) { result.headers.set('access-control-allow-origin', origin); result.headers.set('access-control-allow-credentials', 'true'); }
   result.headers.set('vary', 'Origin, Authorization');
@@ -3519,7 +3483,7 @@ async function dispatchAlpha(request: Request, env: Env): Promise<Response> {
   const user = await principal(request, env);
   const work = () => handleAlphaApi(request, env, user.userId);
   const operation = 'alpha.' + request.method + '.' + new URL(request.url).pathname;
-  const result = request.method === 'GET'
+  const result = request.method === 'GET' || request.method === 'PUT'
     ? await work()
     : await idempotentMutation(request, env, user.userId, operation, work);
   const origin = corsOrigin(request, env);
@@ -3922,10 +3886,12 @@ export default {
       if (['GET', 'POST'].includes(request.method) && url.pathname === '/api/authenticity/alpha/cases') return await dispatchAlpha(request, env);
       if (['GET', 'DELETE'].includes(request.method) && url.pathname.match(/^\/api\/authenticity\/alpha\/cases\/([^/]+)$/)) return await dispatchAlpha(request, env);
       if (request.method === 'GET' && url.pathname.match(/^\/api\/authenticity\/alpha\/cases\/([^/]+)\/image$/)) return await dispatchAlpha(request, env);
+      if (request.method === 'PUT' && url.pathname.match(/^\/api\/authenticity\/alpha\/cases\/([^/]+)\/bytes$/)) return await dispatchAlpha(request, env);
       if (request.method === 'POST' && url.pathname.match(/^\/api\/authenticity\/alpha\/cases\/([^/]+)\/(finalise|feedback|review|cancel|advice)$/)) return await dispatchAlpha(request, env);
       if (['GET','POST'].includes(request.method) && url.pathname === '/api/authenticity/cases') return await dispatchBeta(request, env);
       if (['GET','DELETE'].includes(request.method) && url.pathname.match(/^\/api\/authenticity\/cases\/([^/]+)$/)) return await dispatchBeta(request, env);
       if (request.method === 'GET' && url.pathname.match(/^\/api\/authenticity\/cases\/([^/]+)\/image$/)) return await dispatchBeta(request, env);
+      if (request.method === 'PUT' && url.pathname.match(/^\/api\/authenticity\/cases\/([^/]+)\/bytes$/)) return await dispatchBeta(request, env);
       if (request.method === 'POST' && url.pathname.match(/^\/api\/authenticity\/cases\/([^/]+)\/(finalise|feedback|review|cancel)$/)) return await dispatchBeta(request, env);
       if (request.method === 'POST' && url.pathname === '/api/media/uploads' && env.MEDIA_UPLOADS_ENABLED !== 'true') return response(request, env, { error: 'feature_disabled', feature: 'media_uploads', correlationId: id }, { status: 404 });
       if (request.method === 'POST' && url.pathname === '/api/media/uploads') {

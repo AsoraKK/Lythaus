@@ -1,0 +1,8 @@
+{
+  "name": "lythaus-r2-recovery-fixture",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "age-encryption": "0.3.1"
+  }
+}

@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 
 const root = new URL('../../../../', import.meta.url);
 const require = createRequire(new URL('node_modules/wrangler/package.json', root));
@@ -6,9 +7,10 @@ const { build } = require('esbuild');
 const appRequire = createRequire(new URL('package.json', root));
 let modulePromise;
 
-export function loadJobsModule() {
-  modulePromise ??= build({
-    absWorkingDir: root.pathname,
+export function loadJobsModule(worktree) {
+  if (!worktree && modulePromise) return modulePromise;
+  const built = build({
+    absWorkingDir: worktree ?? fileURLToPath(root),
     entryPoints: ['apps/lythaus-jobs/src/index.ts'],
     bundle: true,
     write: false,
@@ -33,5 +35,6 @@ export function loadJobsModule() {
     );
     return fixtureModule.exports;
   });
-  return modulePromise;
+  if (!worktree) modulePromise = built;
+  return built;
 }

@@ -70,11 +70,11 @@ async function checkedTransition(releaseSha) {
     && map.rollback.database === 'lythaus-core' && map.rollback.databaseId === 'hzhe0cbn6rxi' && map.rollback.branchId === 'vqa2g2xc9wsl'
     && map.destination.database === 'lythaus-new-core' && map.destination.databaseId === '87dbkhprjh30'
     && map.destination.branchId === 'xwkb9quljkzd', 'transition_target');
-  const [{validateProductionDatabaseMap},{productionConfigs}] = await Promise.all([
-    import('./production-database-cutover.mjs'), import('./verify-cloudflare-hyperdrive-targets.mjs'),
+  const [{checkExistingHostRecoveryTransition},{productionConfigs}] = await Promise.all([
+    import('./prepare-no-import-worker-set.mjs'), import('./verify-cloudflare-hyperdrive-targets.mjs'),
   ]);
   const manifest = JSON.parse(git('show', releaseSha + ':infrastructure/cloudflare/native-hyperdrive-production.json'));
-  validateProductionDatabaseMap(manifest, productionConfigs(), map, true);
+  checkExistingHostRecoveryTransition(manifest, productionConfigs(), map);
   return digest(bytes);
 }
 

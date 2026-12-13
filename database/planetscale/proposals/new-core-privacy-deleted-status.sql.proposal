@@ -1,0 +1,24 @@
+BEGIN;
+
+CREATE FUNCTION identity.require_privacy_for_deleted_status()
+RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER
+SET search_path = pg_catalog
+AS $guard$
+BEGIN
+  IF (TG_OP = 'INSERT' OR OLD.status IS DISTINCT FROM NEW.status OR OLD.deleted_at IS DISTINCT FROM NEW.deleted_at)
+     AND NOT pg_has_role(current_user, 'lythaus_privacy', 'USAGE') THEN
+    RAISE EXCEPTION 'privacy role required for deleted account status'
+      USING ERRCODE = '42501';
+  END IF;
+  RETURN NULL;
+END;
+$guard$;
+
+REVOKE ALL ON FUNCTION identity.require_privacy_for_deleted_status() FROM PUBLIC;
+CREATE TRIGGER require_privacy_for_deleted_status
+AFTER INSERT OR UPDATE ON identity.users
+FOR EACH ROW WHEN (NEW.status = 'deleted' OR NEW.deleted_at IS NOT NULL)
+EXECUTE FUNCTION identity.require_privacy_for_deleted_status();
+
+COMMIT;

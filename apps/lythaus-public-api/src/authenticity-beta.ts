@@ -1,12 +1,12 @@
 import { query, transaction, reserveBudget, type HyperdriveBinding, type BudgetConfig } from '@lythaus/db';
 import type { EnvBindings } from '@lythaus/cloudflare-env';
-import { createPresignedPutUrl } from '@lythaus/media';
+import { cleanupAcceptedUpload, prepareCaseUpload, receiveCaseBytes, saveCaseOriginal } from './protected-upload.ts';
 import { uuidv7 } from '@lythaus/security';
-import { authorBetaView, betaResultCurrent, BETA_LIMITS, BETA_POLICY, BETA_VERSION, readBoundedBytes, type BetaResult, type BetaState } from '../../../packages/authenticity/src/beta.ts';
+import { authorBetaView, betaDisplayStorageKey, betaResultCurrent, BETA_LIMITS, BETA_POLICY, BETA_VERSION, readBoundedBytes, type BetaResult, type BetaState } from '../../../packages/authenticity/src/beta.ts';
 import { measuredAlphaBudget, readBetaConfig, type BetaConfig } from '../../../packages/authenticity/src/beta-config.ts';
 import { sha256Hex } from '../../../packages/authenticity/src/forensics.ts';
 import { validateMediaPayload } from '../../../packages/authenticity/src/media-intake.ts';
-import { tombstoneBetaCases, purgeBetaMedia } from '../../../packages/db/src/authenticity-beta.ts';
+import { tombstoneBetaCases } from '../../../packages/db/src/authenticity-beta.ts';
 
 type BetaEnv = EnvBindings & { DB_APP_FRESH: HyperdriveBinding };
 type Row = { case_id: string; state: BetaState; original_key: string; original_etag: string; input_hash: string; revision: number; result: BetaResult | null; review_state: string; created_at: Date; updated_at: Date; expires_at: Date; upload_session_id: string };
@@ -33,7 +33,7 @@ async function routeBetaApi(request: Request, env: BetaEnv, userId: string): Pro
   const config = await readBetaConfig(env);
   if (!config.allowlist.includes(userId) && request.method !== 'DELETE' && !new URL(request.url).pathname.endsWith('/cancel')) return privateJson({ error: 'beta_unavailable' }, 404);
   const url = new URL(request.url);
-  const match = url.pathname.match(/^\/api\/authenticity\/cases(?:\/([0-9a-f-]{36})(?:\/(finalise|feedback|review|cancel|image))?)?$/);
+  const match = url.pathname.match(/^\/api\/authenticity\/cases(?:\/([0-9a-f-]{36})(?:\/(finalise|feedback|review|cancel|image|bytes))?)?$/);
   if (!match) return privateJson({ error: 'not_found' }, 404);
   const [, caseId, action] = match;
   if (!config.enabled && request.method === 'POST' && (!caseId || action === 'finalise')) return privateJson({ error: 'beta_paused' }, 503);
@@ -48,9 +48,9 @@ async function routeBetaApi(request: Request, env: BetaEnv, userId: string): Pro
     const input = await body(request);
     if (input.consentVersion !== BETA_VERSION || input.trainingConsent !== false) return privateJson({ error: 'beta_processing_consent_required' }, 400);
     if (!['image/png', 'image/jpeg'].includes(String(input.contentType)) || !Number.isSafeInteger(input.size) || Number(input.size) < 1 || Number(input.size) > BETA_LIMITS.bytes || typeof input.checksumSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(input.checksumSha256)) return privateJson({ error: 'beta_image_invalid' }, 400);
-    if (!env.MEDIA_QUARANTINE || !env.R2_ACCOUNT_ID || !env.R2_ACCESS_KEY_ID || !env.R2_SECRET_ACCESS_KEY || !env.MEDIA_QUARANTINE_BUCKET) return privateJson({ error: 'beta_upload_unavailable' }, 503);
-    const id = uuidv7(); const key = `quarantine/${userId}/${id}`;
-    const signed = await createPresignedPutUrl({ accountId: env.R2_ACCOUNT_ID, bucket: env.MEDIA_QUARANTINE_BUCKET, key, contentType: input.contentType as 'image/png' | 'image/jpeg', accessKeyId: env.R2_ACCESS_KEY_ID, secretAccessKey: env.R2_SECRET_ACCESS_KEY, expiresInSeconds: 600 });
+    const id = uuidv7();
+    const signed = await prepareCaseUpload(request, env, 'beta', userId, id, input.contentType as 'image/png' | 'image/jpeg');
+    const key = signed.key;
     const reservation = await reserveBudget(env.DB_APP_FRESH, { period: new Date().toISOString().slice(0, 7), operation: 'authenticity_beta_case', operationClass: 'experiment', estimatedCostUsd: measured.caseReservationUsd, idempotencyKey: `beta:${id}`, correlationId: id, provider: 'lythaus-authenticity-beta', scope: { operationNames: ['authenticity_alpha_case', 'authenticity_beta_case', 'authenticity_alpha_advice'], limitUsd: measured.authenticityLimitUsd }, config: appBudget(env) });
     if (reservation.status !== 'reserved') return privateJson({ error: 'beta_budget_paused' }, 429);
     try {
@@ -67,7 +67,7 @@ async function routeBetaApi(request: Request, env: BetaEnv, userId: string): Pro
         await client.query(`UPDATE media.storage_ledger SET bytes_reserved=bytes_reserved+$2 WHERE user_id=$1`, [userId,storageReservation]);
         await client.query(`INSERT INTO media.upload_sessions(id,user_id,object_key,content_type,expected_bytes,checksum_sha256,expires_at,purpose) VALUES($1,$2,$3,$4,$5,$6,$7,'authenticity_beta')`, [id,userId,key,input.contentType,input.size,input.checksumSha256,signed.expiresAt]);
         await client.query(`INSERT INTO moderation.cases(id,content_type,content_id,state,policy_version,source_event_id) VALUES($1,'image',$1,'open',$2,$1)`, [id,BETA_POLICY]);
-        await client.query(`INSERT INTO moderation.authenticity_beta(case_id,owner_id,upload_session_id,original_key,input_hash,consent_version,expires_at,storage_reserved_bytes) VALUES($1,$2,$1,$3,$4,$5,now()+interval '15 minutes',$6)`, [id,userId,`beta-original/${userId}/${id}/1`,input.checksumSha256,BETA_VERSION,storageReservation]);
+        await client.query(`INSERT INTO moderation.authenticity_beta(case_id,owner_id,upload_session_id,original_key,input_hash,consent_version,expires_at,storage_reserved_bytes) VALUES($1,$2,$1,$3,$4,$5,now()+interval '15 minutes',$6)`, [id,userId,signed.originalKey,input.checksumSha256,BETA_VERSION,storageReservation]);
         await client.query(`UPDATE system.cost_budget_reservations SET status='committed',actual_cost_usd=NULL,updated_at=now() WHERE id=$1`, [reservation.id]);
       });
     } catch (error) {
@@ -78,19 +78,37 @@ async function routeBetaApi(request: Request, env: BetaEnv, userId: string): Pro
     return privateJson({ caseId: id, uploadUrl: signed.url, expiresAt: signed.expiresAt, status: 'uploading', contentType: input.contentType }, 201);
   }
   await expireCases(env, userId);
+  if (caseId && request.method === 'DELETE' && !action) {
+    await tombstoneBetaCases(env.DB_APP_FRESH, userId, caseId);
+    const receipt = await query<{ purged: boolean }>(env.DB_APP_FRESH,
+      `SELECT purged_at IS NOT NULL AS purged FROM moderation.authenticity_beta WHERE case_id=$1 AND owner_id=$2 AND deleted_at IS NOT NULL`, [caseId, userId]);
+    if (!receipt.rows[0]) return privateJson({ error: 'not_found' }, 404);
+    return privateJson({ caseId, status: 'deleted', purgeStatus: receipt.rows[0].purged ? 'completed' : 'pending' });
+  }
   const found = await query<Row>(env.DB_APP_FRESH, `SELECT * FROM moderation.authenticity_beta WHERE case_id=$1 AND owner_id=$2 AND deleted_at IS NULL`, [caseId,userId]);
   const row = found.rows[0]; if (!row) return privateJson({ error: 'not_found' }, 404);
+  if (request.method === 'PUT' && action === 'bytes') {
+    if (!config.enabled || row.state !== 'uploading') return privateJson({ error: 'beta_upload_expired' }, 409);
+    return receiveCaseBytes(request, env, 'beta', userId, caseId);
+  }
   if (request.method === 'GET' && !action) {
     const reviews=await query(env.DB_APP_FRESH,`SELECT id,message,policy_version AS "policyVersion",created_at AS "createdAt" FROM moderation.authenticity_beta_feedback WHERE case_id=$1 AND kind='review' ORDER BY created_at LIMIT 50`,[caseId]);
     return privateJson({...view(row, config),reviews:reviews.rows});
   }
   if (request.method === 'GET' && action === 'image') {
     if (!row.result || !['complete','inconclusive','unsupported'].includes(row.state)) return privateJson({ error: 'beta_image_unavailable' }, 404);
-    const display = await env.MEDIA_QUARANTINE?.get(`beta-display/${userId}/${caseId}.png`);
+    const displayKey = betaDisplayStorageKey(userId, caseId, row.original_key, row.result.safe.runId);
+    if (!displayKey) return privateJson({ error: 'beta_image_unavailable' }, 404);
+    const display = await env.MEDIA_QUARANTINE?.get(displayKey);
     if (!display) return privateJson({ error: 'beta_image_unavailable' }, 404);
     return new Response(display.body, { headers: { 'content-type': 'image/png', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" } });
   }
   if (request.method === 'POST' && action === 'finalise') {
+    if (row.state === 'queued' && row.original_etag) {
+      const stored = await query<{ object_key: string }>(env.DB_APP_FRESH, `SELECT object_key FROM media.upload_sessions WHERE id=$1 AND user_id=$2 AND purpose='authenticity_beta' AND status='queued'`, [row.upload_session_id, userId]);
+      if (!stored.rows[0]) throw new Error('beta_revision_changed');
+      return privateJson({ ...view(row, config), ...await cleanupAcceptedUpload(env, userId, stored.rows[0].object_key) });
+    }
     if (row.state !== 'uploading') return privateJson(view(row, config));
     const session = await query<{ object_key: string; content_type: string; expected_bytes: string }>(env.DB_APP_FRESH, `SELECT object_key,content_type,expected_bytes FROM media.upload_sessions WHERE id=$1 AND user_id=$2 AND purpose='authenticity_beta' AND status='pending' AND expires_at>now()`, [caseId,userId]);
     if (!session.rows[0] || !env.MEDIA_QUARANTINE) return privateJson({ error: 'beta_upload_expired' }, 409);
@@ -99,9 +117,7 @@ async function routeBetaApi(request: Request, env: BetaEnv, userId: string): Pro
     const bytes = await readBoundedBytes(source.body, BETA_LIMITS.bytes);
     if (await sha256Hex(bytes) !== row.input_hash) return privateJson({ error: 'beta_checksum_mismatch' }, 400);
     try { validateMediaPayload({ bytes, declaredMime: session.rows[0].content_type, idempotencyKey: caseId }); } catch { throw new Error('beta_image_invalid'); }
-    const saved = await env.MEDIA_QUARANTINE.put(row.original_key, bytes, { onlyIf: { etagDoesNotMatch: '*' }, httpMetadata: { contentType: session.rows[0].content_type } });
-    const original = saved ?? await env.MEDIA_QUARANTINE.head(row.original_key);
-    if (!original) return privateJson({ error: 'beta_original_unavailable' }, 503);
+    const original = await saveCaseOriginal(env, 'beta', userId, caseId, row.original_key, bytes, session.rows[0].content_type);
     const eventId = uuidv7();
     try { await transaction(env.DB_APP_FRESH, async client => {
       const changed = await client.query(`UPDATE moderation.authenticity_beta SET state='queued',original_etag=$3,storage_reserved_bytes=storage_reserved_bytes-$4,updated_at=now() WHERE case_id=$1 AND owner_id=$2 AND state='uploading' AND expires_at>now() AND deleted_at IS NULL RETURNING case_id`, [caseId,userId,original.httpEtag,bytes.length]);
@@ -115,12 +131,10 @@ async function routeBetaApi(request: Request, env: BetaEnv, userId: string): Pro
       await client.query(`SELECT privacy.record_beta_location($1,$2)`, [userId,caseId]);
     }); } catch (error) {
       const latest = await query<Row & {deleted_at:Date|null}>(env.DB_APP_FRESH,`SELECT * FROM moderation.authenticity_beta WHERE case_id=$1 AND owner_id=$2`,[caseId,userId]);
-      if (latest.rows[0]?.deleted_at || ['cancelled','expired'].includes(latest.rows[0]?.state)) await env.MEDIA_QUARANTINE.delete(row.original_key);
-      else if (latest.rows[0]?.original_etag === original.httpEtag && latest.rows[0]?.state !== 'uploading') return privateJson(view(latest.rows[0], await readBetaConfig(env)));
+      if (latest.rows[0]?.original_etag === original.httpEtag && latest.rows[0]?.state === 'queued') return privateJson(view(latest.rows[0], await readBetaConfig(env)));
       throw error;
     }
-    await env.MEDIA_QUARANTINE.delete(session.rows[0].object_key);
-    return privateJson({ caseId, status: 'queued' }, 202);
+    return privateJson({ caseId, status: 'queued', ...await cleanupAcceptedUpload(env, userId, session.rows[0].object_key) }, 202);
   }
   if (request.method === 'POST' && ['feedback','review'].includes(action)) {
     const input = await body(request); const message = typeof input.message === 'string' ? input.message.trim() : '';
@@ -132,13 +146,9 @@ async function routeBetaApi(request: Request, env: BetaEnv, userId: string): Pro
       if (action === 'review') await client.query(`UPDATE moderation.authenticity_beta SET review_state='requested',updated_at=now() WHERE case_id=$1`, [caseId]);
     }); return privateJson({ accepted: true }, 202);
   }
-  if (request.method === 'DELETE' || (request.method === 'POST' && action === 'cancel')) {
-    const deleting = request.method === 'DELETE';
-    if (deleting) {
-      await tombstoneBetaCases(env.DB_APP_FRESH,userId,caseId);
-      await purgeBetaMedia(env.DB_APP_FRESH,env.MEDIA_QUARANTINE,userId);
-    } else await query(env.DB_APP_FRESH, `UPDATE moderation.authenticity_beta SET state='cancelled',revision=revision+1,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE case_id=$1 AND owner_id=$2 AND deleted_at IS NULL`, [caseId,userId]);
-    return privateJson({ caseId, status: deleting?'deleted':'cancelled' });
+  if (request.method === 'POST' && action === 'cancel') {
+    await query(env.DB_APP_FRESH, `UPDATE moderation.authenticity_beta SET state='cancelled',revision=revision+1,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE case_id=$1 AND owner_id=$2 AND deleted_at IS NULL`, [caseId,userId]);
+    return privateJson({ caseId, status: 'cancelled' });
   }
   return privateJson({ error: 'not_found' }, 404);
 }

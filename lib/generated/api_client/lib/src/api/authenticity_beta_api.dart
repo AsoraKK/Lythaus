@@ -16,6 +16,7 @@ import 'package:lythaus_api_client/src/model/beta_error.dart';
 import 'package:lythaus_api_client/src/model/beta_feedback.dart';
 import 'package:lythaus_api_client/src/model/beta_submission.dart';
 import 'package:lythaus_api_client/src/model/beta_upload.dart';
+import 'package:lythaus_api_client/src/model/media_upload_bytes_response.dart';
 
 class AuthenticityBetaApi {
 
@@ -411,6 +412,7 @@ class AuthenticityBetaApi {
   /// Parameters:
   /// * [idempotencyKey]
   /// * [betaSubmission]
+  /// * [uploadTransport] - Use protected-v1 to request an authenticated same-origin upload when available. Send a bearer credential only to the exact same-origin case bytes URL. A signed R2 URL accepts the bytes without application credentials.
   /// * [cancelToken] - A [CancelToken] that can be used to cancel the operation
   /// * [headers] - Can be used to add additional headers to the request
   /// * [extras] - Can be used to add flags to the request
@@ -423,6 +425,7 @@ class AuthenticityBetaApi {
   Future<Response<BetaUpload>> createAuthenticityBetaCase({
     required String idempotencyKey,
     required BetaSubmission betaSubmission,
+    String? uploadTransport,
     CancelToken? cancelToken,
     Map<String, dynamic>? headers,
     Map<String, dynamic>? extra,
@@ -451,6 +454,10 @@ class AuthenticityBetaApi {
       validateStatus: validateStatus,
     );
 
+    final _queryParameters = <String, dynamic>{
+      if (uploadTransport != null) r'uploadTransport': encodeQueryParameter(_serializers, uploadTransport, const FullType(String)),
+    };
+
     dynamic _bodyData;
 
     try {
@@ -462,6 +469,7 @@ class AuthenticityBetaApi {
          requestOptions: _options.compose(
           _dio.options,
           _path,
+          queryParameters: _queryParameters,
         ),
         type: DioExceptionType.unknown,
         error: error,
@@ -473,6 +481,7 @@ class AuthenticityBetaApi {
       _path,
       data: _bodyData,
       options: _options,
+      queryParameters: _queryParameters,
       cancelToken: cancelToken,
       onSendProgress: onSendProgress,
       onReceiveProgress: onReceiveProgress,
@@ -821,6 +830,108 @@ class AuthenticityBetaApi {
     }
 
     return Response<BetaCaseList>(
+      data: _responseData,
+      headers: _response.headers,
+      isRedirect: _response.isRedirect,
+      requestOptions: _response.requestOptions,
+      redirects: _response.redirects,
+      statusCode: _response.statusCode,
+      statusMessage: _response.statusMessage,
+      extra: _response.extra,
+    );
+  }
+
+  /// Store image bytes for a pending case
+  /// Use the exact same-origin URL returned during protected upload admission. The signed-in case owner can retry identical bytes while the session is pending.
+  ///
+  /// Parameters:
+  /// * [caseId]
+  /// * [body]
+  /// * [cancelToken] - A [CancelToken] that can be used to cancel the operation
+  /// * [headers] - Can be used to add additional headers to the request
+  /// * [extras] - Can be used to add flags to the request
+  /// * [validateStatus] - A [ValidateStatus] callback that can be used to determine request success based on the HTTP status of the response
+  /// * [onSendProgress] - A [ProgressCallback] that can be used to get the send progress
+  /// * [onReceiveProgress] - A [ProgressCallback] that can be used to get the receive progress
+  ///
+  /// Returns a [Future] containing a [Response] with a [MediaUploadBytesResponse] as data
+  /// Throws [DioException] if API call or serialization fails
+  Future<Response<MediaUploadBytesResponse>> putAuthenticityBetaCaseBytes({
+    required String caseId,
+    required MultipartFile body,
+    CancelToken? cancelToken,
+    Map<String, dynamic>? headers,
+    Map<String, dynamic>? extra,
+    ValidateStatus? validateStatus,
+    ProgressCallback? onSendProgress,
+    ProgressCallback? onReceiveProgress,
+  }) async {
+    final _path = r'/authenticity/cases/{caseId}/bytes'.replaceAll('{' r'caseId' '}', encodeQueryParameter(_serializers, caseId, const FullType(String)).toString());
+    final _options = Options(
+      method: r'PUT',
+      headers: <String, dynamic>{
+        ...?headers,
+      },
+      extra: <String, dynamic>{
+        'secure': <Map<String, String>>[
+          {
+            'type': 'http',
+            'scheme': 'bearer',
+            'name': 'bearerAuth',
+          },
+        ],
+        ...?extra,
+      },
+      contentType: 'image/png',
+      validateStatus: validateStatus,
+    );
+
+    dynamic _bodyData;
+
+    try {
+      _bodyData = body.finalize();
+
+    } catch(error, stackTrace) {
+      throw DioException(
+         requestOptions: _options.compose(
+          _dio.options,
+          _path,
+        ),
+        type: DioExceptionType.unknown,
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+
+    final _response = await _dio.request<Object>(
+      _path,
+      data: _bodyData,
+      options: _options,
+      cancelToken: cancelToken,
+      onSendProgress: onSendProgress,
+      onReceiveProgress: onReceiveProgress,
+    );
+
+    MediaUploadBytesResponse? _responseData;
+
+    try {
+      final rawResponse = _response.data;
+      _responseData = rawResponse == null ? null : _serializers.deserialize(
+        rawResponse,
+        specifiedType: const FullType(MediaUploadBytesResponse),
+      ) as MediaUploadBytesResponse;
+
+    } catch (error, stackTrace) {
+      throw DioException(
+        requestOptions: _response.requestOptions,
+        response: _response,
+        type: DioExceptionType.unknown,
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+
+    return Response<MediaUploadBytesResponse>(
       data: _responseData,
       headers: _response.headers,
       isRedirect: _response.isRedirect,

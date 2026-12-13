@@ -1,4 +1,5 @@
 import { query, transaction, type HyperdriveBinding } from './index.ts';
+import { deleteRecoverySource } from '@lythaus/media/private-recovery';
 
 export type AlphaPurgeBucket = {
   delete(keys: string | string[]): Promise<void>;
@@ -152,6 +153,7 @@ export async function purgeAlphaMedia(
   binding: HyperdriveBinding,
   bucket: AlphaPurgeBucket | undefined,
   caseId: string | null = null,
+  recovery?: Parameters<typeof deleteRecoverySource>[0],
 ): Promise<{ pending: number; completed: number; failed: number }> {
   const rows = await query<AlphaPurgeRow & { upload_key: string | null; byte_size: string | null; storage_released_at: Date | null }>(
     binding,
@@ -162,7 +164,8 @@ export async function purgeAlphaMedia(
        LEFT JOIN media.objects o ON o.id=a.object_id
       WHERE a.deleted_at IS NOT NULL AND a.purge_state IN ('pending','blocked')
         AND ($1::uuid IS NULL OR a.case_id=$1)
-      ORDER BY a.purge_requested_at NULLS FIRST,a.updated_at
+        AND ($1::uuid IS NOT NULL OR NOT privacy.alpha_subject_has_hold(a.owner_id))
+      ORDER BY a.updated_at,a.case_id
       LIMIT 50`,
     [caseId],
   );
@@ -177,7 +180,11 @@ export async function purgeAlphaMedia(
     const keys = uniqueKeys([row.original_key, row.upload_key]);
     if (bucket && keys.length) {
       try {
-        await bucket.delete(keys);
+        for (const key of keys) {
+          if (await deleteRecoverySource(recovery, { bucket: 'quarantine', key, subjectId: row.owner_id }) === 'held') {
+            throw new Error('privacy_deletion_on_hold');
+          }
+        }
       } catch (error) {
         failed += 1;
         await query(

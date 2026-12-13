@@ -22,5 +22,15 @@ void main() {
       // TODO
     });
 
+    // String sourceCleanup
+    test('to test the property `sourceCleanup`', () async {
+      // TODO
+    });
+
+    // String purgeStatus
+    test('to test the property `purgeStatus`', () async {
+      // TODO
+    });
+
   });
 }

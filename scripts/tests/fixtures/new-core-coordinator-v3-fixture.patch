@@ -1,0 +1,154 @@
+diff --git a/apps/lythaus-public-api/tests/auth-journey.postgres.mjs b/apps/lythaus-public-api/tests/auth-journey.postgres.mjs
+index c179be333b16def110502c8368378855ec42569b..8b058e8728ee2aad42d413ad23a500ac12ff3057 100644
+--- a/apps/lythaus-public-api/tests/auth-journey.postgres.mjs
++++ b/apps/lythaus-public-api/tests/auth-journey.postgres.mjs
+@@ -1,8 +1,10 @@
+ import assert from 'node:assert/strict';
+ import { after, mock, test } from 'node:test';
++import { resolve } from 'node:path';
++import { pathToFileURL } from 'node:url';
+ import { createHash, randomBytes } from 'node:crypto';
+ import pg from 'pg';
+-import { exportJWK, exportPKCS8, generateKeyPair } from 'jose';
++import { exportJWK, exportPKCS8, generateKeyPair, SignJWT } from 'jose';
+ import * as database from '@lythaus/db';
+ import * as telemetry from '@lythaus/observability';
+ import { encryptField, hashAuthToken, hashPassword, hmacLookup, uuidv7 } from '@lythaus/security';
+@@ -15,22 +17,35 @@ if (!['localhost', '127.0.0.1'].includes(target.hostname)
+   throw new Error('Full auth journey tests require an explicitly local disposable PostgreSQL database');
+ }
+ async function withClient(work, role) {
+-  const client = new pg.Client({ connectionString, ssl: false, connectionTimeoutMillis: 5000 });
++  assert.equal(target.hostname,'127.0.0.1');
++  assert.equal(target.pathname,'/lythaus_auth_test_erasure');
++  const url = new URL(connectionString);
++  const logins = JSON.parse(process.env.ERASURE_FIXTURE_LOGINS);
++  if (role !== undefined) {
++    assert.ok(Object.hasOwn(logins,role));
++    url.username=logins[role].user;
++    url.password=logins[role].password;
++  }
++  const client = new pg.Client({ connectionString:url.href, ssl: false, connectionTimeoutMillis: 5000 });
+   await client.connect();
+   try {
+     await client.query("SET statement_timeout='5s'");
+     if (role) {
+-      assert.ok(['lythaus_runtime','lythaus_jobs','lythaus_admin'].includes(role));
+-      await client.query(`SET ROLE ${role}`);
++      const {rows:[state]}=await client.query("SELECT session_user=current_user AND session_user=$1 AND pg_has_role(current_user,$2,'USAGE') AND NOT pg_has_role(current_user,$2,'SET') AS ok",[logins[role].user,role]);
++      assert.equal(state.ok,true);
+     }
+     return await work(client);
+   }
+   finally { await client.end(); }
+ }
+ const sql = (text, values) => withClient(client => client.query(text, values));
++function bindingRole(binding) {
++  assert.ok(['lythaus_runtime','lythaus_jobs','lythaus_auth_acceptance'].includes(binding?.role), 'expected a scoped fixture binding');
++  return binding.role;
++}
+ const databaseErrors = [];
+ mock.module('@lythaus/db', { namedExports: { ...database,
+-  query: (binding, text, values) => withClient(client => client.query(text, values), binding.role).catch(error=>{
++  query: (binding, text, values) => withClient(client => client.query(text, values), bindingRole(binding)).catch(error=>{
+     databaseErrors.push({code:error.code,reason:/^[a-zA-Z0-9_:-]{1,120}$/.test(error.message)?error.message:undefined});throw error;
+   }),
+   transaction: (binding, work) => withClient(async client => {
+@@ -38,17 +53,14 @@ mock.module('@lythaus/db', { namedExports: { ...database,
+     try { const result = await work(client); await client.query('COMMIT'); return result; }
+     catch(error) { await client.query('ROLLBACK'); databaseErrors.push({ code:error.code, constraint:error.constraint,
+       reason:/^[a-zA-Z0-9_:-]{1,120}$/.test(error.message)?error.message:undefined }); throw error; }
+-  }, binding.role),
++  }, bindingRole(binding)),
+ } });
+ const logs = [];
+ mock.module('@lythaus/observability', { namedExports: { ...telemetry, logEvent: event => logs.push(event) } });
+ const { default: worker } = await import('../src/index.ts');
+-mock.module('../../lythaus-auth-acceptance-coordinator/src/access-policy.ts', { namedExports: {
+-  accessSubject: async request => {
+-    if (request.headers.get('cf-access-jwt-assertion') !== 'local-synthetic-human') throw new Error('access_required');
+-    return 'local-synthetic-human';
+-  },
+-} });
++const accessPair=await generateKeyPair('RS256',{extractable:true});
++const assertion=await new SignJWT({sub:'synthetic-human',email:'operator@example.invalid',type:'app'}).setProtectedHeader({alg:'RS256',kid:'local'}).setIssuer('https://access.fixture.invalid').setAudience('coordinator-fixture').setExpirationTime('10m').sign(accessPair.privateKey);
++const accessKeys={keys:[{...await exportJWK(accessPair.publicKey),alg:'RS256',kid:'local'}]};
+ const { default: coordinator } = await import('../../lythaus-auth-acceptance-coordinator/src/index.ts');
+ const { relayTransactionalEmailOutbox, applyTransactionalEmailLifecycle, dispatchTransactionalEmailQueueMessage } = await import('../../lythaus-jobs/src/transactional-email-runtime.ts');
+ const { privateKey, publicKey } = await generateKeyPair('ES256', { extractable: true });
+@@ -441,7 +453,8 @@ test('real coordinator + restricted PostgreSQL roles: offline synthetic contract
+   const previousFetch=globalThis.fetch;
+   const releaseSha='e'.repeat(40),version=uuidv7();
+   const publicEnv={...env,WORKER_VERSION:{id:version,tag:releaseSha},DATABASE_READINESS_TOKEN:randomBytes(32).toString('hex')};
+-  const coordinatorEnv={WORKER_VERSION:{id:uuidv7(),tag:releaseSha},DB_ADMIN_FRESH:{role:'lythaus_admin'},
++  const coordinatorEnv={WORKER_VERSION:{id:uuidv7(),tag:releaseSha},DB_ADMIN_FRESH:{role:'lythaus_auth_acceptance'},
++    ACCESS_TEAM_DOMAIN:'access.fixture.invalid',ACCESS_JWKS_URL:'https://access.fixture.invalid/keys',ACCESS_AUDIENCES:'coordinator-fixture',
+     AUTH_ACCEPTANCE_STATE_ENCRYPTION_KEY_V1:randomBytes(32).toString('base64'),DATABASE_READINESS_TOKEN:publicEnv.DATABASE_READINESS_TOKEN,
+     AUTH_ACCEPTANCE_EMAIL_BASE:`fixture-${uuidv7()}@example.invalid`,AUTH_ACCEPTANCE_PUBLIC_API_URL:'https://api.lythaus.test',
+     AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE:`fixture-${uuidv7()}@second.invalid`,
+@@ -450,6 +463,7 @@ test('real coordinator + restricted PostgreSQL roles: offline synthetic contract
+   let events=['message.delivered','message.deferred','message.bounced','message.failed','message.rejected','message.complained'];
+   const base='https://admin.lythaus.co/api/admin/production-auth-acceptance';
+   globalThis.fetch=async(url,init)=>{
++    if(String(url)==='https://access.fixture.invalid/keys') return Response.json(accessKeys);
+     if(String(url).startsWith('https://cloudflare-dns.com/dns-query'))return Response.json({Status:0,Answer:[{type:15,data:`10 ${String(url).includes('second.invalid')?'fixture.mail.protection.outlook.com':'smtp.google.com'}.`}]});
+     if(String(url).startsWith('https://api.lythaus.test/')) {
+       assert.equal(new Headers(init.headers).get('Cloudflare-Workers-Version-Overrides'),`lythaus-public-api-development="${version}"`);
+@@ -461,7 +475,7 @@ test('real coordinator + restricted PostgreSQL roles: offline synthetic contract
+     return previousFetch(url,init);
+   };
+   const call=(path,body,{service=false,method}={})=>coordinator.fetch(new Request(`${base}${path}`,{
+-    method:method??(body===undefined?'GET':'POST'),headers:{'content-type':'application/json',...(service?{'x-lythaus-readiness-token':publicEnv.DATABASE_READINESS_TOKEN}:{'cf-access-jwt-assertion':'local-synthetic-human'})},
++    method:method??(body===undefined?'GET':'POST'),headers:{'content-type':'application/json',...(service?{'x-lythaus-readiness-token':publicEnv.DATABASE_READINESS_TOKEN}:{'cf-access-jwt-assertion':assertion})},
+     ...(body===undefined?{}:{body:JSON.stringify(body)})}),coordinatorEnv);
+   const checked=async(response,status)=>{const body=await response.json();assert.equal(response.status,status,`${body.error?.code??'coordinator response'}; database codes ${JSON.stringify(databaseErrors)}`);return body;};
+   try {
+@@ -545,12 +559,12 @@ test('real coordinator + restricted PostgreSQL roles: offline synthetic contract
+     const complete=async(parameters,newPassword)=>{
+       const form=new FormData();for(const [key,value]of parameters)form.set(key,value);
+       form.set('password',newPassword);form.set('passwordConfirmation',newPassword);
+-      const response=await coordinator.fetch(new Request(`${base}/email/complete`,{method:'POST',headers:{origin:'https://admin.lythaus.co','cf-access-jwt-assertion':'local-synthetic-human'},body:form}),coordinatorEnv);
++      const response=await coordinator.fetch(new Request(`${base}/email/complete`,{method:'POST',headers:{origin:'https://admin.lythaus.co','cf-access-jwt-assertion':assertion},body:form}),coordinatorEnv);
+       if(response.status!==200)assert.fail(`Completion failed: ${response.status} ${(await response.json()).error?.code}`);
+     };
+     const completeExpired=async(parameters)=>{
+       const form=new FormData();for(const [key,value]of parameters)form.set(key,value);
+-      const response=await coordinator.fetch(new Request(`${base}/email/complete`,{method:'POST',headers:{origin:'https://admin.lythaus.co','cf-access-jwt-assertion':'local-synthetic-human'},body:form}),coordinatorEnv);
++      const response=await coordinator.fetch(new Request(`${base}/email/complete`,{method:'POST',headers:{origin:'https://admin.lythaus.co','cf-access-jwt-assertion':assertion},body:form}),coordinatorEnv);
+       if(response.status!==200)assert.fail(`Expired-link completion failed: ${response.status} ${(await response.json()).error?.code}`);
+       assert.match(await response.text(),/Expired verification link rejected/u);
+     };
+@@ -581,6 +595,33 @@ test('real coordinator + restricted PostgreSQL roles: offline synthetic contract
+     const expectedCandidate={workerName:'lythaus-public-api-development',workerVersionId:version,sourceReleaseSha:releaseSha,uploadedAt:staged,stagedAt:staged,candidateDependencies};
+     const parsedOfflineEvidence=parseRealEmailAcceptanceEvidence(offlineEvidence,releaseSha,expectedCandidate);
+     assert.equal(parsedOfflineEvidence.status,'PASSED');
++    const releaseParser=await import(pathToFileURL(resolve(process.env.CUTOVER_CONTROL_ROOT,'scripts/ci/real-email-acceptance-evidence.mjs')).href);
++    assert.equal(releaseParser.parseRealEmailAcceptanceEvidence(offlineEvidence,releaseSha,expectedCandidate).status,'PASSED');
++    const unrelated=uuidv7();
++    await sql("INSERT INTO identity.users(id,display_name) VALUES ($1,'Unrelated fixture')",[unrelated]);
++    await withClient(async client=>{
++      for(const statement of [
++        'SELECT token_hash FROM identity.email_verification_tokens LIMIT 0',
++        'SELECT * FROM identity.admin_memberships LIMIT 0',
++        'SELECT provider_message_id FROM system.transactional_email_outbox LIMIT 0',
++        'DELETE FROM system.audit_events WHERE false',
++        'SET ROLE lythaus_admin',
++      ]) await assert.rejects(client.query(statement),{code:'42501'});
++      const insert="INSERT INTO system.acceptance_audit(id,action,target_type,target_id,reason_code,correlation_id,metadata) VALUES ($1,$2,'user',$3,'AUTH_ACCEPTANCE',$4,'{}')";
++      for(const [action,user] of [['auth.acceptance.resend_cooldown_observed',unrelated],['unrelated.action',fixture]]) {
++        await assert.rejects(client.query(insert,[uuidv7(),action,user,run.acceptanceRunId]),{code:'44000'});
++      }
++      assert.equal((await client.query('SELECT id FROM system.acceptance_accounts WHERE id=$1',[unrelated])).rowCount,0);
++    },'lythaus_auth_acceptance');
++    const selected=(await sql('SELECT id FROM system.transactional_email_outbox WHERE acceptance_run_id=$1 LIMIT 1',[run.acceptanceRunId])).rows[0].id;
++    await sql('UPDATE system.transactional_email_outbox SET correlation_id=$2 WHERE id=$1',[selected,uuidv7()]);
++    try {
++      const inconsistent=await coordinator.fetch(observerRequest(),coordinatorEnv);
++      assert.notEqual(inconsistent.status,200);
++      assert.equal((await inconsistent.json()).error?.code,'acceptance_observer_state_invalid');
++    } finally {
++      await sql('UPDATE system.transactional_email_outbox SET correlation_id=$2 WHERE id=$1',[selected,run.acceptanceRunId]);
++    }
+     // This parser round-trip uses synthetic mailbox/provider evidence. It checks
+     // schema compatibility only and is never written to a live acceptance artifact.
+     events=events.filter(event=>event!=='message.complained');

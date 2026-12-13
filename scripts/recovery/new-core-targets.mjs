@@ -49,12 +49,17 @@ export async function createTarget(plan, kind, api, now=Date.now()) {
   check(created?.name===body.name && validId(created.id) && ![sourceBranch,'vqa2g2xc9wsl'].includes(created.id)
     && saved?.id===created.id && saved.name===body.name && saved.deleted_at===null
     && saved.kind==='postgresql' && saved.region?.slug===body.region && saved.deletion_protected===false,'child_readback');
+  check(saved.cluster_name===body.cluster_size && saved.replicas===body.replicas
+    && saved.has_replicas===false && saved.has_read_only_replicas===false && saved.storage_type==='gp3'
+    && saved.minimum_storage_bytes===body.storage.minimum_storage_bytes && saved.maximum_storage_bytes===body.storage.maximum_storage_bytes
+    && saved.storage_iops===body.storage.storage_iops && saved.storage_throughput_mibs===body.storage.storage_throughput_mibs,
+  'child_cost_configuration_requires_reconciliation');
   return {id:created.id,name:body.name};
 }
 
-export function privateTargetEnvironment(raw, target) {
+export function privateTargetEnvironment(raw, target, kind='r2') {
   check(validId(target?.id) && ![sourceBranch,'vqa2g2xc9wsl'].includes(target.id)
-    && /^clean-r2-\d{8}-a$/.test(target.name),'logical_child');
+    && ['native','r2'].includes(kind) && new RegExp('^clean-'+kind+'-\\d{8}-a$').test(target.name),'logical_child');
   const parsed=branchQualifiedDatabaseTarget(raw),url=new URL(raw);
   check(parsed.branchId===target.id && parsed.sqlDatabaseName==='postgres' && parsed.originFingerprint===origin
     && /^[a-z_][a-z0-9_]{0,62}$/.test(parsed.role) && !!url.password,'connection');

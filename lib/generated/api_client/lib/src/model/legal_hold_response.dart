@@ -3,6 +3,7 @@
 //
 
 // ignore_for_file: unused_element
+import 'package:lythaus_api_client/src/model/legal_hold_response_recovery_copies.dart';
 import 'package:built_value/built_value.dart';
 import 'package:built_value/serializer.dart';
 
@@ -14,6 +15,7 @@ part 'legal_hold_response.g.dart';
 /// * [id]
 /// * [subjectId]
 /// * [active]
+/// * [recoveryCopies]
 @BuiltValue()
 abstract class LegalHoldResponse implements Built<LegalHoldResponse, LegalHoldResponseBuilder> {
   @BuiltValueField(wireName: r'id')
@@ -24,6 +26,9 @@ abstract class LegalHoldResponse implements Built<LegalHoldResponse, LegalHoldRe
 
   @BuiltValueField(wireName: r'active')
   bool get active;
+
+  @BuiltValueField(wireName: r'recoveryCopies')
+  LegalHoldResponseRecoveryCopies? get recoveryCopies;
 
   LegalHoldResponse._();
 
@@ -65,6 +70,13 @@ class _$LegalHoldResponseSerializer implements PrimitiveSerializer<LegalHoldResp
       object.active,
       specifiedType: const FullType(bool),
     );
+    if (object.recoveryCopies != null) {
+      yield r'recoveryCopies';
+      yield serializers.serialize(
+        object.recoveryCopies,
+        specifiedType: const FullType.nullable(LegalHoldResponseRecoveryCopies),
+      );
+    }
   }
 
   @override
@@ -108,6 +120,14 @@ class _$LegalHoldResponseSerializer implements PrimitiveSerializer<LegalHoldResp
             specifiedType: const FullType(bool),
           ) as bool;
           result.active = valueDes;
+          break;
+        case r'recoveryCopies':
+          final valueDes = serializers.deserialize(
+            value,
+            specifiedType: const FullType.nullable(LegalHoldResponseRecoveryCopies),
+          ) as LegalHoldResponseRecoveryCopies?;
+          if (valueDes == null) continue;
+          result.recoveryCopies.replace(valueDes);
           break;
         default:
           unhandled.add(key);

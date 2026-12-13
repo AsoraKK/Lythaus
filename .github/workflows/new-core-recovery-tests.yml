@@ -27,11 +27,20 @@ jobs:
       - run: npm ci --prefix scripts/recovery --ignore-scripts --no-audit --no-fund
       - name: Verify policy, inventory and deployment review contracts
         run: node --test scripts/tests/one-cutover-recovery*.test.mjs scripts/tests/new-core-recovery-authority.test.mjs
+      - name: Verify private object generation readback on disposable R2
+        run: node --test scripts/recovery/new-core-object-version-reader.test.mjs scripts/recovery/disposable-postgres-image.test.mjs
+      - name: Acquire the pinned PostgreSQL 17 image before starting the fixture
+        id: postgres
+        run: |
+          image=$(node scripts/recovery/disposable-postgres-image.mjs)
+          printf 'image=%s\n' "$image" >> "$GITHUB_OUTPUT"
       - name: Round-trip an encrypted synthetic dump over local TLS
+        env:
+          POSTGRES_IMAGE: ${{ steps.postgres.outputs.image }}
         run: |
           set -euo pipefail
-          docker run --rm --network none --user postgres --read-only --tmpfs /tmp:rw,mode=1777 \
+          docker run --pull=never --rm --network none --user postgres --read-only --tmpfs /tmp:rw,mode=1777 \
             --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/repo,readonly" \
             --mount "type=bind,src=$(command -v node),dst=/usr/local/bin/node,readonly" \
             --workdir /repo --env RECOVERY_TEST_PG_BIN=/usr/lib/postgresql/17/bin \
-            --entrypoint /usr/local/bin/node postgres:17 --test scripts/recovery/new-core-recovery.test.mjs
+            --entrypoint /usr/local/bin/node "$POSTGRES_IMAGE" --test scripts/recovery/new-core-recovery.test.mjs

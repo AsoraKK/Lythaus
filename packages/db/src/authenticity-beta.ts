@@ -1,4 +1,6 @@
 import { query, transaction, type HyperdriveBinding } from './index.ts';
+import { deleteRecoverySource } from '@lythaus/media/private-recovery';
+import { betaDisplayStorageKey } from '../../authenticity/src/beta.ts';
 import type { EnvBindings } from '../../cloudflare-env/src/index.ts';
 
 export async function reconcileBetaCost(binding: HyperdriveBinding, input: {caseId:string;actorId:string;evidenceSha256:string;billedCostUsd:number;attemptIds:string[];allChargesFinal:boolean}): Promise<void> {
@@ -39,18 +41,43 @@ export async function tombstoneBetaCases(binding: HyperdriveBinding, ownerId: st
   });
 }
 
-export async function purgeBetaMedia(binding: HyperdriveBinding, bucket: EnvBindings['MEDIA_QUARANTINE'], ownerId: string | null = null): Promise<number> {
-  if (!bucket) throw new Error('beta_purge_unavailable');
-  const cases=await query<{case_id:string;owner_id:string;original_key:string;object_id:string|null;expected_bytes:string}>(binding,`SELECT b.case_id,b.owner_id,b.original_key,b.object_id,s.expected_bytes FROM moderation.authenticity_beta b JOIN media.upload_sessions s ON s.id=b.upload_session_id WHERE b.deleted_at IS NOT NULL AND b.purged_at IS NULL AND ($1::uuid IS NULL OR b.owner_id=$1) ORDER BY b.deleted_at LIMIT 50`,[ownerId]);
-  for(const row of cases.rows){
-    await bucket.delete([row.original_key,`quarantine/${row.owner_id}/${row.case_id}`,`beta-display/${row.owner_id}/${row.case_id}.png`]);
+export async function purgeBetaMedia(binding: HyperdriveBinding, bucket: EnvBindings['MEDIA_QUARANTINE'], ownerId: string | null = null, recovery?: Parameters<typeof deleteRecoverySource>[0]): Promise<number> {
+  type BetaSourceCase = {case_id:string;owner_id:string;original_key:string;object_id:string|null;expected_bytes:string;upload_key:string};
+  const cases=await query<BetaSourceCase>(binding,`SELECT b.case_id,b.owner_id,b.original_key,b.object_id,s.expected_bytes,s.object_key AS upload_key FROM moderation.authenticity_beta b JOIN media.upload_sessions s ON s.id=b.upload_session_id WHERE b.deleted_at IS NOT NULL AND b.purged_at IS NULL AND ($1::uuid IS NULL OR b.owner_id=$1) AND NOT privacy.beta_subject_has_hold(b.owner_id) ORDER BY b.updated_at,b.case_id LIMIT 50`,[ownerId]);
+  const purgeCase = async (row: BetaSourceCase) => {
+    if (!bucket) throw new Error('beta_purge_unavailable');
+    const keys = new Set([row.original_key, row.upload_key]);
+    if (row.original_key.endsWith('/g1')) {
+      const attempts = await query<{id:string}>(binding, "SELECT id FROM moderation.authenticity_beta_steps WHERE case_id=$1 AND step='safe'", [row.case_id]);
+      for (const attempt of attempts.rows) {
+        const key = betaDisplayStorageKey(row.owner_id,row.case_id,row.original_key,attempt.id);
+        if (!key) throw new Error('beta_display_generation_unverified');
+        keys.add(key);
+      }
+    } else {
+      keys.add(`beta-display/${row.owner_id}/${row.case_id}.png`);
+    }
+    for (const key of keys) {
+      const hold = await query<{ active: boolean }>(binding, 'SELECT privacy.beta_subject_has_hold($1) AS active', [row.owner_id]);
+      if (hold.rows[0]?.active !== false) return;
+      if (await deleteRecoverySource(recovery, {bucket:'quarantine', key, subjectId:row.owner_id}) === 'held') return;
+    }
     await transaction(binding,async client=>{
-      const changed=await client.query<{storage_reserved_bytes:string;display_bytes:string}>(`UPDATE moderation.authenticity_beta b SET purged_at=now() WHERE b.case_id=$1 AND b.purged_at IS NULL AND b.deleted_at<now()-interval '5 minutes' AND EXISTS(SELECT 1 FROM media.upload_sessions s WHERE s.id=b.upload_session_id AND s.expires_at<now()-interval '5 minutes') RETURNING storage_reserved_bytes,display_bytes`,[row.case_id]);
+      const changed=await client.query<{storage_reserved_bytes:string;display_bytes:string}>(`UPDATE moderation.authenticity_beta b SET purged_at=now() WHERE b.case_id=$1 AND b.purged_at IS NULL AND NOT privacy.beta_subject_has_hold(b.owner_id) AND b.deleted_at<now()-interval '5 minutes' AND EXISTS(SELECT 1 FROM media.upload_sessions s WHERE s.id=b.upload_session_id AND s.expires_at<now()-interval '5 minutes') RETURNING storage_reserved_bytes,display_bytes`,[row.case_id]);
       if(changed.rowCount) {
         await client.query(`UPDATE media.storage_ledger SET bytes_reserved=greatest(0,bytes_reserved-$2),bytes_approved=greatest(0,bytes_approved-$3),object_count=greatest(0,object_count-$4),last_reconciled_at=now() WHERE user_id=$1`,[row.owner_id,Number(changed.rows[0].storage_reserved_bytes),Number(changed.rows[0].display_bytes)+(row.object_id?Number(row.expected_bytes):0),row.object_id?1:0]);
         await client.query(`SELECT privacy.remove_beta_location($1,$2)`,[row.owner_id,row.case_id]);
       }
     });
+  };
+  for (const row of cases.rows) {
+    if (!ownerId) await query(binding,
+      'UPDATE moderation.authenticity_beta SET updated_at=clock_timestamp() WHERE case_id=$1 AND purged_at IS NULL', [row.case_id]);
+    try {
+      await purgeCase(row);
+    } catch (error) {
+      if (ownerId) throw error;
+    }
   }
   const pending=await query<{count:string}>(binding,`SELECT count(*)::text AS count FROM moderation.authenticity_beta WHERE deleted_at IS NOT NULL AND purged_at IS NULL AND ($1::uuid IS NULL OR owner_id=$1)`,[ownerId]);
   return Number(pending.rows[0].count);

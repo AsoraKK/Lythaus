@@ -7,6 +7,13 @@ on:
         description: Also verify the protected intended human and production diagnostic prerequisites
         type: boolean
         default: false
+      subject_database_target:
+        description: Database inspected by the optional protected identity check
+        type: choice
+        options:
+          - lythaus-core
+          - lythaus-new-core
+        default: lythaus-core
       health_denial_correlation:
         description: Optional opaque reference from the ordinary production Admin health response
         type: string
@@ -73,6 +80,7 @@ jobs:
       - name: Verify the diagnostic inputs in place without staging a candidate
         if: inputs.inspect_subject_recovery == true && inputs.health_denial_correlation == '' && inputs.health_observed_before_utc == ''
         env:
+          SUBJECT_DATABASE_TARGET: ${{ inputs.subject_database_target }}
           EXPECTED_DIAGNOSTIC_HUMAN_EMAIL: ${{ secrets.LYTHAUS_NEW_CORE_OWNER_EMAIL }}
           RELEASE_SHA: ${{ github.sha }}
           CLOUDFLARE_ACCOUNT_ID: e5b7ae46e04698f507b7e4b3d4ef1af0
@@ -83,7 +91,14 @@ jobs:
           PSCALE_BRANCH_NAME: main
           PRODUCT_INTEGRITY_ACCESS_TEAM_DOMAIN: ${{ vars.PRODUCT_INTEGRITY_ACCESS_TEAM_DOMAIN }}
           EXPECTED_ADMIN_API_AUDIENCE_SNAPSHOT: cee241b59a461d2c0199404312504688a92949276b74b1a2364464bf8554810c
-        run: node --experimental-strip-types scripts/ci/prepare-subject-diagnostic-policy.mjs --inspect
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$SUBJECT_DATABASE_TARGET" in
+            lythaus-core) node --experimental-strip-types scripts/ci/prepare-subject-diagnostic-policy.mjs --inspect ;;
+            lythaus-new-core) node --experimental-strip-types scripts/ci/prepare-subject-diagnostic-policy.mjs --inspect-new-core ;;
+            *) exit 1 ;;
+          esac
       - name: Trace one ordinary Admin health response using aggregate metadata
         if: inputs.health_denial_correlation != '' || inputs.health_observed_before_utc != ''
         env:

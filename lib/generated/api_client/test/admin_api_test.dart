@@ -150,6 +150,8 @@ void main() {
 
     // List active and released legal holds
     //
+    // Each item includes protected, pending and irrecoverable recovery-copy counts when available. The recoveryCopies field is null when the counts are unavailable.
+    //
     //Future<AdminItems> adminLegalHoldsList() async
     test('test adminLegalHoldsList', () async {
       // TODO
@@ -202,6 +204,13 @@ void main() {
     //
     //Future<AdminItems> adminPrivacyRequestsList() async
     test('test adminPrivacyRequestsList', () async {
+      // TODO
+    });
+
+    // Read privacy request and active legal hold counts
+    //
+    //Future<AdminPrivacySummary> adminPrivacySummary() async
+    test('test adminPrivacySummary', () async {
       // TODO
     });
 

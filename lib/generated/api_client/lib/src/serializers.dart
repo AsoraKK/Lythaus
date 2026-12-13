@@ -43,6 +43,7 @@ import 'package:lythaus_api_client/src/model/admin_overview.dart';
 import 'package:lythaus_api_client/src/model/admin_overview_gaps.dart';
 import 'package:lythaus_api_client/src/model/admin_overview_metrics.dart';
 import 'package:lythaus_api_client/src/model/admin_overview_providers.dart';
+import 'package:lythaus_api_client/src/model/admin_privacy_summary.dart';
 import 'package:lythaus_api_client/src/model/admin_user.dart';
 import 'package:lythaus_api_client/src/model/admin_user_deletion_response.dart';
 import 'package:lythaus_api_client/src/model/admin_user_detail200_response.dart';
@@ -170,6 +171,7 @@ import 'package:lythaus_api_client/src/model/legacy_appeal_vote_response.dart';
 import 'package:lythaus_api_client/src/model/legacy_refresh_token_request.dart';
 import 'package:lythaus_api_client/src/model/legal_hold_create.dart';
 import 'package:lythaus_api_client/src/model/legal_hold_response.dart';
+import 'package:lythaus_api_client/src/model/legal_hold_response_recovery_copies.dart';
 import 'package:lythaus_api_client/src/model/media_upload_bytes_response.dart';
 import 'package:lythaus_api_client/src/model/media_upload_finalise_response.dart';
 import 'package:lythaus_api_client/src/model/media_upload_session_create_request.dart';
@@ -355,6 +357,7 @@ part 'serializers.g.dart';
   AdminOverviewGaps,
   AdminOverviewMetrics,
   AdminOverviewProviders,
+  AdminPrivacySummary,
   AdminUser,
   AdminUserDeletionResponse,
   AdminUserDetail200Response,
@@ -482,6 +485,7 @@ part 'serializers.g.dart';
   LegacyRefreshTokenRequest,
   LegalHoldCreate,
   LegalHoldResponse,
+  LegalHoldResponseRecoveryCopies,
   MediaUploadBytesResponse,
   MediaUploadFinaliseResponse,
   MediaUploadSessionCreateRequest,

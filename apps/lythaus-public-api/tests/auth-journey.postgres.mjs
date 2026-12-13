@@ -15,11 +15,20 @@ if (!['localhost', '127.0.0.1'].includes(target.hostname)
   throw new Error('Full auth journey tests require an explicitly local disposable PostgreSQL database');
 }
 async function withClient(work, role) {
-  const client = new pg.Client({ connectionString, ssl: false, connectionTimeoutMillis: 5000 });
+  const url = new URL(connectionString);
+  const fixtureLogin = target.pathname === '/lythaus_auth_test_erasure' && role
+    ? JSON.parse(process.env.ERASURE_FIXTURE_LOGINS ?? '{}')[role] : undefined;
+  if (fixtureLogin) {
+    url.username = fixtureLogin.user;
+    url.password = fixtureLogin.password;
+  }
+  const client = new pg.Client({ connectionString: url.href, ssl: false, connectionTimeoutMillis: 5000 });
   await client.connect();
   try {
     await client.query("SET statement_timeout='5s'");
-    if (role) {
+    if (fixtureLogin) {
+      assert.equal((await client.query('SELECT session_user = $1 AND current_user = $1 AS matched', [fixtureLogin.user])).rows[0].matched, true);
+    } else if (role) {
       assert.ok(['lythaus_runtime','lythaus_jobs','lythaus_admin'].includes(role));
       await client.query(`SET ROLE ${role}`);
     }
@@ -633,6 +642,7 @@ test('legacy mailbox setup preserves the original user and restricted/unknown in
   assert.ok(mail.subject.includes('Verify'));
   const password='synthetic recovered passphrase';
   await expectStatus(await request('email/verify',{token:tokenOf(mail),password}),200);
+  assert.equal((await sql('SELECT status FROM identity.users WHERE id=$1',[id])).rows[0].status,'active');
   const login=await expectStatus(await request('email',{mode:'login',email,password}),200);
   assert.equal((await expectStatus(await request('userinfo',undefined,{access:login.accessToken}),200)).id,id);
   for(const olderPassword of ['olderpass12!','olderpass123!','olderpass1234!']) {

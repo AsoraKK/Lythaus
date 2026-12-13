@@ -6,6 +6,7 @@ export interface EnvBindings {
   MEDIA_QUARANTINE?: R2Bucket;
   MEDIA_APPROVED?: R2Bucket;
   PRIVATE_EXPORTS?: R2Bucket;
+  ERASURE_RECOVERY?: ServiceBinding;
   AUDIT_ARCHIVE?: R2Bucket;
   MODERATION_QUEUE?: Queue;
   FEED_QUEUE?: Queue;

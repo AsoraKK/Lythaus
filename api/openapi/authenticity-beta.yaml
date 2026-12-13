@@ -110,6 +110,7 @@
           }
         ],
         "parameters": [
+          {"name": "uploadTransport", "in": "query", "description": "Use protected-v1 to request an authenticated same-origin upload when available. Send a bearer credential only to the exact same-origin case bytes URL. A signed R2 URL accepts the bytes without application credentials.", "schema": {"type": "string", "enum": ["protected-v1"]}},
           {
             "name": "Idempotency-Key",
             "in": "header",
@@ -473,6 +474,28 @@
               }
             }
           }
+        }
+      }
+    },
+    "/authenticity/cases/{caseId}/bytes": {
+      "put": {
+        "operationId": "putAuthenticityBetaCaseBytes",
+        "summary": "Store image bytes for a pending case",
+        "description": "Use the exact same-origin URL returned during protected upload admission. The signed-in case owner can retry identical bytes while the session is pending.",
+        "tags": ["AuthenticityBeta"],
+        "security": [{"bearerAuth": []}],
+        "parameters": [{"name": "caseId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}],
+        "requestBody": {"required": true, "content": {"image/png": {"schema": {"type": "string", "format": "binary"}}, "image/jpeg": {"schema": {"type": "string", "format": "binary"}}}},
+        "responses": {
+          "201": {"description": "The verified upload is in private quarantine.", "content": {"application/json": {"schema": {"$ref": "./product-integrity.yaml#/components/schemas/MediaUploadBytesResponse"}}}},
+          "400": {"description": "Image bytes failed size, checksum or type verification."},
+          "401": {"description": "Authentication required."},
+          "404": {"description": "Case unavailable."},
+          "409": {"description": "The session is no longer eligible to receive bytes."},
+          "413": {"description": "Upload exceeds the reserved size."},
+          "415": {"description": "The declared content type differs from the session."},
+          "429": {"description": "Admission is paused."},
+          "503": {"description": "Private storage is unavailable."}
         }
       }
     },
@@ -2233,6 +2256,8 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "sourceCleanup": {"type": "string", "enum": ["pending"]},
+          "purgeStatus": {"type": "string", "enum": ["pending", "completed"]},
           "caseId": {
             "type": "string",
             "format": "uuid"

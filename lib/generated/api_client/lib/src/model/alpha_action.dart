@@ -3,6 +3,7 @@
 //
 
 // ignore_for_file: unused_element
+import 'package:built_collection/built_collection.dart';
 import 'package:built_value/built_value.dart';
 import 'package:built_value/serializer.dart';
 
@@ -14,6 +15,8 @@ part 'alpha_action.g.dart';
 /// * [caseId]
 /// * [status]
 /// * [accepted]
+/// * [sourceCleanup]
+/// * [purgeStatus]
 @BuiltValue()
 abstract class AlphaAction implements Built<AlphaAction, AlphaActionBuilder> {
   @BuiltValueField(wireName: r'caseId')
@@ -24,6 +27,14 @@ abstract class AlphaAction implements Built<AlphaAction, AlphaActionBuilder> {
 
   @BuiltValueField(wireName: r'accepted')
   bool? get accepted;
+
+  @BuiltValueField(wireName: r'sourceCleanup')
+  AlphaActionSourceCleanupEnum? get sourceCleanup;
+  // enum sourceCleanupEnum {  pending,  };
+
+  @BuiltValueField(wireName: r'purgeStatus')
+  AlphaActionPurgeStatusEnum? get purgeStatus;
+  // enum purgeStatusEnum {  pending,  completed,  blocked,  };
 
   AlphaAction._();
 
@@ -67,6 +78,20 @@ class _$AlphaActionSerializer implements PrimitiveSerializer<AlphaAction> {
       yield serializers.serialize(
         object.accepted,
         specifiedType: const FullType(bool),
+      );
+    }
+    if (object.sourceCleanup != null) {
+      yield r'sourceCleanup';
+      yield serializers.serialize(
+        object.sourceCleanup,
+        specifiedType: const FullType(AlphaActionSourceCleanupEnum),
+      );
+    }
+    if (object.purgeStatus != null) {
+      yield r'purgeStatus';
+      yield serializers.serialize(
+        object.purgeStatus,
+        specifiedType: const FullType(AlphaActionPurgeStatusEnum),
       );
     }
   }
@@ -113,6 +138,20 @@ class _$AlphaActionSerializer implements PrimitiveSerializer<AlphaAction> {
           ) as bool;
           result.accepted = valueDes;
           break;
+        case r'sourceCleanup':
+          final valueDes = serializers.deserialize(
+            value,
+            specifiedType: const FullType(AlphaActionSourceCleanupEnum),
+          ) as AlphaActionSourceCleanupEnum;
+          result.sourceCleanup = valueDes;
+          break;
+        case r'purgeStatus':
+          final valueDes = serializers.deserialize(
+            value,
+            specifiedType: const FullType(AlphaActionPurgeStatusEnum),
+          ) as AlphaActionPurgeStatusEnum;
+          result.purgeStatus = valueDes;
+          break;
         default:
           unhandled.add(key);
           unhandled.add(value);
@@ -140,4 +179,34 @@ class _$AlphaActionSerializer implements PrimitiveSerializer<AlphaAction> {
     );
     return result.build();
   }
+}
+
+class AlphaActionSourceCleanupEnum extends EnumClass {
+
+  @BuiltValueEnumConst(wireName: r'pending')
+  static const AlphaActionSourceCleanupEnum pending = _$alphaActionSourceCleanupEnum_pending;
+
+  static Serializer<AlphaActionSourceCleanupEnum> get serializer => _$alphaActionSourceCleanupEnumSerializer;
+
+  const AlphaActionSourceCleanupEnum._(String name): super(name);
+
+  static BuiltSet<AlphaActionSourceCleanupEnum> get values => _$alphaActionSourceCleanupEnumValues;
+  static AlphaActionSourceCleanupEnum valueOf(String name) => _$alphaActionSourceCleanupEnumValueOf(name);
+}
+
+class AlphaActionPurgeStatusEnum extends EnumClass {
+
+  @BuiltValueEnumConst(wireName: r'pending')
+  static const AlphaActionPurgeStatusEnum pending = _$alphaActionPurgeStatusEnum_pending;
+  @BuiltValueEnumConst(wireName: r'completed')
+  static const AlphaActionPurgeStatusEnum completed = _$alphaActionPurgeStatusEnum_completed;
+  @BuiltValueEnumConst(wireName: r'blocked')
+  static const AlphaActionPurgeStatusEnum blocked = _$alphaActionPurgeStatusEnum_blocked;
+
+  static Serializer<AlphaActionPurgeStatusEnum> get serializer => _$alphaActionPurgeStatusEnumSerializer;
+
+  const AlphaActionPurgeStatusEnum._(String name): super(name);
+
+  static BuiltSet<AlphaActionPurgeStatusEnum> get values => _$alphaActionPurgeStatusEnumValues;
+  static AlphaActionPurgeStatusEnum valueOf(String name) => _$alphaActionPurgeStatusEnumValueOf(name);
 }

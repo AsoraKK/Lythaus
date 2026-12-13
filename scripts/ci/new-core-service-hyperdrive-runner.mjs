@@ -3,8 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { githubRead } from './planetscale-native-restore-evidence.mjs';
 import { planetScaleServiceTokenAuthorizationHeader } from '../planetscale/service-token-auth.mjs';
 import { branchQualifiedDatabaseTarget } from './planetscale-0021-target-identity.mjs';
-import { readReviewedProviderLogin, verifyProviderPrimary } from './new-core-managed-production-roles.mjs';
-import { transition } from './new-core-unbound-source.mjs';
+import { destination, readReviewedProviderLogin, verifyProviderPrimary } from './new-core-managed-production-roles.mjs';
 import { checkTokenPermission } from './isolated-credential-provider.mjs';
 import { TARGET } from './lythaus-new-core-isolation-review.mjs';
 import { attachments, caId, check, CheckFailure } from './new-core-admin-hyperdrive-inventory.mjs';
@@ -40,7 +39,6 @@ export async function run(env,mode,dependencies = {}) {
     const pin = servicePin(gate.role), token = env.CLOUDFLARE_API_TOKEN;
     const api = makeApi(token,gate.role);
     const auth = authorize(env.PLANETSCALE_API_TOKEN);
-    const {destination} = transition;
     const rolePin = gate.role==='coordinator'?coordinatorServicePin():destination.managedProductionRoles['lythaus_'+gate.role];
     const absent = plan => {
       const proposal = gate.role==='coordinator'?plan.coordinatorPlan:plan.proposals.find(p=>p.name===pin.name);

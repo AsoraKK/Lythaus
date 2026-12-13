@@ -10,7 +10,10 @@ import { test } from 'node:test';
 import { generateIdentity, identityToRecipient } from 'age-encryption';
 import { encryptSnapshot, recoverSnapshot, retrieveFromR2, source, uploadOnce } from './new-core-archive.mjs';
 import { createTarget, privateTargetEnvironment, restoreInOneTransaction, targetBodies } from './new-core-targets.mjs';
-import { captureNewCore, dumpFromSnapshot, qualifyTemporaryReader, readSnapshot } from './new-core-snapshot.mjs';
+import { captureNewCore, dumpFromSnapshot, qualifyTemporaryReader, readSnapshot, snapshotManifestFields, verifyRestoredInventory } from './new-core-snapshot.mjs';
+import { APPROVED_MIGRATIONS } from '../ci/planetscale-migration-manifest.mjs';
+import { APPLICATION_SCHEMAS } from '../ci/product-integrity-schema-contract.mjs';
+import { restoreLogicalArchive } from './new-core-logical-restore.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 const now=Date.parse('2026-12-10T17:31:00.000Z');
@@ -21,7 +24,9 @@ const plan={windowStart:'2026-12-10T17:30:00.000Z',windowEnd:'2026-12-10T19:30:0
   budget:{status:'WITHIN_PROPOSED_CEILING',ceilingUsd:10,totalUpperUsd:8.1},
   targets:['native','r2'].map(k=>({name:'clean-'+k+'-20261210-a',region:'eu-central',cluster:'PS_5_AWS_ARM',replicas:0,
     minimumStorageGiB:26,maximumStorageGiB:26,iops:3000,throughputMiBs:125}))};
-const child={name:plan.targets[1].name,id:'synthetic012',deleted_at:null,kind:'postgresql',region:{slug:'eu-central'},deletion_protected:false};
+const child={name:plan.targets[1].name,id:'synthetic012',deleted_at:null,kind:'postgresql',region:{slug:'eu-central'},deletion_protected:false,
+  cluster_name:'PS_5_AWS_ARM',replicas:0,has_replicas:false,has_read_only_replicas:false,storage_type:'gp3',
+  minimum_storage_bytes:26*2**30,maximum_storage_bytes:26*2**30,storage_iops:3000,storage_throughput_mibs:125};
 const uri='postgresql://fixture_owner.synthetic012:synthetic@aws-eu-central-1-2.pg.psdb.cloud:5432/postgres?sslmode=verify-full';
 const key='held/new-core/fixture/archive.age';
 const href='https://e5b7ae46e04698f507b7e4b3d4ef1af0.eu.r2.cloudflarestorage.com/lythaus-cutover-recovery-eu/'+key+
@@ -53,11 +58,25 @@ test('uncertain creates reconcile once without repeating the POST',async()=>{
   let read=0;
   assert.deepEqual(await createTarget(plan,'r2',{getByName:async()=>++read===1?null:child,create:async()=>child},now),{id:child.id,name:child.name});
 });
+test('a provider-created child outside the quoted configuration stops after one creation',async()=>{
+  for(const drift of [{cluster_name:'PS_10_AWS_ARM'},{replicas:1},{has_read_only_replicas:true},{storage_type:'io2'},
+    {minimum_storage_bytes:20*2**30},{maximum_storage_bytes:32*2**30},{storage_iops:6000},{storage_throughput_mibs:undefined}]){
+    let reads=0,posts=0;
+    await assert.rejects(createTarget(plan,'r2',{getByName:async()=>++reads===1?null:{...child,...drift},
+      create:async()=>{posts++;return child;}},now),/child_cost_configuration/);
+    assert.equal(posts,1);
+    assert.equal(reads,2);
+  }
+});
 test('only pinned branch-qualified TLS target is eligible for SQL',()=>{
   assert.equal(privateTargetEnvironment(uri,child).PGSSLMODE,'verify-full');
   for(const bad of [uri.replace('synthetic012','xwkb9quljkzd'),uri.replace('verify-full','require'),uri.replace('5432','6432'),
     uri.replace('aws-eu-central','wrong-host'),uri.replace('/postgres?','/another?')]) assert.throws(()=>privateTargetEnvironment(bad,child));
   assert.throws(()=>privateTargetEnvironment(uri,{...child,id:'vqa2g2xc9wsl'}));
+  const native={...child,name:plan.targets[0].name};
+  assert.equal(privateTargetEnvironment(uri,native,'native').branchId,child.id);
+  assert.throws(()=>privateTargetEnvironment(uri,native));
+  assert.throws(()=>privateTargetEnvironment(uri,child,'native'));
 });
 test('source capture rejects a disposable or old branch before opening a connection',async()=>{
   for (const raw of [uri,uri.replace('synthetic012','vqa2g2xc9wsl'),uri.replace('synthetic012','xwkb9quljkzd')])
@@ -141,8 +160,29 @@ test('real PG17 dump, hosted-read adapter, age decryption and guarded isolated t
       const cfg='-h 127.0.0.1 -p '+port+sockets+' -c cluster_name=fixture-synthetic012-primary -c ssl=on -c ssl_cert_file=../cert.pem -c ssl_key_file=../key.pem -c log_min_error_statement=panic';
       pg('pg_ctl',['-D',data,'-l',join(dir,'server.log'),'-o',cfg,'-w','start']);
       query('create database recovery_source');
-      query("create schema identity; create table identity.fixture(id int primary key,value bytea not null); insert into identity.fixture values(1,decode('abcd','hex'));",'recovery_source');
-      const src={role:'fixture_owner',branch:child.id,database:'recovery_source',schemas:['identity']};
+      query(APPLICATION_SCHEMAS.map(s=>'create schema '+s+';').join('\n')+`
+        create table identity.fixture(id int primary key,value bytea not null);
+        create sequence identity.fixture_seq owned by identity.fixture.id;
+        create function identity.fixture_trigger() returns trigger language plpgsql as 'begin return new; end';
+        create trigger keep_fixture before update on identity.fixture for each row execute function identity.fixture_trigger();
+        create function identity.fixture_read(int) returns int language sql as 'select $1';
+        create function identity.fixture_read(text) returns text language sql as 'select $1';
+        insert into identity.fixture values(1,decode('abcd','hex'));
+        create table identity.users(id int primary key,status text,deleted_at timestamptz);
+        create table identity.admin_memberships(user_id int references identity.users,role text,active boolean,revoked_at timestamptz,access_subject_hmac bytea);
+        create table identity.email_credentials(user_id int references identity.users);
+        create table identity.provider_links(user_id int references identity.users);
+        create table system.feature_flags(flag_key text,enabled boolean);
+        create table system.audit_events(action text,actor_id int,target_type text,target_id int);
+        create table system.schema_migrations(version text primary key,checksum text not null);
+        insert into system.schema_migrations values ${APPROVED_MIGRATIONS.map(m=>"('"+m.name+"','"+m.appliedSha256+"')").join(',')};
+        create table privacy.legal_holds(id int primary key,active boolean not null);
+        insert into privacy.legal_holds values(1,true),(2,false);
+        insert into identity.users values(1,'locked',null);
+        insert into identity.admin_memberships values(1,'administrator',true,null,decode(repeat('ab',32),'hex'));
+        insert into system.feature_flags values('identity.first_admin_bootstrap_consumed',true);
+        insert into system.audit_events values('identity.first_admin_bootstrapped',1,'admin_membership',1);`,'recovery_source');
+      const src={role:'fixture_owner',branch:child.id,database:'recovery_source',schemas:APPLICATION_SCHEMAS};
       const reader=new pgClient.Client({host:local.PGHOST,port,user:local.PGUSER,password,database:src.database,
         ssl:{rejectUnauthorized:true,ca:readFileSync(local.PGSSLROOTCERT)}});
       let captured;
@@ -154,10 +194,21 @@ test('real PG17 dump, hosted-read adapter, age decryption and guarded isolated t
           return dumpFromSnapshot({pgBin:bin,environment:{...local,PGDATABASE:src.database},snapshot,schemas:src.schemas});
         });
       } finally { await reader.end(); }
-      assert.equal(captured.tables,1);
+      assert.equal(captured.tables,9);
+      const facts=captured.databaseFacts;
+      assert.match(facts.schemaSha256,/^[a-f0-9]{64}$/);
+      assert.match(facts.aclSha256,/^[a-f0-9]{64}$/);
+      assert.deepEqual(facts,{schemaSha256:facts.schemaSha256,aclSha256:facts.aclSha256,
+        totalMemberships:1,activeAdministrators:1,completionEvents:1,consumedLatches:1,
+        activeHolds:1,migrationsVerified:22,foreignKeys:3,enrollmentPreserved:true});
       assert.equal(query("SELECT encode(value,'hex') FROM identity.fixture WHERE id=1",src.database),'eeee');
       const {dump}=captured;
       const input=material(dump), identity=await generateIdentity();
+      assert.throws(()=>snapshotManifestFields(captured,'reviewed-unheld'),/manifest_hold_classification/);
+      const fields=snapshotManifestFields(captured,'held-or-unclassified');
+      assert.equal(Object.hasOwn(fields,'dump'),false);
+      assert.throws(()=>snapshotManifestFields({...captured,dumpSha256:sha('different')},'held-or-unclassified'),/manifest_source/);
+      Object.assign(input.manifest,fields);
       const {ciphertext,receipt}=await encryptSnapshot(input,await identityToRecipient(identity));
       const pin={...receipt,key,version:'pg-fixture'};
       const archive=await recoverSnapshot(pin,identity,p=>retrieveFromR2(p,href,async()=>({version:p.version,bytes:p.bytes}),
@@ -167,9 +218,84 @@ test('real PG17 dump, hosted-read adapter, age decryption and guarded isolated t
       const load=(target=child,connectionString=uri)=>restoreInOneTransaction({...archive,target,connectionString,pgBin:bin,run:runner,now,cleanupAt:plan.cleanupDecisionAt});
       assert.throws(()=>load({...child,id:'synthetic099'},uri.replace('synthetic012','synthetic099')),/independent_readback/);
       assert.equal(query("select to_regclass('identity.fixture') is null"),'t');
-      load();assert.equal(query("select encode(value,'hex') from identity.fixture where id=1"),'abcd');
+      query("create role fixture_reader login password '"+password+"'; grant pg_read_all_data to fixture_reader");
+      const readerUrl=uri.replace('fixture_owner','fixture_reader');
+      const readback=async({target,connectionString,expectedInventorySha256})=>{
+        const read=privateTargetEnvironment(connectionString,target);
+        const client=new pgClient.Client({host:local.PGHOST,port,user:read.role,password,database:read.PGDATABASE,
+          options:'-c default_transaction_read_only=on',ssl:{rejectUnauthorized:true,ca:readFileSync(local.PGSSLROOTCERT)}});
+        try {await client.connect();return await verifyRestoredInventory(client,{target,role:read.role,expectedInventorySha256});}
+        finally {await client.end();}
+      };
+      const inputs={target:child,pin,identity,sourceFacts:facts,writerUrl:uri,readerUrl,pgBin:bin,cleanupAt:plan.cleanupDecisionAt,
+        readObject:p=>retrieveFromR2(p,href,async()=>({version:p.version,bytes:p.bytes}),
+          {request:async()=>new Response(ciphertext,{headers:{'Content-Length':p.bytes}}),now})};
+      const operations={clock:()=>now,restore:opts=>restoreInOneTransaction({...opts,run:runner}),readback};
+      await assert.rejects(restoreLogicalArchive({...inputs,readerUrl:uri},operations),/separate_reader_required/);
+      for (const field of ['schemaSha256','aclSha256']) {
+        await assert.rejects(restoreLogicalArchive({...inputs,sourceFacts:{...facts,[field]:sha('different')}},
+          {...operations,restore:()=>assert.fail('must stop before restoring')}),/source_facts_mismatch/);
+      }
+      const result=await restoreLogicalArchive(inputs,operations);
+      assert.equal(result.inventorySha256,captured.inventorySha256);
+      assert.deepEqual(result.databaseFacts,facts);
+      assert.equal(result.enrollmentPreserved,true);
+      assert.equal(result.objectVersion,pin.version);
+      await assert.rejects(restoreLogicalArchive(inputs,{...operations,
+        restore:()=>{throw Error('recovery_target_outcome_requires_independent_readback');},
+        readback:async args=>({...await readback(args),databaseFacts:{...facts,activeHolds:0}})}),
+      /readback_mismatch_reconcile/);
+      assert.equal(query("select encode(value,'hex') from identity.fixture where id=1"),'abcd');
+      let attempts=0,observations=0;
+      await assert.rejects(restoreLogicalArchive(inputs,{...operations,
+        restore:()=>{attempts++;throw Error('recovery_target_outcome_requires_independent_readback');},
+        readback:args=>{observations++;return readback(args);}}),/ambiguous_commit_contents_match_reconcile/);
+      assert.equal(attempts,1);assert.equal(observations,1);
       assert.throws(()=>load(),/independent_readback/);
       assert.equal(query('select count(*) from identity.fixture'),'1');
+      const verifier=new pgClient.Client({host:local.PGHOST,port,user:local.PGUSER,password,database:'postgres',
+        options:'-c default_transaction_read_only=on',ssl:{rejectUnauthorized:true,ca:readFileSync(local.PGSSLROOTCERT)}});
+      try {
+        await verifier.connect();
+        const pins={target:child,role:local.PGUSER,expectedInventorySha256:captured.inventorySha256};
+        const receipt=await verifyRestoredInventory(verifier,pins);
+        assert.deepEqual(receipt,{branchId:child.id,inventorySha256:captured.inventorySha256,tables:9,sequences:1,
+          enrollmentPreserved:true,databaseFacts:facts});
+        query("insert into system.schema_migrations values('unexpected','drift')");
+        await assert.rejects(verifyRestoredInventory(verifier,pins),/migration_ledger/);
+        query("delete from system.schema_migrations where version='unexpected'");
+        query("alter table identity.fixture add constraint synthetic_unvalidated foreign key (id) references identity.users(id) not valid");
+        await assert.rejects(verifyRestoredInventory(verifier,pins),/hold_or_foreign_key_inventory/);
+        query("alter table identity.fixture drop constraint synthetic_unvalidated");
+        for(const id of [source.branchId,'vqa2g2xc9wsl','synthetic099'])
+          await assert.rejects(verifyRestoredInventory(verifier,{...pins,target:{...child,id}}),/child_pins|source_session/);
+        for (const [drift,repair] of [
+          ['ALTER TABLE identity.admin_memberships DROP CONSTRAINT admin_memberships_user_id_fkey',
+            'ALTER TABLE identity.admin_memberships ADD FOREIGN KEY (user_id) REFERENCES identity.users(id)'],
+          ["CREATE OR REPLACE FUNCTION identity.fixture_read(int) RETURNS int LANGUAGE sql AS 'select $1 + 1'",
+            "CREATE OR REPLACE FUNCTION identity.fixture_read(int) RETURNS int LANGUAGE sql AS 'select $1'"],
+          ['ALTER TABLE identity.fixture ALTER COLUMN value DROP NOT NULL','ALTER TABLE identity.fixture ALTER COLUMN value SET NOT NULL'],
+          ['CREATE INDEX fixture_value_idx ON identity.fixture(value)','DROP INDEX identity.fixture_value_idx'],
+          ['CREATE POLICY fixture_visibility ON identity.fixture USING (false)','DROP POLICY fixture_visibility ON identity.fixture'],
+          ['ALTER TABLE identity.fixture DISABLE TRIGGER keep_fixture','ALTER TABLE identity.fixture ENABLE TRIGGER keep_fixture'],
+          ['ALTER SEQUENCE identity.fixture_seq INCREMENT BY 2','ALTER SEQUENCE identity.fixture_seq INCREMENT BY 1'],
+          ['ALTER SEQUENCE identity.fixture_seq OWNED BY NONE','ALTER SEQUENCE identity.fixture_seq OWNED BY identity.fixture.id'],
+          ['GRANT SELECT(value) ON identity.fixture TO PUBLIC','REVOKE SELECT(value) ON identity.fixture FROM PUBLIC'],
+          ['ALTER TABLE identity.fixture OWNER TO fixture_reader','ALTER TABLE identity.fixture OWNER TO fixture_owner'],
+          ['REVOKE EXECUTE ON FUNCTION identity.fixture_read(int) FROM PUBLIC','GRANT EXECUTE ON FUNCTION identity.fixture_read(int) TO PUBLIC'],
+          ['ALTER DEFAULT PRIVILEGES IN SCHEMA identity GRANT SELECT ON TABLES TO fixture_reader',
+            'ALTER DEFAULT PRIVILEGES IN SCHEMA identity REVOKE SELECT ON TABLES FROM fixture_reader'],
+        ]) {
+          query(drift);
+          await assert.rejects(verifyRestoredInventory(verifier,pins),/restored_inventory_mismatch/);
+          query(repair);
+          assert.deepEqual(await verifyRestoredInventory(verifier,pins),receipt);
+        }
+        query("update identity.fixture set value=decode('eeee','hex')");
+        await assert.rejects(verifyRestoredInventory(verifier,pins),/restored_inventory_mismatch/);
+        query('insert into identity.email_credentials values(1)');
+        await assert.rejects(verifyRestoredInventory(verifier,pins),/restored_enrollment/);
+      } finally {await verifier.end();}
     } finally {
       if(existsSync(join(data,'postmaster.pid')))pg('pg_ctl',['-D',data,'-m','fast','-w','stop']);
       assert.equal(dirname(dir),resolve(tmpdir()));assert.match(basename(dir),/^lythaus-newcore-pair-[a-z0-9]+$/i);

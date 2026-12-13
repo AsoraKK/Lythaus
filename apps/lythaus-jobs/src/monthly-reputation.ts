@@ -8,6 +8,10 @@ import { logEvent } from '@lythaus/observability';
 
 type MonthlyJobsEnv = { DB_JOBS_FRESH: HyperdriveBinding };
 
+export function isMonthlyPermissionError(error: unknown): error is Error {
+  return error instanceof Error && 'code' in error && error.code === '42501';
+}
+
 export async function processMonthlyReputationAssessment(
   env: MonthlyJobsEnv,
   eventId: string,
@@ -49,8 +53,9 @@ export async function reconcileDeferredMonthlyReputation(env: MonthlyJobsEnv): P
          ON CONFLICT (consumer_name, event_id) DO UPDATE SET state = 'completed', processed_at = now()`,
         [event.id, MONTHLY_REPUTATION_REQUEST_EVENT]);
       completed += 1;
-    } catch {
+    } catch (error) {
       logEvent({ service: 'lythaus-jobs', event: 'monthly_reputation_reconciliation_failed', eventId: event.id });
+      if (isMonthlyPermissionError(error)) throw error;
     }
   }
   return completed;
