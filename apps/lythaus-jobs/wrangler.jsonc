@@ -52,8 +52,8 @@
     "AI_GATEWAY_ID": "lythaus-ai"
   },
   "hyperdrive": [
-    { "binding": "DB_JOBS_FRESH", "id": "442bb04b99004cb38c6974ec031d65ee" },
-    { "binding": "DB_PRIVACY_FRESH", "id": "bae909aa72e244bfa9b8ca8a948053b6" }
+    { "binding": "DB_JOBS_FRESH", "id": "1b237e9640524e6b9fca71c5f1afb9aa" },
+    { "binding": "DB_PRIVACY_FRESH", "id": "b24857faaf624f139d87ffdec0ab71d8" }
   ],
   "send_email": [
     { "name": "EMAIL", "allowed_sender_addresses": ["no-reply@mail.lythaus.co"] }

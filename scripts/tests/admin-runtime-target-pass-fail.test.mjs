@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { assertManifestAndConfigs, verifyHyperdriveTargets } from '../ci/verify-cloudflare-hyperdrive-targets.mjs';
 import { mergeWorkerVersionMetadata } from '../ci/merge-worker-version-metadata.mjs';
 import { parseProductionDeploymentState } from '../ci/resolve-production-version-state.mjs';
 import { performAdminRuntimePreflight, runPassFailPreflight } from '../ci/admin-runtime-target-pass-fail.mjs';
@@ -74,9 +73,11 @@ function targetProof() {
 
 function hyperdriveResponseFetcher(manifest, wrongRoleFor = null) {
   const roleIdentifiers = {
-    lythaus_runtime: 'pscale_api_runtime',
-    lythaus_admin: 'pscale_api_admin',
-    lythaus_privacy: 'pscale_api_privacy',
+    lythaus_runtime: 'pscale_api_ewk14m4mlqyx',
+    lythaus_admin: 'pscale_api_llz7lfnin3rf',
+    lythaus_privacy: 'pscale_api_vh7k6gc2ep8n',
+    lythaus_jobs: 'pscale_api_hmrt4jathnoj',
+    lythaus_auth_acceptance: 'pscale_api_zz9u4vjqr8j6',
   };
   const calls = [];
   const fetchImpl = async (url, options) => {
@@ -90,17 +91,17 @@ function hyperdriveResponseFetcher(manifest, wrongRoleFor = null) {
       json: async () => ({
         success: true,
         result: {
-          id,
+          id, origin_connection_limit: 5,
           name: entry.expectedConfigName,
           origin: {
             scheme: 'postgres',
-            host: 'synthetic.invalid.psdb.cloud',
+            host: 'aws-eu-central-1-2.pg.psdb.cloud',
             port: 5432,
-            database: 'fixturedb',
-            user: `${entry.binding === wrongRoleFor ? 'pscale_api_unexpected' : roleIdentifiers[entry.expectedRoleKey]}.branch123`,
+            database: 'postgres',
+            user: `${entry.binding === wrongRoleFor ? 'pscale_api_unexpected' : roleIdentifiers[entry.expectedRoleKey]}.xwkb9quljkzd`,
           },
           caching: { disabled: true },
-          mtls: { sslmode: 'verify-full', ca_certificate_id: 'synthetic-ca-id' },
+          mtls: { sslmode: 'verify-full', ca_certificate_id: 'a8f4efa8-595d-4a9b-ac9d-2e05f3c60d96' },
         },
       }),
     };
@@ -174,59 +175,45 @@ test('a valid provider config cannot substitute for the serving Admin version bi
   assert.equal(deps.probeEnvironments.length,0);
 });
 
-test('real Hyperdrive verifier checks synthetic Admin runtime bindings with GET only', async () => {
-  const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'lythaus-hyperdrive-pass-fail-'));
-  const oldCwd = process.cwd();
-  const bindings = bindingTargets.map((binding, index) => ({
-    ...binding,
-    hyperdriveId: String(index + 1).repeat(32),
-    expectedConfigName: `synthetic-config-${index}`,
-    expectedRoleKey: ['lythaus_runtime', 'lythaus_admin', 'lythaus_privacy'][index],
-    configPath: `apps/synthetic-${index}/wrangler.jsonc`,
-    targetBranch: 'main',
-  }));
-  const origin = { scheme: 'postgres', host: 'synthetic.invalid.psdb.cloud', port: 5432, database: 'fixturedb' };
-  const originFingerprint = crypto.createHash('sha256').update(JSON.stringify(origin)).digest('hex');
-  const manifest = {
-    accountId: '0123456789abcdef0123456789abcdef',
-    productionTargetBranch: 'main',
-    expectedMainOriginFingerprint: originFingerprint,
-    bindings,
+test('real Hyperdrive verifier checks the six New-Core bindings with GET only', async () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'infrastructure/cloudflare/native-hyperdrive-production.json')));
+  const environment = {
+    CLOUDFLARE_API_TOKEN: 'synthetic-cloudflare-token',
+    CLOUDFLARE_ACCOUNT_ID: manifest.accountId,
+    PSCALE_BRANCH_NAME: 'main',
+    PLANETSCALE_SCHEMA_READ_DATABASE_URL: 'postgres://synthetic-user.xwkb9quljkzd@aws-eu-central-1-2.pg.psdb.cloud/postgres',
   };
-  try {
-    fs.mkdirSync(path.join(temporaryRoot, 'infrastructure/cloudflare'), { recursive: true });
-    fs.writeFileSync(path.join(temporaryRoot, 'infrastructure/cloudflare/native-hyperdrive-production.json'), JSON.stringify(manifest));
-    for (const binding of bindings) {
-      const configPath = path.join(temporaryRoot, binding.configPath);
-      fs.mkdirSync(path.dirname(configPath), { recursive: true });
-      fs.writeFileSync(configPath, JSON.stringify({ hyperdrive: [{ binding: binding.binding, id: binding.hyperdriveId }] }));
-    }
-
-    process.chdir(temporaryRoot);
-    const verifierUrl = pathToFileURL(path.join(root, 'scripts/ci/verify-cloudflare-hyperdrive-targets.mjs'));
-    verifierUrl.search = `?fixture=${crypto.randomUUID()}`;
-    const { verifyHyperdriveTargets } = await import(verifierUrl.href);
-    const environment = {
-      ...syntheticEnvironment(),
-      PLANETSCALE_SCHEMA_READ_DATABASE_URL: 'postgres://synthetic-user.branch123@synthetic.invalid.psdb.cloud/fixturedb',
-      CLOUDFLARE_ACCOUNT_ID: manifest.accountId,
-      HYPERDRIVE_VERIFY_IDS: bindings.map(({ hyperdriveId }) => hyperdriveId).join(','),
-    };
-    const { fetchImpl, calls } = hyperdriveResponseFetcher(manifest);
-    const proof = await verifyHyperdriveTargets({ environment, fetchImpl, readOnlyGetOnly: true });
-    assert.equal(proof.status, 'pass');
-    assert.equal(proof.targetBranch, 'main');
-    assert.equal(calls.length, 3);
-    assert.ok(calls.every((call) => call.method === 'GET'));
-    assert.equal(JSON.stringify(proof).includes('pscale_api_admin'), false);
-    assert.equal(JSON.stringify(proof).includes('branch123'), false);
-
-    const wrongRole = hyperdriveResponseFetcher(manifest, 'DB_ADMIN_FRESH');
-    await assert.rejects(verifyHyperdriveTargets({ environment, fetchImpl: wrongRole.fetchImpl, readOnlyGetOnly: true }));
-    assert.ok(wrongRole.calls.every((call) => call.method === 'GET'));
-  } finally {
-    process.chdir(oldCwd);
-    fs.rmSync(temporaryRoot, { recursive: true, force: true });
+  const { fetchImpl, calls } = hyperdriveResponseFetcher(manifest);
+  const proof = await verifyHyperdriveTargets({ environment, fetchImpl, readOnlyGetOnly: true });
+  assert.equal(proof.status, 'pass');
+  assert.equal(proof.targetBranch, 'main');
+  assert.equal(proof.bindings.length, 6);
+  assert.equal(calls.length, 6);
+  assert.ok(calls.every(call => call.method === 'GET'));
+  assert.equal(JSON.stringify(proof).includes('pscale_api_'), false);
+  assert.equal(JSON.stringify(proof).includes('xwkb9quljkzd'), false);
+  const wrongRole = hyperdriveResponseFetcher(manifest, 'DB_ADMIN_FRESH');
+  await assert.rejects(verifyHyperdriveTargets({ environment, fetchImpl: wrongRole.fetchImpl, readOnlyGetOnly: true }));
+  assert.ok(wrongRole.calls.every(call => call.method === 'GET'));
+  for (const changes of [
+    { PSCALE_ROLE_IDENTIFIERS: JSON.stringify({ lythaus_auth_acceptance: 'pscale_api_llz7lfnin3rf' }) },
+    { CLOUDFLARE_ACCOUNT_ID: 'f'.repeat(32) },
+    { PLANETSCALE_SCHEMA_READ_DATABASE_URL: environment.PLANETSCALE_SCHEMA_READ_DATABASE_URL.replace('xwkb9quljkzd', 'vqa2g2xc9wsl') },
+  ]) {
+    await assert.rejects(verifyHyperdriveTargets({ environment: { ...environment, ...changes }, fetchImpl }), /mismatch/);
+  }
+  assert.equal(calls.length, 6);
+  for (const mutate of [
+    data => data.bindings.pop(),
+    data => { data.bindings[5] = data.bindings[1]; },
+    data => { data.bindings[5].expectedRoleKey = 'lythaus_admin'; },
+    data => { data.bindings[5].hyperdriveId = data.bindings[1].hyperdriveId; },
+    data => { data.bindings[0].expectedConfigName = 'other'; },
+    data => { data.planetScaleDatabase = 'lythaus-core'; },
+  ]) {
+    const copy = structuredClone(manifest);
+    mutate(copy);
+    assert.throws(() => assertManifestAndConfigs(copy), /mismatch|identity/);
   }
 });
 

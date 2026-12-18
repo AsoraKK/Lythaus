@@ -2,11 +2,24 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
+import { checkManifest } from './new-core-release-guard.mjs';
 
 const root = process.cwd();
 const manifestPath = path.join(root, 'infrastructure', 'cloudflare', 'native-hyperdrive-production.json');
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 const manifestOnly = process.argv.includes('--manifest-only');
+const roleIds = {
+  lythaus_runtime: 'ewk14m4mlqyx',
+  lythaus_admin: 'llz7lfnin3rf',
+  lythaus_jobs: 'hmrt4jathnoj',
+  lythaus_privacy: 'vh7k6gc2ep8n',
+  lythaus_auth_acceptance: 'zz9u4vjqr8j6',
+};
+const roleByBinding = {
+  DB_APP_FRESH: 'lythaus_runtime', DB_ADMIN_FRESH: 'lythaus_admin',
+  DB_JOBS_FRESH: 'lythaus_jobs', DB_PRIVACY_FRESH: 'lythaus_privacy',
+};
 
 function parseJsonc(file) {
   return JSON.parse(fs.readFileSync(path.join(root, file), 'utf8')
@@ -45,19 +58,28 @@ function sourceMetadata(databaseUrl) {
   };
 }
 
-function assertManifestAndConfigs() {
-  if (manifest.productionTargetBranch !== 'main') throw new Error('production Hyperdrive manifest must target main');
-  if (!Array.isArray(manifest.bindings) || manifest.bindings.length === 0) throw new Error('production Hyperdrive manifest is empty');
-  for (const entry of manifest.bindings) {
-    if (entry.targetBranch !== 'main') throw new Error(`undocumented Hyperdrive target branch: ${entry.worker}/${entry.binding}`);
-    if (entry.hyperdriveId !== entry.hyperdriveId.toLowerCase() || !/^[a-f0-9]{32}$/.test(entry.hyperdriveId)) throw new Error(`invalid Hyperdrive ID: ${entry.worker}/${entry.binding}`);
-    if (entry.expectedConfigName.includes('-main') || entry.expectedConfigName.includes('production')) throw new Error(`do not infer production from a Hyperdrive name: ${entry.expectedConfigName}`);
-    if (!['lythaus_runtime', 'lythaus_admin', 'lythaus_jobs', 'lythaus_privacy'].includes(entry.expectedRoleKey)) {
-      throw new Error(`invalid expected role class: ${entry.worker}/${entry.binding}`);
+export function assertManifestAndConfigs(candidate = manifest, readConfig = parseJsonc) {
+  const destination = checkManifest(file => fs.readFileSync(path.join(root, file), 'utf8'));
+  if (candidate.accountId !== destination.accountId || candidate.planetScaleOrganization !== 'lythaus'
+    || candidate.planetScaleDatabase !== destination.database || candidate.planetScaleDatabaseId !== destination.databaseId
+    || candidate.productionTargetBranch !== 'main' || candidate.productionBranchId !== destination.branchId
+    || candidate.expectedMainOriginFingerprint !== '30458dae9a257fc30c567ae95f44975fc766233fb11fc15d2542399bbdcd3558'
+    || !Array.isArray(candidate.bindings) || candidate.bindings.length !== 6) throw new Error('invalid New-Core production identity');
+  for (const [worker, bindings] of Object.entries(destination.workers)) {
+    const configPath = 'apps/' + worker.replace(/-development$/, '') + '/wrangler.jsonc';
+    const config = readConfig(configPath);
+    if (config.name !== worker || !Array.isArray(config.hyperdrive)
+      || config.hyperdrive.length !== Object.keys(bindings).length) throw new Error('production Worker mismatch');
+    for (const [binding, hyperdriveId] of Object.entries(bindings)) {
+      const expectedRoleKey = worker === 'lythaus-auth-acceptance-coordinator-development'
+        ? 'lythaus_auth_acceptance' : roleByBinding[binding];
+      const expectedConfigName = 'lythaus-new-core-production-' + expectedRoleKey.slice(8).replaceAll('_', '-');
+      const expected = { worker, configPath, binding, hyperdriveId, expectedConfigName, expectedRoleKey, targetBranch: 'main' };
+      if (!candidate.bindings.some(row => isDeepStrictEqual(row, expected))
+        || !config.hyperdrive.some(row => isDeepStrictEqual(row, { binding, id: hyperdriveId }))) {
+        throw new Error(`production Hyperdrive binding mismatch: ${worker}/${binding}`);
+      }
     }
-    const config = parseJsonc(entry.configPath);
-    const productionBinding = (config.hyperdrive ?? []).find((binding) => binding.binding === entry.binding);
-    if (!productionBinding || productionBinding.id !== entry.hyperdriveId) throw new Error(`production Hyperdrive binding mismatch: ${entry.worker}/${entry.binding}`);
   }
 }
 
@@ -67,13 +89,20 @@ export async function verifyHyperdriveTargets({ environment = process.env, fetch
   const apiToken = environment.CLOUDFLARE_API_TOKEN ?? '';
   const accountId = environment.CLOUDFLARE_ACCOUNT_ID ?? manifest.accountId ?? '';
   const databaseUrl = environment.PLANETSCALE_SCHEMA_READ_DATABASE_URL ?? '';
-  const roleIdentifiers = JSON.parse(environment.PSCALE_ROLE_IDENTIFIERS ?? '{}');
+  const roleIdentifiers = Object.fromEntries(Object.entries(roleIds).map(([key, id]) => [key, 'pscale_api_' + id]));
+  if (environment.PSCALE_ROLE_IDENTIFIERS) {
+    let supplied;
+    try { supplied = JSON.parse(environment.PSCALE_ROLE_IDENTIFIERS); }
+    catch { throw new Error('invalid production role metadata'); }
+    if (Object.entries(roleIdentifiers).some(([key, role]) => supplied?.[key] !== role)) throw new Error('production role mismatch');
+  }
   const expectedRuntimeRole = roleIdentifiers.lythaus_runtime ?? '';
   if (!apiToken || !accountId || !databaseUrl) throw new Error('Cloudflare API credentials and the PlanetScale main metadata URL are required');
   if ((environment.PSCALE_BRANCH_NAME ?? '') !== 'main') throw new Error('Hyperdrive target verification requires PSCALE_BRANCH_NAME=main');
   if (!/^pscale_api_[a-z0-9]+$/.test(expectedRuntimeRole)) throw new Error('canonical runtime role identifier is required');
 
   const mainSource = sourceMetadata(databaseUrl);
+  if (accountId !== manifest.accountId || mainSource.branchId !== manifest.productionBranchId) throw new Error('production account or branch mismatch');
   const mainOrigin = mainSource.origin;
   const expectedRuntimeConnectionUser = `${expectedRuntimeRole}.${mainSource.branchId}`;
   if (mainOrigin.scheme !== 'postgres' || !mainOrigin.host.endsWith('.psdb.cloud')) throw new Error('PlanetScale main metadata URL must be a PostgreSQL psdb.cloud origin');
@@ -162,14 +191,14 @@ export async function verifyHyperdriveTargets({ environment = process.env, fetch
     const observedFingerprint = fingerprint(origin);
     const cacheDisabled = config.caching?.disabled === true;
     const tlsVerified = config.mtls?.sslmode === 'verify-full';
-    const caCertificatePresent = typeof config.mtls?.ca_certificate_id === 'string' && config.mtls.ca_certificate_id.length > 0;
+    const caCertificatePresent = config.mtls?.ca_certificate_id === 'a8f4efa8-595d-4a9b-ac9d-2e05f3c60d96';
     const schemeValid = String(origin.scheme).toLowerCase() === 'postgres';
     const hostValid = String(origin.host ?? '').toLowerCase().endsWith('.psdb.cloud');
     const fingerprintMatches = observedFingerprint === mainFingerprint;
     const roleMatches = origin.user === expectedConnectionUser;
     // Legacy source invariant retained for regression tests: origin.user === expectedRuntimeRole.
     const runtimeRoleMatches = entry.expectedRoleKey === 'lythaus_runtime' ? origin.user === expectedRuntimeConnectionUser : true;
-    if ((readOnlyGetOnly && config.id !== entry.hyperdriveId) || config.name !== entry.expectedConfigName || !cacheDisabled || !tlsVerified || !caCertificatePresent || !schemeValid || !hostValid || !fingerprintMatches || !roleMatches || !runtimeRoleMatches) {
+    if (config.id !== entry.hyperdriveId || config.name !== entry.expectedConfigName || !cacheDisabled || !tlsVerified || !caCertificatePresent || !schemeValid || !hostValid || !fingerprintMatches || !roleMatches || !runtimeRoleMatches) {
       throw new Error(`Hyperdrive production target check failed for ${entry.worker}/${entry.binding}`);
     }
     results.push({

@@ -2,9 +2,6 @@ import assert from 'node:assert/strict';
 import './new-core-runtime-get-grantor.test.mjs';
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import os from 'node:os';
-import path from 'node:path';
 import test from 'node:test';
 import { branchQualifiedDatabaseTarget } from '../ci/planetscale-0021-target-identity.mjs';
 import { collectProductPrivilegeEvidence, inspectProductPrivileges, PRODUCT_PRIVILEGE_REQUIREMENTS, PRODUCT_PRIVILEGE_TARGET } from '../ci/product-privilege-preflight.mjs';
@@ -251,30 +248,16 @@ test('shared Hyperdrive verifier supports a non-fallback read-only mode without 
 });
 
 test('actual shared Hyperdrive checks prove the selected mapping and stop after one denied GET without a list fallback', async t => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lythaus-product-mapping-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const manifest = JSON.parse(fs.readFileSync('infrastructure/cloudflare/native-hyperdrive-production.json', 'utf8'));
-  manifest.bindings = manifest.bindings.filter(item => item.hyperdriveId === PRODUCT_PRIVILEGE_TARGET.hyperdriveId);
-  manifest.expectedMainOriginFingerprint = target.originFingerprint;
-  const entry = manifest.bindings[0];
-  for (const [file, value] of [['infrastructure/cloudflare/native-hyperdrive-production.json', manifest],
-    [entry.configPath, { hyperdrive: [{ binding: entry.binding, id: entry.hyperdriveId }] }]]) {
-    const destination = path.join(root, file);
-    fs.mkdirSync(path.dirname(destination), { recursive: true });
-    fs.writeFileSync(destination, JSON.stringify(value));
-  }
-  const prior = process.cwd();
-  let fixtureVerifier;
-  try {
-    process.chdir(root);
-    fixtureVerifier = (await import(new URL('../ci/verify-cloudflare-hyperdrive-targets.mjs', import.meta.url).href + '?fixture=' + randomUUID())).verifyHyperdriveTargets;
-  } finally { process.chdir(prior); }
-  const environment = { CLOUDFLARE_API_TOKEN: secret, PLANETSCALE_SCHEMA_READ_DATABASE_URL: connection,
-    PSCALE_ROLE_IDENTIFIERS: JSON.stringify({ lythaus_runtime: runtimeRole }), PSCALE_BRANCH_NAME: 'main',
+  const entry = manifest.bindings.find(item => item.expectedRoleKey === 'lythaus_runtime');
+  const fixtureVerifier = verifyHyperdriveTargets;
+  const host = 'aws-eu-central-1-2.pg.psdb.cloud';
+  const environment = { CLOUDFLARE_API_TOKEN: secret, PSCALE_BRANCH_NAME: 'main',
+    PLANETSCALE_SCHEMA_READ_DATABASE_URL: 'postgresql://pscale_api_verifier.xwkb9quljkzd@' + host + '/postgres',
     HYPERDRIVE_VERIFY_IDS: entry.hyperdriveId };
-  const config = { id: entry.hyperdriveId, name: entry.expectedConfigName,
-    origin: { ...target.origin, user: runtimeRole + '.' + target.branchId, password: secret },
-    caching: { disabled: true }, mtls: { sslmode: 'verify-full', ca_certificate_id: 'synthetic-ca' } };
+  const config = { id: entry.hyperdriveId, name: entry.expectedConfigName, origin_connection_limit: 5,
+    origin: { scheme: 'postgres', host, port: 5432, database: 'postgres', user: 'pscale_api_ewk14m4mlqyx.xwkb9quljkzd', password: secret },
+    caching: { disabled: true }, mtls: { sslmode: 'verify-full', ca_certificate_id: 'a8f4efa8-595d-4a9b-ac9d-2e05f3c60d96' } };
   let calls = 0;
   const verified = await fixtureVerifier({ environment, readOnlyGetOnly: true, fetchImpl: async (url, request) => {
     calls++;

@@ -49,7 +49,7 @@
     "AUTHENTICATED_ACCEPTANCE_PROVEN": "false"
   },
   "hyperdrive": [
-    { "binding": "DB_APP_FRESH", "id": "3e59f07db51345aa896333ca861d1adf" }
+    { "binding": "DB_APP_FRESH", "id": "ef74d89767024f0db38d0e8f2d0f4fcf" }
   ],
   "services": [
     { "binding": "JOBS_COMPATIBILITY", "service": "lythaus-jobs-development" }

@@ -507,10 +507,10 @@ jobs:
       RELEASE_SHA: ${{ inputs.release_sha }}
       REF_PROTECTED: ${{ github.ref_protected }}
       ADMIN_WORKER_VERSION_ID: ${{ needs.workers.outputs.admin_worker_version }}
-      PREPROVISIONED_MIGRATION_CREDENTIAL_PRESENT: ${{ secrets.PLANETSCALE_ADMIN_DATABASE_URL != '' }}
-      PLANETSCALE_ADMIN_DATABASE_URL: ${{ secrets.PLANETSCALE_ADMIN_DATABASE_URL }}
-      PLANETSCALE_SCHEMA_READ_DATABASE_URL: ${{ secrets.PLANETSCALE_SCHEMA_READ_DATABASE_URL }}
-      PSCALE_ROLE_IDENTIFIERS: ${{ secrets.PSCALE_ROLE_IDENTIFIERS }}
+      PREPROVISIONED_MIGRATION_CREDENTIAL_PRESENT: 'false'
+      PLANETSCALE_ADMIN_DATABASE_URL: ''
+      PLANETSCALE_SCHEMA_READ_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_VERIFIER_DATABASE_URL }}
+      PSCALE_ROLE_IDENTIFIERS: ${{ secrets.LYTHAUS_NEW_CORE_ROLE_IDENTIFIERS }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
@@ -550,7 +550,7 @@ jobs:
         id: activate
         env:
           RECOVERY_READINESS_REPORT_FILE: ${{ runner.temp }}/admin-rebind-recovery.json
-          PLANETSCALE_ADMIN_REBIND_DATABASE_URL: ${{ secrets.PLANETSCALE_ADMIN_REBIND_DATABASE_URL }}
+          PLANETSCALE_ADMIN_REBIND_DATABASE_URL: ''
         run: node --experimental-strip-types scripts/ci/run-admin-subject-rebind-activation.mjs preview
       - name: Describe the owner preview handoff
         run: |
@@ -575,10 +575,10 @@ jobs:
       ADMIN_REBIND_PREVIEW_POLICY_SHA256: ${{ needs.admin_rebind_preview.outputs.policy_sha256 }}
       ADMIN_REBIND_PREVIEW_CONTROL_REVISION: ${{ needs.admin_rebind_preview.outputs.control_revision }}
       ADMIN_REBIND_EXECUTOR_BINDING_JSON: ${{ needs.admin_rebind_preview.outputs.executor_binding }}
-      PREPROVISIONED_MIGRATION_CREDENTIAL_PRESENT: ${{ secrets.PLANETSCALE_ADMIN_DATABASE_URL != '' }}
-      PLANETSCALE_ADMIN_DATABASE_URL: ${{ secrets.PLANETSCALE_ADMIN_DATABASE_URL }}
-      PLANETSCALE_SCHEMA_READ_DATABASE_URL: ${{ secrets.PLANETSCALE_SCHEMA_READ_DATABASE_URL }}
-      PSCALE_ROLE_IDENTIFIERS: ${{ secrets.PSCALE_ROLE_IDENTIFIERS }}
+      PREPROVISIONED_MIGRATION_CREDENTIAL_PRESENT: 'false'
+      PLANETSCALE_ADMIN_DATABASE_URL: ''
+      PLANETSCALE_SCHEMA_READ_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_VERIFIER_DATABASE_URL }}
+      PSCALE_ROLE_IDENTIFIERS: ${{ secrets.LYTHAUS_NEW_CORE_ROLE_IDENTIFIERS }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
@@ -603,7 +603,7 @@ jobs:
         id: activate
         env:
           RECOVERY_READINESS_REPORT_FILE: ${{ runner.temp }}/admin-rebind-recovery.json
-          PLANETSCALE_ADMIN_REBIND_DATABASE_URL: ${{ secrets.PLANETSCALE_ADMIN_REBIND_DATABASE_URL }}
+          PLANETSCALE_ADMIN_REBIND_DATABASE_URL: ''
         run: node --experimental-strip-types scripts/ci/run-admin-subject-rebind-activation.mjs execute
       - name: Describe the owner confirmation and acceptance
         run: |
@@ -621,10 +621,10 @@ jobs:
       RELEASE_MODE: ${{ inputs.release_mode }}
       RELEASE_SHA: ${{ inputs.release_sha }}
       REF_PROTECTED: ${{ github.ref_protected }}
-      PREPROVISIONED_MIGRATION_CREDENTIAL_PRESENT: ${{ secrets.PLANETSCALE_ADMIN_DATABASE_URL != '' }}
-      PLANETSCALE_ADMIN_DATABASE_URL: ${{ secrets.PLANETSCALE_ADMIN_DATABASE_URL }}
+      PREPROVISIONED_MIGRATION_CREDENTIAL_PRESENT: 'false'
+      PLANETSCALE_ADMIN_DATABASE_URL: ''
       PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
-      PSCALE_ROLE_IDENTIFIERS: ${{ secrets.PSCALE_ROLE_IDENTIFIERS }}
+      PSCALE_ROLE_IDENTIFIERS: ${{ secrets.LYTHAUS_NEW_CORE_ROLE_IDENTIFIERS }}
       ADMIN_REBIND_PREVIEW_POLICY_SHA256: ${{ needs.admin_rebind_preview.outputs.policy_sha256 }}
       ADMIN_REBIND_EXECUTE_POLICY_SHA256: ${{ needs.admin_rebind_execute.outputs.policy_sha256 }}
       ADMIN_REBIND_PREVIEW_EXPIRES_AT: ${{ needs.admin_rebind_preview.outputs.expires_at }}
@@ -643,7 +643,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - name: Wait for the finite deadline and verify disablement without changing the membership
         env:
-          PLANETSCALE_ADMIN_REBIND_DATABASE_URL: ${{ secrets.PLANETSCALE_ADMIN_REBIND_DATABASE_URL }}
+          PLANETSCALE_ADMIN_REBIND_DATABASE_URL: ''
         run: node --experimental-strip-types scripts/ci/run-admin-subject-rebind-activation.mjs disable
 
   provider_evidence:
@@ -674,8 +674,8 @@ jobs:
       CLOUDFLARE_ZONE_ID: 7bc572c8b7cd3c00be9c655176c29382
       CLOUDFLARE_WORKERS_BUILDS_REQUIRED: 'false'
       CLOUDFLARE_AUDIT_OUTPUT: .artifacts/release-provider-evidence/cloudflare.json
-      PLANETSCALE_SCHEMA_READ_DATABASE_URL: ${{ secrets.PLANETSCALE_SCHEMA_READ_DATABASE_URL }}
-      PSCALE_ROLE_IDENTIFIERS: ${{ secrets.PSCALE_ROLE_IDENTIFIERS }}
+      PLANETSCALE_SCHEMA_READ_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_VERIFIER_DATABASE_URL }}
+      PSCALE_ROLE_IDENTIFIERS: ${{ secrets.LYTHAUS_NEW_CORE_ROLE_IDENTIFIERS }}
       EXPECTED_DATABASE_SCHEMA_FINGERPRINT: ${{ vars.PRODUCT_INTEGRITY_DATABASE_SCHEMA_FINGERPRINT }}
       EXPECTED_DATABASE_RELATION_COUNT: ${{ vars.PRODUCT_INTEGRITY_DATABASE_RELATION_COUNT }}
       PSCALE_BRANCH_NAME: main

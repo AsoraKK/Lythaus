@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { buildPlanetScaleTargetIdentity } from '../ci/planetscale-0021-target-identity.mjs';
 
 const root = process.cwd();
-const workflowPath = path.join(root, '.github/workflows/planetscale-production-migrations.yml');
+const workflowPath = path.join(root, 'scripts/tests/fixtures/retired/planetscale-production-migrations.yml.txt');
 const workflowSource = fs.readFileSync(workflowPath, 'utf8');
 const productionRunbook = fs.readFileSync(path.join(root, 'docs/runbooks/planetscale-production-migrations.md'), 'utf8');
 const cutoverRunbook = fs.readFileSync(path.join(root, 'docs/runbooks/planetscale-0021-cutover-preparation.md'), 'utf8');

@@ -314,7 +314,8 @@ test('canonical workflow keeps both approvals after normal release, defaults off
     const activation=job.steps.find(step=>step.id==='activate');
     assert.equal(recovery.env.RECOVERY_READINESS_REPORT_FILE,'${{ runner.temp }}/admin-rebind-recovery.json');
     assert.equal(activation.env.RECOVERY_READINESS_REPORT_FILE,recovery.env.RECOVERY_READINESS_REPORT_FILE);
-    assert.equal(job.env.PREPROVISIONED_MIGRATION_CREDENTIAL_PRESENT,"${{ secrets.PLANETSCALE_ADMIN_DATABASE_URL != '' }}");
+    assert.equal(job.env.PREPROVISIONED_MIGRATION_CREDENTIAL_PRESENT,'false');
+    assert.equal(job.env.PLANETSCALE_SCHEMA_READ_DATABASE_URL,'${{ secrets.LYTHAUS_NEW_CORE_VERIFIER_DATABASE_URL }}');
   }
   for(const job of Object.values(workflow.jobs))for(const value of Object.values(job.env??{}))assert.doesNotMatch(String(value),/\$\{\{[^}]*\brunner\./);
   for(const job of [preview,execute])assert.equal(job.env.ENABLE_ADMIN_SUBJECT_REBIND,`\${{ ${optIn} }}`);

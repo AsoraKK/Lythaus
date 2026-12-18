@@ -59,18 +59,20 @@ export function privateTargetEnvironment(raw, target) {
   check(parsed.branchId===target.id && parsed.sqlDatabaseName==='postgres' && parsed.originFingerprint===origin
     && /^[a-z_][a-z0-9_]{0,62}$/.test(parsed.role) && !!url.password,'connection');
   return {PGHOST:url.hostname,PGPORT:'5432',PGDATABASE:'postgres',PGUSER:parsed.username,PGPASSWORD:decodeURIComponent(url.password),
-    PGSSLMODE:'verify-full',PGSSLROOTCERT:'system',PGCONNECT_TIMEOUT:'5',PGAPPNAME:'lythaus-new-core-recovery',
+    PGSSLMODE:'verify-full',PGSSLROOTCERT:'system',PGGSSENCMODE:'disable',PGSSLMINPROTOCOLVERSION:'TLSv1.2',
+    PGCONNECT_TIMEOUT:'5',PGAPPNAME:'lythaus-new-core-recovery',
     PGOPTIONS:'-c statement_timeout=300000 -c lock_timeout=3000 -c idle_in_transaction_session_timeout=300000',
     role:parsed.role,branchId:target.id};
 }
 
-export function restoreGuard(role,branchId) {
+const verifiedLibpq = Symbol('pinned PlanetScale libpq connection');
+export function restoreGuard(role,branchId,peer) {
   check(/^[a-z_][a-z0-9_]{0,62}$/.test(role) && validId(branchId) && ![sourceBranch,'vqa2g2xc9wsl'].includes(branchId),'guard_identity');
   return `DO $lythaus_recovery$ BEGIN
     IF current_database() <> 'postgres' OR pg_is_in_recovery() OR current_user <> session_user
       OR session_user <> '${role}' OR current_setting('server_version_num')::integer / 10000 <> 17
       OR NOT ('${branchId}' = ANY(regexp_split_to_array(current_setting('cluster_name'),'[^a-z0-9]+')))
-      OR NOT coalesce((SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()),false)
+      ${peer===verifiedLibpq?'':'OR NOT coalesce((SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()),false)'}
       THEN RAISE EXCEPTION 'wrong isolated restore target'; END IF;
     IF NOT pg_try_advisory_xact_lock(hashtextextended('lythaus-recovery-single-admission',0))
       THEN RAISE EXCEPTION 'restore busy'; END IF;
@@ -92,7 +94,7 @@ export function restoreInOneTransaction({dump,manifest,target,connectionString,p
   check(!render.error && render.status===0 && render.stdout?.length>0,'render');
   const remaining=available-(Date.now()-started);
   check(remaining>15000,'cleanup_reserve');
-  const sql=Buffer.concat([Buffer.from(restoreGuard(role,branchId)),render.stdout]);
+  const sql=Buffer.concat([Buffer.from(restoreGuard(role,branchId,run===spawnSync?verifiedLibpq:undefined)),render.stdout]);
   try {
     const result=utility('psql',['--no-psqlrc','--no-password','--single-transaction','--set','ON_ERROR_STOP=1','--quiet','--file=-'],
       sql,pg,Math.min(remaining-5000,300000));

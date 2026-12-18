@@ -1,0 +1,197 @@
+{
+  "classification": "Historical prechange inventory only. Never use as release, restore or rollback input.",
+  "sourceCommit": "a0112a615e9dafb82c6eddfc667b59cff22441c7",
+  "inventoryStatus": "VERIFIED: exact-SHA Cloudflare and PlanetScale read-only inventories; no active Lythaus legacy provider resource",
+  "reviewedSha": "3b4edba9fbf789531452ecbf7b5bf188775bfbbf",
+  "inventoryEvidence": "Actions runs 32718983059 (Cloudflare), 32718986116 (PlanetScale), 32718989058 (historical reconciliation), and 32718991525 (Cloudflare token control), all for the reviewed SHA",
+  "liveInventory": {
+    "cloudflare": {
+      "accountId": "e5b7ae46e04698f507b7e4b3d4ef1af0",
+      "zone": "lythaus.co",
+      "zoneId": "7bc572c8b7cd3c00be9c655176c29382",
+      "status": "VERIFIED",
+      "inventoryRunId": 32718983059,
+      "legacyNamedResources": 0,
+      "pages": {
+        "marketing": {
+          "name": "lythaus-marketing",
+          "id": "d91f8bb3-fd6b-4a9b-b308-f400fdd9e460",
+          "domains": [
+            "lythaus.co",
+            "www.lythaus.co"
+          ]
+        },
+        "flutterWeb": {
+          "name": "lythaus-web",
+          "id": "d00dfa8e-e4e1-47e0-8387-e3bc24de3493",
+          "domains": [
+            "app.lythaus.co"
+          ],
+          "productionBranch": "main",
+          "automaticDeployments": false
+        },
+        "admin": {
+          "name": "lythaus-control-panel",
+          "id": "93ac4df5-86c3-4986-93ea-74650e9f35d4",
+          "domains": [
+            "admin.lythaus.co"
+          ],
+          "productionBranch": "main",
+          "automaticDeployments": false,
+          "accessApplication": "Lythaus Admin UI"
+        }
+      },
+      "workers": [
+        "lythaus-public-api-development",
+        "lythaus-admin-api-development",
+        "lythaus-jobs-development"
+      ],
+      "hyperdrives": [
+        "lythaus-db-app-dev",
+        "lythaus-db-admin-dev",
+        "lythaus-db-jobs-dev",
+        "lythaus-db-privacy-dev"
+      ],
+      "ignoredExternalResourceCount": 5,
+      "providerExceptions": 2
+    },
+    "planetscale": {
+      "organization": "lythaus",
+      "database": "lythaus-core",
+      "branch": "main",
+      "productionBranches": 1,
+      "postgresVersion": "17.11",
+      "latestMigration": "0014_transactional_email_outbox.sql",
+      "relationCount": 94,
+      "schemaFingerprint": "672dc746e50b868d4997e3cb9fca47b5426747bc992db2bdc3a33f8d2671415c",
+      "migrationLedgerSha256": "ceb640515cbe9d0317a815e8704484a1b3458a69c23923914a88cebbfef332ca",
+      "approvedMigrationSetSha256": "c84eea921fe89f85ac6ab4e7ac107014778abca320e524f6450c159eea5754e1",
+      "auditRunId": 32718986116,
+      "status": "VERIFIED_READ_ONLY"
+    },
+    "historicalBranches": {
+      "reconciliationRunId": 32718989058,
+      "total": 85,
+      "reachable": 47,
+      "patchEquivalent": 4,
+      "reviewedUnique": 34,
+      "uniqueWorkReview": 0,
+      "objectUnavailable": 0,
+      "status": "VERIFIED"
+    }
+  },
+  "resources": [
+    {
+      "provider": "cloudflare",
+      "accountOrOrganisationId": "e5b7ae46e04698f507b7e4b3d4ef1af0",
+      "resourceName": "lythaus-db-app-dev",
+      "sanitisedResourceId": "hyperdrive:3e59f07db51345aa896333ca861d1adf",
+      "environment": "production-promoted",
+      "region": "global",
+      "purpose": "public API PostgreSQL access",
+      "workerBinding": "DB_APP_FRESH",
+      "authoritativeOwner": "Lythaus runtime",
+      "currentStatus": "active; exact-SHA Worker release verifies target lythaus-core/main; query caching disabled",
+      "expectedCostClass": "existing Hyperdrive usage",
+      "temporary": false,
+      "deletionAllowed": false,
+      "replacementPolicy": "repoint in place to main; query caching disabled"
+    },
+    {
+      "provider": "cloudflare",
+      "accountOrOrganisationId": "e5b7ae46e04698f507b7e4b3d4ef1af0",
+      "resourceName": "lythaus-db-admin-dev",
+      "sanitisedResourceId": "hyperdrive:6bfbb0eab42642e8ad294dbf59294ed3",
+      "environment": "production-promoted",
+      "region": "global",
+      "purpose": "admin API PostgreSQL access",
+      "workerBinding": "DB_ADMIN_FRESH",
+      "authoritativeOwner": "Lythaus runtime",
+      "currentStatus": "active; exact-SHA Worker release verifies target lythaus-core/main; query caching disabled",
+      "expectedCostClass": "existing Hyperdrive usage",
+      "temporary": false,
+      "deletionAllowed": false,
+      "replacementPolicy": "repoint in place to main; query caching disabled"
+    },
+    {
+      "provider": "cloudflare",
+      "accountOrOrganisationId": "e5b7ae46e04698f507b7e4b3d4ef1af0",
+      "resourceName": "lythaus-db-jobs-dev",
+      "sanitisedResourceId": "hyperdrive:442bb04b99004cb38c6974ec031d65ee",
+      "environment": "production-promoted",
+      "region": "global",
+      "purpose": "jobs Worker PostgreSQL access",
+      "workerBinding": "DB_JOBS_FRESH",
+      "authoritativeOwner": "Lythaus runtime",
+      "currentStatus": "active; exact-SHA Worker release verifies target lythaus-core/main; query caching disabled",
+      "expectedCostClass": "existing Hyperdrive usage",
+      "temporary": false,
+      "deletionAllowed": false,
+      "replacementPolicy": "repoint in place to main; query caching disabled"
+    },
+    {
+      "provider": "cloudflare",
+      "accountOrOrganisationId": "e5b7ae46e04698f507b7e4b3d4ef1af0",
+      "resourceName": "lythaus-db-privacy-dev",
+      "sanitisedResourceId": "hyperdrive:bae909aa72e244bfa9b8ca8a948053b6",
+      "environment": "production-promoted",
+      "region": "global",
+      "purpose": "privacy data access",
+      "workerBinding": "DB_PRIVACY_FRESH",
+      "authoritativeOwner": "Lythaus runtime",
+      "currentStatus": "active; exact-SHA Worker release verifies target lythaus-core/main; query caching disabled",
+      "expectedCostClass": "existing Hyperdrive usage",
+      "temporary": false,
+      "deletionAllowed": false,
+      "replacementPolicy": "repoint in place to main; query caching disabled"
+    },
+    {
+      "provider": "cloudflare",
+      "accountOrOrganisationId": "e5b7ae46e04698f507b7e4b3d4ef1af0",
+      "resourceName": "lythaus-core-fresh",
+      "sanitisedResourceId": "hyperdrive:suffix-ce4167041c",
+      "environment": "legacy",
+      "region": "global",
+      "purpose": "existing unassigned Hyperdrive; do not use without live proof",
+      "workerBinding": null,
+      "authoritativeOwner": "Lythaus migration owner",
+      "currentStatus": "existing unassigned; no active Worker binding observed; retained pending separate cost and dependency review",
+      "expectedCostClass": "existing Hyperdrive usage",
+      "temporary": true,
+      "deletionAllowed": false,
+      "replacementPolicy": "do not duplicate; retain until dependency audit is complete"
+    },
+    {
+      "provider": "planetscale",
+      "accountOrOrganisationId": "lythaus",
+      "resourceName": "lythaus-core",
+      "sanitisedResourceId": "database:name-scoped",
+      "environment": "production",
+      "region": "eu-central",
+      "purpose": "canonical Lythaus PostgreSQL database",
+      "workerBinding": "main via Hyperdrive",
+      "authoritativeOwner": "Lythaus data owner",
+      "currentStatus": "authoritative; canonical PostgreSQL 17 schema and selected legacy records applied",
+      "expectedCostClass": "existing configured database usage",
+      "temporary": false,
+      "deletionAllowed": false,
+      "replacementPolicy": "retain; no duplicate database"
+    },
+    {
+      "provider": "planetscale",
+      "accountOrOrganisationId": "lythaus",
+      "resourceName": "main",
+      "sanitisedResourceId": "branch:main",
+      "environment": "production",
+      "region": "eu-central",
+      "purpose": "authoritative production branch",
+      "workerBinding": "all four role-specific Hyperdrives after validation",
+      "authoritativeOwner": "Lythaus data owner",
+      "currentStatus": "authoritative; PostgreSQL 17.11; 95 relations after the approved 0014 outbox migration; production application remains migration-gated",
+      "expectedCostClass": "existing branch compute",
+      "temporary": false,
+      "deletionAllowed": false,
+      "replacementPolicy": "retain; never recreate or resize"
+    }
+  ]
+}

@@ -595,8 +595,10 @@ export function assertOnlyHostedDevelopmentRemoval(source, frozen) {
   const marker = frozen.indexOf('  "env": {');
   assert.ok(marker > 0, 'Historical hosted development block must be present');
   const expected = JSON.parse(`${frozen.slice(0, marker)}  "env": {}\n}`);
+  assert.deepEqual(expected.hyperdrive, [{ binding: 'DB_APP_FRESH', id: '3e59f07db51345aa896333ca861d1adf' }]);
+  expected.hyperdrive[0].id = 'ef74d89767024f0db38d0e8f2d0f4fcf';
   assert.deepEqual(actual, expected,
-    'Only hosted development removal is permitted; all other configuration remains exact');
+    'Only hosted development removal and the exact New-Core runtime binding are permitted');
 }
 
 export function assertHomepageFrozen() {
@@ -1223,6 +1225,7 @@ for (const [label, mutate] of [
   ['removed env guard', source => source.replace(',\n  "env": {}', '')],
   ['enabled invite requirement', source => { const config = JSON.parse(source); config.vars.WAITLIST_INVITES_REQUIRED = 'true'; return JSON.stringify(config, null, 2); }],
   ['enabled uninstalled invite schema', source => { const config = JSON.parse(source); config.vars.WAITLIST_INVITE_SCHEMA_ENABLED = 'true'; return JSON.stringify(config, null, 2); }],
+  ['retired public database connector', source => source.replace('ef74d89767024f0db38d0e8f2d0f4fcf', '3e59f07db51345aa896333ca861d1adf')],
 ]) {
   test(`deployment isolation freeze rejects ${label}`, () => {
     const file = 'apps/lythaus-public-api/wrangler.jsonc';

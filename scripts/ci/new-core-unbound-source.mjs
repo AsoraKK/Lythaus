@@ -1,5 +1,5 @@
 import pins from '../../infrastructure/cloudflare/new-core-unbound-service-pins.json' with {type:'json'};
-import current from '../../infrastructure/cloudflare/native-hyperdrive-production.json' with {type:'json'};
+import current from '../../docs/evidence/production-cutover/historical-prechange/native-hyperdrive-production.json' with {type:'json'};
 import database from '../../infrastructure/cloudflare/production-database-transition.json' with {type:'json'};
 import memberships from '../../database/planetscale/verification/new-core-production-service-memberships.json' with {type:'json'};
 import {check} from './new-core-admin-hyperdrive-inventory.mjs';

@@ -11,7 +11,7 @@ import { validateSubjectDiagnosticPolicy, SUBJECT_DIAGNOSTIC_MAX_WINDOW_SECONDS 
 const POLICY_MODULE_PATH = 'apps/lythaus-admin-api/src/solo-recovery/diagnostic-policy.generated.ts';
 const POLICY_ORIGIN = 'https://admin.lythaus.co';
 const ACCOUNT_ID = 'e5b7ae46e04698f507b7e4b3d4ef1af0';
-const BRANCH_ID = 'vqa2g2xc9wsl';
+const BRANCH_ID = 'xwkb9quljkzd';
 
 function humanPin(sourceSha, email) {
   if (!/^[0-9a-f]{40}$/.test(sourceSha ?? '') || typeof email !== 'string'
@@ -48,7 +48,7 @@ function branchMetadata(databaseUrl, roleIdentifiers, branchName) {
 
 async function verifyPlanetScaleMainBranch(branchId, environment, fetchImpl) {
   const authorization = planetScaleServiceTokenAuthorizationHeader(environment.PLANETSCALE_API_TOKEN ?? '');
-  const base = 'https://api.planetscale.com/v1/organizations/lythaus/databases/lythaus-core';
+  const base = 'https://api.planetscale.com/v1/organizations/lythaus/databases/lythaus-new-core';
   async function read(url) {
     const response = await fetchImpl(url, {
       method: 'GET',
@@ -60,7 +60,7 @@ async function verifyPlanetScaleMainBranch(branchId, environment, fetchImpl) {
     return response.json();
   }
   const [database, branch] = await Promise.all([read(base), read(base + '/branches/main')]);
-  if (database?.id !== 'hzhe0cbn6rxi' || database.name !== 'lythaus-core' || database.kind !== 'postgresql'
+  if (database?.id !== '87dbkhprjh30' || database.name !== 'lythaus-new-core' || database.kind !== 'postgresql'
     || branch?.name !== 'main' || branch.id !== branchId || branch.ready !== true || branch.production !== true) {
     throw new Error('subject_diagnostic_planetscale_main_branch_mismatch');
   }

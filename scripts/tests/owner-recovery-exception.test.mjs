@@ -205,7 +205,7 @@ test('executable release gate accepts only complete native evidence and keeps pu
 });
 
 test('both scoped migration and persistent release gates use protected exception configuration', () => {
-  const migration = fs.readFileSync('.github/workflows/planetscale-production-migrations.yml', 'utf8');
+  const migration = fs.readFileSync('scripts/tests/fixtures/retired/planetscale-production-migrations.yml.txt', 'utf8');
   const release = fs.readFileSync('.github/workflows/production-release.yml', 'utf8');
   const workers = fs.readFileSync('.github/workflows/native-workers-deploy.yml', 'utf8');
   assert.equal(migration.split('PLANETSCALE_OWNER_RECOVERY_EXCEPTION_JSON: ${{ vars.PLANETSCALE_OWNER_RECOVERY_EXCEPTION_JSON }}').length - 1, 3);

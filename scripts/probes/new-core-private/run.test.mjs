@@ -48,7 +48,9 @@ function fixture(mode) {
     throw Error('unhandled');
   };
   const run=()=>execute({GITHUB_JOB:'probe',GITHUB_RUN_ID:'123',CLOUDFLARE_API_TOKEN:'fixture'},api,
-    async()=>{checks++;},Buffer.from('export { PoolCheck };'),async()=>{});
+    async()=>{checks++;},Buffer.from('export { PoolCheck };'),async()=>{},async()=>{
+      if (mode==='tls') throw Error('proxy_tls_unverified');
+    });
   return {run,removed,counts:()=>[checks,launched]};
 }
 
@@ -62,6 +64,13 @@ test('one invocation and cleanup after success or SQL failure',async()=>{
     assert.match(f.removed[0],/instances/);
     assert.match(f.removed[2],/workers\/scripts/);
   }
+});
+
+test('a failed proxy handshake blocks upload and invocation',async()=>{
+  const f=fixture('tls');
+  await assert.rejects(f.run(),/proxy_tls_unverified/);
+  assert.deepEqual(f.counts(),[0,0]);
+  assert.deepEqual(f.removed,[]);
 });
 
 test('module substitution prevents SQL even with matching configuration',async()=>{

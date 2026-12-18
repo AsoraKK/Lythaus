@@ -8,9 +8,10 @@ const failures = [];
 const resources = Array.isArray(registry.resources) ? registry.resources : [];
 const requiredNames = [
   'lythaus-public-api-development', 'lythaus-admin-api-development', 'lythaus-jobs-development',
-  'lythaus-db-app-dev', 'lythaus-db-admin-dev', 'lythaus-db-jobs-dev', 'lythaus-db-privacy-dev', 'lythaus-core-fresh',
+  'lythaus-auth-acceptance-coordinator-development',
+  ...['runtime', 'admin', 'jobs', 'privacy', 'auth-acceptance'].map(role => 'lythaus-new-core-production-' + role),
   'lythaus-media-quarantine-dev', 'lythaus-media-approved-dev', 'lythaus-private-exports-dev', 'lythaus-audit-archive-dev',
-  'lythaus-config-dev', 'lythaus-core', 'main', 'development',
+  'lythaus-config-dev', 'lythaus-new-core', 'main', 'development',
 ];
 const seen = new Set();
 const retiredBrand = ['as', 'ora'].join('');

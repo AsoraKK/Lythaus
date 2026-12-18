@@ -1,3 +1,4 @@
+import YAML from 'yaml';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -33,6 +34,18 @@ test('offline staging projects all six destination bindings without enabling tri
       return path.endsWith('wrangler.jsonc') ? JSON.stringify({ ...JSON.parse(raw), ...change }) : raw;
     }), /unexpected_staging_template|retired_database_target|unsupported_binding/);
   }
+});
+
+test('release inputs contain no retired secrets or substituted connectors', () => {
+  assert.throws(() => checkConfig(), /activation_not_authorized/);
+  for (const key of ['PLANETSCALE_ADMIN_DATABASE_URL', 'PLANETSCALE_ADMIN_REBIND_DATABASE_URL',
+    'PLANETSCALE_SCHEMA_READ_DATABASE_URL', 'PLANETSCALE_DEVELOPMENT_SCHEMA_READ_DATABASE_URL', 'PSCALE_ROLE_IDENTIFIERS']) {
+    for (const expression of ['secrets.' + key, "secrets['" + key + "']"]) {
+      assert.throws(() => assertClean(expression), /retired_database_secret/);
+    }
+  }
+  assert.throws(() => stagingConfigs(path => readFileSync(path, 'utf8').replace(
+    path.endsWith('wrangler.jsonc') ? good.id : 'no-replacement', old.id)), /unexpected_staging_binding/);
 });
 
 test('active inputs reject historical identities even when copied from receipts', () => {
@@ -109,9 +122,22 @@ test('the entire serving set including zero-weight versions must qualify', async
     url => url.endsWith(second) ? reply([old], second)() : reply([good])()), /retired_database_target/);
 });
 
+test('the retired migration workflow can only refuse dispatch without credentials', () => {
+  const source = readFileSync('.github/workflows/planetscale-production-migrations.yml', 'utf8');
+  assert.deepEqual(YAML.parse(source), {
+    name: 'Retired production migration entrypoint',
+    on: { workflow_dispatch: null },
+    permissions: {},
+    jobs: { refuse: { 'runs-on': 'ubuntu-latest', steps: [{
+      name: 'Require a reviewed destination-only migration',
+      run: 'echo "::error::This migration procedure is retired. Keep writers fenced."\nexit 1\n',
+    }] } },
+  });
+});
+
 test('release workflows guard every activation and rollback with the same arguments', () => {
   for (const name of ['production-release', 'native-workers-deploy', 'native-admin-bootstrap-activation',
-    'native-workers-owner-testing-activate', 'canonical-app-only-release', 'planetscale-production-migrations']) {
+    'native-workers-owner-testing-activate', 'canonical-app-only-release']) {
     const source = readFileSync('.github/workflows/' + name + '.yml', 'utf8').replace(/\\\r?\n\s*/g, ' ');
     assert.match(source, /run: node scripts\/ci\/new-core-release-guard\.mjs config/);
     const lines = source.split(/\r?\n/);

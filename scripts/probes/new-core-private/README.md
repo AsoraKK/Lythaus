@@ -14,10 +14,17 @@ The runner creates a randomly named module with only a Workflow entrypoint.
 One instance opens six overlapping read-only transactions using the pinned
 Admin, Runtime, Jobs, Privacy, coordinator and isolated Admin connectors.
 The two production Privacy bindings use the same connector. Each transaction
-checks its primary, role, TLS session and connection limits, exercises a
+checks its primary, role and connection limits, exercises a
 deliberate division by zero and checks recovery after rollback. Expect one
 SQLSTATE 22012 per session. No accounts or business records are read.
 Only aggregate timings and fixed status codes leave the probe.
+
+[PlanetScale ends TLS at its proxy](https://planetscale.com/docs/postgres/connecting).
+The backend pg_stat_ssl flag cannot attest this connection. Before upload the
+runner negotiates TLS directly with the pinned endpoint, verifies the server
+certificate and hostname, and closes without sending any credentials. Before
+upload and again before invocation, each Hyperdrive must match its pinned
+origin, login, CA certificate, verify-full mode, cache policy and pool size.
 
 Require a successful result, deployment readback and confirmed cleanup.
 An interrupted upload, missing readback or cleanup error requires manual

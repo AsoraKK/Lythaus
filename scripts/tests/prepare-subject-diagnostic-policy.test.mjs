@@ -19,14 +19,14 @@ const policyList = [
   { decision: 'deny', include: [{ everyone: {} }] },
 ];
 
-function fixture({ audience = 'fixture-api', policies = policyList, mainBranchId = 'vqa2g2xc9wsl',
-  databaseId = 'hzhe0cbn6rxi', authDomain = 'fixture.cloudflareaccess.com' } = {}) {
+function fixture({ audience = 'fixture-api', policies = policyList, mainBranchId = 'xwkb9quljkzd',
+  databaseId = '87dbkhprjh30', authDomain = 'fixture.cloudflareaccess.com' } = {}) {
   const requests = [];
   const environment = {
     CLOUDFLARE_ACCOUNT_ID: 'e5b7ae46e04698f507b7e4b3d4ef1af0',
     CLOUDFLARE_API_TOKEN: 'synthetic-cloudflare-token',
     EXPECTED_ADMIN_API_AUDIENCE_SNAPSHOT: 'fixture-api',
-    PLANETSCALE_SCHEMA_READ_DATABASE_URL: 'postgresql://pscale_api_verifier.vqa2g2xc9wsl:synthetic@us-east.psdb.cloud/postgres?sslmode=verify-full&sslrootcert=system',
+    PLANETSCALE_SCHEMA_READ_DATABASE_URL: 'postgresql://pscale_api_verifier.xwkb9quljkzd:synthetic@aws-eu-central-1-2.pg.psdb.cloud/postgres?sslmode=verify-full&sslrootcert=system',
     PLANETSCALE_API_TOKEN: 'synthetic-id:synthetic-token',
     PSCALE_ROLE_IDENTIFIERS: JSON.stringify({ lythaus_admin: 'pscale_api_fixture' }),
     PSCALE_BRANCH_NAME: 'main',
@@ -38,11 +38,11 @@ function fixture({ audience = 'fixture-api', policies = policyList, mainBranchId
     requests.push({ url: String(url), method: init?.method, headers: init?.headers });
     const page = rows => Response.json({success:true, result:rows.map((row,index)=>({id:'policy-' + index,...row})),
       result_info:{page:1,per_page:100,total_pages:1,total_count:rows.length,count:rows.length}});
-    if (String(url) === 'https://api.planetscale.com/v1/organizations/lythaus/databases/lythaus-core/branches/main') {
+    if (String(url) === 'https://api.planetscale.com/v1/organizations/lythaus/databases/lythaus-new-core/branches/main') {
       return Response.json({ id: mainBranchId, name: 'main', ready: true, production: true });
     }
-    if (String(url) === 'https://api.planetscale.com/v1/organizations/lythaus/databases/lythaus-core') {
-      return Response.json({ id: databaseId, name: 'lythaus-core', kind: 'postgresql' });
+    if (String(url) === 'https://api.planetscale.com/v1/organizations/lythaus/databases/lythaus-new-core') {
+      return Response.json({ id: databaseId, name: 'lythaus-new-core', kind: 'postgresql' });
     }
     if (String(url).endsWith('/access/organizations')) return Response.json({success:true,result:{auth_domain:authDomain}});
     if (String(url).endsWith('/access/apps?per_page=100&page=1')) {
@@ -58,12 +58,12 @@ function fixture({ audience = 'fixture-api', policies = policyList, mainBranchId
   };
   const verifyTargets = async ({ environment: targetEnvironment, readOnlyGetOnly }) => {
     assert.equal(readOnlyGetOnly, true);
-    assert.equal(targetEnvironment.HYPERDRIVE_VERIFY_IDS, '6bfbb0eab42642e8ad294dbf59294ed3');
+    assert.equal(targetEnvironment.HYPERDRIVE_VERIFY_IDS, '03fc521e96be4ec8a614745a48d09b0d');
     const metadata = branchQualifiedDatabaseTarget(targetEnvironment.PLANETSCALE_SCHEMA_READ_DATABASE_URL);
     assert.equal(metadata.role, 'pscale_api_verifier');
     return {
       status: 'pass', targetBranch: 'main', originFingerprint: metadata.originFingerprint,
-      bindings: [{ worker: 'lythaus-admin-api-development', binding: 'DB_ADMIN_FRESH', roleClass: 'lythaus_admin', hyperdriveId: '6bfbb0eab42642e8ad294dbf59294ed3', originFingerprint: metadata.originFingerprint, roleMatches: true, runtimeRoleMatches: true }],
+      bindings: [{ worker: 'lythaus-admin-api-development', binding: 'DB_ADMIN_FRESH', roleClass: 'lythaus_admin', hyperdriveId: '03fc521e96be4ec8a614745a48d09b0d', originFingerprint: metadata.originFingerprint, roleMatches: true, runtimeRoleMatches: true }],
     };
   };
   const intendedHumanPin = crypto.createHash('sha256').update(`lythaus:diagnostic-human:v1:${environment.RELEASE_SHA}:operator@example.invalid`).digest('hex');
@@ -78,12 +78,12 @@ test('policy capture pins the UI audience, checks the API audience and confines 
   assert.equal(policy.accessAudience, 'fixture-ui');
   assert.equal(policy.sourceSha, f.environment.GITHUB_SHA);
   assert.deepEqual(policy.databaseTarget, {
-    branchId: 'vqa2g2xc9wsl', databaseName: 'postgres',
+    branchId: 'xwkb9quljkzd', databaseName: 'postgres',
     originFingerprint: branchQualifiedDatabaseTarget(f.environment.PLANETSCALE_SCHEMA_READ_DATABASE_URL).originFingerprint,
     roleFingerprint: crypto.createHash('sha256').update('lythaus-admin-diagnostic-role:v1:pscale_api_fixture').digest('hex'),
   });
   assert.equal(policy.expiresAt - policy.notBefore, 3 * 60 * 60);
-  assert.ok(f.requests.some((request) => request.url === 'https://api.planetscale.com/v1/organizations/lythaus/databases/lythaus-core/branches/main'));
+  assert.ok(f.requests.some((request) => request.url === 'https://api.planetscale.com/v1/organizations/lythaus/databases/lythaus-new-core/branches/main'));
   assert.ok(f.requests.every((request) => request.method === 'GET'));
   const moduleSource = subjectDiagnosticPolicyModuleSource(policy);
   assert.equal(moduleSource.includes('operator@example.invalid'), false);
@@ -134,10 +134,10 @@ test('capture fails closed for missing, wrong-branch, wrong-role, or unsupported
   for (const patch of [
     { PSCALE_ROLE_IDENTIFIERS: '{}' },
     { PSCALE_BRANCH_NAME: 'development' },
-    { PLANETSCALE_SCHEMA_READ_DATABASE_URL: 'postgresql://pscale_api_verifier.otherbranch:synthetic@us-east.psdb.cloud/postgres?sslmode=verify-full&sslrootcert=system' },
-    { PLANETSCALE_SCHEMA_READ_DATABASE_URL: 'postgresql://invalid_role.branchfixture:synthetic@us-east.psdb.cloud/postgres?sslmode=verify-full' },
-    { PLANETSCALE_SCHEMA_READ_DATABASE_URL: 'postgresql://pscale_api_verifier.branchfixture:synthetic@us-east.psdb.cloud/postgres?sslmode=verify-full&unknown=unsafe' },
-    { PLANETSCALE_SCHEMA_READ_DATABASE_URL: 'postgresql://pscale_api_verifier.branchfixture:synthetic@us-east.psdb.cloud/postgres?sslmode=verify-full&sslmode=require' },
+    { PLANETSCALE_SCHEMA_READ_DATABASE_URL: 'postgresql://pscale_api_verifier.otherbranch:synthetic@aws-eu-central-1-2.pg.psdb.cloud/postgres?sslmode=verify-full&sslrootcert=system' },
+    { PLANETSCALE_SCHEMA_READ_DATABASE_URL: 'postgresql://invalid_role.branchfixture:synthetic@aws-eu-central-1-2.pg.psdb.cloud/postgres?sslmode=verify-full' },
+    { PLANETSCALE_SCHEMA_READ_DATABASE_URL: 'postgresql://pscale_api_verifier.branchfixture:synthetic@aws-eu-central-1-2.pg.psdb.cloud/postgres?sslmode=verify-full&unknown=unsafe' },
+    { PLANETSCALE_SCHEMA_READ_DATABASE_URL: 'postgresql://pscale_api_verifier.branchfixture:synthetic@aws-eu-central-1-2.pg.psdb.cloud/postgres?sslmode=verify-full&sslmode=require' },
   ]) {
     const f = fixture();
     Object.assign(f.environment, patch);

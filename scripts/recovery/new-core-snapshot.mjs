@@ -5,9 +5,11 @@ import pg from 'pg';
 import { APPLICATION_SCHEMAS } from '../ci/product-integrity-schema-contract.mjs';
 import { branchQualifiedDatabaseTarget } from '../ci/planetscale-0021-target-identity.mjs';
 import { TARGET } from '../ci/lythaus-new-core-isolation-review.mjs';
+import { verifiedOriginIssuers } from '../ci/lythaus-new-core-admin-inputs.mjs';
 import { source } from './new-core-archive.mjs';
 
 const maxDumpBytes = 80 * 1024 * 1024;
+const verifiedProxy = Symbol('verified PlanetScale peer');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const requireResult = (condition, reason) => {
   if (!condition) throw Error('recovery_snapshot_' + reason);
@@ -45,7 +47,7 @@ export function dumpFromSnapshot({pgBin, environment, snapshot, schemas}) {
 
 // pg_dump imports this snapshot while the verified reader transaction stays open.
 // row_security=off makes PostgreSQL error if it would filter any selected rows.
-export async function readSnapshot(client, {role, branch, database, schemas}, dump) {
+export async function readSnapshot(client, {role, branch, database, schemas}, dump, peer) {
   await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
   try {
     await client.query("SET LOCAL search_path=pg_catalog; SET LOCAL row_security=off; SET LOCAL TIME ZONE 0");
@@ -53,7 +55,7 @@ export async function readSnapshot(client, {role, branch, database, schemas}, du
       AND session_user=$2 AND NOT pg_is_in_recovery() AND current_setting('transaction_read_only')='on'
       AND current_setting('server_version_num')::int / 10000 = 17
       AND $3=ANY(regexp_split_to_array(current_setting('cluster_name'),'[^a-z0-9]+'))
-      AND (SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()) AS verified`, [database,role,branch]);
+      ${peer===verifiedProxy?'':'AND (SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid())'} AS verified`, [database,role,branch]);
     requireResult(session?.verified === true, 'source_session');
     const {rows:present} = await client.query('SELECT nspname FROM pg_namespace WHERE nspname=ANY($1) ORDER BY 1',[schemas]);
     requireResult(present.length === schemas.length, 'missing_schema');
@@ -119,13 +121,16 @@ export async function captureNewCore({connectionString,pgBin,roleId,runId,readRo
   requireResult(password.length>0,'credential');
   const opts = '-c default_transaction_read_only=on -c statement_timeout=90000 -c lock_timeout=3000 -c idle_in_transaction_session_timeout=120000';
   const client = new pg.Client({host:parsed.origin.host,port:parsed.origin.port,database:'postgres',user:parsed.username,password,
-    ssl:{rejectUnauthorized:true,servername:parsed.origin.host},options:opts,connectionTimeoutMillis:10000,query_timeout:95000});
+    ssl:{rejectUnauthorized:true,servername:parsed.origin.host,minVersion:'TLSv1.2'},options:opts,connectionTimeoutMillis:10000,query_timeout:95000});
   const environment = {PGHOST:parsed.origin.host,PGPORT:String(parsed.origin.port),PGDATABASE:'postgres',PGUSER:parsed.username,
-    PGPASSWORD:password,PGSSLMODE:'verify-full',PGSSLROOTCERT:'system',PGOPTIONS:opts,PGCONNECT_TIMEOUT:'10',
+    PGPASSWORD:password,PGSSLMODE:'verify-full',PGSSLROOTCERT:'system',PGGSSENCMODE:'disable',PGSSLMINPROTOCOLVERSION:'TLSv1.2',
+    PGOPTIONS:opts,PGCONNECT_TIMEOUT:'10',
     PATH:process.env.PATH,...(process.env.SystemRoot ? {SystemRoot:process.env.SystemRoot} : {})};
   client.on('error',()=>{});
   try {
     await client.connect();
+    try { verifiedOriginIssuers(client.connection.stream,parsed.origin.host); }
+    catch { throw Error('recovery_snapshot_tls_unverified'); }
     const {rows:[rights]}=await client.query(`SELECT session_user=$1 AND session_user=current_user AND
       NOT (r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication OR r.rolbypassrls)
       AND pg_has_role(r.oid,'pg_read_all_data','USAGE') AND NOT pg_has_role(r.oid,'pg_write_all_data','SET')
@@ -137,7 +142,7 @@ export async function captureNewCore({connectionString,pgBin,roleId,runId,readRo
       AS qualified FROM pg_roles r WHERE r.rolname=session_user`,[readerRole,APPLICATION_SCHEMAS]);
     requireResult(rights?.qualified===true,'source_authority');
     return await readSnapshot(client,{role:readerRole,branch:source.branchId,database:'postgres',schemas:APPLICATION_SCHEMAS},
-      snapshot=>dumpFromSnapshot({pgBin,environment,snapshot,schemas:APPLICATION_SCHEMAS}));
+      snapshot=>dumpFromSnapshot({pgBin,environment,snapshot,schemas:APPLICATION_SCHEMAS}),verifiedProxy);
   } catch (error) {
     throw Error(/^recovery_snapshot_[a-z_]+$/.test(error.message)?error.message:'recovery_snapshot_source_or_read_unavailable');
   } finally { await client.end(); }

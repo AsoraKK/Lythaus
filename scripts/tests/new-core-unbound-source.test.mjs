@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import source from '../../infrastructure/cloudflare/native-hyperdrive-production.json' with {type:'json'};
+import source from '../../docs/evidence/production-cutover/historical-prechange/native-hyperdrive-production.json' with {type:'json'};
 import database from '../../infrastructure/cloudflare/production-database-transition.json' with {type:'json'};
 import pins from '../../infrastructure/cloudflare/new-core-unbound-service-pins.json' with {type:'json'};
 import {servingPins,stagingRoles,transition,verifyStagingSource} from '../ci/new-core-unbound-source.mjs';
