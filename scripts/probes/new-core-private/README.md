@@ -1,9 +1,11 @@
-# Private New-Core pool check
+# Private New-Core pool checks
 
 This test cannot authorize activation. Keep the production writer fence and
 the database network restriction in place. Inspect current usage and confirm
 that one temporary Worker and one single-step Workflow fit the approved
-account allocation. Do not add a plan or buy capacity.
+account allocation. The default smoke scope uses one instance. Full scope
+requires its own 35-session approval and six instances in one batch. Do not
+add a plan or buy capacity.
 
 Dispatch the private pool check at the reviewed protected main commit. The
 existing production reviewer must approve the exact one-use comment printed
@@ -34,6 +36,14 @@ removing any orphan. Do not retry an ambiguous invocation. Terminate only a
 matching instance and remove its Workflow before its Worker. Confirm both are
 absent, no new routes exist and database sessions have drained.
 
-This measures six concurrent connections and SQL error recovery. It does
-not test the 35 pooled sessions, responder reservations, queue and user
-traffic, production Worker versions, failover or application latency.
+The default scope measures six concurrent connections and SQL error recovery.
+For full scope first verify a successful smoke result, healthy idle primary,
+47 ordinary slots with at least 38 free or reusable by the six pools, no
+pending operations and the active writer fence. Use one batch only. Five
+instances each open one connection per role. A sixth opens the remaining
+five isolated Admin sessions. All perform bounded read-only waits and one
+deliberate SQL error per session. Require 35 unique run-scoped hashes and
+at least five seconds of overlapping server timestamps. Verify Cloudflare
+waiters and failures and PlanetScale pressure and cleanup independently.
+Neither scope tests emergency responder logins, real queue and user traffic,
+production Worker versions, failover or application latency.

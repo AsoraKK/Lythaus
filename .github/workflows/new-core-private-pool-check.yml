@@ -1,16 +1,23 @@
-name: Private New-Core pool smoke
+name: Private New-Core pool checks
 on:
   workflow_dispatch:
     inputs:
       control_sha:
-        description: Exact protected main commit for a single read-only smoke test
+        description: Exact protected main commit for a single read-only pool check
         required: true
         type: string
+      scope:
+        description: Read-only concurrent connections across the six pools
+        type: choice
+        required: true
+        default: smoke
+        options: [smoke, full]
 permissions:
   contents: read
   actions: read
   deployments: read
 env:
+  POOL_SCOPE: ${{ inputs.scope }}
   REQUESTED_CONTROL_SHA: ${{ inputs.control_sha }}
   REQUESTED_SCHEMA_SHA: '050b1d1a3e973b367c28eae9617840e5d4816573'
   REQUESTED_TARGET: lythaus/lythaus-new-core/main

@@ -31,7 +31,7 @@ test('partial or serial responses fail, extra output never escapes', () => {
 
 test('only a fresh reviewed owner run on exact protected main can invoke',async()=>{
   const sha='a'.repeat(40), owner=repo.split('/')[0], actor={id:211295889};
-  const env={GITHUB_ACTIONS:'true',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_REPOSITORY:repo,
+  const env={POOL_SCOPE:'smoke',GITHUB_ACTIONS:'true',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_REPOSITORY:repo,
     GITHUB_REPOSITORY_ID:'1010752912',GITHUB_REF:'refs/heads/main',GITHUB_REF_PROTECTED:'true',GITHUB_RUN_ATTEMPT:'1',
     GITHUB_ACTOR:owner,GITHUB_ACTOR_ID:String(actor.id),GITHUB_TRIGGERING_ACTOR:owner,GITHUB_SHA:sha,
     REQUESTED_CONTROL_SHA:sha,REQUESTED_SCHEMA_SHA:SCHEMA_SHA,REQUESTED_TARGET:'lythaus/lythaus-new-core/main',
@@ -41,6 +41,8 @@ test('only a fresh reviewed owner run on exact protected main can invoke',async(
   const read=async p=>p.startsWith('/git/')?{ref:'refs/heads/main',object:{sha}}:run;
   const gate=async()=>({existing_owner_review_gate_verified:true,owner_approval_recorded:true});
   assert.match(await authorize(env,read,gate),/run 123$/);
+  assert.match(await authorize({...env,POOL_SCOPE:'full'},read,gate),/35-session/);
+  await assert.rejects(authorize({...env,POOL_SCOPE:'other'},read,gate));
   await assert.rejects(authorize(env,read,async()=>({existing_owner_review_gate_verified:true})));
   await assert.rejects(authorize({...env,GITHUB_RUN_ATTEMPT:'2'},read,gate));
   run.created_at=new Date(0).toISOString();
