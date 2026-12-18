@@ -9,7 +9,7 @@ import pgClient from 'pg';
 import { test } from 'node:test';
 import { generateIdentity, identityToRecipient } from 'age-encryption';
 import { encryptSnapshot, recoverSnapshot, retrieveFromR2, source, uploadOnce } from './new-core-archive.mjs';
-import { createTarget, privateTargetEnvironment, restoreInOneTransaction, targetBodies } from './new-core-targets.mjs';
+import { createTarget, privateTargetEnvironment, restoreGuard, restoreInOneTransaction, targetBodies } from './new-core-targets.mjs';
 import { captureNewCore, dumpFromSnapshot, qualifyTemporaryReader, readSnapshot } from './new-core-snapshot.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
@@ -54,22 +54,79 @@ test('uncertain creates reconcile once without repeating the POST',async()=>{
   assert.deepEqual(await createTarget(plan,'r2',{getByName:async()=>++read===1?null:child,create:async()=>child},now),{id:child.id,name:child.name});
 });
 test('only pinned branch-qualified TLS target is eligible for SQL',()=>{
-  assert.equal(privateTargetEnvironment(uri,child).PGSSLMODE,'verify-full');
+  const env=privateTargetEnvironment(uri,child);
+  assert.equal(env.PGSSLMODE,'verify-full');
+  assert.equal(env.PGSSLROOTCERT,'system');
+  assert.equal(env.PGGSSENCMODE,'disable');
+  assert.equal(env.PGSSLMINPROTOCOLVERSION,'TLSv1.2');
+  assert.equal(env.PGHOST,'aws-eu-central-1-2.pg.psdb.cloud');
+  assert.equal(env.PGPORT,'5432');
   for(const bad of [uri.replace('synthetic012','xwkb9quljkzd'),uri.replace('verify-full','require'),uri.replace('5432','6432'),
     uri.replace('aws-eu-central','wrong-host'),uri.replace('/postgres?','/another?')]) assert.throws(()=>privateTargetEnvironment(bad,child));
   assert.throws(()=>privateTargetEnvironment(uri,{...child,id:'vqa2g2xc9wsl'}));
+});
+test('restore renders offline and passes only pinned libpq TLS options to the transaction',()=>{
+  const calls=[];
+  const run=(program,args,{env,input})=>{
+    calls.push(basename(program));
+    if (basename(program)==='pg_restore') {
+      assert.deepEqual(args,['--file=-']);
+      assert.equal(env.PGHOST,undefined);
+      assert.equal(env.PGPASSWORD,undefined);
+      return {status:0,stdout:Buffer.from('SELECT 1;')};
+    }
+    assert.equal(basename(program),'psql');
+    assert.ok(args.includes('--single-transaction') && args.includes('--no-psqlrc'));
+    for (const name of ['PGHOST','PGPORT','PGSSLMODE','PGSSLROOTCERT','PGGSSENCMODE','PGSSLMINPROTOCOLVERSION']) {
+      assert.equal(env[name],privateTargetEnvironment(uri,child)[name]);
+    }
+    assert.match(input.toString(),/pg_stat_ssl/);
+    return {status:0};
+  };
+  restoreInOneTransaction({...material(Buffer.from('PGDMPfixture')),target:child,connectionString:uri,
+    pgBin:'fixture',run,now,cleanupAt:plan.cleanupDecisionAt});
+  assert.deepEqual(calls,['pg_restore','psql']);
+  assert.match(restoreGuard('fixture_owner',child.id,true),/pg_stat_ssl/);
+});
+test('disposable reader cannot opt out of server-side TLS verification',async()=>{
+  const client={query:async text=>{
+    if (text.startsWith('SELECT current_database')) {
+      assert.match(text,/pg_stat_ssl/);
+      return {rows:[{verified:false}]};
+    }
+  }};
+  await assert.rejects(readSnapshot(client,{role:'fixture_owner',branch:child.id,database:'postgres',schemas:['identity']},
+    ()=>assert.fail(),true),/source_session/);
 });
 test('source capture rejects a disposable or old branch before opening a connection',async()=>{
   for (const raw of [uri,uri.replace('synthetic012','vqa2g2xc9wsl'),uri.replace('synthetic012','xwkb9quljkzd')])
     await assert.rejects(captureNewCore({connectionString:raw,pgBin:'unused'}),/credential_target/);
 });
-test('logical source requires a privately delivered run-specific expiring read-only provider role',()=>{
+test('logical source requires a privately delivered run-specific expiring read-only provider role',async t=>{
   const id='fixture01234', role='pscale_api_'+id;
   const row={type:'BranchRole',id,name:'lythaus-recovery-reader-123',branch:{id:source.branchId,name:'main'},
     database_name:'postgres',base_username:role,username:role+'.'+source.branchId,ready:true,default:false,
     expired:false,with_replication:false,dropped_at:null,disabled_at:null,deleted_at:null,inherited_roles:['pg_read_all_data'],
     created_at:new Date(now-60000).toISOString(),expires_at:new Date(now+900000).toISOString()};
   assert.equal(qualifyTemporaryReader(row,id,123,now),role);
+  const connectionString=uri.replace('fixture_owner.synthetic012',row.username);
+  let peer;
+  const connect=t.mock.method(pgClient.Client.prototype,'connect',async function(){
+    assert.equal(this.host,'aws-eu-central-1-2.pg.psdb.cloud');
+    assert.equal(this.ssl.rejectUnauthorized,true);
+    assert.equal(this.ssl.servername,this.host);
+    assert.equal(this.ssl.minVersion,'TLSv1.2');
+    this.connection.stream=peer;
+  });
+  const query=t.mock.method(pgClient.Client.prototype,'query',()=>assert.fail('SQL before TLS verification'));
+  t.mock.method(pgClient.Client.prototype,'end',async()=>{});
+  for (peer of [{encrypted:false},{encrypted:true,authorized:false},{encrypted:true,authorized:true,
+    getPeerCertificate:()=>({raw:Buffer.from('fixture'),subjectaltname:'DNS:wrong.invalid'})}]) {
+    await assert.rejects(captureNewCore({connectionString,roleId:id,runId:123,readRole:async()=>row,now}),
+      {message:'recovery_snapshot_tls_unverified'});
+  }
+  assert.equal(connect.mock.callCount(),3);
+  assert.equal(query.mock.callCount(),0);
   for(const change of [{inherited_roles:['postgres']},{with_replication:true},{name:'other'},
     {expires_at:new Date(now+1900000).toISOString()},{branch:{id:'vqa2g2xc9wsl',name:'main'}}])
     assert.throws(()=>qualifyTemporaryReader({...row,...change},id,123,now));

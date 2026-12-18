@@ -38,8 +38,8 @@ function fixture(mode) {
           assert.deepEqual(params,[logins[config.user],'xwkb9quljkzd']);
           for (const clause of ["current_database()='postgres'",'NOT pg_is_in_recovery()','session_user=current_user',
             'current_user=$1',"current_setting('cluster_name')","current_setting('max_connections')::int=50",
-            "current_setting('superuser_reserved_connections')::int + current_setting('reserved_connections')::int=3",
-            'SELECT ssl FROM pg_stat_ssl']) assert.ok(sql.includes(clause));
+            "current_setting('superuser_reserved_connections')::int=3", "current_setting('reserved_connections')::int=0"]) assert.ok(sql.includes(clause));
+          assert.doesNotMatch(sql,/pg_stat_ssl/);
           if (sql.includes('1 AS ok')) return {rows:fault==='recovery' ? [] : [{ok:1}]};
           assert.match(sql,/transaction_read_only'\)='on'/);
           return {rows:fault==='identity' ? [] : [{pid}]};
@@ -106,7 +106,10 @@ test('six distinct simultaneous backends roll back SQL failures and recover with
 test('drift, partial failures and ambiguous cleanup fail closed without retries',async()=>{
   for (const mode of ['connect','identity','swapped','duplicate','disjoint','unexpected_success','wrong_code','rollback','recovery','close']) {
     const f=fixture(mode);
-    await assert.rejects(f.run(),{message:'pool_smoke_failed'});
+    const phase={connect:'connect',identity:'identity',swapped:'overlap',duplicate:'identity',disjoint:'overlap',
+      unexpected_success:'negative',wrong_code:'negative',rollback:'rollback',recovery:'recovery',close:'close'}[mode];
+    await assert.rejects(f.run(),{message:'pool_'+phase+'_failed'});
+    if (mode==='identity') assert.ok(f.clients.every(c=>c.statements.at(-1)==='ROLLBACK'));
     assert.equal(f.clients.length,6);
     assert.ok(f.clients.every(c=>c.closed));
   }

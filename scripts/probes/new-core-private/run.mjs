@@ -1,3 +1,4 @@
+import { verifyProxy } from './tls.mjs';
 import { readFileSync } from 'node:fs';
 import { randomUUID, createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
@@ -23,7 +24,7 @@ async function api(path, method='GET', body, absent=false) {
   return data.result;
 }
 
-export async function execute(env, api, authorize, bundle, wait=delay) {
+export async function execute(env, api, authorize, bundle, wait=delay, tls=verifyProxy) {
   requireSafe(env.GITHUB_JOB==='probe' && env.CLOUDFLARE_API_TOKEN);
   const id = 'pool-'+env.GITHUB_RUN_ID+'-'+randomUUID().slice(0,12);
   const name = 'lythaus-'+id;
@@ -32,6 +33,8 @@ export async function execute(env, api, authorize, bundle, wait=delay) {
   console.log(name,createHash('sha256').update(bundle).digest('hex'));
   stage='origin_inventory';
   for (const [binding,config] of Object.entries(pools)) checkOrigin(binding,await api('/hyperdrive/configs/'+config));
+  stage='proxy_tls';
+  await tls();
   stage='name_availability';
   await api(worker+'/settings','GET',undefined,true);
   await api(flow,'GET',undefined,true);
@@ -77,6 +80,8 @@ export async function execute(env, api, authorize, bundle, wait=delay) {
       && Buffer.from(uploaded.modules[0].content_base64,'base64').equals(bundle));
     stage='final_review';
     await authorize(env);
+    stage='recheck_origins';
+    for (const [binding,config] of Object.entries(pools)) checkOrigin(binding,await api('/hyperdrive/configs/'+config));
     const ingress=await api(worker+'/subdomain');
     requireSafe(ingress.enabled===false && ingress.previews_enabled===false);
     const current=await api(flow);
@@ -98,7 +103,11 @@ export async function execute(env, api, authorize, bundle, wait=delay) {
       const result=await api(instance);
       if (!['complete','errored','terminated'].includes(result.status)) continue;
       terminal=true;
+      stage='workflow_terminal_status';
+      const reason=result.error?.message;
+      if (typeof reason==='string' && /^pool_(identity|overlap|rollback|recovery|close|connect|negative|admission)_failed$/.test(reason)) stage=reason;
       requireSafe(result.status==='complete' && result.success===true && !result.error && result.versionId===created.version_id);
+      stage='result_validation';
       return checkSmoke(result.output);
     }
     throw Error();
