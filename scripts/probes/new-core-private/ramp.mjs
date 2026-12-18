@@ -59,7 +59,7 @@ export function assess(samples,n,now=Date.now()) {
   const overlapMs=Math.min(...samples.map(s=>s.windowEndMs))-Math.max(...samples.map(s=>s.windowStartMs));
   requireSafe(overlapMs>0);
   const clients=samples.flatMap(s=>s.timings);
-  return {clients:n*5,rounds:n*40,overlapMs,peakObservedClients:Math.max(...clients.map(t=>t.peak)),
+  return {clients:n*5,rounds:n*40,overlapMs,peakVisibleOrMaskedSessions:Math.max(...clients.map(t=>t.peak)),
     pools:roles.map(role=>{
       const group=clients.filter(t=>t.role===role);
       return {role,connectP95:p95(group.map(t=>t.connectMs)),firstP95:p95(group.map(t=>t.roundMs[0])),

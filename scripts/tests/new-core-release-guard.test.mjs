@@ -15,6 +15,18 @@ const reply = (bindings, id = version) => async () => ({
   ok: true, json: async () => ({ success: true, result: { id, resources: { bindings } } }),
 });
 
+test('destination identity includes only the six exact reviewed views and approved migration base', () => {
+  for (const { vars } of stagingConfigs()) {
+    assert.equal(vars.EXPECTED_DATABASE_RELATION_COUNT, '109');
+    assert.equal(vars.EXPECTED_DATABASE_SCHEMA_FINGERPRINT, '4f715ee14f3335a1da14993fc1facdff0f63216e7900e0c37ecdee09a91f3607');
+  }
+  for (const [from,to] of [['acceptance_accounts','acceptance_changed'],
+    ['REPLACE_WITH_POST_0021_RELATION_COUNT','103']]) {
+    assert.throws(() => stagingConfigs(path => readFileSync(path,'utf8').replaceAll(from,to)),
+      /unreviewed_input|unexpected_staging_identity/);
+  }
+});
+
 test('offline staging projects all six destination bindings without enabling triggers', () => {
   const configs = stagingConfigs();
   assert.equal(configs.length, 4);

@@ -127,7 +127,8 @@ async function smoke(env: Env, instanceId: string) {
           if (!Number.isSafeInteger(observed) || observed <= session.ended) throw Error();
           if (ramp) {
             session.phase='pressure';
-            const pressure=await client.query("SELECT count(*)::int AS used FROM pg_stat_activity WHERE backend_type='client backend'");
+            const pressure=await client.query(`SELECT count(*)::int AS used FROM pg_stat_activity
+              WHERE backend_type='client backend' OR (backend_type IS NULL AND datname IS NOT NULL)`);
             const used=pressure.rows[0]?.used;
             if (!Number.isSafeInteger(used) || used<1 || used>44) throw Error();
             session.peak=Math.max(session.peak,used);
