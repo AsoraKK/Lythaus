@@ -1,0 +1,106 @@
+import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from 'cloudflare:workers';
+import { NonRetryableError } from 'cloudflare:workflows';
+import { Client } from 'pg';
+import { databaseClientConfig, type HyperdriveBinding } from '../../../packages/db/src/index.ts';
+
+const roles = {
+  RUNTIME: 'ewk14m4mlqyx', ADMIN: 'llz7lfnin3rf', JOBS: 'hmrt4jathnoj',
+  PRIVACY: 'vh7k6gc2ep8n', COORDINATOR: 'zz9u4vjqr8j6', ISOLATED: '1rggg2c6gwtc',
+} as const;
+type Role = keyof typeof roles;
+type Env = Record<Role, HyperdriveBinding> & { PROBE_ID: string; EXPIRES_AT: string };
+type Params = Record<string, never>;
+
+function admit(env: Env, instanceId: string) {
+  const expiry = Date.parse(env.EXPIRES_AT);
+  const remaining = expiry - Date.now();
+  if (typeof instanceId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(instanceId) || instanceId !== env.PROBE_ID
+    || typeof env.EXPIRES_AT !== 'string' || !Number.isFinite(expiry)
+    || new Date(expiry).toISOString() !== env.EXPIRES_AT.replace(/(T\d\d:\d\d:\d\d)Z$/, '$1.000Z')
+    || remaining <= 0 || remaining > 600_000) throw new NonRetryableError('pool_admission_denied');
+}
+
+const identity = `current_database()='postgres' AND NOT pg_is_in_recovery()
+  AND session_user=current_user AND current_user=$1
+  AND $2=ANY(regexp_split_to_array(current_setting('cluster_name'),'[^a-z0-9]+'))
+  AND current_setting('max_connections')::int=50
+  AND current_setting('superuser_reserved_connections')::int + current_setting('reserved_connections')::int=3
+  AND (SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid())`;
+
+async function smoke(env: Env, instanceId: string) {
+  const sessions = (Object.keys(roles) as Role[]).map(role => {
+    const binding = env[role];
+    if (typeof binding?.connect !== 'function') throw Error();
+    const config = databaseClientConfig(binding);
+    if (!('host' in config)) throw Error();
+    const client = new Client({ ...config, connectionTimeoutMillis: 8000, query_timeout: 4000 });
+    const session = { client, role, failed: false, connectMs: 0, pid: 0, started: 0, ended: 0, totalMs: 0 };
+    client.on('error', () => { session.failed = true; });
+    return session;
+  });
+  const runAll = async (work: (session: typeof sessions[number]) => Promise<void>) => {
+    const outcomes = await Promise.allSettled(sessions.map(work));
+    if (outcomes.some(o => o.status !== 'fulfilled') || sessions.some(s => s.failed)) throw Error();
+  };
+  const target = (role: Role) => ['pscale_api_' + roles[role], 'xwkb9quljkzd'];
+  const start = Date.now();
+  try {
+    await runAll(async session => {
+      const { client, role } = session;
+      await client.connect();
+      session.connectMs = Date.now() - start;
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      await client.query("SET LOCAL statement_timeout='3s'");
+      const result = await client.query(`SELECT pg_backend_pid() AS pid WHERE ${identity}
+        AND current_setting('transaction_read_only')='on'`, target(role));
+      const pid = result.rows[0]?.pid;
+      if (result.rows.length !== 1 || !Number.isSafeInteger(pid) || pid < 1) throw Error();
+      session.pid = pid;
+    });
+    if (new Set(sessions.map(s => s.pid)).size !== 6) throw Error();
+    admit(env, instanceId);
+    await runAll(async session => {
+      const { client, role } = session;
+      const sample = await client.query(`SELECT pg_backend_pid() AS pid, statement_timestamp() AS started,
+        clock_timestamp() AS ended FROM pg_sleep(0.75) WHERE current_setting('transaction_read_only')='on'`);
+      const row = sample.rows[0];
+      if (sample.rows.length !== 1 || row.pid !== session.pid) throw Error();
+      session.started = row.started.getTime();
+      session.ended = row.ended.getTime();
+      if (!(session.ended - session.started >= 700 && session.ended - session.started <= 3000)) throw Error();
+      let denied = false;
+      try { await client.query('SELECT 1 / 0'); }
+      catch (error) { denied = (error as { code?: string })?.code === '22012'; }
+      if (!denied) throw Error();
+      const rollback = await client.query('ROLLBACK');
+      if (rollback.command !== 'ROLLBACK') throw Error();
+      const recovered = await client.query(`SELECT 1 AS ok WHERE ${identity}`, target(role));
+      if (recovered.rows.length !== 1 || recovered.rows[0].ok !== 1) throw Error();
+      session.totalMs = Date.now() - start;
+    });
+  } finally {
+    await runAll(async ({ client }) => { await client.end(); });
+  }
+  admit(env, instanceId);
+  const overlapMs = Math.min(...sessions.map(s => s.ended)) - Math.max(...sessions.map(s => s.started));
+  if (!(overlapMs > 0)) throw Error();
+  const timings = sessions.map(({ role, connectMs, totalMs }) => {
+    if (!(connectMs >= 0 && totalMs >= connectMs)) throw Error();
+    return { role, connectMs, totalMs };
+  });
+  return { status: 'POOL_SMOKE_VERIFIED', roles: 6, distinctBackends: 6, overlapMs,
+    maxConnections: 50, reservedConnections: 3, timings };
+}
+
+export class PoolCheck extends WorkflowEntrypoint<Env, Params> {
+  async run(event: WorkflowEvent<Params>, step: WorkflowStep) {
+    admit(this.env, event.instanceId);
+    return step.do('read-only pool smoke', {
+      retries: { limit: 0, delay: '1 second', backoff: 'constant' }, timeout: '45 seconds',
+    }, async () => {
+      admit(this.env, event.instanceId);
+      try { return await smoke(this.env, event.instanceId); }
+      catch { throw new NonRetryableError('pool_smoke_failed'); }
+    });
+  }
+}
