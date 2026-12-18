@@ -115,7 +115,7 @@ test('the archived app-only lock changes only follow-redirects and the full-stac
   assert.throws(() => assertReviewedEntries(entries), /reviewed app input changed: package-lock\.json/);
 });
 
-test('the full-stack ws fix preserves both prior locks apart from the audited development package', () => {
+test('the full-stack ws and Vite fixes preserve both locks apart from audited development packages', () => {
   for (const [file, originalBlob] of [
     ['package-lock.json','852d8badcd897a62d84f13c1aa96f6f25c3e016b'],
     ['apps/control-panel/package-lock.json','d9f956ff81009c92bfa0309236aefa58a9f41b39'],
@@ -129,6 +129,16 @@ test('the full-stack ws fix preserves both prior locks apart from the audited de
       resolved: 'https://registry.npmjs.org/ws/-/ws-8.23.0.tgz',
       integrity: 'sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==',
     });
+    if (file === 'apps/control-panel/package-lock.json') {
+      const vite = expected.packages['node_modules/vite'];
+      assert.equal(vite.dev, true);
+      assert.equal(vite.version, '7.3.7');
+      Object.assign(vite, {
+        version: '7.3.8',
+        resolved: 'https://registry.npmjs.org/vite/-/vite-7.3.8.tgz',
+        integrity: 'sha512-3tTi78MAKhVk9h+YZVXMQ8POmneJuE97QUPAWtJghHzhH7BAyiqQOC2KZh1DWOsu/USB2cRXhznPByaabvYXfw==',
+      });
+    }
     assert.deepEqual(JSON.parse(readFileSync(file,'utf8')),expected,file);
   }
   const manifest = JSON.parse(readFileSync('package.json','utf8'));
