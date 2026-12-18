@@ -63,6 +63,17 @@ async function call(actor, method='GET', body, path='/api/analytics/activity-con
 }
 const admin = (extra={}) => adminApi.dispatchFetch('https://api.lythaus.test/api/admin/activity-measurement',{
   headers:{'cf-access-jwt-assertion':accessToken,'x-correlation-id':'synthetic-repeatable-correlation',...extra}});
+async function exhaustObservedWindows(adminScope, limit) {
+  const result = await sql(`INSERT INTO system.rate_limit_windows
+      (scope,subject_hash,window_started_at,request_count,expires_at)
+    SELECT DISTINCT scope,subject_hash,minute_start,$2::integer,minute_start + interval '2 minutes'
+    FROM system.rate_limit_windows
+    CROSS JOIN generate_series(date_trunc('minute',now()),date_trunc('minute',now()) + interval '1 minute',interval '1 minute') AS minute_start
+    WHERE (scope = 'admin-api') = $1
+    ON CONFLICT (scope,subject_hash,window_started_at)
+    DO UPDATE SET request_count=EXCLUDED.request_count`, [adminScope,limit]);
+  assert.ok(result.rowCount >= 2);
+}
 async function choice(actor, enabled) {
   const state = await (await call(actor)).json();
   const response = await call(actor,'PUT',{enabled,expectedRevision:state.revision,expectedEpoch:state.epoch,accountScope:state.accountScope,noticeVersion:state.noticeVersion});
@@ -129,7 +140,7 @@ test('actual Access-authenticated Admin route audits repeated correlation and re
   assert.equal((await sql("SELECT count(*)::integer AS count FROM system.audit_events WHERE actor_id=$1 AND correlation_id='synthetic-repeatable-correlation'",[owner])).rows[0].count,2);
   await sql('UPDATE identity.admin_memberships SET active=false WHERE user_id=$1',[owner]); assert.equal((await admin()).status,403);
   await sql('UPDATE identity.admin_memberships SET active=true WHERE user_id=$1',[owner]);
-  await sql("UPDATE system.rate_limit_windows SET request_count=120 WHERE scope='admin-api'"); assert.equal((await admin()).status,429);
+  await exhaustObservedWindows(true,120); assert.equal((await admin()).status,429);
   await sql("DELETE FROM system.rate_limit_windows WHERE scope='admin-api'");
   await sql('REVOKE INSERT ON system.audit_events FROM lythaus_admin');
   const before=(await sql('SELECT count(*)::integer AS count FROM system.audit_events WHERE actor_id=$1',[owner])).rows[0].count;
@@ -139,7 +150,7 @@ test('actual Access-authenticated Admin route audits repeated correlation and re
 });
 
 test('actual public rate exhaustion and revoked token version cannot enter the analytics handler',async()=>{
-  await sql("UPDATE system.rate_limit_windows SET request_count=10000 WHERE scope <> 'admin-api'");
+  await exhaustObservedWindows(false,10000);
   assert.equal((await call(actorA)).status,429);
   await sql('DELETE FROM system.rate_limit_windows');
   await sql('UPDATE identity.users SET token_version=token_version+1 WHERE id=$1',[actorB]);

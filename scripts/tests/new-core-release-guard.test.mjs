@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { assertClean, checkConfig, verifyVersions } from '../ci/new-core-release-guard.mjs';
+import { assertClean, checkConfig, checkManifest, stagingConfigs, verifyVersions } from '../ci/new-core-release-guard.mjs';
 
 const worker = 'lythaus-public-api-development';
+const coordinator = 'lythaus-auth-acceptance-coordinator-development';
+const admin = 'lythaus-admin-api-development';
 const env = { CLOUDFLARE_ACCOUNT_ID: 'e5b7ae46e04698f507b7e4b3d4ef1af0', CLOUDFLARE_API_TOKEN: 'fixture' };
 const version = '00000000-0000-0000-0000-000000000001';
 const good = { name: 'DB_APP_FRESH', type: 'hyperdrive', id: 'ef74d89767024f0db38d0e8f2d0f4fcf' };
@@ -12,13 +14,37 @@ const reply = (bindings, id = version) => async () => ({
   ok: true, json: async () => ({ success: true, result: { id, resources: { bindings } } }),
 });
 
+test('offline staging projects all six destination bindings without enabling triggers', () => {
+  const configs = stagingConfigs();
+  assert.equal(configs.length, 4);
+  assert.equal(configs.flatMap(c => c.hyperdrive).length, 6);
+  for (const config of configs) {
+    assert.deepEqual(config.routes, []);
+    assert.deepEqual(config.triggers.crons, []);
+    assert.deepEqual(config.queues?.consumers ?? [], []);
+    assert.equal(config.workers_dev, false);
+    assert.equal(config.preview_urls, false);
+    assertClean(JSON.stringify(config));
+  }
+  for (const change of [{ workers_dev: true }, { preview_urls: true }, { env: { other: {} } },
+    { hyperdrive: [] }, { extra: old.id }, { extra: 'DATABASE_URL' }]) {
+    assert.throws(() => stagingConfigs(path => {
+      const raw = readFileSync(path, 'utf8');
+      return path.endsWith('wrangler.jsonc') ? JSON.stringify({ ...JSON.parse(raw), ...change }) : raw;
+    }), /unexpected_staging_template|retired_database_target|unsupported_binding/);
+  }
+});
+
 test('active inputs reject historical identities even when copied from receipts', () => {
   const pins = JSON.parse(readFileSync('infrastructure/cloudflare/new-core-unbound-service-pins.json')).rollback;
   for (const id of [pins.database, pins.databaseId, pins.branchId, pins.originSha256, ...Object.values(pins.connectors),
     'ce4167041c64442a8031cbae9d51f200', 'lythaus-db-app-dev']) {
     assert.throws(() => assertClean(id.toUpperCase()), /retired_database_target/);
   }
-  checkConfig(path => path.startsWith('docs/') || path.includes('unbound-service-pins') ? pins.database : 'lythaus-new-core');
+  assert.throws(() => checkConfig(path => {
+    if (path.endsWith('new-core-serving-bindings.json')) return readFileSync(path, 'utf8');
+    return path.startsWith('docs/') || path.includes('unbound-service-pins') ? pins.database : 'lythaus-new-core';
+  }), /activation_not_authorized/);
   assert.throws(() => checkConfig(path => path.includes('wrangler') ? pins.database : ''), /wrangler/);
   assert.throws(() => checkConfig(() => { throw new Error('private'); }), /retired_or_unreadable/);
 });
@@ -31,9 +57,50 @@ test('only exact New-Core bindings on the requested Worker version are allowed',
     await assert.rejects(verify(reply(bindings)));
   }
   await assert.rejects(verify(reply([good], 'different')), /identity/);
-  await assert.rejects(verify(reply([good]), 'lythaus-auth-acceptance-coordinator-development'), /unqualified/);
+  await assert.rejects(verify(reply([good]), coordinator), /unexpected_database_binding/);
+  await assert.rejects(verify(reply([good]), 'unknown-worker'), /unqualified/);
   await assert.rejects(verify(async () => { throw new Error('private'); }), { message: 'version_read_failed' });
   await assert.rejects(verifyVersions(worker, [version + '@100'], {}, reply([good])), /account/);
+});
+
+test('the proposed destination matches all six immutable binding assignments', async () => {
+  const { workers, activationAuthorized } = checkManifest();
+  assert.equal(activationAuthorized, false);
+  assert.equal(Object.keys(workers).length, 4);
+  const ids = Object.values(workers).flatMap(Object.values);
+  assert.equal(ids.length, 6);
+  assert.equal(new Set(ids).size, 5);
+  assert.equal(workers[admin].DB_PRIVACY_FRESH, workers['lythaus-jobs-development'].DB_PRIVACY_FRESH);
+  assert.notEqual(workers[admin].DB_ADMIN_FRESH, workers[coordinator].DB_ADMIN_FRESH);
+  for (const [name, assignments] of Object.entries(workers)) {
+    const bindings = Object.entries(assignments).map(([name, id]) => ({ name, id, type: 'hyperdrive' }));
+    await verifyVersions(name, [version + '@100'], env, reply(bindings));
+    for (const binding of bindings) {
+      const incomplete = bindings.filter(item => item !== binding);
+      await assert.rejects(verifyVersions(name, [version + '@100'], env, reply(incomplete)), /missing_database_binding/);
+      const changed = structuredClone(workers);
+      delete changed[name][binding.name];
+      assert.throws(() => checkManifest(() => JSON.stringify({ ...checkManifest(), workers: changed })), /unexpected_serving_manifest/);
+    }
+  }
+  await assert.rejects(verifyVersions(coordinator, [version + '@100'], env, reply([
+    { name: 'DB_ADMIN_FRESH', type: 'hyperdrive', id: workers[admin].DB_ADMIN_FRESH },
+  ])), /unexpected_database_binding/);
+});
+
+test('manifest rejects drift, additional targets, role substitution and activation', () => {
+  const manifest = checkManifest();
+  const reject = changes => assert.throws(() => checkManifest(() => JSON.stringify({ ...manifest, ...changes })),
+    /unexpected_serving_manifest/);
+  for (const key of ['accountId', 'databaseId', 'branchId', 'database', 'logicalDatabase']) reject({ [key]: 'changed' });
+  reject({ activationAuthorized: true });
+  reject({ fallback: old.id });
+  reject({ workers: { ...manifest.workers, extra: {} } });
+  reject({ workers: { ...manifest.workers, [worker]: { DB_APP_FRESH: old.id } } });
+  reject({ workers: { ...manifest.workers, [coordinator]: { DB_ADMIN_FRESH: manifest.workers[admin].DB_ADMIN_FRESH } } });
+  const duplicate = '{"activationAuthorized":true,' + JSON.stringify(manifest).slice(1);
+  assert.throws(() => checkManifest(() => duplicate), /ambiguous_serving_manifest/);
+  assert.throws(() => checkManifest(() => '{invalid'), /ambiguous_serving_manifest/);
 });
 
 test('the entire serving set including zero-weight versions must qualify', async () => {

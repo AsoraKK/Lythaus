@@ -344,15 +344,15 @@ async function recordEvent(env: Env, runId: string, eventType: string): Promise<
 
 async function recordAuditEvidence(env: Env, runId: string, action: string, targetId: string, metadata: Record<string, unknown>): Promise<void> {
   await query(env.DB_ADMIN_FRESH,
-    `INSERT INTO system.audit_events (id, action, target_type, target_id, reason_code, correlation_id, metadata)
+    `INSERT INTO system.acceptance_audit (id, action, target_type, target_id, reason_code, correlation_id, metadata)
      SELECT $1, $2, 'user', $3, 'AUTH_ACCEPTANCE', $4, $5::jsonb
-      WHERE NOT EXISTS (SELECT 1 FROM system.audit_events WHERE action = $2 AND correlation_id = $4)`,
+      WHERE NOT EXISTS (SELECT 1 FROM system.acceptance_audit WHERE action = $2 AND correlation_id = $4)`,
     [uuidv7(), action, targetId, runId, JSON.stringify(metadata)]);
 }
 
 async function auditEvidence(env: Env, runId: string, action: string, targetId?: string | null): Promise<{ created_at: string | Date; metadata: Record<string, unknown> } | undefined> {
   const result = await query<{ created_at: string | Date; metadata: Record<string, unknown> }>(env.DB_ADMIN_FRESH,
-    `SELECT created_at, metadata FROM system.audit_events
+    `SELECT created_at, metadata FROM system.acceptance_audit
       WHERE action = $1 AND correlation_id = $2 AND ($3::uuid IS NULL OR target_id = $3::uuid)
       ORDER BY created_at LIMIT 1`, [action, runId, targetId ?? null]);
   return result.rows[0];
@@ -391,7 +391,7 @@ async function candidateJson(env: Env, run: RunRow, path: string, body: Record<s
 async function setChallenge(env: Env, runId: string, kind: 'initial' | 'resend' | 'reset'): Promise<void> {
   const purpose = kind === 'reset' ? 'password_reset' : 'verification';
   const outbox = await query<{ challenge_id: string }>(env.DB_ADMIN_FRESH,
-    `SELECT challenge_id FROM system.transactional_email_outbox
+    `SELECT challenge_id FROM system.acceptance_mail_observations
       WHERE acceptance_run_id = $1 AND purpose = $2 AND challenge_id IS NOT NULL
       ORDER BY created_at DESC LIMIT 1`, [runId, purpose]);
   const challenge = outbox.rows[0]?.challenge_id;
@@ -478,7 +478,7 @@ async function runSummary(request: Request, env: Env, id: string): Promise<Respo
     `SELECT purpose, state, count(*)::text AS queued_count,
             count(*) FILTER (WHERE accepted_at IS NOT NULL)::text AS accepted_count,
             count(*) FILTER (WHERE delivered_at IS NOT NULL)::text AS delivered_count
-       FROM system.transactional_email_outbox
+       FROM system.acceptance_mail_observations
       WHERE acceptance_run_id = $1
       GROUP BY purpose, state
       ORDER BY purpose, state`, [id]);
@@ -541,12 +541,12 @@ async function prepareResend(request: Request, env: Env, id: string): Promise<Re
   const retryAfterSeconds = typeof fixtureRetryAfter === 'number' ? fixtureRetryAfter : 0;
   if (retryAfterSeconds > 0) {
     const before = await query<{ count: string }>(env.DB_ADMIN_FRESH,
-      `SELECT count(*)::text AS count FROM system.transactional_email_outbox
+      `SELECT count(*)::text AS count FROM system.acceptance_mail_observations
         WHERE acceptance_run_id = $1 AND purpose = 'verification' AND user_id = $2`, [id, run.resend_fixture_user_id]);
     const candidate = await candidateJson(env, run, '/api/auth/email', { mode: 'resend_verification', email, turnstileToken });
     if (candidate.response.status !== 202) throw new Error('candidate_resend_rejected');
     const after = await query<{ count: string }>(env.DB_ADMIN_FRESH,
-      `SELECT count(*)::text AS count FROM system.transactional_email_outbox
+      `SELECT count(*)::text AS count FROM system.acceptance_mail_observations
         WHERE acceptance_run_id = $1 AND purpose = 'verification' AND user_id = $2`, [id, run.resend_fixture_user_id]);
     const outboxDelta = Number(after.rows[0]?.count ?? 0) - Number(before.rows[0]?.count ?? 0);
     if (outboxDelta !== 0) throw new Error('candidate_resend_cooldown_created_email');
@@ -871,6 +871,9 @@ async function observer(request: Request, env: Env): Promise<Response> {
   if (required.some((event) => !at.has(event))) {
     return json({ formatVersion: 'lythaus-real-email-acceptance-v3', source: 'runtime_observation', status: 'HUMAN_ACCEPTANCE_REQUIRED', reason: 'keeper_flow_incomplete', releaseSha: run.release_sha, acceptanceRunId: run.id, candidate, candidateDependencies: dependencies }, { status: 428 });
   }
+  const inconsistentMail = await query(env.DB_ADMIN_FRESH,
+    'SELECT run_id FROM system.acceptance_mail_discrepancies WHERE run_id=$1 LIMIT 1', [run.id]);
+  if (inconsistentMail.rows.length) throw new Error('acceptance_observer_state_invalid');
   const challenges = [run.initial_verification_challenge_id, run.resend_previous_challenge_id, run.resend_verification_challenge_id, run.password_reset_challenge_id];
   if (challenges.some((challenge) => !challenge)) return json({ formatVersion: 'lythaus-real-email-acceptance-v3', source: 'runtime_observation', status: 'HUMAN_ACCEPTANCE_REQUIRED', reason: 'candidate_challenge_pending', releaseSha: run.release_sha, acceptanceRunId: run.id, candidate, candidateDependencies: dependencies }, { status: 428 });
   const expiredAudit = await auditEvidence(env, run.id, 'auth.acceptance.expired_verification_rejected', run.resend_fixture_user_id);
@@ -887,10 +890,10 @@ async function observer(request: Request, env: Env): Promise<Response> {
               WHEN challenge_id = $5::uuid THEN 'reset'
             END AS flow,
             purpose, created_at, provider,
-            encode(sha256(convert_to(provider_message_id, 'UTF8')), 'hex') AS provider_message_digest,
-            encode(sha256(convert_to(id::text, 'UTF8')), 'hex') AS outbox_digest,
+            provider_message_digest,
+            outbox_digest,
             accepted_at, delivered_at, state
-       FROM system.transactional_email_outbox
+       FROM system.acceptance_mail_observations
       WHERE acceptance_run_id = $1
         AND correlation_id = $1::text
         AND challenge_id = ANY($6::uuid[])`,
@@ -904,15 +907,15 @@ async function observer(request: Request, env: Env): Promise<Response> {
               WHEN id = $3::uuid THEN 'resend'
             END AS flow,
             created_at, expires_at, consumed_at, superseded_at
-       FROM identity.email_verification_tokens
+       FROM system.acceptance_verifications
       WHERE id = ANY($4::uuid[])`,
     [run.initial_verification_challenge_id!, run.resend_previous_challenge_id!, run.resend_verification_challenge_id!, [run.initial_verification_challenge_id!, run.resend_previous_challenge_id!, run.resend_verification_challenge_id!]],
   );
   const resets = await query<{ flow: 'reset'; created_at: string | Date; consumed_at: string | Date | null; superseded_at: string | Date | null }>(env.DB_ADMIN_FRESH,
     `SELECT 'reset' AS flow, created_at, consumed_at, superseded_at
-       FROM identity.password_reset_tokens WHERE id = $1::uuid`, [run.password_reset_challenge_id!]);
+       FROM system.acceptance_resets WHERE id = $1::uuid`, [run.password_reset_challenge_id!]);
   const tokenByFlow = new Map([...verificationTokens.rows, ...resets.rows].map((row) => [row.flow, row]));
-  const primary = await query<{ created_at: string | Date; is_production_acceptance: boolean }>(env.DB_ADMIN_FRESH, `SELECT created_at, is_production_acceptance FROM identity.users WHERE id = $1`, [run.primary_user_id]);
+  const primary = await query<{ created_at: string | Date; is_production_acceptance: boolean }>(env.DB_ADMIN_FRESH, `SELECT created_at, is_production_acceptance FROM system.acceptance_accounts WHERE id = $1`, [run.primary_user_id]);
   const mailboxProviders = await observeMailboxProviders(await runEmail(env, run, 'primary'), await runEmail(env, run, 'resend'));
   const buildFlow = async (flow: 'initial' | 'resend' | 'reset', challengeId: string, verifiedAt: string, replayAt: string, mailboxProvider: string) => {
     const token = tokenByFlow.get(flow);
@@ -979,16 +982,16 @@ async function observer(request: Request, env: Env): Promise<Response> {
   };
   const summaryChallengeRows = await query<{ challenge_id: string }>(env.DB_ADMIN_FRESH,
     `SELECT DISTINCT challenge_id::text AS challenge_id
-       FROM system.transactional_email_outbox
+       FROM system.acceptance_mail_observations
       WHERE acceptance_run_id = $1 AND correlation_id = $1::text AND challenge_id IS NOT NULL
         AND purpose = ANY($2::text[]) AND created_at >= $3::timestamptz AND created_at <= now()`,
     [run.id, ['verification', 'password_reset'], asIso(run.candidate_staged_at)!]);
   const summaryChallengeIds = summaryChallengeRows.rows.map((row) => row.challenge_id);
   const summaryRows = await query<{ purpose: string; state: string; provider: string; provider_error_category: string | null; row_count: string; provider_message_id_count: string; distinct_provider_message_id_count: string; accepted_count: string; delivered_count: string }>(env.DB_ADMIN_FRESH,
     `SELECT purpose, state, provider, provider_error_category, count(*)::text AS row_count,
-            count(provider_message_id)::text AS provider_message_id_count, count(DISTINCT provider_message_id)::text AS distinct_provider_message_id_count,
+            count(provider_message_digest)::text AS provider_message_id_count, count(DISTINCT provider_message_digest)::text AS distinct_provider_message_id_count,
             count(*) FILTER (WHERE accepted_at IS NOT NULL)::text AS accepted_count, count(*) FILTER (WHERE delivered_at IS NOT NULL)::text AS delivered_count
-       FROM system.transactional_email_outbox
+       FROM system.acceptance_mail_observations
       WHERE correlation_id = $1 AND challenge_id = ANY($2::uuid[]) AND created_at >= $3::timestamptz AND created_at <= now()
       GROUP BY purpose, state, provider, provider_error_category`, [run.id, summaryChallengeIds, asIso(run.candidate_staged_at)!]);
   const lifecycle = await lifecycleSubscription(env);

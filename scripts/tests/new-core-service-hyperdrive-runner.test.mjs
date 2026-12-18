@@ -35,6 +35,20 @@ test('only known qualification codes and SQLSTATE reach diagnostics',()=>{
   assert.deepEqual(diagnostic(stage,privateError),{stage,reason:'postgres_error',sqlstate:'28P01'});
   assert.deepEqual(diagnostic(stage,{message:'private',code:'TOKEN'}),{stage,reason:'unexpected_failure'});
 });
+test('review diagnostics emit only exact gate errors without owner comments or metadata',()=>{
+  for (const stage of ['github_source_and_approval','github_boundary_review']) {
+    for (const reason of ['preflight_context_blocked','metadata_read_blocked','existing_gate_changed',
+      'existing_branch_gate_changed','approval_history_unavailable','owner_review_not_recorded']) {
+      const error=Object.assign(Error(reason),{comment:'private',detail:'private'});
+      assert.deepEqual(diagnostic(stage,error),{stage,reason});
+    }
+    for (const message of ['owner_review_not_recorded: private','owner_review_not_recorded\nprivate','unknown_gate_error']) {
+      assert.deepEqual(diagnostic(stage,Error(message)),{stage,reason:'unexpected_failure'});
+    }
+  }
+  const stage='direct_qualification';
+  assert.deepEqual(diagnostic(stage,Error('owner_review_not_recorded')),{stage,reason:'unexpected_failure'});
+});
 test('missing credential fails before provider access',async()=>{
   const f=fixture();
   delete f.env.SERVICE_DATABASE_URL;

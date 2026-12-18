@@ -10,6 +10,7 @@ on:
       - 'docs/runbooks/receipts/coordinator-view-forecast-49016778554.json'
       - 'scripts/tests/new-core-coordinator-view-control.test.mjs'
       - 'infrastructure/cloudflare/new-core-unbound-service-pins.json'
+      - 'infrastructure/cloudflare/new-core-serving-bindings.json'
       - 'infrastructure/cloudflare/native-hyperdrive-production.json'
       - 'infrastructure/cloudflare/production-database-transition.json'
       - 'database/planetscale/verification/new-core-*.sql'
