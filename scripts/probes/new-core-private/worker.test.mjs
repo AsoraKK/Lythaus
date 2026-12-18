@@ -19,6 +19,7 @@ hooks.deregister();
 function fixture(mode, offset=0) {
   const logins = capacityLogins();
   const clients = [];
+  const release = Array.from({length:3},()=>Promise.withResolvers());
   const env = {PROBE_ID:'smoke-1',EXPIRES_AT:new Date(Date.now()+120000).toISOString()};
   for (const role of Object.keys(logins)) env[role.toUpperCase()] = {
     connect(){}, host:'probe.hyperdrive.local', user:role, password:'private', database:'postgres', port:5432,
@@ -28,7 +29,7 @@ function fixture(mode, offset=0) {
     const fault = index===0 ? mode : undefined;
     const pid = mode==='duplicate' ? 121 : 121+index+offset;
     const client = {
-      statements:[], closed:false,
+      statements:[], closed:false, rounds:0, recovered:0,
       on(_, callback){ this.fail=callback; },
       async connect(){ if (fault==='connect') throw Error('private'); },
       async query(sql, params) {
@@ -41,8 +42,21 @@ function fixture(mode, offset=0) {
             'current_user=$1',"current_setting('cluster_name')","current_setting('max_connections')::int=50",
             "current_setting('superuser_reserved_connections')::int=3", "current_setting('reserved_connections')::int=0"]) assert.ok(sql.includes(clause));
           assert.doesNotMatch(sql,/pg_stat_ssl/);
-          if (sql.includes('1 AS ok')) return {rows:fault==='recovery' ? [] : [{ok:1}]};
+          if (sql.includes('1 AS ok')) {
+            assert.equal(this.statements.at(-2),'ROLLBACK');
+            this.recovered++;
+            return {rows:fault==='recovery' ? [] : [{ok:1}]};
+          }
           assert.match(sql,/transaction_read_only'\)='on'/);
+          if (sql.includes('clock_timestamp() AS observed')) {
+            assert.equal(env.CAPACITY,'burst');
+            const round=this.rounds++;
+            assert.ok(clients.every(c=>!c.closed && c.recovered>=round));
+            if (fault==='sharded') await release[round].promise;
+            if (fault==='expired') env.EXPIRES_AT=new Date(0).toISOString();
+            const clock=1797595200000+index+(fault==='clock'?0:round*1100);
+            return {rows:fault==='identity' ? [] : [{observed:new Date(clock)}]};
+          }
           return {rows:fault==='identity' ? [] : [{pid}]};
         }
         if (sql.includes('pg_sleep(2)')) {
@@ -64,7 +78,10 @@ function fixture(mode, offset=0) {
           if (fault==='unexpected_success') return {};
           throw Object.assign(Error('private'),{code:fault==='wrong_code'?'42501':'22012'});
         }
-        if (sql==='ROLLBACK') return {command:fault==='rollback'?'UNKNOWN':'ROLLBACK'};
+        if (sql==='ROLLBACK') {
+          if (mode==='sharded' && index===1) release[this.rounds-1].resolve();
+          return {command:fault==='rollback'?'UNKNOWN':'ROLLBACK'};
+        }
         throw Error('unexpected query');
       },
       async end(){ this.closed=true; if (fault==='close') this.fail(Error('private')); },
@@ -89,6 +106,71 @@ function capacity(index, mode, id='capacity-1', offset=index*6) {
   f.event.instanceId=id+'-'+index;
   return f;
 }
+
+function burst(index,mode) {
+  const f=capacity(index,mode);
+  f.env.CAPACITY='burst';
+  return f;
+}
+
+function fastRounds(t) {
+  const timeout=globalThis.setTimeout;
+  t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>timeout(fn,ms===1000?0:ms,...args));
+}
+
+test('burst admits only the same six instance ordinals',async()=>{
+  for (const id of ['capacity-1','capacity-1-6','capacity-1--1','capacity-1-05','capacity-1-0-extra','other-1-0']) {
+    const f=burst(0);
+    f.event.instanceId=id;
+    await assert.rejects(f.run(),/pool_admission_denied/);
+    assert.equal(f.clients.length,0);
+  }
+});
+
+test('burst proves 105 short read-only transactions without claiming simultaneous backends',{timeout:5000},async t=>{
+  fastRounds(t);
+  let transactions=0;
+  for(let i=0;i<6;i++) {
+    const f=burst(i,'sharded');
+    const result=await f.run();
+    const count=i===5?5:6;
+    assert.deepEqual(result,{status:'POOL_BURST_SAMPLE',roles:count,maxConnections:50,reservedConnections:3,
+      windowStartMs:1797595200000+count-1,windowEndMs:1797595202200,overlapMs:2201-count,timings:result.timings});
+    assert.deepEqual(result.timings.map(t=>t.role),i===5?Array(5).fill('ISOLATED')
+      :['RUNTIME','ADMIN','JOBS','PRIVACY','COORDINATOR','ISOLATED']);
+    for(const timing of result.timings) {
+      assert.deepEqual(Object.keys(timing),['role','connectMs','totalMs','roundMs']);
+      assert.equal(timing.roundMs.length,3);
+      assert.ok(timing.roundMs.every(ms=>Number.isFinite(ms) && ms>=0));
+      assert.ok(timing.totalMs>=timing.connectMs+timing.roundMs.reduce((sum,ms)=>sum+ms,0));
+    }
+    assert.doesNotMatch(JSON.stringify(result),/private|pscale|pid|xwkb9|capacity-1|backend/i);
+    for(const c of f.clients) {
+      assert.equal(c.closed,true);
+      assert.equal(c.recovered,3);
+      assert.equal(c.statements.length,18);
+      assert.doesNotMatch(c.statements.join(' '),/pg_sleep|pg_backend_pid/);
+      for(let start=0;start<18;start+=6) {
+        assert.deepEqual(c.statements.slice(start,start+2),['BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY',"SET LOCAL statement_timeout='3s'"]);
+        assert.match(c.statements[start+2],/^SELECT clock_timestamp\(\) AS observed/);
+        assert.deepEqual(c.statements.slice(start+3,start+5),['SELECT 1 / 0','ROLLBACK']);
+        assert.match(c.statements[start+5],/^SELECT 1 AS ok/);
+        transactions++;
+      }
+    }
+  }
+  assert.equal(transactions,105);
+});
+
+test('burst stops on any incomplete round and exposes only fixed phases',async t=>{
+  fastRounds(t);
+  for(const [mode,phase] of Object.entries({identity:'identity',connect:'connect',clock:'overlap',wrong_code:'negative',
+    unexpected_success:'negative',rollback:'rollback',recovery:'recovery',expired:'admission',close:'close'})) {
+    const f=burst(5,mode);
+    await assert.rejects(f.run(),{message:'pool_'+phase+'_failed'});
+    assert.ok(f.clients.every(c=>c.closed && (!c.statements.length || c.statements.includes('ROLLBACK'))));
+  }
+});
 
 test('full admission is scoped to exactly six canonical instance IDs',async()=>{
   for (const id of ['capacity-1','capacity-1-6','capacity-1--1','capacity-1-05','capacity-1-0-extra','other-1-0']) {

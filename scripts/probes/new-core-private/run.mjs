@@ -29,7 +29,7 @@ export async function execute(env, api, authorize, bundle, wait=delay, tls=verif
   requireSafe(env.GITHUB_JOB==='probe' && env.CLOUDFLARE_API_TOKEN);
   const id = 'pool-'+env.GITHUB_RUN_ID+'-'+randomUUID().slice(0,12);
   const name = 'lythaus-'+id;
-  const full = env.POOL_SCOPE==='full';
+  const grouped = env.POOL_SCOPE==='full' || env.POOL_SCOPE==='burst';
   const worker = '/workers/scripts/'+name, flow = '/workflows/'+name, instance = flow+'/instances/'+id;
   requireSafe(/export\s*\{\s*PoolCheck\s*\};/.test(bundle.toString()) && !/export default/.test(bundle.toString()));
   console.log(name,createHash('sha256').update(bundle).digest('hex'));
@@ -44,7 +44,7 @@ export async function execute(env, api, authorize, bundle, wait=delay, tls=verif
   const expiry = new Date(Date.now()+480000).toISOString();
   const bindings = Object.entries(pools).map(([name,id])=>({name,id,type:'hyperdrive'}));
   bindings.push({name:'PROBE_ID',type:'plain_text',text:id},{name:'EXPIRES_AT',type:'plain_text',text:expiry});
-  if (full) bindings.push({name:'CAPACITY',type:'plain_text',text:'full'});
+  if (grouped) bindings.push({name:'CAPACITY',type:'plain_text',text:env.POOL_SCOPE});
   const form = new FormData();
   form.set('metadata',JSON.stringify({main_module:'worker.js',compatibility_date:'2026-07-27',
     compatibility_flags:['nodejs_compat'],bindings,observability:{enabled:false}}));
@@ -97,9 +97,9 @@ export async function execute(env, api, authorize, bundle, wait=delay, tls=verif
     requireSafe(await owned()===scriptId && Date.parse(expiry)-Date.now()>90000);
     stage='single_invocation';
     started=true;
-    if (full) {
+    if (grouped) {
       stage='capacity_batch';
-      return await batch({api,flow,flowId,id,version:created.version_id,wait,report:code=>{stage=code;}});
+      return await batch({api,flow,flowId,id,version:created.version_id,scope:env.POOL_SCOPE,wait,report:code=>{stage=code;}});
     }
     const invocation=await api(flow+'/instances','POST',{instance_id:id});
     requireSafe(invocation.id===id && invocation.workflow_id===flowId && invocation.version_id===created.version_id);
@@ -134,8 +134,8 @@ export async function execute(env, api, authorize, bundle, wait=delay, tls=verif
       }
       if (flowId) {
         requireSafe((await api(flow)).id===flowId);
-        if (started && full) await cleanBatch({api,flow,flowId,id,wait});
-        if (started && !full) {
+        if (started && grouped) await cleanBatch({api,flow,flowId,id,wait});
+        if (started && !grouped) {
           if (!terminal) {
             const result=await api(instance);
             if (!['complete','terminated','errored'].includes(result.status)) {
