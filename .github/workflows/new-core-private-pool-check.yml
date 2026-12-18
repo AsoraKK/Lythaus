@@ -1,0 +1,67 @@
+name: Private New-Core pool smoke
+on:
+  workflow_dispatch:
+    inputs:
+      control_sha:
+        description: Exact protected main commit for a single read-only smoke test
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+  deployments: read
+env:
+  REQUESTED_CONTROL_SHA: ${{ inputs.control_sha }}
+  REQUESTED_SCHEMA_SHA: '050b1d1a3e973b367c28eae9617840e5d4816573'
+  REQUESTED_TARGET: lythaus/lythaus-new-core/main
+  NODE_OPTIONS: ''
+  NODE_DEBUG: ''
+concurrency:
+  group: lythaus-new-core-schema-only
+  cancel-in-progress: false
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22.23.4'
+      - name: Install locked dependencies without provider credentials
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify protected source and print the one-use approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/probes/new-core-private/run.mjs plan
+  probe:
+    needs: plan
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22.23.4'
+      - name: Install locked dependencies without provider credentials
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify production review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/probes/new-core-private/run.mjs review
+      - name: Build and test without provider credentials
+        run: |
+          node --experimental-strip-types --test scripts/probes/new-core-private/*.test.mjs
+          node node_modules/wrangler/bin/wrangler.js deploy scripts/probes/new-core-private/worker.ts --name lythaus-private-pool-check --dry-run --compatibility-date 2026-07-27 --compatibility-flags nodejs_compat --outdir node_modules/.pool-dry-run
+      - name: Check physical connections and remove private resources
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node scripts/probes/new-core-private/run.mjs run
