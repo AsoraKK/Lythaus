@@ -8,13 +8,15 @@ const roles = {
   PRIVACY: 'vh7k6gc2ep8n', COORDINATOR: 'zz9u4vjqr8j6', ISOLATED: '1rggg2c6gwtc',
 } as const;
 type Role = keyof typeof roles;
-type Env = Record<Role, HyperdriveBinding> & { PROBE_ID: string; EXPIRES_AT: string };
+type Env = Record<Role, HyperdriveBinding> & { PROBE_ID: string; EXPIRES_AT: string; CAPACITY?: string };
 type Params = Record<string, never>;
 
 function admit(env: Env, instanceId: string) {
   const expiry = Date.parse(env.EXPIRES_AT);
   const remaining = expiry - Date.now();
-  if (typeof instanceId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(instanceId) || instanceId !== env.PROBE_ID
+  if (typeof instanceId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(instanceId)
+    || typeof env.PROBE_ID !== 'string' || !env.PROBE_ID
+    || (env.CAPACITY === 'full' ? ![0,1,2,3,4,5].some(i => instanceId === env.PROBE_ID + '-' + i) : instanceId !== env.PROBE_ID)
     || typeof env.EXPIRES_AT !== 'string' || !Number.isFinite(expiry)
     || new Date(expiry).toISOString() !== env.EXPIRES_AT.replace(/(T\d\d:\d\d:\d\d)Z$/, '$1.000Z')
     || remaining <= 0 || remaining > 600_000) throw new NonRetryableError('pool_admission_denied');
@@ -42,7 +44,9 @@ async function closeClient(client: Client, transaction: boolean) {
 }
 
 async function smoke(env: Env, instanceId: string) {
-  const sessions = (Object.keys(roles) as Role[]).map(role => {
+  const full = env.CAPACITY === 'full';
+  const selected = full && instanceId === env.PROBE_ID + '-5' ? Array<Role>(5).fill('ISOLATED') : Object.keys(roles) as Role[];
+  const sessions = selected.map(role => {
     const binding = env[role];
     if (typeof binding?.connect !== 'function') throw Error();
     const config = databaseClientConfig(binding);
@@ -74,18 +78,24 @@ async function smoke(env: Env, instanceId: string) {
       if (result.rows.length !== 1 || !Number.isSafeInteger(pid) || pid < 1) throw Error();
       session.pid = pid;
     });
-    if (new Set(sessions.map(s => s.pid)).size !== 6) throw new SessionFailure('pool_identity_failed');
+    if (new Set(sessions.map(s => s.pid)).size !== selected.length) throw new SessionFailure('pool_identity_failed');
     admit(env, instanceId);
     await runAll(async session => {
       const { client, role } = session;
       session.phase='overlap';
-      const sample = await client.query(`SELECT pg_backend_pid() AS pid, statement_timestamp() AS started,
-        clock_timestamp() AS ended FROM pg_sleep(0.75) WHERE current_setting('transaction_read_only')='on'`);
-      const row = sample.rows[0];
-      if (sample.rows.length !== 1 || row.pid !== session.pid) throw Error();
-      session.started = row.started.getTime();
-      session.ended = row.ended.getTime();
-      if (!(session.ended - session.started >= 700 && session.ended - session.started <= 3000)) throw Error();
+      for (let i=0; i<(full ? 6 : 1); i++) {
+        if (full) admit(env, instanceId);
+        const sample = await client.query(`SELECT pg_backend_pid() AS pid, statement_timestamp() AS started,
+          clock_timestamp() AS ended FROM pg_sleep(${full ? 2 : 0.75}) WHERE current_setting('transaction_read_only')='on'`);
+        const row = sample.rows[0];
+        if (sample.rows.length !== 1 || row.pid !== session.pid) throw Error();
+        const started = row.started.getTime();
+        const ended = row.ended.getTime();
+        if (!(ended - started >= (full ? 1999 : 700) && ended - started <= 3000)) throw Error();
+        if (i === 0) session.started = started;
+        else if (started < session.ended) throw Error();
+        session.ended = ended;
+      }
       session.phase='negative';
       let denied = false;
       try { await client.query('SELECT 1 / 0'); }
@@ -107,12 +117,24 @@ async function smoke(env: Env, instanceId: string) {
     });
   }
   admit(env, instanceId);
-  const overlapMs = Math.min(...sessions.map(s => s.ended)) - Math.max(...sessions.map(s => s.started));
+  const windowStartMs = Math.max(...sessions.map(s => s.started));
+  const windowEndMs = Math.min(...sessions.map(s => s.ended));
+  const overlapMs = windowEndMs - windowStartMs;
   if (!(overlapMs > 0)) throw new SessionFailure('pool_overlap_failed');
   const timings = sessions.map(({ role, connectMs, totalMs }) => {
     if (!(connectMs >= 0 && totalMs >= connectMs)) throw Error();
     return { role, connectMs, totalMs };
   });
+  if (full) {
+    const backendHashes = await Promise.all(sessions.map(async ({ pid }) => {
+      const bytes = new TextEncoder().encode(env.PROBE_ID + ':' + pid);
+      const digest = await crypto.subtle.digest('SHA-256', bytes);
+      return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2,'0')).join('');
+    }));
+    admit(env, instanceId);
+    return { status: 'POOL_CAPACITY_SAMPLE', roles: sessions.length, distinctBackends: sessions.length,
+      overlapMs, windowStartMs, windowEndMs, backendHashes, maxConnections: 50, reservedConnections: 3, timings };
+  }
   return { status: 'POOL_SMOKE_VERIFIED', roles: 6, distinctBackends: 6, overlapMs,
     maxConnections: 50, reservedConnections: 3, timings };
 }

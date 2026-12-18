@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { capacityLogins } from '../../ci/new-core-physical-capacity-budget.mjs';
@@ -15,7 +16,7 @@ const hooks = registerHooks({resolve(specifier, context, next) {
 const probe = await import('./worker.ts');
 hooks.deregister();
 
-function fixture(mode) {
+function fixture(mode, offset=0) {
   const logins = capacityLogins();
   const clients = [];
   const env = {PROBE_ID:'smoke-1',EXPIRES_AT:new Date(Date.now()+120000).toISOString()};
@@ -25,7 +26,7 @@ function fixture(mode) {
   globalThis.makeProbeClient = config => {
     const index = clients.length;
     const fault = index===0 ? mode : undefined;
-    const pid = mode==='duplicate' ? 121 : 121+index;
+    const pid = mode==='duplicate' ? 121 : 121+index+offset;
     const client = {
       statements:[], closed:false,
       on(_, callback){ this.fail=callback; },
@@ -43,6 +44,16 @@ function fixture(mode) {
           if (sql.includes('1 AS ok')) return {rows:fault==='recovery' ? [] : [{ok:1}]};
           assert.match(sql,/transaction_read_only'\)='on'/);
           return {rows:fault==='identity' ? [] : [{pid}]};
+        }
+        if (sql.includes('pg_sleep(2)')) {
+          assert.equal(env.CAPACITY,'full');
+          assert.match(sql,/transaction_read_only'\)='on'/);
+          assert.equal(clients.filter(c=>c.statements.length>=3).length,clients.length);
+          const round=this.statements.length-4;
+          const start=1797595200000+index+round*2010;
+          if (round===4 && fault==='expired') env.EXPIRES_AT=new Date(0).toISOString();
+          return {rows:[{pid:round===5 && fault==='swapped'?999:pid,
+            started:new Date(start),ended:new Date(start+(round===2 && fault==='short'?1:2000))}]};
         }
         if (sql.includes('pg_sleep(0.75)')) {
           assert.equal(clients.filter(c=>c.statements.length>=3).length,6);
@@ -70,6 +81,68 @@ function fixture(mode) {
   }};
   return {env,event,clients,run:()=>new probe.PoolCheck(env).run(event,step)};
 }
+
+function capacity(index, mode, id='capacity-1', offset=index*6) {
+  const f=fixture(mode,offset);
+  f.env.CAPACITY='full';
+  f.env.PROBE_ID=id;
+  f.event.instanceId=id+'-'+index;
+  return f;
+}
+
+test('full admission is scoped to exactly six canonical instance IDs',async()=>{
+  for (const id of ['capacity-1','capacity-1-6','capacity-1--1','capacity-1-05','capacity-1-0-extra','other-1-0']) {
+    const f=capacity(0);
+    f.event.instanceId=id;
+    await assert.rejects(f.run(),/pool_admission_denied/);
+    assert.equal(f.clients.length,0);
+  }
+  const f=capacity(0);
+  delete f.env.CAPACITY;
+  await assert.rejects(f.run(),/pool_admission_denied/);
+});
+
+test('capacity uses all 35 sessions, measured overlap and one probe-scoped backend namespace',async()=>{
+  const hashes=[];
+  for (let i=0;i<6;i++) {
+    const f=capacity(i);
+    const result=await f.run();
+    const count=i===5?5:6;
+    assert.equal(result.status,'POOL_CAPACITY_SAMPLE');
+    assert.equal(result.roles,count);
+    assert.equal(result.distinctBackends,count);
+    assert.equal(result.maxConnections,50);
+    assert.equal(result.reservedConnections,3);
+    assert.equal(result.windowStartMs,1797595200000+count-1);
+    assert.equal(result.windowEndMs,1797595212050);
+    assert.equal(result.overlapMs,result.windowEndMs-result.windowStartMs);
+    assert.deepEqual(result.timings.map(t=>t.role),i===5 ? Array(5).fill('ISOLATED')
+      : ['RUNTIME','ADMIN','JOBS','PRIVACY','COORDINATOR','ISOLATED']);
+    assert.equal(result.backendHashes.length,count);
+    assert.doesNotMatch(JSON.stringify(result),/private|pscale|pid|xwkb9|capacity-1/);
+    hashes.push(...result.backendHashes);
+    assert.equal(f.clients.length,count);
+    for (const c of f.clients) {
+      assert.equal(c.closed,true);
+      assert.equal(c.statements.filter(s=>s.includes('pg_sleep(2)')).length,6);
+      assert.deepEqual(c.statements.slice(-3,-1),['SELECT 1 / 0','ROLLBACK']);
+      assert.match(c.statements.at(-1),/^SELECT 1 AS ok/);
+    }
+  }
+  assert.equal(new Set(hashes).size,35);
+  assert.equal(hashes[0],createHash('sha256').update('capacity-1:121').digest('hex'));
+  assert.equal((await capacity(5,undefined,'capacity-1',0).run()).backendHashes[0],hashes[0]);
+  assert.notEqual((await capacity(0,undefined,'capacity-2').run()).backendHashes[0],hashes[0]);
+});
+
+test('partial capacity, early termination, PID substitution and expiry roll back all sessions',async()=>{
+  for (const fault of ['identity','duplicate','swapped','short','expired']) {
+    const f=capacity(5,fault);
+    await assert.rejects(f.run(),/pool_(identity|overlap)_failed/);
+    assert.equal(f.clients.length,5);
+    assert.ok(f.clients.every(c=>c.closed && c.statements.includes('ROLLBACK')));
+  }
+});
 
 test('only the configured Workflow can start a short-lived probe',async()=>{
   assert.deepEqual(Object.keys(probe),['PoolCheck']);

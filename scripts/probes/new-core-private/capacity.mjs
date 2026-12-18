@@ -1,0 +1,84 @@
+import { pools, requireSafe } from './control.mjs';
+
+const names=Object.keys(pools);
+const ids=id=>Array.from({length:6},(_,i)=>id+'-'+i);
+const terminal=status=>['complete','errored','terminated'].includes(status);
+
+export function qualify(samples,now=Date.now()) {
+  const hashes=new Set(), timings=[];
+  let start=0,end=Infinity;
+  requireSafe(samples.length===6);
+  for (const [i,s] of samples.entries()) {
+    const wanted=i===5?Array(5).fill('ISOLATED'):names;
+    requireSafe(s.status==='POOL_CAPACITY_SAMPLE' && s.roles===wanted.length
+      && s.distinctBackends===wanted.length && s.maxConnections===50 && s.reservedConnections===3
+      && s.backendHashes.length===wanted.length && s.timings.length===wanted.length
+      && Number.isSafeInteger(s.windowStartMs) && Number.isSafeInteger(s.windowEndMs)
+      && s.windowStartMs>=now-120000 && s.windowEndMs<=now+5000
+      && s.overlapMs===s.windowEndMs-s.windowStartMs && s.overlapMs>=10000);
+    for (const hash of s.backendHashes) {
+      requireSafe(typeof hash==='string' && /^[a-f0-9]{64}$/.test(hash) && !hashes.has(hash));
+      hashes.add(hash);
+    }
+    start=Math.max(start,s.windowStartMs);
+    end=Math.min(end,s.windowEndMs);
+    for (const [j,{role,connectMs,totalMs}] of s.timings.entries()) {
+      requireSafe(role===wanted[j] && Number.isFinite(connectMs) && connectMs>=0 && Number.isFinite(totalMs)
+        && totalMs>=connectMs && totalMs<=45000);
+      timings.push({role,connectMs,totalMs});
+    }
+  }
+  requireSafe(hashes.size===35 && end-start>=5000);
+  const values=timings.map(t=>t.connectMs).sort((a,b)=>a-b);
+  return {status:'POOL_OVERLAP_VERIFIED',sessions:35,overlapMs:end-start,start,end,
+    connectP95Ms:values[Math.ceil(values.length*0.95)-1],maxConnectMs:values.at(-1),
+    byRole:names.map(role=>{
+      const group=timings.filter(t=>t.role===role);
+      return {role,count:group.length,maxConnectMs:Math.max(...group.map(t=>t.connectMs)),
+        maxTotalMs:Math.max(...group.map(t=>t.totalMs))};
+    })};
+}
+
+export async function batch({api,flow,flowId,id,version,wait,report}) {
+  const expected=ids(id);
+  const launched=await api(flow+'/instances/batch','POST',expected.map(instance_id=>({instance_id})));
+  requireSafe(launched.length===6 && expected.every(name=>launched.some(row=>
+    row.id===name && row.workflow_id===flowId && row.version_id===version)));
+  report('capacity_readback');
+  const limit=Date.now()+90000;
+  await wait(13000);
+  for (let i=0;i<22 && Date.now()<limit;i++) {
+    const rows=await Promise.all(expected.map(name=>api(flow+'/instances/'+name)));
+    for (const row of rows) {
+      if (terminal(row.status) && !row.success) {
+        const reason=row.error?.message;
+        if (typeof reason==='string' && /^pool_(identity|overlap|rollback|recovery|close|connect|negative|admission)_failed$/.test(reason)) report(reason);
+        throw Error('capacity_instance_failed');
+      }
+    }
+    if (rows.every(row=>row.status==='complete')) {
+      report('capacity_validation');
+      requireSafe(rows.every(r=>r.success===true && !r.error && r.versionId===version));
+      return qualify(rows.map(r=>typeof r.output==='string'?JSON.parse(r.output):r.output));
+    }
+    await wait(3000);
+  }
+  throw Error('capacity_timeout');
+}
+
+export async function cleanBatch({api,flow,flowId,id,wait}) {
+  const rows=await api(flow+'/instances');
+  requireSafe(Array.isArray(rows) && rows.length<=6 && rows.every(r=>r.workflow_id===flowId && ids(id).includes(r.id)));
+  const results=await Promise.allSettled(rows.map(async row=>{
+    const path=flow+'/instances/'+row.id;
+    if (!terminal(row.status)) {
+      if (!terminal((await api(path)).status)) {
+        await api(path+'/status','PATCH',{status:'terminate'});
+        await wait(3000);
+        requireSafe(terminal((await api(path)).status));
+      }
+    }
+    await api(path,'DELETE');
+  }));
+  requireSafe(results.every(r=>r.status==='fulfilled') && (await api(flow+'/instances')).length===0);
+}
