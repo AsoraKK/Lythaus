@@ -1,5 +1,6 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from 'cloudflare:workers';
 import { NonRetryableError } from 'cloudflare:workflows';
+import { classify } from './diagnostics.ts';
 import { Client } from 'pg';
 import { databaseClientConfig, type HyperdriveBinding } from '../../../packages/db/src/index.ts';
 
@@ -11,12 +12,22 @@ type Role = keyof typeof roles;
 type Env = Record<Role, HyperdriveBinding> & { PROBE_ID: string; EXPIRES_AT: string; CAPACITY?: string };
 type Params = Record<string, never>;
 
+const reads = {
+  RUNTIME:'SELECT 1 FROM identity.auth_sessions WHERE id IS NOT NULL LIMIT 1',
+  ADMIN:'SELECT 1 FROM identity.admin_memberships WHERE active LIMIT 1',
+  JOBS:'SELECT 1 FROM system.outbox_events WHERE dispatched_at IS NULL LIMIT 1',
+  PRIVACY:'SELECT 1 FROM privacy.legal_holds WHERE active LIMIT 1',
+  COORDINATOR:'SELECT 1 FROM system.production_auth_acceptance_runs WHERE expires_at > now() LIMIT 1',
+};
+
 function admit(env: Env, instanceId: string) {
   const expiry = Date.parse(env.EXPIRES_AT);
   const remaining = expiry - Date.now();
   if (typeof instanceId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(instanceId)
     || typeof env.PROBE_ID !== 'string' || !env.PROBE_ID
-    || (env.CAPACITY === 'full' || env.CAPACITY === 'burst'
+    || (env.CAPACITY === 'ramp'
+      ? ![1,2,3,4,5,7].some(n => Array.from({length:n},(_,i)=>env.PROBE_ID+'-'+n+'-'+i).includes(instanceId))
+      : env.CAPACITY === 'full' || env.CAPACITY === 'burst'
       ? ![0,1,2,3,4,5].some(i => instanceId === env.PROBE_ID + '-' + i) : instanceId !== env.PROBE_ID)
     || typeof env.EXPIRES_AT !== 'string' || !Number.isFinite(expiry)
     || new Date(expiry).toISOString() !== env.EXPIRES_AT.replace(/(T\d\d:\d\d:\d\d)Z$/, '$1.000Z')
@@ -46,23 +57,28 @@ async function closeClient(client: Client, transaction: boolean) {
 
 async function smoke(env: Env, instanceId: string) {
   const full = env.CAPACITY === 'full';
-  const burst = env.CAPACITY === 'burst';
-  const selected = (full || burst) && instanceId === env.PROBE_ID + '-5' ? Array<Role>(5).fill('ISOLATED') : Object.keys(roles) as Role[];
+  const ramp = env.CAPACITY === 'ramp';
+  const burst = ramp || env.CAPACITY === 'burst';
+  const selected = ramp ? Object.keys(reads) as Role[] : (full || burst) && instanceId === env.PROBE_ID + '-5' ? Array<Role>(5).fill('ISOLATED') : Object.keys(roles) as Role[];
   const sessions = selected.map(role => {
     const binding = env[role];
     if (typeof binding?.connect !== 'function') throw Error();
     const config = databaseClientConfig(binding);
     if (!('host' in config)) throw Error();
     const client = new Client({ ...config, connectionTimeoutMillis: 8000, query_timeout: 4000 });
-    const session = { client, role, transaction: false, phase:'connect', failed: false, connectMs: 0, pid: 0,
+    const session = { client, role, transaction: false, phase:'connect', failure:undefined as ReturnType<typeof classify>|undefined, cleanup:false, peak:0, connectMs: 0, pid: 0,
       started: 0, ended: 0, totalMs: 0, roundMs: [] as number[] };
-    client.on('error', () => { session.failed = true; });
+    client.on('error', error => { session.failure ??= classify(error,session.phase); });
     return session;
   });
   const runAll = async (work: (session: typeof sessions[number]) => Promise<void>) => {
     const outcomes = await Promise.allSettled(sessions.map(work));
-    const failure=outcomes.findIndex((o,i) => o.status !== 'fulfilled' || sessions[i].failed);
-    if (failure>=0) throw new SessionFailure('pool_'+sessions[failure].phase+'_failed');
+    outcomes.forEach((outcome,i) => {
+      const s=sessions[i];
+      if (outcome.status==='rejected') s.failure ??= classify(outcome.reason,s.phase);
+    });
+    const failure=sessions.find(s=>s.failure)?.failure;
+    if (failure) throw new SessionFailure('pool_'+failure.phase+'_failed');
   };
   const target = (role: Role) => ['pscale_api_' + roles[role], 'xwkb9quljkzd'];
   const start = Date.now();
@@ -71,7 +87,10 @@ async function smoke(env: Env, instanceId: string) {
     session.phase='negative';
     let denied = false;
     try { await client.query('SELECT 1 / 0'); }
-    catch (error) { denied = (error as { code?: string })?.code === '22012'; }
+    catch (error) {
+      if ((error as { code?: string })?.code !== '22012') throw error;
+      denied=true;
+    }
     if (!denied) throw Error();
     session.phase='rollback';
     const rollback = await client.query('ROLLBACK');
@@ -87,17 +106,18 @@ async function smoke(env: Env, instanceId: string) {
       await session.client.connect();
       session.connectMs = Date.now() - start;
     });
-    for (let round=0; round<3; round++) {
+    for (let round=0; round<(ramp ? 8 : 3); round++) {
       if (round) await new Promise<void>(resolve => setTimeout(resolve,1000));
       await runAll(async session => {
         session.phase='admission';
         admit(env,instanceId);
         const {client,role} = session;
         const began = Date.now();
-        try {
-          session.phase='identity';
+        {
+          session.phase='acquire';
           await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
           session.transaction=true;
+          session.phase='identity';
           await client.query("SET LOCAL statement_timeout='3s'");
           const result = await client.query(`SELECT clock_timestamp() AS observed WHERE ${identity}
             AND current_setting('transaction_read_only')='on'`,target(role));
@@ -105,21 +125,21 @@ async function smoke(env: Env, instanceId: string) {
           session.phase='overlap';
           const observed = result.rows[0].observed.getTime();
           if (!Number.isSafeInteger(observed) || observed <= session.ended) throw Error();
+          if (ramp) {
+            session.phase='pressure';
+            const pressure=await client.query("SELECT count(*)::int AS used FROM pg_stat_activity WHERE backend_type='client backend'");
+            const used=pressure.rows[0]?.used;
+            if (!Number.isSafeInteger(used) || used<1 || used>44) throw Error();
+            session.peak=Math.max(session.peak,used);
+            session.phase='application';
+            await client.query(reads[role as keyof typeof reads]);
+          }
           if (round===0) session.started=observed;
           session.ended=observed;
           await recover(session);
           const elapsed = Date.now()-began;
           if (elapsed < 0) throw Error();
           session.roundMs.push(elapsed);
-        } finally {
-          if (session.transaction) {
-            const phase=session.phase;
-            session.phase='rollback';
-            const rollback=await client.query('ROLLBACK');
-            if (rollback.command!=='ROLLBACK') throw Error();
-            session.transaction=false;
-            session.phase=phase;
-          }
         }
       });
     }
@@ -160,14 +180,21 @@ async function smoke(env: Env, instanceId: string) {
       await recover(session);
     });
   };
+  let primary: unknown;
   try {
     if (burst) await runBurst();
     else await runHold();
-  } finally {
-    await runAll(async session => {
-      session.phase='close';
-      await closeClient(session.client,session.transaction);
-    });
+  } catch (error) { primary=error; }
+  await Promise.all(sessions.map(async s=>{
+    s.phase='close';
+    try { await closeClient(s.client,s.transaction); }
+    catch (error) { s.cleanup=true; s.failure ??= classify(error,'close'); }
+  }));
+  if (primary || sessions.some(s=>s.failure)) {
+    const reason=primary instanceof SessionFailure ? primary.message : 'pool_close_failed';
+    return {status:'SESSION_FAILED',reason,sessions:sessions.map(s=>({
+      role:s.role,rounds:s.roundMs.length,cleanup:s.cleanup,issue:s.failure ?? null,
+    }))};
   }
   admit(env, instanceId);
   const windowStartMs = Math.max(...sessions.map(s => s.started));
@@ -178,6 +205,8 @@ async function smoke(env: Env, instanceId: string) {
     if (!(connectMs >= 0 && totalMs >= connectMs)) throw Error();
     return { role, connectMs, totalMs };
   });
+  if (ramp) return {status:'RAMP_SAMPLE',windowStartMs,windowEndMs,
+    timings:timings.map((t,i)=>({...t,roundMs:sessions[i].roundMs,peak:sessions[i].peak}))};
   if (burst) {
     return {status:'POOL_BURST_SAMPLE',roles:sessions.length,overlapMs,windowStartMs,windowEndMs,
       maxConnections:50,reservedConnections:3,
@@ -200,12 +229,16 @@ async function smoke(env: Env, instanceId: string) {
 export class PoolCheck extends WorkflowEntrypoint<Env, Params> {
   async run(event: WorkflowEvent<Params>, step: WorkflowStep) {
     admit(this.env, event.instanceId);
-    return step.do('read-only pool smoke', {
+    const outcome=await step.do('read-only pool smoke', {
       retries: { limit: 0, delay: '1 second', backoff: 'constant' }, timeout: '45 seconds',
     }, async () => {
       admit(this.env, event.instanceId);
       try { return await smoke(this.env, event.instanceId); }
       catch (error) { throw new NonRetryableError(error instanceof SessionFailure ? error.message : 'pool_smoke_failed'); }
     });
+    if (outcome.status==='SESSION_FAILED' && this.env.CAPACITY!=='ramp') {
+      throw new NonRetryableError(outcome.reason!);
+    }
+    return outcome;
   }
 }

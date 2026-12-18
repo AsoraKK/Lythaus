@@ -11,7 +11,7 @@ on:
         type: choice
         required: true
         default: smoke
-        options: [smoke, full, burst]
+        options: [smoke, full, burst, ramp]
 permissions:
   contents: read
   actions: read

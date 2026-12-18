@@ -1,4 +1,5 @@
 import { verifyProxy } from './tls.mjs';
+import { ramp,cleanRamp,describe } from './ramp.mjs';
 import { batch, cleanBatch } from './capacity.mjs';
 import { readFileSync } from 'node:fs';
 import { randomUUID, createHash } from 'node:crypto';
@@ -42,13 +43,14 @@ export async function execute(env, api, authorize, bundle, wait=delay, tls=verif
   await api(flow,'GET',undefined,true);
   await authorize(env);
   const expiry = new Date(Date.now()+480000).toISOString();
-  const bindings = Object.entries(pools).map(([name,id])=>({name,id,type:'hyperdrive'}));
+  const bindings = Object.entries(pools).filter(([role])=>env.POOL_SCOPE!=='ramp' || role!=='ISOLATED').map(([name,id])=>({name,id,type:'hyperdrive'}));
   bindings.push({name:'PROBE_ID',type:'plain_text',text:id},{name:'EXPIRES_AT',type:'plain_text',text:expiry});
-  if (grouped) bindings.push({name:'CAPACITY',type:'plain_text',text:env.POOL_SCOPE});
+  if (grouped || env.POOL_SCOPE==='ramp') bindings.push({name:'CAPACITY',type:'plain_text',text:env.POOL_SCOPE});
   const form = new FormData();
   form.set('metadata',JSON.stringify({main_module:'worker.js',compatibility_date:'2026-07-27',
     compatibility_flags:['nodejs_compat'],bindings,observability:{enabled:false}}));
   form.set('worker.js',new Blob([bundle],{type:'application/javascript+module'}),'worker.js');
+  let failed=false;
   let scriptId, flowId, started=false, terminal=false, flowAttempted=false;
   const owned = async () => {
     const state = await api(worker+'/deployments');
@@ -97,6 +99,9 @@ export async function execute(env, api, authorize, bundle, wait=delay, tls=verif
     requireSafe(await owned()===scriptId && Date.parse(expiry)-Date.now()>90000);
     stage='single_invocation';
     started=true;
+    if (env.POOL_SCOPE==='ramp') {
+      return await ramp({api,flow,flowId,id,version:created.version_id,wait,expires:Date.parse(expiry),report:code=>{stage=code;}});
+    }
     if (grouped) {
       stage='capacity_batch';
       return await batch({api,flow,flowId,id,version:created.version_id,scope:env.POOL_SCOPE,wait,report:code=>{stage=code;}});
@@ -111,6 +116,7 @@ export async function execute(env, api, authorize, bundle, wait=delay, tls=verif
       if (!['complete','errored','terminated'].includes(result.status)) continue;
       terminal=true;
       stage='workflow_terminal_status';
+      if (!result.success || result.error) console.log(JSON.stringify(describe(result)));
       const reason=result.error?.message;
       if (typeof reason==='string' && /^pool_(identity|overlap|rollback|recovery|close|connect|negative|admission)_failed$/.test(reason)) stage=reason;
       requireSafe(result.status==='complete' && result.success===true && !result.error && result.versionId===created.version_id);
@@ -118,10 +124,14 @@ export async function execute(env, api, authorize, bundle, wait=delay, tls=verif
       return checkSmoke(result.output);
     }
     throw Error();
+  } catch (error) {
+    failed=true;
+    console.error('Primary failure at '+stage);
+    throw error;
   } finally {
     const previous=stage;
     stage='cleanup_requires_reconciliation';
-    {
+    try {
       let observed;
       try { observed=await owned(); }
       catch { await wait(1500); observed=await owned(); }
@@ -135,7 +145,8 @@ export async function execute(env, api, authorize, bundle, wait=delay, tls=verif
       if (flowId) {
         requireSafe((await api(flow)).id===flowId);
         if (started && grouped) await cleanBatch({api,flow,flowId,id,wait});
-        if (started && !grouped) {
+        if (started && env.POOL_SCOPE==='ramp') await cleanRamp({api,flow,flowId,id,wait});
+        else if (started && !grouped) {
           if (!terminal) {
             const result=await api(instance);
             if (!['complete','terminated','errored'].includes(result.status)) {
@@ -153,6 +164,9 @@ export async function execute(env, api, authorize, bundle, wait=delay, tls=verif
       await api(worker,'DELETE');
       await api(worker+'/settings','GET',undefined,true);
       console.log('Private resources removed');
+    } catch (cleanup) {
+      console.error('Private cleanup requires reconciliation');
+      if (!failed) throw cleanup;
     }
     stage=previous;
   }

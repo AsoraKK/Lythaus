@@ -1,3 +1,4 @@
+import { describe } from './ramp.mjs';
 import { pools, requireSafe } from './control.mjs';
 
 const names=Object.keys(pools);
@@ -102,11 +103,14 @@ export async function batch({api,flow,flowId,id,version,wait,report,scope='full'
       rows.push(await api(flow+'/instances/'+name));
     }
     report('capacity_instance_state');
+    rows.forEach((row,index)=>{
+      if (terminal(row.status) && !row.success) console.log(JSON.stringify({index,...describe(row)}));
+    });
     for (const row of rows) {
       if (terminal(row.status) && !row.success) {
         const reason=row.error?.message;
         const code=typeof reason==='string' && reason.match(/\bpool_(identity|overlap|rollback|recovery|close|connect|negative|admission)_failed\b/);
-        report('capacity_'+rows.indexOf(row)+'_'+row.status+'_'+(code?code[0]:'unknown'));
+        report('capacity_'+rows.indexOf(row)+'_'+row.status+'_'+(code?code[0]:describe(row).stage));
         throw Error('capacity_instance_failed');
       }
     }

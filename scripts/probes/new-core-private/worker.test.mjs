@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { capacityLogins } from '../../ci/new-core-physical-capacity-budget.mjs';
+import { assess,describe } from './ramp.mjs';
 import { qualify, qualifyBurst } from './capacity.mjs';
 
 const mocks = new Map([
@@ -37,6 +38,11 @@ function fixture(mode, offset=0) {
         this.statements.push(sql);
         assert.ok(!/\b(INSERT|UPDATE|DELETE|DROP|COMMIT|CREATE|ALTER)\b/i.test(sql));
         if (sql.startsWith('BEGIN') || sql.startsWith('SET LOCAL')) return {};
+        if (sql.includes('FROM pg_stat_activity')) return {rows:[{used:fault==='busy'?45:12}]};
+        if (sql.startsWith('SELECT 1 FROM')) {
+          if (fault==='double') throw Object.assign(Error('private'),{code:'42501'});
+          return {rows:[]};
+        }
         if (params) {
           assert.deepEqual(params,[logins[config.user],'xwkb9quljkzd']);
           for (const clause of ["current_database()='postgres'",'NOT pg_is_in_recovery()','session_user=current_user',
@@ -50,7 +56,7 @@ function fixture(mode, offset=0) {
           }
           assert.match(sql,/transaction_read_only'\)='on'/);
           if (sql.includes('clock_timestamp() AS observed')) {
-            assert.equal(env.CAPACITY,'burst');
+            assert.ok(['burst','ramp'].includes(env.CAPACITY));
             const round=this.rounds++;
             assert.ok(clients.every(c=>!c.closed && c.recovered>=round));
             if (fault==='sharded') await release[round].promise;
@@ -85,7 +91,7 @@ function fixture(mode, offset=0) {
         }
         throw Error('unexpected query');
       },
-      async end(){ this.closed=true; if (fault==='close') this.fail(Error('private')); },
+      async end(){ this.closed=true; if (fault==='double') throw Error('private'); if (fault==='close') this.fail(Error('private')); },
     };
     clients.push(client);
     return client;
@@ -274,5 +280,31 @@ test('drift, partial failures and ambiguous cleanup fail closed without retries'
     if (mode==='identity') assert.ok(f.clients.every(c=>c.statements.at(-1)==='ROLLBACK'));
     assert.equal(f.clients.length,6);
     assert.ok(f.clients.every(c=>c.closed));
+  }
+});
+
+test('five production identities perform eight rounds each and retain first errors',async t=>{
+  fastRounds(t);
+  for(const fault of ['ok','double','busy','connect']) {
+    const f=fixture(fault);
+    f.env.CAPACITY='ramp';
+    delete f.env.ISOLATED;
+    f.event.instanceId='smoke-1-1-0';
+    const result=await f.run();
+    assert.equal(f.clients.length,5);
+    assert.ok(f.clients.every(c=>c.closed));
+    if(fault==='ok') {
+      assert.equal(assess([result],1,result.windowEndMs).rounds,40);
+      for(const c of f.clients) assert.equal(c.statements.filter(q=>q.startsWith('SELECT 1 FROM')).length,8);
+    } else {
+      const evidence=describe({output:result});
+      assert.equal(evidence.stage,'client');
+      assert.equal(evidence.sessions[0].phase,{double:'application',busy:'pressure',connect:'connect'}[fault]);
+      if(fault==='double') {
+        assert.equal(evidence.sessions[0].state,'42501');
+        assert.equal(evidence.sessions[0].cleanup,true);
+      }
+      assert.ok(!JSON.stringify(result).includes('private'));
+    }
   }
 });
