@@ -36,7 +36,7 @@ test('captured policy is ephemeral, exact-candidate expiry is persisted, and act
   const upload = nativeWorkers.indexOf('upload_candidate apps/lythaus-admin-api/wrangler.jsonc ADMIN');
   assert.ok(capture >= 0 && capture < upload);
   assert.match(nativeWorkers, /PLANETSCALE_API_TOKEN: \$\{\{ inputs\.enable_subject_diagnostic == true && secrets\.PLANETSCALE_API_TOKEN \|\| '' \}\}/);
-  assert.match(nativeWorkers, /PSCALE_ROLE_IDENTIFIERS: .*inputs\.enable_subject_diagnostic == true.*secrets\.PSCALE_ROLE_IDENTIFIERS/);
+  assert.match(nativeWorkers, /PSCALE_ROLE_IDENTIFIERS: .*inputs\.enable_subject_diagnostic == true.*secrets\.LYTHAUS_NEW_CORE_ROLE_IDENTIFIERS/);
   assert.match(nativeWorkers, /PRODUCT_INTEGRITY_ACCESS_TEAM_DOMAIN: .*inputs\.enable_subject_diagnostic == true.*vars\.PRODUCT_INTEGRITY_ACCESS_TEAM_DOMAIN/);
   assert.match(nativeWorkers, /diagnostic_policy_backup[\s\S]*cp \"\$diagnostic_policy_backup\" \"\$diagnostic_policy_module\"/);
   assert.match(nativeWorkers, /subjectDiagnosticExpiresAt/);
