@@ -7,6 +7,8 @@ import * as database from '@lythaus/db';
 import * as telemetry from '@lythaus/observability';
 import { encryptField, hashAuthToken, hashPassword, hmacLookup, uuidv7 } from '@lythaus/security';
 import { parseRealEmailAcceptanceEvidence } from '../../../scripts/ci/real-email-acceptance-evidence.mjs';
+import { expectedDelta } from '../../../scripts/ci/new-core-coordinator-view-projection.mjs';
+import packet from '../../../database/planetscale/proposals/new-core-auth-acceptance-views.json' with { type: 'json' };
 
 const connectionString = process.env.PLANETSCALE_PG17_TEST_DATABASE_URL;
 const target = new URL(connectionString ?? 'file:///missing');
@@ -14,13 +16,25 @@ if (!['localhost', '127.0.0.1'].includes(target.hostname)
   || !(target.pathname.startsWith('/lythaus_auth_test') || (process.env.GITHUB_ACTIONS === 'true' && target.pathname === '/postgres'))) {
   throw new Error('Full auth journey tests require an explicitly local disposable PostgreSQL database');
 }
+const acceptanceLogin = 'fixture_acceptance_' + randomBytes(10).toString('hex');
+const acceptancePassword = randomBytes(32).toString('hex');
 async function withClient(work, role) {
-  const client = new pg.Client({ connectionString, ssl: false, connectionTimeoutMillis: 5000 });
+  const url = new URL(connectionString);
+  if (role === 'lythaus_auth_acceptance') {
+    url.username = acceptanceLogin;
+    url.password = acceptancePassword;
+  }
+  const client = new pg.Client({ connectionString: url.href, ssl: false, connectionTimeoutMillis: 5000 });
   await client.connect();
   try {
     await client.query("SET statement_timeout='5s'");
-    if (role) {
-      assert.ok(['lythaus_runtime','lythaus_jobs','lythaus_admin'].includes(role));
+    if (role === 'lythaus_auth_acceptance') {
+      const {rows:[state]} = await client.query(`SELECT session_user=current_user AND session_user=$1
+        AND pg_has_role(current_user,$2,'USAGE') AND NOT pg_has_role(current_user,$2,'SET')
+        AND NOT pg_has_role(current_user,'lythaus_admin','MEMBER') AS scoped`, [acceptanceLogin,role]);
+      assert.equal(state.scoped,true);
+    } else if (role) {
+      assert.ok(['lythaus_runtime','lythaus_jobs'].includes(role));
       await client.query(`SET ROLE ${role}`);
     }
     return await work(client);
@@ -712,11 +726,39 @@ test('real handler diagnoses each support blocker while keeping public intake ne
   });
 });
 
-test('real coordinator + restricted PostgreSQL roles: offline synthetic contract round-trip cannot certify live acceptance', async () => {
+test('real coordinator + restricted PostgreSQL roles: offline synthetic contract round-trip cannot certify live acceptance', async t => {
+  assert.ok(['','?sslmode=disable'].includes(target.search));
+  assert.match(target.pathname,/^\/(?:postgres|lythaus_auth_test[a-zA-Z0-9_]*)$/);
+  expectedDelta(packet,'lythaus_auth_acceptance');
+  await sql(`BEGIN;
+    CREATE ROLE lythaus_auth_acceptance NOLOGIN NOINHERIT;
+    CREATE ROLE ${acceptanceLogin} LOGIN NOINHERIT PASSWORD '${acceptancePassword}';
+    GRANT CONNECT ON DATABASE ${target.pathname.slice(1)} TO ${acceptanceLogin};
+    GRANT lythaus_auth_acceptance TO ${acceptanceLogin} WITH INHERIT TRUE, SET FALSE, ADMIN FALSE;
+    ${packet.statements.join('\n')}
+    COMMIT;`);
+  t.after(async () => {
+    await sql(`BEGIN;
+      DROP VIEW system.acceptance_audit, system.acceptance_accounts, system.acceptance_mail_discrepancies,
+        system.acceptance_resets, system.acceptance_verifications, system.acceptance_mail_observations;
+      DROP OWNED BY ${acceptanceLogin}, lythaus_auth_acceptance RESTRICT;
+      DROP ROLE ${acceptanceLogin}, lythaus_auth_acceptance;
+      COMMIT;`);
+  });
+  await withClient(async client => {
+    for (const statement of [
+      'SELECT provider_message_id FROM system.transactional_email_outbox LIMIT 0',
+      'SELECT token_hash FROM identity.email_verification_tokens LIMIT 0',
+      'SELECT token_hash FROM identity.password_reset_tokens LIMIT 0',
+      'SELECT * FROM identity.admin_memberships LIMIT 0',
+      'SELECT * FROM system.audit_events LIMIT 0',
+      'SET ROLE lythaus_auth_acceptance',
+    ]) await assert.rejects(client.query(statement), {code:'42501'});
+  },'lythaus_auth_acceptance');
   const previousFetch=globalThis.fetch;
   const releaseSha='e'.repeat(40),version=uuidv7();
   const publicEnv={...env,WORKER_VERSION:{id:version,tag:releaseSha},DATABASE_READINESS_TOKEN:randomBytes(32).toString('hex')};
-  const coordinatorEnv={WORKER_VERSION:{id:uuidv7(),tag:releaseSha},DB_ADMIN_FRESH:{role:'lythaus_admin'},
+  const coordinatorEnv={WORKER_VERSION:{id:uuidv7(),tag:releaseSha},DB_ADMIN_FRESH:{role:'lythaus_auth_acceptance'},
     AUTH_ACCEPTANCE_STATE_ENCRYPTION_KEY_V1:randomBytes(32).toString('base64'),DATABASE_READINESS_TOKEN:publicEnv.DATABASE_READINESS_TOKEN,
     AUTH_ACCEPTANCE_EMAIL_BASE:`fixture-${uuidv7()}@example.invalid`,AUTH_ACCEPTANCE_PUBLIC_API_URL:'https://api.lythaus.test',
     AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE:`fixture-${uuidv7()}@second.invalid`,
