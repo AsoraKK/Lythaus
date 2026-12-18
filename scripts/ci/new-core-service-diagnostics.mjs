@@ -1,5 +1,9 @@
 import { CheckFailure } from './new-core-admin-hyperdrive-inventory.mjs';
 
+const reviewErrors = new Set([
+  'preflight_context_blocked','metadata_read_blocked','existing_gate_changed',
+  'existing_branch_gate_changed','approval_history_unavailable','owner_review_not_recorded',
+]);
 const known = new Set([
   'login_or_group','session_or_fingerprint','incomplete_catalog','unexpected_rows',
   'login_or_group_missing_membership_or_role','login_or_group_identity_changed','login_or_group_membership_changed',
@@ -17,6 +21,9 @@ const states = new Set(['08001','08003','08004','08006','28000','28P01','42501',
 export function diagnostic(stage,error) {
   const message = error?.message;
   const code = error?.code;
+  if ((stage==='github_source_and_approval' || stage==='github_boundary_review') && reviewErrors.has(message)) {
+    return {stage,reason:message};
+  }
   if (states.has(code)) return {stage,reason:'postgres_error',sqlstate:code};
   if (transport.has(code)) return {stage,reason:code};
   if (known.has(message) || (error instanceof CheckFailure && /^[a-z][a-z0-9_]{1,79}$/.test(message))) {

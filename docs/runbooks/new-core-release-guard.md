@@ -1,5 +1,21 @@
 # New-Core release guard
 
+Run `node scripts/ci/new-core-release-guard.mjs staging` for an offline preview
+of the four Worker configurations. It replaces all six Hyperdrive assignments
+from the reviewed manifest and excludes routes, cron schedules and queue
+consumers. It prints only the intended bindings. This does not disable existing
+provider triggers. Maintain the external writer fence. Resolve placeholders,
+verify the actual origin, secrets, storage and service bindings and check the
+complete immutable provider version before any activation.
+
+Run `node scripts/ci/new-core-release-guard.mjs manifest` to check the proposed
+destination in `infrastructure/cloudflare/new-core-serving-bindings.json`.
+It must match the pinned account, database, branch, logical database and six
+bindings on four Workers. Only Admin and Jobs share the Privacy connector.
+The coordinator must use its own connector even though its binding is named
+`DB_ADMIN_FRESH`. The manifest requires `activationAuthorized: false`.
+Validation grants no permission to activate or roll back a release.
+
 Run `node scripts/ci/new-core-release-guard.mjs config` from the repository root.
 The release and production migration workflows reject missing or retired inputs.
 The current baseline is intentionally blocked until its active registry, production
@@ -10,8 +26,7 @@ pins as production targets.
 
 Before each Wrangler version deployment, including fallback and zero-weight
 staging, the guard reads every requested immutable version through Cloudflare.
-It requires the exact Worker-specific New-Core Hyperdrive set. The coordinator
-remains denied until its dedicated qualified connector ID is added by review.
+It requires the exact Worker-specific New-Core Hyperdrive set.
 These checks supplement the provider origin, permissions and recovery gates.
 Passing them alone cannot authorize traffic.
 

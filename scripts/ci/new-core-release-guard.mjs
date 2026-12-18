@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 
 const account = 'e5b7ae46e04698f507b7e4b3d4ef1af0';
 const privacy = 'b24857faaf624f139d87ffdec0ab71d8';
@@ -7,8 +8,9 @@ const approved = new Map([
   ['lythaus-public-api-development', { DB_APP_FRESH: 'ef74d89767024f0db38d0e8f2d0f4fcf' }],
   ['lythaus-admin-api-development', { DB_ADMIN_FRESH: '03fc521e96be4ec8a614745a48d09b0d', DB_PRIVACY_FRESH: privacy }],
   ['lythaus-jobs-development', { DB_JOBS_FRESH: '1b237e9640524e6b9fca71c5f1afb9aa', DB_PRIVACY_FRESH: privacy }],
-  ['lythaus-auth-acceptance-coordinator-development', null],
+  ['lythaus-auth-acceptance-coordinator-development', { DB_ADMIN_FRESH: '0744c22a3ddd49dab9eefa2a53e8c092' }],
 ]);
+const manifestPath = 'infrastructure/cloudflare/new-core-serving-bindings.json';
 const retired = [
   'lythaus-core', 'hzhe0cbn6rxi', 'vqa2g2xc9wsl',
   '1a6d36f2356945f571c13ad979e60bcd4b5203cd371f0d6e3e293da74c088f3a',
@@ -21,6 +23,49 @@ const retired = [
 export function assertClean(value) {
   const normalized = value.toLowerCase();
   if (retired.some(id => normalized.includes(id))) throw new Error('retired_database_target');
+}
+
+export function checkManifest(read = path => readFileSync(path, 'utf8')) {
+  let manifest;
+  try {
+    const raw = read(manifestPath);
+    manifest = JSON.parse(raw);
+    if (JSON.stringify(manifest) !== raw.replace(/\s/g, '')) throw new Error();
+  } catch {
+    throw new Error('unreadable_or_ambiguous_serving_manifest');
+  }
+  if (!isDeepStrictEqual(manifest, {
+    accountId: account,
+    databaseId: '87dbkhprjh30',
+    branchId: 'xwkb9quljkzd',
+    database: 'lythaus-new-core',
+    logicalDatabase: 'postgres',
+    workers: Object.fromEntries(approved),
+    activationAuthorized: false,
+  })) throw new Error('unexpected_serving_manifest');
+  return manifest;
+}
+
+export function stagingConfigs(read = path => readFileSync(path, 'utf8')) {
+  const { workers } = checkManifest(read);
+  return Object.entries(workers).map(([name, bindings]) => {
+    const path = 'apps/' + name.replace(/-development$/, '') + '/wrangler.jsonc';
+    const config = JSON.parse(read(path));
+    if (config.name !== name || config.workers_dev !== false || config.preview_urls !== false
+      || config.keep_vars !== false || config.route || Object.keys(config.env ?? {}).length
+      || config.vars?.EXPECTED_DATABASE_TARGET !== 'main' || config.vars.HYPERDRIVE_QUERY_CACHE_MODE !== 'disabled'
+      || !isDeepStrictEqual(config.hyperdrive?.map(item => item.binding).sort(), Object.keys(bindings).sort())) {
+      throw new Error('unexpected_staging_template');
+    }
+    config.hyperdrive = Object.entries(bindings).map(([binding, id]) => ({ binding, id }));
+    config.routes = [];
+    config.triggers = { crons: [] };
+    if (config.queues) config.queues.consumers = [];
+    const encoded = JSON.stringify(config);
+    assertClean(encoded);
+    if (/DATABASE_URL|POSTGRES_URL|PGHOST/i.test(encoded)) throw new Error('unsupported_binding');
+    return config;
+  });
 }
 
 export function checkConfig(read = path => readFileSync(path, 'utf8')) {
@@ -41,6 +86,7 @@ export function checkConfig(read = path => readFileSync(path, 'utf8')) {
     }
   }
   if (blocked.length) throw new Error('retired_or_unreadable_release_inputs ' + blocked.join(' '));
+  if (!checkManifest(read).activationAuthorized) throw new Error('activation_not_authorized');
 }
 
 export async function verifyVersions(worker, specs, env = process.env, request = fetch) {
@@ -85,7 +131,13 @@ export async function verifyVersions(worker, specs, env = process.env, request =
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [mode, ...specs] = process.argv.slice(2);
   try {
-    if (mode === 'config' && !specs.length) checkConfig();
+    if (mode === 'manifest' && !specs.length) checkManifest();
+    else if (mode === 'staging' && !specs.length) {
+      for (const config of stagingConfigs()) {
+        console.log(JSON.stringify({ worker: config.name, bindings: config.hyperdrive, activationAuthorized: false }));
+      }
+    }
+    else if (mode === 'config' && !specs.length) checkConfig();
     else await verifyVersions(mode, specs);
   } catch (error) {
     console.error('Production database guard stopped release.', error.message);

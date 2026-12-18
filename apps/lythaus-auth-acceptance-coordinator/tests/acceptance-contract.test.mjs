@@ -52,6 +52,19 @@ test('acceptance evidence is server derived and human interaction remains requir
   assert.doesNotMatch(observer, /\b(?:INSERT|UPDATE|DELETE|ALTER|CREATE|DROP)\b/);
 });
 
+test('coordinator uses scoped views and fails closed on inconsistent delivery evidence', () => {
+  assert.doesNotMatch(coordinator, /\b(?:identity\.(?:users|email_verification_tokens|password_reset_tokens)|system\.(?:audit_events|transactional_email_outbox)|provider_message_id)\b/i);
+  assert.match(coordinator, /INSERT INTO system\.acceptance_audit/);
+  assert.match(coordinator, /SELECT created_at, metadata FROM system\.acceptance_audit/);
+  const observer = coordinator.slice(coordinator.indexOf('async function observer'), coordinator.indexOf('function failure'));
+  for (const view of ['accounts', 'verifications', 'resets', 'mail_observations']) {
+    assert.ok(observer.includes('FROM system.acceptance_' + view));
+  }
+  assert.match(observer, /SELECT run_id FROM system\.acceptance_mail_discrepancies WHERE run_id=\$1 LIMIT 1', \[run\.id\]\);\s*if \(inconsistentMail\.rows\.length\) throw new Error\('acceptance_observer_state_invalid'\)/);
+  assert.match(observer, /provider_message_digest,\s*outbox_digest,/);
+  assert.match(observer, /count\(provider_message_digest\)::text AS provider_message_id_count, count\(DISTINCT provider_message_digest\)::text AS distinct_provider_message_id_count/);
+});
+
 test('live acceptance pins dependencies and records expired link, cooldown and account isolation proof', () => {
   assert.match(coordinator, /body\.candidateDependencies === undefined/);
   assert.match(coordinator, /acceptance_context_dependencies_required/);
