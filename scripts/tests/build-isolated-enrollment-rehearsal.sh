@@ -15,6 +15,9 @@ test "$rebuild_tree" = 31274273bf5520bae0b8a49341b492620a80830b
 git apply --index --unidiff-zero "$GITHUB_WORKSPACE/scripts/tests/fixtures/sealed-admin-ws-audit.patch"
 rebuild_tree=$(git --no-replace-objects write-tree)
 test "$rebuild_tree" = c4afcdd550f14725848841b3d7ad1731e34b825f
+git apply --index --unidiff-zero "$GITHUB_WORKSPACE/scripts/tests/fixtures/sealed-admin-vite-audit.patch"
+rebuild_tree=$(git --no-replace-objects write-tree)
+test "$rebuild_tree" = e02e3b5482e9d74739de003cd9a72eb3778130aa
 echo "Audited rehearsal tree: $rebuild_tree"
 
 mkdir "$RUNNER_TEMP/new-core-full-admin"
