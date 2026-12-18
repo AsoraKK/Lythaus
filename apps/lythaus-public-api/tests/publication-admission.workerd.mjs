@@ -27,12 +27,12 @@ before(async () => {
   const { privateKey, publicKey } = await generateKeyPair('ES256', { extractable: true });
   privateKeyPem = await exportPKCS8(privateKey);
   const subject = 'synthetic-publication-admin', hmacKey = randomBytes(32).toString('base64');
-  const access = await createAccessIssuer('https://synthetic-access.invalid', 'synthetic-admission');
+  const access = await createAccessIssuer('https://synthetic-access.cloudflareaccess.com', 'synthetic-admission');
   fixture = await publicationAdmissionFixture(connectionString, {
     ENVIRONMENT: 'local', EXPECTED_HOSTNAMES: 'api.lythaus.test', CORS_ALLOWED_ORIGINS: 'https://api.lythaus.test',
     JWT_PUBLIC_JWKS: JSON.stringify({ keys: [{ ...await exportJWK(publicKey), kid: keyId, alg: 'ES256', use: 'sig' }] }),
-    ACCESS_SUBJECT_HMAC_KEY: hmacKey, ACCESS_JWKS_URL: 'https://synthetic-access.invalid/jwks',
-    ACCESS_AUDIENCES: 'synthetic-admission', ACCESS_TEAM_DOMAIN: 'synthetic-access.invalid',
+    ACCESS_SUBJECT_HMAC_KEY: hmacKey, ACCESS_JWKS_URL: 'https://synthetic-access.cloudflareaccess.com/cdn-cgi/access/certs',
+    ACCESS_AUDIENCES: 'synthetic-admission', ACCESS_TEAM_DOMAIN: 'synthetic-access.cloudflareaccess.com',
   }, access.jwks);
   adminId = (await actor()).id;
   await client.query("INSERT INTO identity.admin_memberships(user_id,access_subject_hmac,role,active) VALUES($1,decode($2,'base64'),'owner',true)",
@@ -668,5 +668,5 @@ test('admin authentication, origin and restricted roles execute; all outbound re
   assert.ok(fixture.statements.some(statement => statement.role === 'lythaus_runtime' && /INSERT INTO content\.posts/.test(statement.text)));
   assert.ok(fixture.statements.some(statement => statement.role === 'lythaus_admin' && /INSERT INTO moderation\.decisions/.test(statement.text)));
   assert.ok(fixture.outbound.length > 0);
-  assert.ok(fixture.outbound.every(url => url === 'https://synthetic-access.invalid/jwks'));
+  assert.ok(fixture.outbound.every(url => url === 'https://synthetic-access.cloudflareaccess.com/cdn-cgi/access/certs'));
 });

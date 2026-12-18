@@ -67,8 +67,8 @@ const env = { EXPECTED_HOSTNAMES: 'api.lythaus.test', CORS_ALLOWED_ORIGINS: 'htt
 const jobsEnv = { DB_JOBS_FRESH: jobsBinding, DB_PRIVACY_FRESH: privacyBinding, COMMUNITY_APPEAL_RULES_VERSION: rules };
 const adminEnv = { EXPECTED_HOSTNAMES: 'admin-api.lythaus.test', CORS_ALLOWED_ORIGINS: 'https://admin-api.lythaus.test',
   DB_ADMIN_FRESH: adminBinding, COMMUNITY_APPEAL_RULES_VERSION: rules, ACCESS_AUDIENCES: 'synthetic-community-admin',
-  ACCESS_SUBJECT_HMAC_KEY: 'synthetic-community-access-subject-key', ACCESS_TEAM_DOMAIN: 'synthetic-access.lythaus.test',
-  ACCESS_JWKS_URL: 'https://synthetic-access.lythaus.test/cdn-cgi/access/certs' };
+  ACCESS_SUBJECT_HMAC_KEY: 'synthetic-community-access-subject-key', ACCESS_TEAM_DOMAIN: 'synthetic-access.cloudflareaccess.com',
+  ACCESS_JWKS_URL: 'https://synthetic-access.cloudflareaccess.com/cdn-cgi/access/certs' };
 const access = await createAccessIssuer(`https://${adminEnv.ACCESS_TEAM_DOMAIN}`, adminEnv.ACCESS_AUDIENCES);
 mock.method(globalThis, 'fetch', async url => {
   assert.equal(String(url), adminEnv.ACCESS_JWKS_URL);

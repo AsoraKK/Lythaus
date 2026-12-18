@@ -15,7 +15,11 @@ transactions with a bounded application lookup, identity and pressure sampling,
 deliberate division error, rollback and recovery check. Expect up to 880
 intentional SQLSTATE 22012 events. No automatic retries. A level requires
 overlapping server-observed client lifetimes, correct version, all rounds
-and at most 44 observed client backends. Preserve three ordinary responder
+and at most 44 visible clients plus masked sessions with a database.
+Restricted roles can see null backend types for other logins. The original
+client-only filter counted mainly the current role. Include those masked
+sessions conservatively, even when some are background workers. Require
+separate privileged sampling for global counts. Preserve three ordinary responder
 slots and the three PostgreSQL reservations. Abort escalation on any failure.
 The 44-client check samples pressure and cannot enforce an instantaneous cap.
 

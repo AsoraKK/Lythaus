@@ -257,9 +257,9 @@ function createDatabase() {
 }
 
 async function accessAssertion(privateKey, subject) {
-  return new SignJWT({ email: subject })
+  return new SignJWT({ email: subject, type: 'app' })
     .setProtectedHeader({ alg: 'RS256', kid: 'synthetic-access-key', typ: 'JWT' })
-    .setIssuer('https://access-fixture.lythaus.test')
+    .setIssuer('https://access-fixture.cloudflareaccess.com')
     .setAudience('synthetic-admin-audience')
     .setSubject(subject)
     .setIssuedAt()
@@ -339,15 +339,15 @@ before(async () => {
       EXPECTED_HOSTNAMES: 'admin-api.lythaus.test',
       CORS_ALLOWED_ORIGINS: 'https://admin.lythaus.test',
       WORKER_VERSION: { id: uuidv7(), tag: 'synthetic-account-isolation' },
-      ACCESS_JWKS_URL: 'https://access-fixture.lythaus.test/certs',
+      ACCESS_JWKS_URL: 'https://access-fixture.cloudflareaccess.com/cdn-cgi/access/certs',
       ACCESS_AUDIENCES: 'synthetic-admin-audience',
-      ACCESS_TEAM_DOMAIN: 'access-fixture.lythaus.test',
+      ACCESS_TEAM_DOMAIN: 'access-fixture.cloudflareaccess.com',
       ACCESS_SUBJECT_HMAC_KEY: accessSubjectHmacKey,
     },
     serviceBindings: { AUTHZ_DATABASE: database.service },
     outboundService: async request => {
       const url = new URL(request.url);
-      if (url.href === 'https://access-fixture.lythaus.test/certs') return Response.json({ keys: [accessPublicJwk] });
+      if (url.href === 'https://access-fixture.cloudflareaccess.com/cdn-cgi/access/certs') return Response.json({ keys: [accessPublicJwk] });
       fixture.unexpectedOutbound += 1;
       return new Response(null, { status: 403 });
     },

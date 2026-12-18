@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test, { before, after, mock } from 'node:test';
-import { createServer } from 'node:http';
+import { localAccessIssuer } from './local-access-issuer.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import pg from 'pg';
-import { generateKeyPair, exportJWK, exportPKCS8, SignJWT } from 'jose';
+import { generateKeyPair, exportJWK, exportPKCS8 } from 'jose';
 import { hmacLookup, signAccessToken, uuidv7 } from '../../security/src/index.ts';
 import { loadApprovedMigrations } from '../../../scripts/ci/planetscale-migration-manifest.mjs';
 import { registerSupportCompletionCases } from './support-feedback-completion.postgres.mjs';
@@ -18,7 +18,7 @@ const url=new URL(supplied);
 if(!['localhost','127.0.0.1','[::1]'].includes(url.hostname)||!/^\/lythaus_support_test/.test(url.pathname))throw new Error('support_tests_refuse_nonlocal_database');
 const root=process.cwd(),database=`lythaus_support_test_${uuidv7().replaceAll('-','')}`;
 const local=new URL(url);local.pathname=`/${database}`;
-let control,memberPrivateKey,accessPrivateKey,jwks,jwksServer,jwksUrl;
+let control,memberPrivateKey,access,jwks,certFetch;
 const workerFixture={supportQueries:0,failAudit:false};
 class LocalHyperdriveClient extends pg.Client {
   constructor(config) {
@@ -48,7 +48,7 @@ const {default:adminWorker}=await import('../../../apps/lythaus-admin-api/src/in
 const fixtureBinding=role=>({connectionString:`postgresql://${role}@support-fixture.hyperdrive.local/${database}?sslmode=disable`});
 function workerEnvironment(custom=policy()) {
   return {EXPECTED_HOSTNAMES:'local-fixture.example.invalid',CORS_ALLOWED_ORIGINS:'https://local-fixture.example.invalid',
-    JWT_PUBLIC_JWKS:jwks,ACCESS_JWKS_URL:jwksUrl,ACCESS_AUDIENCES:'local-owner',ACCESS_TEAM_DOMAIN:'local-fixture.example.invalid',
+    JWT_PUBLIC_JWKS:jwks,...access.bindings,
     ACCESS_SUBJECT_HMAC_KEY:'local-fixture-secret',DB_APP_FRESH:fixtureBinding('lythaus_runtime'),DB_ADMIN_FRESH:fixtureBinding('lythaus_admin'),
     SUPPORT_FEEDBACK_ENABLED:'true',SUPPORT_FEEDBACK_POLICY:JSON.stringify(custom)};
 }
@@ -124,15 +124,11 @@ before(async()=>{
   const memberKeys=await generateKeyPair('ES256',{extractable:true});
   memberPrivateKey=memberKeys.privateKey;
   jwks=JSON.stringify({keys:[{...await exportJWK(memberKeys.publicKey),kid:'local-fixture',alg:'ES256'}]});
-  const accessKeys=await generateKeyPair('RS256');
-  accessPrivateKey=accessKeys.privateKey;
-  const accessJwks=JSON.stringify({keys:[{...await exportJWK(accessKeys.publicKey),kid:'local-access',alg:'RS256'}]});
-  jwksServer=createServer((_request,response)=>{response.writeHead(200,{'content-type':'application/json'});response.end(accessJwks);});
-  await new Promise((resolve,reject)=>{jwksServer.once('error',reject);jwksServer.listen(0,'127.0.0.1',resolve);});
-  jwksUrl=`http://127.0.0.1:${jwksServer.address().port}/certs`;
+  access=await localAccessIssuer('synthetic-support','local-owner');
+  certFetch=mock.method(globalThis,'fetch',access.fetch);
 });
 after(async()=>{
-  if(jwksServer)await new Promise(resolve=>jwksServer.close(resolve));
+  certFetch?.mock.restore();
   if(control)await control.end();const c=new pg.Client({connectionString:url.toString(),ssl:false});await c.connect();
   await c.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1',[database]);await c.query(`DROP DATABASE ${database}`);await c.end();
 });
@@ -146,7 +142,7 @@ async function fixture(t,custom=policy()) {
     return new Request('https://local-fixture.example.invalid/support',{headers:{authorization:`Bearer ${token}`,'idempotency-key':key}});
   }
   async function ownerRequest(accessSubject=subject,key=uuidv7()) {
-    const assertion=await new SignJWT({}).setProtectedHeader({alg:'RS256',kid:'local-access'}).setSubject(accessSubject).setIssuer('https://local-fixture.example.invalid').setAudience('local-owner').setIssuedAt().setExpirationTime('5m').sign(accessPrivateKey);
+    const assertion=await access.issue(accessSubject);
     return new Request('https://local-fixture.example.invalid/support',{headers:{'cf-access-jwt-assertion':assertion,'idempotency-key':key}});
   }
   const service=(channel,options={})=>createSupportService({authentication:auth,runTransaction:runner(channel==='member'?'lythaus_runtime':'lythaus_admin',options),policy:custom});

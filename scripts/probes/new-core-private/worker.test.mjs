@@ -38,7 +38,10 @@ function fixture(mode, offset=0) {
         this.statements.push(sql);
         assert.ok(!/\b(INSERT|UPDATE|DELETE|DROP|COMMIT|CREATE|ALTER)\b/i.test(sql));
         if (sql.startsWith('BEGIN') || sql.startsWith('SET LOCAL')) return {};
-        if (sql.includes('FROM pg_stat_activity')) return {rows:[{used:fault==='busy'?45:12}]};
+        if (sql.includes('FROM pg_stat_activity')) {
+          assert.match(sql,/OR \(backend_type IS NULL AND datname IS NOT NULL\)/);
+          return {rows:[{used:fault==='busy'?45:12}]};
+        }
         if (sql.startsWith('SELECT 1 FROM')) {
           if (fault==='double') throw Object.assign(Error('private'),{code:'42501'});
           return {rows:[]};

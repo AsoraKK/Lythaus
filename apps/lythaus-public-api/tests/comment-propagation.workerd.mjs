@@ -21,7 +21,8 @@ before(async () => {
     ENVIRONMENT: 'local', EXPECTED_HOSTNAMES: 'api.lythaus.test,admin.lythaus.test', CORS_ALLOWED_ORIGINS: 'https://app.lythaus.test,https://admin.lythaus.test',
     PII_ENCRYPTION_KEY_V1: randomBytes(32).toString('base64'),
     ACCESS_SUBJECT_HMAC_KEY: adminAccessKey,
-    ACCESS_JWKS_URL: 'https://jwks.fixture.test/.well-known/jwks.json',
+    ACCESS_TEAM_DOMAIN: 'synthetic-comment.cloudflareaccess.com',
+    ACCESS_JWKS_URL: 'https://synthetic-comment.cloudflareaccess.com/cdn-cgi/access/certs',
     ACCESS_AUDIENCES: 'synthetic-comment-reviewer-audience',
     JWT_PUBLIC_JWKS: JSON.stringify({ keys: [{ ...await exportJWK(publicKey), kid: keyId, alg: 'ES256', use: 'sig' }] }),
   });

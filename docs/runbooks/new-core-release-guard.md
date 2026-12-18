@@ -8,6 +8,14 @@ provider triggers. Maintain the external writer fence. Resolve placeholders,
 verify the actual origin, secrets, storage and service bindings and check the
 complete immutable provider version before any activation.
 
+The offline projection derives schema identity from committed migrations
+and the six coordinator views in the verified proposal. It checks the
+proposal digest before projecting names. Independently validate live view
+definitions, ownership, grants and the migration ledger. Keep the base
+migration contract separate. A migration-only fingerprint in production
+variables is insufficient for this destination. Verify both identity fields
+on each candidate and require successful readiness under the actual logins.
+
 Run `node scripts/ci/new-core-release-guard.mjs manifest` to check the proposed
 destination in `infrastructure/cloudflare/new-core-serving-bindings.json`.
 It must match the pinned account, database, branch, logical database and six

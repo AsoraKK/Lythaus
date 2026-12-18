@@ -38,7 +38,7 @@ export async function commentRuntimeFixture(connectionString, bindings) {
         import { verifiedAccessSubject as verifyAccess, requireActiveAdminMembership } from './apps/lythaus-admin-api/src/admin-access-runtime-policy.ts';
         export { requireActiveAdminMembership };
         export async function verifiedAccessSubject(request: Request, configuration: Parameters<typeof verifyAccess>[1]): Promise<string> {
-          return verifyAccess(request, configuration, async assertion => ({ sub: assertion }));
+          return verifyAccess(request, configuration, async assertion => ({ sub: assertion, email: 'human@example.invalid', type: 'app', iat: Math.floor(Date.now()/1000) }));
         }
       ` }));
       builder.onResolve({ filter: /^@lythaus\/db$/ }, () => ({ path: 'database', namespace: 'comment-postgres' }));

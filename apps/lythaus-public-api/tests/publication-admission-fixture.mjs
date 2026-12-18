@@ -103,7 +103,7 @@ export async function publicationAdmissionFixture(connectionString, bindings, ac
       AUTHENTICITY_ALPHA_ENABLED: 'false', AUTHENTICITY_BETA_ENABLED: 'false', MEDIA_UPLOADS_ENABLED: 'false' },
     outboundService: request => {
       outbound.push(request.url);
-      assert.equal(request.url, 'https://synthetic-access.invalid/jwks', 'fixture refuses every other outbound request');
+      assert.equal(request.url, 'https://synthetic-access.cloudflareaccess.com/cdn-cgi/access/certs', 'fixture refuses every other outbound request');
       return Response.json(accessJwks);
     },
     serviceBindings: { DISPOSABLE_POSTGRES: async request => {

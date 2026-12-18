@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
-import test, { before, after } from 'node:test';
+import test, { before, after, mock } from 'node:test';
+import { localAccessIssuer } from './local-access-issuer.mjs';
 import pg from 'pg';
-import { generateKeyPair, exportJWK, exportPKCS8, jwtVerify, SignJWT } from 'jose';
+import { generateKeyPair, exportJWK, exportPKCS8 } from 'jose';
 import { uuidv7, hmacLookup, signAccessToken } from '../../security/src/index.ts';
 import { supportAuthentication } from '../src/support-feedback-auth.ts';
 import { createSupportService } from '../src/support-feedback.ts';
@@ -28,7 +29,7 @@ parseSupportServicePolicy(policy());
 const roles=['lythaus_runtime','lythaus_admin','lythaus_privacy','lythaus_jobs','lythaus_migrations',
   'lythaus_support_function_owner','lythaus_support_locator_owner'];
 const databases=[];
-let control,privateKey,publicKey,jwks,privatePem;
+let control,accessIssuer,certFetch,jwks,privatePem;
 let databaseUrl;
 async function connect(role,target=databaseUrl) {
   const client=new pg.Client({connectionString:target.toString(),ssl:false});await client.connect();
@@ -64,10 +65,13 @@ before(async()=>{
   }finally{await bootstrap.end();}
   const migrated=await migrateBaseline();control=migrated.client;databaseUrl=migrated.target;
   await control.query(proposal);
-  ({privateKey,publicKey}=await generateKeyPair('ES256',{extractable:true}));
+  accessIssuer=await localAccessIssuer('synthetic-canonical','canonical-owner');
+  certFetch=mock.method(globalThis,'fetch',accessIssuer.fetch);
+  const {privateKey,publicKey}=await generateKeyPair('ES256',{extractable:true});
   const publicJwk=await exportJWK(publicKey);publicJwk.kid='canonical-fixture';jwks=JSON.stringify({keys:[publicJwk]});privatePem=await exportPKCS8(privateKey);
 });
 after(async()=>{
+  certFetch?.mock.restore();
   if(control)await control.end();
   const bootstrap=await connect(undefined,url);
   try{for(const name of databases){assert.match(name,/^lythaus_support_test_canonical_[a-f0-9]+$/);await bootstrap.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1',[name]);await bootstrap.query(`DROP DATABASE ${name}`);}}
@@ -80,11 +84,10 @@ async function fixture(t,custom=policy()) {
   for(const id of ids)await control.query('INSERT INTO identity.users(id) VALUES($1)',[id]);
   const subject=`canonical-owner-${owner}`,adminSubject=`canonical-admin-${admin}`;
   for(const [id,access,role] of [[owner,subject,'owner'],[admin,adminSubject,'administrator']])await control.query("INSERT INTO identity.admin_memberships(user_id,role,active,access_subject_hmac) VALUES($1,$2,true,decode($3,'base64'))",[id,role,hmacLookup(access,'canonical-fixture-secret')]);
-  const auth=supportAuthentication({JWT_PUBLIC_JWKS:jwks,ACCESS_JWKS_URL:'https://canonical-fixture.invalid/certs',ACCESS_AUDIENCES:'canonical-owner',ACCESS_TEAM_DOMAIN:'canonical-fixture.invalid',ACCESS_SUBJECT_HMAC_KEY:'canonical-fixture-secret'},
-    async(token,config)=>(await jwtVerify(token,publicKey,{algorithms:['ES256'],audience:config.ACCESS_AUDIENCES,issuer:`https://${config.ACCESS_TEAM_DOMAIN}`})).payload);
+  const auth=supportAuthentication({JWT_PUBLIC_JWKS:jwks,...accessIssuer.bindings,ACCESS_SUBJECT_HMAC_KEY:'canonical-fixture-secret'});
   const service=channel=>createSupportService({authentication:auth,runTransaction:transaction(channel==='member'?'lythaus_runtime':'lythaus_admin'),policy:custom});
   const memberRequest=async(user=member,key=uuidv7())=>new Request('https://canonical-fixture.invalid/support',{headers:{authorization:`Bearer ${await signAccessToken({userId:user,privateKeyPem:privatePem,keyId:'canonical-fixture',tokenVersion:1})}`,'idempotency-key':key}});
-  const ownerRequest=async(access=subject,key=uuidv7())=>new Request('https://canonical-fixture.invalid/support',{headers:{'cf-access-jwt-assertion':await new SignJWT({}).setProtectedHeader({alg:'ES256'}).setSubject(access).setIssuer('https://canonical-fixture.invalid').setAudience('canonical-owner').setIssuedAt().setExpirationTime('5m').sign(privateKey),'idempotency-key':key}});
+  const ownerRequest=async(access=subject,key=uuidv7())=>new Request('https://canonical-fixture.invalid/support',{headers:{'cf-access-jwt-assertion':await accessIssuer.issue(access),'idempotency-key':key}});
   const submit=async(body=problem(),user=member,key=uuidv7())=>service('member').submit(await memberRequest(user,key),body);
   const privacyRequest=async(type,user=member)=>{const id=uuidv7();await control.query("INSERT INTO privacy.requests(id,subject_id,request_type,state) VALUES($1,$2,$3,'processing')",[id,user,type]);return id;};
   const reconcile=async(user=member)=>transaction('lythaus_privacy')(async c=>{await c.query('SELECT privacy.reconcile_subject_data_locations($1)',[user]);return (await c.query("SELECT resource_reference,entity_type,entity_id,retention_class,deletion_state,legal_hold_state FROM privacy.subject_data_locations WHERE subject_id=$1 AND (resource_reference LIKE 'support.%' OR entity_type IN ('support_audit','support_intent','support_idempotency')) ORDER BY resource_reference,entity_type,entity_key",[user])).rows;});
