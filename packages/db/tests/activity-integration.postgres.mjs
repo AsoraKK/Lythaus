@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
 import { before, after, test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import pg from 'pg';
 import { generateKeyPair, exportJWK, exportPKCS8 } from 'jose';
-import { createAccessIssuer } from '../../../scripts/tests/fixtures/cloudflare-access-assertions.mjs';
+import { localAccessIssuer } from './local-access-issuer.mjs';
 import { uuidv7, signAccessToken, hmacLookup } from '@lythaus/security';
 import { loadApprovedMigrations } from '../../../scripts/ci/planetscale-migration-manifest.mjs';
 import { nativePostgresActivityFixture } from './native-postgres-activity-fixture.mjs';
@@ -16,7 +15,7 @@ assert.ok(['127.0.0.1','localhost'].includes(supplied.hostname));
 assert.ok(supplied.pathname.startsWith('/lythaus_auth_test') || (process.env.GITHUB_ACTIONS === 'true' && supplied.pathname === '/postgres'));
 const name = 'lythaus_auth_test_activity_integration_' + uuidv7().replaceAll('-','');
 const local = new URL(supplied); local.pathname = '/' + name;
-let control, bootstrap, publicApi, adminApi, jobsApi, workflow, jwksServer, created = false;
+let control, bootstrap, publicApi, adminApi, jobsApi, workflow, created = false;
 let privateKeyPem, accessToken;
 const keyId = 'synthetic-activity-integration', accessSubject = 'synthetic-activity-owner';
 const hmacKey = randomBytes(32).toString('base64');
@@ -33,15 +32,12 @@ before(async () => {
   const pair = await generateKeyPair('ES256', { extractable: true });
   privateKeyPem = await exportPKCS8(pair.privateKey);
   const jwks = { keys: [{ ...await exportJWK(pair.publicKey), kid: keyId, alg: 'ES256', use: 'sig' }] };
-  const access = await createAccessIssuer('https://synthetic-access.invalid', 'synthetic-activity-admin');
-  jwksServer = createServer((_request,response) => { response.setHeader('Content-Type','application/json'); response.end(JSON.stringify(access.jwks)); });
-  await new Promise(resolve => jwksServer.listen(0,'127.0.0.1',resolve));
+  const access = await localAccessIssuer('synthetic-activity', 'synthetic-activity-admin');
   const bindings = { ENVIRONMENT: 'local', EXPECTED_HOSTNAMES: 'api.lythaus.test', CORS_ALLOWED_ORIGINS: 'https://app.lythaus.test',
     PII_HMAC_KEY_V1: hmacKey, JWT_PUBLIC_JWKS: JSON.stringify(jwks), ACCESS_SUBJECT_HMAC_KEY: hmacKey,
-    ACCESS_JWKS_URL: `http://127.0.0.1:${jwksServer.address().port}/jwks`, ACCESS_AUDIENCES: 'synthetic-activity-admin',
-    ACCESS_TEAM_DOMAIN: 'synthetic-access.invalid' };
+    ...access.bindings };
   publicApi = await nativePostgresActivityFixture(local.toString(),'public',bindings);
-  adminApi = await nativePostgresActivityFixture(local.toString(),'admin',bindings);
+  adminApi = await nativePostgresActivityFixture(local.toString(),'admin',bindings,access.fetch);
   jobsApi = await nativePostgresActivityFixture(local.toString(),'jobs',bindings);
   workflow = await nativePostgresPrivacyWorkflowFixture(local.toString());
   for (const id of [actorA,actorB,owner]) await sql('INSERT INTO identity.users(id) VALUES($1)',[id]);
@@ -50,7 +46,6 @@ before(async () => {
 });
 after(async () => {
   await publicApi?.dispose(); await adminApi?.dispose(); await jobsApi?.dispose(); await workflow?.dispose();
-  if (jwksServer) await new Promise(resolve => jwksServer.close(resolve));
   await control?.end();
   if (created) await bootstrap.query(`DROP DATABASE ${name}`);
   await bootstrap?.end();

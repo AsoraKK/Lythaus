@@ -4,9 +4,8 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 
-// Actual dispatchers and auth execute in workerd. Only database transport is
-// replaced by disposable PG17 connections under the real restricted roles.
-export async function nativePostgresActivityFixture(connectionString, kind, bindings) {
+// Actual dispatchers and auth execute in workerd with local JWKS and restricted PG17 roles.
+export async function nativePostgresActivityFixture(connectionString, kind, bindings, fetchCerts) {
   const target = new URL(connectionString);
   assert.ok(['127.0.0.1', 'localhost'].includes(target.hostname));
   assert.match(target.pathname, /^\/lythaus_auth_test_activity_integration_[a-f0-9]+$/);
@@ -21,7 +20,7 @@ export async function nativePostgresActivityFixture(connectionString, kind, bind
     external: ['cloudflare:workers'],
     banner: { js: "import { createRequire } from 'node:module'; const require = createRequire('file:///fixture.mjs');" },
     plugins: [{ name: 'activity-disposable-pg-transport', setup(builder) {
-      builder.onLoad({ filter: /packages\/db\/src\/index\.ts$/ }, args => {
+      builder.onLoad({ filter: /packages[\\/]db[\\/]src[\\/]index\.ts$/ }, args => {
         const original = readFileSync(args.path, 'utf8');
         const start = original.indexOf('export async function query<'), end = original.indexOf('export function assertVerifyFull(');
         assert.ok(start > 0 && end > start);
@@ -51,6 +50,10 @@ export async function nativePostgresActivityFixture(connectionString, kind, bind
   const runtime = new Miniflare(convertV4MiniflareOptions({ workers: [{
     name: `activity-${kind}-local`, modules: true, script: bundle.outputFiles[0].text,
     compatibilityDate: '2026-07-27', compatibilityFlags: ['nodejs_compat'],
+    outboundService: request => {
+      assert.equal(kind, 'admin');
+      return fetchCerts(request);
+    },
     bindings: { ...bindings, DB_APP_FRESH: { role: 'lythaus_runtime' }, DB_ADMIN_FRESH: { role: 'lythaus_admin' },
       DB_PRIVACY_FRESH: { role: 'lythaus_privacy' }, DB_JOBS_FRESH: { role: 'lythaus_jobs' } },
     ...(kind === 'jobs' ? { queueProducers: { AUDIT_QUEUE: 'activity-synthetic-audit' } } : {}),

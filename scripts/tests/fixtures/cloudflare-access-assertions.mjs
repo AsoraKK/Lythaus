@@ -7,7 +7,7 @@ export async function createAccessIssuer(issuer, audience) {
   return {
     jwks,
     issue(subject) {
-      return new SignJWT({}).setProtectedHeader({ alg: 'RS256', kid })
+      return new SignJWT({ type: 'app', email: 'human@example.invalid' }).setProtectedHeader({ alg: 'RS256', kid })
         .setSubject(subject).setAudience(audience).setIssuer(issuer)
         .setIssuedAt().setExpirationTime('1h').sign(keys.privateKey);
     },
