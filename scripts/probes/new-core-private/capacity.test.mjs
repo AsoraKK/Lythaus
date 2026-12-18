@@ -50,6 +50,21 @@ test('short transactions cannot replace the 35-backend proof',()=>{
   }
 });
 
+test('unordered roles are exact per instance, including five isolated clients',()=>{
+  for (const [make,check] of [[samples,qualify],[burstSamples,qualifyBurst]]) {
+    const set=make();
+    for (const sample of set) sample.timings.reverse();
+    assert.equal(check(set).byRole.length,6);
+    for (const i of [0,5]) {
+      const wrong=make();
+      wrong[i].timings[1].role='RUNTIME';
+      const stages=[];
+      assert.throws(()=>check(wrong,Date.now(),s=>stages.push(s)));
+      assert.match(stages.at(-1),/_roles_[05]$/);
+    }
+  }
+});
+
 test('one batch, exact identities, and owned cleanup on partial and failed results',async()=>{
   for (const mode of ['pass','burst','partial','error','version','unknown']) {
     const outputs=mode==='burst'?burstSamples():samples();

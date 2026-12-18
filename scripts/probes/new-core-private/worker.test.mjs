@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { capacityLogins } from '../../ci/new-core-physical-capacity-budget.mjs';
+import { qualify, qualifyBurst } from './capacity.mjs';
 
 const mocks = new Map([
   ['cloudflare:workers', 'export class WorkflowEntrypoint { constructor(env) { this.env=env; } }'],
@@ -130,9 +131,11 @@ test('burst admits only the same six instance ordinals',async()=>{
 test('burst proves 105 short read-only transactions without claiming simultaneous backends',{timeout:5000},async t=>{
   fastRounds(t);
   let transactions=0;
+  const samples=[];
   for(let i=0;i<6;i++) {
     const f=burst(i,'sharded');
     const result=await f.run();
+    samples.push(result);
     const count=i===5?5:6;
     assert.deepEqual(result,{status:'POOL_BURST_SAMPLE',roles:count,maxConnections:50,reservedConnections:3,
       windowStartMs:1797595200000+count-1,windowEndMs:1797595202200,overlapMs:2201-count,timings:result.timings});
@@ -160,6 +163,7 @@ test('burst proves 105 short read-only transactions without claiming simultaneou
     }
   }
   assert.equal(transactions,105);
+  assert.equal(qualifyBurst(samples,samples[0].windowEndMs).rounds,105);
 });
 
 test('burst stops on any incomplete round and exposes only fixed phases',async t=>{
@@ -186,9 +190,11 @@ test('full admission is scoped to exactly six canonical instance IDs',async()=>{
 
 test('capacity uses all 35 sessions, measured overlap and one probe-scoped backend namespace',async()=>{
   const hashes=[];
+  const samples=[];
   for (let i=0;i<6;i++) {
     const f=capacity(i);
     const result=await f.run();
+    samples.push(result);
     const count=i===5?5:6;
     assert.equal(result.status,'POOL_CAPACITY_SAMPLE');
     assert.equal(result.roles,count);
@@ -212,6 +218,7 @@ test('capacity uses all 35 sessions, measured overlap and one probe-scoped backe
     }
   }
   assert.equal(new Set(hashes).size,35);
+  assert.equal(qualify(samples,samples[0].windowEndMs).sessions,35);
   assert.equal(hashes[0],createHash('sha256').update('capacity-1:121').digest('hex'));
   assert.equal((await capacity(5,undefined,'capacity-1',0).run()).backendHashes[0],hashes[0]);
   assert.notEqual((await capacity(0,undefined,'capacity-2').run()).backendHashes[0],hashes[0]);
