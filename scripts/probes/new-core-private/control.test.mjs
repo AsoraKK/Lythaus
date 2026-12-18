@@ -4,6 +4,7 @@ import { authorize, checkOrigin, checkSmoke, pools, file } from './control.mjs';
 import { expectedOrigin } from '../../ci/new-core-admin-hyperdrive-inventory.mjs';
 import { capacityLogins, poolLimits } from '../../ci/new-core-physical-capacity-budget.mjs';
 import { SCHEMA_SHA } from '../../ci/lythaus-new-core-secret-preflight.mjs';
+import { REPO as repo } from '../../ci/jobs-session-executor.mjs';
 
 test('every origin must match role, primary, TLS and connection ceiling', () => {
   for (const [binding,id] of Object.entries(pools)) {
@@ -29,10 +30,10 @@ test('partial or serial responses fail, extra output never escapes', () => {
 });
 
 test('only a fresh reviewed owner run on exact protected main can invoke',async()=>{
-  const sha='a'.repeat(40), repo='AsoraKK/Lythaus', actor={id:211295889};
+  const sha='a'.repeat(40), owner=repo.split('/')[0], actor={id:211295889};
   const env={GITHUB_ACTIONS:'true',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_REPOSITORY:repo,
     GITHUB_REPOSITORY_ID:'1010752912',GITHUB_REF:'refs/heads/main',GITHUB_REF_PROTECTED:'true',GITHUB_RUN_ATTEMPT:'1',
-    GITHUB_ACTOR:'AsoraKK',GITHUB_ACTOR_ID:String(actor.id),GITHUB_TRIGGERING_ACTOR:'AsoraKK',GITHUB_SHA:sha,
+    GITHUB_ACTOR:owner,GITHUB_ACTOR_ID:String(actor.id),GITHUB_TRIGGERING_ACTOR:owner,GITHUB_SHA:sha,
     REQUESTED_CONTROL_SHA:sha,REQUESTED_SCHEMA_SHA:SCHEMA_SHA,REQUESTED_TARGET:'lythaus/lythaus-new-core/main',
     GITHUB_RUN_ID:'123',GITHUB_JOB:'probe',GITHUB_WORKFLOW_REF:repo+'/'+file+'@refs/heads/main',GITHUB_WORKFLOW_SHA:sha};
   const run={id:123,path:file,head_branch:'main',head_sha:sha,event:'workflow_dispatch',repository:{id:1010752912},
