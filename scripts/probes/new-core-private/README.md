@@ -1,5 +1,36 @@
 # Private New-Core pool checks
 
+## Production pool ramp
+
+Scope `ramp` has a separate review. Confirm no retained pool sessions, no
+competing changes, at least 38 ordinary slots available, and the five service
+logins and certificates before starting. Check account usage for 22 single-step
+instances and one private Worker. Keep all six existing pool ceilings in the
+capacity budget until the test Admin path is verifiably retired.
+
+Launch one batch at each level of 5, 10, 15, 20, 25 and 35 clients. Each
+instance connects to one of each production pool. The isolated login is absent
+from the uploaded module bindings. Each client runs eight spaced read-only
+transactions with a bounded application lookup, identity and pressure sampling,
+deliberate division error, rollback and recovery check. Expect up to 880
+intentional SQLSTATE 22012 events. No automatic retries. A level requires
+overlapping server-observed client lifetimes, correct version, all rounds
+and at most 44 observed client backends. Preserve three ordinary responder
+slots and the three PostgreSQL reservations. Abort escalation on any failure.
+The 44-client check samples pressure and cannot enforce an instantaneous cap.
+
+Compare the first level against independently confirmed drained pools.
+First rounds at later levels may already be warm. Timings are milliseconds.
+Throughput includes the controller wait and readback. Record provider waiters,
+disconnects, CPU, memory, locks and session drainage separately, along with
+actual responder access. Never infer endpoint latency, sustained production
+throughput, cold state, physical backend overlap or authorization to release
+from these samples. A BEGIN timeout alone cannot establish pool saturation.
+
+The conditional five-pool model is 25 pooled + 5 background + 3 responder
++ 3 reserved + 14 headroom = 50. While isolated Admin remains reachable,
+headroom is four. These are soft-limit estimates. This check leaves the
+failed physical hold gate intact. Any replacement needs separate review.
 This test cannot authorize activation. Keep the production writer fence and
 the database network restriction in place. Inspect current usage and confirm
 that one temporary Worker and one single-step Workflow fit the approved

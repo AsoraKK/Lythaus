@@ -17,6 +17,8 @@ function fixture(mode) {
         mtls:{sslmode:'verify-full',ca_certificate_id:'a8f4efa8-595d-4a9b-ac9d-2e05f3c60d96'},
         caching:{disabled:true},origin_connection_limit:poolLimits[role]};
     }
+    if (mode==='double' && method==='DELETE') throw Error('secondary');
+    if (mode==='double' && path.includes('/instances/') && method==='GET') throw Error('primary');
     if (method==='DELETE') return removed.push(path);
     if (path==='/workers/workers') return [{name,id:'a'.repeat(32)}];
     if (path.endsWith('?include=modules')) return {id:'a',main_module:'worker.js',
@@ -96,4 +98,8 @@ test('public ingress blocks invocation and changed ownership blocks deletion',as
     assert.deepEqual(f.counts(),mode==='public'?[1,0]:[2,1]);
     assert.equal(f.removed.length,mode==='public'?1:0);
   }
+});
+
+test('cleanup failure never replaces initial read failure',async()=>{
+  await assert.rejects(fixture('double').run(),/primary/);
 });
