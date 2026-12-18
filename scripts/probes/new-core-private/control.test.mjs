@@ -42,6 +42,7 @@ test('only a fresh reviewed owner run on exact protected main can invoke',async(
   const gate=async()=>({existing_owner_review_gate_verified:true,owner_approval_recorded:true});
   assert.match(await authorize(env,read,gate),/run 123$/);
   assert.match(await authorize({...env,POOL_SCOPE:'full'},read,gate),/35-session/);
+  assert.match(await authorize({...env,POOL_SCOPE:'burst'},read,gate),/35-client short-transaction/);
   await assert.rejects(authorize({...env,POOL_SCOPE:'other'},read,gate));
   await assert.rejects(authorize(env,read,async()=>({existing_owner_review_gate_verified:true})));
   await assert.rejects(authorize({...env,GITHUB_RUN_ATTEMPT:'2'},read,gate));

@@ -27,8 +27,8 @@ export async function authorize(env, read = p => githubRead(env,p), gate = verif
   requireSafe(Number.isSafeInteger(id) && id > 0 && (plan || env.GITHUB_JOB === 'probe')
     && env.GITHUB_WORKFLOW_REF === env.GITHUB_REPOSITORY + '/' + file + '@refs/heads/main'
     && env.GITHUB_WORKFLOW_SHA === env.GITHUB_SHA);
-  requireSafe(['smoke','full'].includes(env.POOL_SCOPE));
-  const count=env.POOL_SCOPE==='full'?'35-session':'6-session';
+  requireSafe(['smoke','full','burst'].includes(env.POOL_SCOPE));
+  const count=env.POOL_SCOPE==='burst'?'35-client short-transaction':env.POOL_SCOPE==='full'?'35-session':'6-session';
   const comment = 'Approve one private read-only '+count+' New-Core pool check at ' + env.GITHUB_SHA + ' run ' + id;
   const [ref, run, review] = await Promise.all([read('/git/ref/heads/main'),read('/actions/runs/'+id),
     gate({env,environmentId:18972418184,requireApproval:!plan,approvalComment:comment})]);

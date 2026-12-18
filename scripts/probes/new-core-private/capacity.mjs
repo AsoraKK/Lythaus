@@ -39,7 +39,39 @@ export function qualify(samples,now=Date.now()) {
     })};
 }
 
-export async function batch({api,flow,flowId,id,version,wait,report}) {
+export function qualifyBurst(samples,now=Date.now()) {
+  requireSafe(samples.length===6);
+  const timings=[];
+  let start=0,end=Infinity;
+  for (const [i,s] of samples.entries()) {
+    const wanted=i===5?Array(5).fill('ISOLATED'):names;
+    requireSafe(s.status==='POOL_BURST_SAMPLE' && s.roles===wanted.length
+      && s.maxConnections===50 && s.reservedConnections===3 && s.timings.length===wanted.length
+      && Number.isSafeInteger(s.windowStartMs) && Number.isSafeInteger(s.windowEndMs)
+      && s.windowStartMs>=now-120000 && s.windowEndMs<=now+5000
+      && s.overlapMs===s.windowEndMs-s.windowStartMs && s.overlapMs>0);
+    start=Math.max(start,s.windowStartMs);
+    end=Math.min(end,s.windowEndMs);
+    for (const [j,{role,connectMs,totalMs,roundMs}] of s.timings.entries()) {
+      requireSafe(role===wanted[j] && Number.isFinite(connectMs) && connectMs>=0 && Number.isFinite(totalMs)
+        && totalMs>=connectMs && totalMs<=45000 && Array.isArray(roundMs) && roundMs.length===3
+        && roundMs.every(value=>Number.isFinite(value) && value>=0 && value<=totalMs));
+      timings.push({role,connectMs,roundMs});
+    }
+  }
+  requireSafe(timings.length===35 && start<end);
+  const p95=values=>values.sort((a,b)=>a-b)[Math.ceil(values.length*0.95)-1];
+  const durations=timings.flatMap(t=>t.roundMs);
+  return {status:'SHORT_TRANSACTIONS_VERIFIED',clients:35,rounds:durations.length,clientOverlapMs:end-start,
+    start,end,connectP95Ms:p95(timings.map(t=>t.connectMs)),roundP95Ms:p95(durations),maxRoundMs:Math.max(...durations),
+    byRole:names.map(role=>{
+      const group=timings.filter(t=>t.role===role);
+      return {role,clients:group.length,roundP95Ms:p95(group.flatMap(t=>t.roundMs))};
+    })};
+}
+
+export async function batch({api,flow,flowId,id,version,wait,report,scope='full'}) {
+  requireSafe(['full','burst'].includes(scope));
   const expected=ids(id);
   const launched=await api(flow+'/instances/batch','POST',expected.map(instance_id=>({instance_id})));
   requireSafe(launched.length===6 && expected.every(name=>launched.some(row=>
@@ -48,18 +80,25 @@ export async function batch({api,flow,flowId,id,version,wait,report}) {
   const limit=Date.now()+90000;
   await wait(13000);
   for (let i=0;i<22 && Date.now()<limit;i++) {
-    const rows=await Promise.all(expected.map(name=>api(flow+'/instances/'+name)));
+    const rows=[];
+    for (const name of expected) {
+      report('capacity_instance_read_'+rows.length);
+      rows.push(await api(flow+'/instances/'+name));
+    }
+    report('capacity_instance_state');
     for (const row of rows) {
       if (terminal(row.status) && !row.success) {
         const reason=row.error?.message;
-        if (typeof reason==='string' && /^pool_(identity|overlap|rollback|recovery|close|connect|negative|admission)_failed$/.test(reason)) report(reason);
+        const code=typeof reason==='string' && reason.match(/\bpool_(identity|overlap|rollback|recovery|close|connect|negative|admission)_failed\b/);
+        report('capacity_'+rows.indexOf(row)+'_'+row.status+'_'+(code?code[0]:'unknown'));
         throw Error('capacity_instance_failed');
       }
     }
     if (rows.every(row=>row.status==='complete')) {
       report('capacity_validation');
       requireSafe(rows.every(r=>r.success===true && !r.error && r.versionId===version));
-      return qualify(rows.map(r=>typeof r.output==='string'?JSON.parse(r.output):r.output));
+      const samples=rows.map(r=>typeof r.output==='string'?JSON.parse(r.output):r.output);
+      return scope==='burst'?qualifyBurst(samples):qualify(samples);
     }
     await wait(3000);
   }

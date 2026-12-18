@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { batch, cleanBatch, qualify } from './capacity.mjs';
+import { batch, cleanBatch, qualify, qualifyBurst } from './capacity.mjs';
 import { pools } from './control.mjs';
 
 function samples() {
@@ -28,9 +28,31 @@ test('full proof requires simultaneous unique backends across the exact pool ass
   }
 });
 
+function burstSamples() {
+  return samples().map(({backendHashes,distinctBackends,...s})=>({
+    ...s,status:'POOL_BURST_SAMPLE',timings:s.timings.map(t=>({...t,roundMs:[10,20,30]})),
+  }));
+}
+
+test('short transactions cannot replace the 35-backend proof',()=>{
+  const result=qualifyBurst(burstSamples());
+  assert.equal(result.status,'SHORT_TRANSACTIONS_VERIFIED');
+  assert.equal(result.clients,35);
+  assert.equal(result.rounds,105);
+  assert.equal(result.roundP95Ms,30);
+  assert.deepEqual(result.byRole.map(r=>r.clients),[5,5,5,5,5,10]);
+  assert.throws(()=>qualify(burstSamples()));
+  assert.throws(()=>qualifyBurst(samples()));
+  for (const mutate of [s=>s.pop(),s=>s[0].timings[0].roundMs.pop(),s=>s[0].timings[0].roundMs[0]=-1,
+    s=>s[0].timings[0].role='JOBS',s=>s[0].maxConnections=25,
+    s=>{s[0].windowStartMs-=15000;s[0].windowEndMs-=15000;}]) {
+    const changed=burstSamples();mutate(changed);assert.throws(()=>qualifyBurst(changed));
+  }
+});
+
 test('one batch, exact identities, and owned cleanup on partial and failed results',async()=>{
-  for (const mode of ['pass','partial','error','version','unknown']) {
-    const outputs=samples();
+  for (const mode of ['pass','burst','partial','error','version','unknown']) {
+    const outputs=mode==='burst'?burstSamples():samples();
     let writes=0, rows=[];
     const api=async(path,method,body)=>{
       if (method==='POST') {
@@ -48,6 +70,7 @@ test('one batch, exact identities, and owned cleanup on partial and failed resul
     };
     const options={api,flow:'/probe',flowId:'w',id:'x',version:'v',wait:async()=>{},report:()=>{}};
     if (mode==='pass') assert.equal((await batch(options)).sessions,35);
+    else if (mode==='burst') assert.equal((await batch({...options,scope:'burst'})).rounds,105);
     else await assert.rejects(batch(options));
     await cleanBatch(options);
     assert.equal(writes,1);

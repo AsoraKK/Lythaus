@@ -47,3 +47,12 @@ at least five seconds of overlapping server timestamps. Verify Cloudflare
 waiters and failures and PlanetScale pressure and cleanup independently.
 Neither scope tests emergency responder logins, real queue and user traffic,
 production Worker versions, failover or application latency.
+
+Use the separate burst scope to measure 35 concurrent clients performing
+three independent short read-only rounds each. No client holds an open
+transaction while waiting for a different pool to acquire a connection.
+Client lifetimes must overlap according to database timestamps. The run
+records round-trip latency including rollback and read recovery. Do not
+substitute this for feed latency or the full physical backend test. Preserve
+failed full runs, including checkout waits and disconnects. The same account,
+health, headroom, authorization, cleanup and observability checks apply.
