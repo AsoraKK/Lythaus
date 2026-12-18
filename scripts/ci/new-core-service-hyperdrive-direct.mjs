@@ -13,6 +13,7 @@ export async function qualifyServiceDirect(role,raw,{
   createClient:makeClient = async config => new (await import('pg')).default.Client(config),
   verifyPeer = verifiedOriginIssuers,
   inspect = inspectConnectorSession,
+  stage = ()=>{},
 } = {}) {
   const expected = servicePin(role);
   const pin = role==='coordinator'?coordinatorServicePin():pins.find(p=>p.group==='lythaus_'+role);
@@ -26,10 +27,14 @@ export async function qualifyServiceDirect(role,raw,{
   let failed = false;
   client.on('error',()=>{failed=true;});
   try {
+    stage('postgres_connect_and_authenticate');
     await client.connect();
+    stage('tls_peer');
     verifyPeer(client.connection.stream,parsed.origin.host);
+    stage('read_only_transaction');
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-    const result = await inspect(client,pin);
+    const result = await inspect(client,pin,stage);
+    stage('effective_permissions');
     const checks = result.checks;
     check(Array.isArray(checks) && checks.some(c=>c.category==='protected data')
       && checks.some(c=>c.category==='reviewed grant') && checks.some(c=>c.category==='application read')
@@ -38,6 +43,7 @@ export async function qualifyServiceDirect(role,raw,{
         .every(c=>c.actual === c.expected),
     'service_permissions_unqualified');
     // Broad deletion inventory is separately reviewed; protected erasure checks above remain mandatory.
+    stage('read_only_rollback');
     await client.query('ROLLBACK');
     check(!failed,'service_connection_lost');
     return {role,authenticatedReadOnly:true,checks:checks.length,protectedBoundary:true};

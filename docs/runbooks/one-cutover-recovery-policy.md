@@ -1,5 +1,16 @@
 # One-cutover recovery policy
 
+## Forward recovery from 18 December 2026
+
+Only trusted New-Core checkpoints may be restored. Preserve administrator
+enrollment and required evidence separately. Ordinary accounts must register
+again. Never import prior sessions, identity mappings, messages or credentials.
+Keep writers, scheduled jobs and deliveries fenced during recovery. Require
+both isolated restores and reconcile accepted writes and external effects
+before resuming. Previous application code requires fresh binding verification
+under the [release guard](new-core-release-guard.md). Treat earlier source
+rollback instructions as historical evidence only.
+
 ## Clean cutover proposal for review
 
 **8 December 2026 · NO-GO.** The proposed read-only assessment covers one clean traffic switch from `lythaus-core/main` (`hzhe0cbn6rxi/vqa2g2xc9wsl`) to `lythaus-new-core/main` (`87dbkhprjh30/xwkb9quljkzd/postgres`). Both restores use real new-core state. Old-core records, pending work and credentials stay on old-core with its legal hold and dependent objects. The executable proposal rejects the withdrawn import template. Protected main's existing release decision continues to govern. [Protected verifier](https://github.com/AsoraKK/Lythaus/blob/b45aba74405bf76276c7ec32fce0054ecfa6e287/scripts/ci/verify-production-recovery-readiness.mjs) · [Six-binding cutover plan](https://github.com/AsoraKK/Lythaus/blob/c005e0fafe1efd1c0ca28c68bd98062f194d3f95/docs/runbooks/new-core-clean-production-cutover.md)

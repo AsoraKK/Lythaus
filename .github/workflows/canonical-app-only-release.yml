@@ -45,6 +45,8 @@ jobs:
         with:
           ref: ${{ inputs.release_sha }}
           fetch-depth: 0
+      - name: Reject retired production database targets
+        run: node scripts/ci/new-core-release-guard.mjs config
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '22'

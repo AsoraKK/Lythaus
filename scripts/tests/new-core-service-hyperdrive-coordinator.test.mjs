@@ -52,7 +52,9 @@ test('unbound coordinator needs two absence checks and its own provider identity
     const api={get:async path=>path.startsWith('/mtls_certificates/')?{result:{}}:path==='/hyperdrive/configs/'+id
       ?{result:created}:{result:[{id:old},created],result_info:{page:1,count:2,total_count:2}},
       create:async requested=>{posts++;assert.equal(requested,role);if(mode==='lost')throw Error('lost');return {result:{id}};}};
-    const env={GITHUB_RUN_ID:'1',SERVICE_DATABASE_URL:'postgres://'+pin.user+':fixture@'+expectedOrigin.host+'/postgres?sslmode=verify-full'};
+    const env={GITHUB_RUN_ID:'1',CLOUDFLARE_API_TOKEN:'fixture',PLANETSCALE_API_TOKEN:'fixture',
+      LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL:'fixture',
+      SERVICE_DATABASE_URL:'postgres://'+pin.user+':fixture@'+expectedOrigin.host+'/postgres?sslmode=verify-full'};
     const deps={control:async()=>({role,deadline:Date.now()+60000}),history:async()=>true,reader:async()=>{},
       makeApi:()=>api,authorize:()=>'',tokenPermission:async()=> 'token_metadata',primary:async()=>{},
       providerLogin:async identity=>{

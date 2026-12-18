@@ -57,6 +57,8 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+      - name: Reject retired production database targets
+        run: node scripts/ci/new-core-release-guard.mjs config
       - name: Require protected main and explicit confirmation
         shell: bash
         env:
@@ -165,6 +167,7 @@ jobs:
         run: |
           set -euo pipefail
           echo 'BOOTSTRAP_ACTIVATION_ATTEMPTED=true' >> "$GITHUB_ENV"
+          node scripts/ci/new-core-release-guard.mjs lythaus-admin-api-development "${CANDIDATE_VERSION_ID}@100" || exit 1
           npx --yes wrangler@4.123.0 versions deploy \
             "${CANDIDATE_VERSION_ID}@100" \
             --name lythaus-admin-api-development \
@@ -188,6 +191,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -euo pipefail
+          node scripts/ci/new-core-release-guard.mjs lythaus-admin-api-development "$ADMIN_ROLLBACK_SPECS" || exit 1
           npx --yes wrangler@4.123.0 versions deploy "$ADMIN_ROLLBACK_SPECS" \
             --name lythaus-admin-api-development \
             --yes \

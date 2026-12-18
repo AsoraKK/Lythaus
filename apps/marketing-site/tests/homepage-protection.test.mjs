@@ -40,7 +40,7 @@ const allocatedJobsDiagnosticFiles = new Map([
   // Proposed PR1063 text allocation; subject-lock support remains separately gated.
   // Exact comment hooks independently reviewed at 211f0e064b501ec6ed680c891ee36bd3e38d8a41.
   // PR #1127 adds independently reviewed, default-off feedback and privacy hooks.
-  ['apps/lythaus-jobs/src/index.ts', '1145049fc3d6d1f5afbf9754c4f8d949245caa70'],
+  ['apps/lythaus-jobs/src/index.ts', '5c44fcbbdebae9de780705f42a9716aea05e058c'],
   // Ordinary links retain their token/password form while invitations require the matching address.
   ['apps/lythaus-public-api/src/index.ts', '9fc28f5402dc45f225cfad71c36980bf063d4d19'],
   ['apps/lythaus-jobs/src/reputation-session-diagnostic.ts', '058811914e95c404369a31d696c834b4d43d77f8'],
@@ -1350,6 +1350,20 @@ test('allocated Jobs pins reject altered historical and unrelated source paths',
     allocatedJobsDiagnosticFiles.values().next().value), assert.AssertionError);
   assert.throws(() => assertAllocatedJobsDiagnosticFile('apps/lythaus-public-api/src/auth-runtime-policy.ts',
     allocatedJobsDiagnosticFiles.values().next().value), assert.AssertionError);
+});
+
+test('monthly Jobs allocation rejects the predecessor and swallowed permission errors', () => {
+  const filename = 'apps/lythaus-jobs/src/index.ts';
+  const predecessor = '1145049fc3d6d1f5afbf9754c4f8d949245caa70';
+  assert.throws(() => assertAllocatedJobsDiagnosticFile(filename, predecessor), assert.AssertionError);
+  const source = readFileSync(path.join(root, filename), 'utf8');
+  for (const hook of ['if (isMonthlyPermissionError(error)) return error;', 'if (monthlyResult instanceof Error) throw monthlyResult;']) {
+    assert.ok(source.includes(hook));
+    const changed = execFileSync('git', ['hash-object', `--path=${filename}`, '--stdin'], {
+      cwd: root, encoding: 'utf8', input: source.replace(hook, ''),
+    }).trim();
+    assert.throws(() => assertAllocatedJobsDiagnosticFile(filename, changed), assert.AssertionError);
+  }
 });
 
 test('comment entrypoint allocations reject predecessor blobs and unauthorized visibility or revision mutations', () => {

@@ -34,23 +34,30 @@ export async function verifyServiceIdentity(client, pin) {
     AND NOT (g.rolcanlogin OR g.rolinherit OR g.rolsuper OR g.rolcreatedb OR g.rolcreaterole OR g.rolreplication OR g.rolbypassrls)
     AND m.inherit_option AND NOT m.set_option AND NOT m.admin_option AND m.grantor='postgres'::regrole
     AND NOT EXISTS (SELECT FROM pg_db_role_setting WHERE setrole IN (g.oid,c.oid))
-    AND NOT EXISTS (SELECT FROM pg_user_mappings WHERE umuser IN (0,g.oid,c.oid)) AS verified
+    AND NOT EXISTS (SELECT FROM pg_user_mappings WHERE umuser IN (0,g.oid,c.oid)) AS verified,
+    current_user=$1 AND session_user=current_user AS identity_matches,
+    m.inherit_option AND NOT m.set_option AND NOT m.admin_option AND m.grantor='postgres'::regrole AS membership_matches
     FROM pg_roles c JOIN pg_roles g ON g.rolname=$2 JOIN pg_auth_members m ON m.roleid=g.oid AND m.member=c.oid
     WHERE c.rolname=$1`, [login,pin.group]);
-  requireCheck(identity?.verified,'login_or_group');
+  requireCheck(identity,'login_or_group_missing_membership_or_role');
+  requireCheck(identity.identity_matches!==false,'login_or_group_identity_changed');
+  requireCheck(identity.membership_matches!==false,'login_or_group_membership_changed');
+  requireCheck(identity.verified,'login_or_group');
 }
 
 export async function inspectSession(client, pin) {
   return inspectPrivileges(client,pin,false);
 }
 
-export async function inspectConnectorSession(client, pin) {
-  return inspectPrivileges(client,pin,true);
+export async function inspectConnectorSession(client, pin, stage) {
+  return inspectPrivileges(client,pin,true,stage);
 }
 
-async function inspectPrivileges(client, pin, cleanCutover) {
+async function inspectPrivileges(client, pin, cleanCutover, stage=()=>{}) {
   const login = 'pscale_api_' + pin.roleId;
+  stage('effective_identity_and_membership');
   await verifyServiceIdentity(client,pin);
+  stage('session_acl_and_graph');
   const runtimeConnector = cleanCutover && pin.group==='lythaus_runtime';
   const args = [login,pin.group,branch];
   if (runtimeConnector) {
@@ -61,28 +68,38 @@ async function inspectPrivileges(client, pin, cleanCutover) {
     args.push(JSON.stringify(connectorEntries));
   }
   const {rowCount,rows:[boundary]} = await client.query(runtimeConnector ? runtimeCatalog(contract) : contract,args);
-  requireCheck(rowCount===1 && boundary?.primary_session && boundary.candidate_boundary && boundary.class_boundary
-    && boundary.graph_sha256 === pin.forecastGraphSha256 && (runtimeConnector
+  requireCheck(rowCount===1 && boundary?.primary_session && boundary.candidate_boundary && boundary.class_boundary,
+    'session_or_fingerprint_boundary');
+  stage('graph_fingerprint');
+  requireCheck(boundary.graph_sha256 === pin.forecastGraphSha256,'session_or_fingerprint_graph');
+  stage('acl_fingerprint');
+  requireCheck(runtimeConnector
       ? boundary.original_acl_sha256===pin.classAclSha256 && boundary.grant_sha256!==pin.classAclSha256
         && boundary.packet_entries===connectorEntries.length && boundary.distinct_entries===connectorEntries.length
-      : boundary.grant_sha256===pin.classAclSha256),
-  'session_or_fingerprint');
+      : boundary.grant_sha256===pin.classAclSha256,
+  'session_or_fingerprint_acl');
+  stage('permission_catalog');
   const {rows:checks} = await client.query(permissions, [pin.group]);
   requireCheck(checks.filter(c => c.category === 'protected data').length === 8
     && checks.some(c => c.category === 'reviewed grant') && checks.some(c => c.category === 'deletion inventory'),
   'incomplete_catalog');
+  stage('positive_probe');
   checks.push({category:'application read',kind:'query',object:pin.group,privilege:'representative SELECT',
     expected:true,actual:await canReadZeroRows(client,reads[pin.group])});
+  stage(['lythaus_runtime','lythaus_jobs'].includes(pin.group)?'positive_probe':'negative_probe');
   checks.push({category:'protected read',kind:'column',object:'identity.email_credentials.password_hash',privilege:'SELECT',
     expected:['lythaus_runtime','lythaus_jobs'].includes(pin.group),actual:await canReadZeroRows(client,'SELECT password_hash FROM identity.email_credentials LIMIT 0')});
   if (pin.group==='lythaus_auth_acceptance') {
+    stage('coordinator_views_and_grants');
     await verifyCoordinatorViews(client,checks);
     for (const [query,expected] of coordinatorProbes) {
+      stage(expected?'positive_probe':'negative_probe');
       checks.push({category:expected?'application read':'protected read',kind:'query',object:query.split(' FROM ')[1].split(' ')[0],
         privilege:'projected SELECT',expected,actual:await canReadZeroRows(client,query)});
     }
   }
   if (pin.group === 'lythaus_runtime') {
+    stage('runtime_product_permissions');
     if (runtimeConnector) {
       for (const [table,names] of Object.entries(columns)) {
         checks.push({category:'application read',kind:'query',object:table,privilege:'projected SELECT',
@@ -104,6 +121,7 @@ async function inspectPrivileges(client, pin, cleanCutover) {
   }
   let monthlyJobs;
   if (pin.group === 'lythaus_jobs') {
+    stage('monthly_jobs_permissions');
     const {rows:[monthly]} = await client.query(`SELECT to_regclass('trust.monthly_reputation_sources') IS NOT NULL AS installed,
       NOT EXISTS (SELECT FROM pg_class WHERE relnamespace='trust'::regnamespace AND starts_with(relname::text,'monthly_')) AS absent`);
     if (cleanCutover) {
