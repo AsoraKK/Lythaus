@@ -32,9 +32,9 @@ if (releaseParser) {
   console.log(`Offline release parser: Wrangler ${releaseWranglerVersion}`);
 }
 const productionDigests = {
-  'public-api': '8ce2bd15dd078534d5fca0b0cf61844fb3970aabdcce4dd962f46498b17783f0',
-  'admin-api': 'ac347213540fa10382594d5fba63139bc7840b2e66ebeb2224a2166685430ee5',
-  jobs: '249337f971e6185e01d9fc2a4d1b34d734fa33ef17f8b9bf347c6a28113fd34e',
+  'public-api': 'ff0aa74d39eb3e4d643b36bf4d26b1f1f1efea228ac45e0bc1a8fd1fd3632ee9',
+  'admin-api': '0841b820b1df4b6b4c5669d73e45fc5aafec6543513e2c6027956005dc893704',
+  jobs: '2ebc96878e34cb96583baa56bb11153552165faa95b4af49bd183eb85596295c',
 };
 
 if (!releaseParser) {

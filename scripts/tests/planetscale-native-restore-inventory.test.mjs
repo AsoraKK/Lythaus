@@ -14,7 +14,7 @@ const environment = { RELEASE_SHA: 'a'.repeat(40), PLANETSCALE_API_TOKEN: 'synth
   PLANETSCALE_ORGANIZATION: canary, PLANETSCALE_DATABASE: canary, CLOUDFLARE_ACCOUNT_ID: canary,
   PLANETSCALE_ADMIN_DATABASE_URL: `postgresql://user:${canary}@unrelated.invalid/postgres`,
 };
-const manifest = JSON.parse(fs.readFileSync('infrastructure/cloudflare/native-hyperdrive-production.json'));
+const manifest = JSON.parse(fs.readFileSync('docs/evidence/production-cutover/historical-prechange/native-hyperdrive-production.json'));
 const bindings = [...new Map(manifest.bindings.map(row => [row.hyperdriveId, row])).values()];
 const branch = { id: target.branchId, name: 'main', kind: 'postgresql', deleted_at: null, password: canary };
 const backup = (overrides = {}) => ({ id: 'fresh123', state: 'success', created_at: '2026-10-23T08:00:00Z',

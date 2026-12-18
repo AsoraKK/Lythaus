@@ -1,10 +1,12 @@
 import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import {rebindGrantPayload,REBIND_BOUNDARY_SQL,REBIND_SOURCE_STATE_SQL,REBIND_OBJECTS_SQL,REBIND_CREATE_AUTHORITY_SQL} from '../ci/admin-subject-rebind-capability.mjs';
 import {REBIND_CONTROL_BOUNDARY_SQL,REBIND_READER_BOUNDARY_SQL,REBIND_RESTORE_STATE_BOUNDARY_SQL,REBIND_CONTROL_READ_SQL,REBIND_CONTROL_LOCK_SQL,
   REBIND_CONTROL_INSERT_SQL,REBIND_CONTROL_UPDATE_SQL} from '../ci/admin-subject-rebind-control.mjs';
 import {REBIND_EXECUTOR_SESSION_SQL,rebindExecutorRoleFingerprint,rebindRoleMapSha256} from '../ci/admin-subject-rebind-executor.mjs';
 import {REBIND_POLICY_ID_SQL} from '../ci/admin-subject-rebind-activation.mjs';
 
+export const readHistoricalManifest=()=>JSON.parse(readFileSync(new URL('../../docs/evidence/production-cutover/historical-prechange/native-hyperdrive-production.json',import.meta.url),'utf8'));
 export const roles=Object.fromEntries(['admin','runtime','jobs','privacy','migrations'].map(label=>[`lythaus_${label}`,`pscale_api_${label}`]));
 export const payload=rebindGrantPayload();
 export const digest=value=>createHash('sha256').update(value).digest('hex');

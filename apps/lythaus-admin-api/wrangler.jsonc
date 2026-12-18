@@ -36,8 +36,8 @@
     "AUTHENTICATED_ACCEPTANCE_PROVEN": "false"
   },
   "hyperdrive": [
-    { "binding": "DB_ADMIN_FRESH", "id": "6bfbb0eab42642e8ad294dbf59294ed3" },
-    { "binding": "DB_PRIVACY_FRESH", "id": "bae909aa72e244bfa9b8ca8a948053b6" }
+    { "binding": "DB_ADMIN_FRESH", "id": "03fc521e96be4ec8a614745a48d09b0d" },
+    { "binding": "DB_PRIVACY_FRESH", "id": "b24857faaf624f139d87ffdec0ab71d8" }
   ],
   "r2_buckets": [
     { "binding": "PRIVATE_EXPORTS", "bucket_name": "lythaus-private-exports-dev" },

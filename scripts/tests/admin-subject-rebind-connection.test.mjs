@@ -10,7 +10,7 @@ import {assertRebindExecutorProviderProfile,assertRebindExecutorSession,rebindEx
 import {branchQualifiedDatabaseTarget} from '../ci/planetscale-0021-target-identity.mjs';
 import {requireRebindActivationContext} from '../ci/admin-subject-rebind-activation.mjs';
 import {runRebindActivation} from '../ci/run-admin-subject-rebind-activation.mjs';
-import {roles,payload,PolicyClient} from './admin-subject-rebind-fixtures.mjs';
+import {roles,payload,PolicyClient,readHistoricalManifest as readManifest} from './admin-subject-rebind-fixtures.mjs';
 
 const now=Date.parse('2026-11-15T10:00:00Z'),source='a'.repeat(40);
 const raw='postgresql://pscale_api_oldowner.vqa2g2xc9wsl:synthetic-old@aws-eu-central-1-1.pg.psdb.cloud:5432/postgres?sslmode=verify-full';
@@ -76,15 +76,20 @@ test('cleanup retains the same-run dedicated tuple and cannot fall back to anoth
   assert.throws(()=>selectRebindConnection(env,{stage:'disable'}),/selected_connection_unavailable/);
 });
 
+test('active manifest blocks legacy credentials before export',()=>{
+  assert.throws(()=>exportApprovedRebindInstallationConnection(installation(),{now,
+    write:()=>assert.fail('unexpected export'),mask:()=>assert.fail('unexpected mask')}),/admin_rebind_executor_target_mismatch/);
+});
+
 test('complete install consent and target pins are validated before any runner export',()=>{
   const env=installation(),before=JSON.stringify(env);
-  assert.equal(approvedRebindInstallationConnection(env,{now}).mode,'separate_owner_connection');
+  assert.equal(approvedRebindInstallationConnection(env,{now,readManifest}).mode,'separate_owner_connection');
   assert.equal(JSON.stringify(env),before);
   for(const mutate of [record=>record.expiresAt=new Date(now-1).toISOString(),record=>record.releaseSha='b'.repeat(40),
     record=>record.executor={...executor,roleFingerprint:'f'.repeat(64)},record=>record.executor={...executor,roleMapSha256:'f'.repeat(64)}]) {
     const record=JSON.parse(env.ADMIN_SUBJECT_REBIND_INSTALL_APPROVAL_JSON);mutate(record);let calls=0;
     assert.throws(()=>exportApprovedRebindInstallationConnection({...env,ADMIN_SUBJECT_REBIND_INSTALL_APPROVAL_JSON:JSON.stringify(record)},
-      {now,write:()=>calls++,mask:()=>calls++}));assert.equal(calls,0);
+      {now,readManifest,write:()=>calls++,mask:()=>calls++}));assert.equal(calls,0);
   }
 });
 
@@ -93,11 +98,11 @@ test('existing-mode install preserves false or missing credential proof and reje
   record.executor={...executor,mode:'existing_owner_connection',roleFingerprint:rebindExecutorRoleFingerprint(branchQualifiedDatabaseTarget(raw).role)};
   env.ADMIN_SUBJECT_REBIND_INSTALL_APPROVAL_JSON=JSON.stringify(record);
   env.PREPROVISIONED_MIGRATION_CREDENTIAL_PRESENT='true';
-  assert.equal(approvedRebindInstallationConnection(env,{now}).mode,'existing_owner_connection');
+  assert.equal(approvedRebindInstallationConnection(env,{now,readManifest}).mode,'existing_owner_connection');
   for(const marker of ['false',undefined]) {
     const rejected={...env,PREPROVISIONED_MIGRATION_CREDENTIAL_PRESENT:marker};
     assert.equal(selectRebindConnection(rejected,{stage:'install'}).env.PREPROVISIONED_MIGRATION_CREDENTIAL_PRESENT,marker);
-    assert.throws(()=>exportApprovedRebindInstallationConnection(rejected,{now,write:()=>assert.fail('unexpected export'),
+    assert.throws(()=>exportApprovedRebindInstallationConnection(rejected,{now,readManifest,write:()=>assert.fail('unexpected export'),
       mask:()=>assert.fail('unexpected secret mask')}),/install_requires_existing_credential/);
   }
 });
@@ -121,16 +126,16 @@ test('existing-mode preview, execute and cleanup preserve credential proof and r
 
 test('approved runner-local export masks first, emits no credential report, and rejects another destination',()=>{
   const env=installation(),calls=[];
-  const result=exportApprovedRebindInstallationConnection(env,{now,mask:line=>calls.push(['mask',line]),
+  const result=exportApprovedRebindInstallationConnection(env,{now,readManifest,mask:line=>calls.push(['mask',line]),
     write:(file,body)=>calls.push(['write',file,body])});
   assert.equal(calls[0][0],'mask');assert.ok(calls[0][1].includes('%2525'));
   assert.equal(calls[1][1],env.GITHUB_ENV);assert.ok(calls[1][2].includes(`PLANETSCALE_ADMIN_DATABASE_URL=${dedicated}\n`));
   assert.ok(calls[1][2].includes('PLANETSCALE_EPHEMERAL_ROLE_ID=\n'));
   assert.equal(JSON.stringify(result).includes('synthetic-new'),false);assert.equal(result.credentialsCreated,false);
   assert.throws(()=>exportApprovedRebindInstallationConnection({...env,GITHUB_ENV:'/tmp/other/env'},
-    {now,write:()=>assert.fail('unexpected write'),mask:()=>assert.fail('unexpected mask')}),/export_unverified/);
+    {now,readManifest,write:()=>assert.fail('unexpected write'),mask:()=>assert.fail('unexpected mask')}),/export_unverified/);
   assert.throws(()=>exportApprovedRebindInstallationConnection({...env,GITHUB_ENV:'/tmp/synthetic-rebind/../other/env'},
-    {now,write:()=>assert.fail('unexpected write'),mask:()=>assert.fail('unexpected mask')}),/export_unverified/);
+    {now,readManifest,write:()=>assert.fail('unexpected write'),mask:()=>assert.fail('unexpected mask')}),/export_unverified/);
 });
 
 test('normal locked pg startup remains unconnected and preserves TLS verification',()=>{
@@ -199,7 +204,7 @@ test('workflow selection is restricted to rebind and preserves ordinary credenti
     assert.equal(job.steps[0].run,'test "${ADMIN_REBIND_CONNECTION:-existing}" = existing');
   assert.ok(wf.jobs.migration_role.steps.find(step=>step.name==='Require first-attempt owner and exact protected main').run
     .includes('test "${ADMIN_REBIND_CONNECTION:-existing}" = existing'));
-  const migrations=YAML.parse(fs.readFileSync('.github/workflows/planetscale-production-migrations.yml','utf8'));
+  const migrations=YAML.parse(fs.readFileSync('scripts/tests/fixtures/retired/planetscale-production-migrations.yml.txt','utf8'));
   const resolve=migrations.jobs.migrate.steps.find(step=>step.name==='Resolve protected migration database credential');
   assert.ok(resolve.run.indexOf('resolve-admin-subject-rebind-connection.mjs')<resolve.run.indexOf('if [[ -n "${STATIC_ADMIN_DATABASE_URL:-}" ]]'));
   const release=YAML.parse(fs.readFileSync('.github/workflows/production-release.yml','utf8'));
@@ -207,6 +212,9 @@ test('workflow selection is restricted to rebind and preserves ordinary credenti
   for(const name of ['admin_rebind_preview','admin_rebind_execute','admin_rebind_cleanup']) {
     const job=release.jobs[name];assert.equal(job.environment,'production');
     const step=job.steps.find(step=>step.run?.includes('run-admin-subject-rebind-activation.mjs'));
-    assert.equal(step.env.PLANETSCALE_ADMIN_REBIND_DATABASE_URL,'${{ secrets.PLANETSCALE_ADMIN_REBIND_DATABASE_URL }}');
+    assert.equal(job.env.PREPROVISIONED_MIGRATION_CREDENTIAL_PRESENT,'false');
+    assert.equal(job.env.PLANETSCALE_ADMIN_DATABASE_URL,'');
+    assert.equal(job.env.PSCALE_ROLE_IDENTIFIERS,'${{ secrets.LYTHAUS_NEW_CORE_ROLE_IDENTIFIERS }}');
+    assert.equal(step.env.PLANETSCALE_ADMIN_REBIND_DATABASE_URL,'');
   }
 });

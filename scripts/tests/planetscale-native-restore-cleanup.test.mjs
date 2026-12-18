@@ -677,7 +677,7 @@ test('only gated restore provider steps receive the dedicated secret; unrelated 
   assert.equal(deletion.if, "inputs.mode == 'cleanup'");
   const sharedConsumers = ['deploy-alpha-web.yml', 'deploy-control-panel.yml', 'deploy-marketing.yml',
     'native-adr003-acceptance.yml', 'native-budget-acceptance.yml', 'native-workers-deploy.yml',
-    'planetscale-account-audit.yml', 'planetscale-cutover-identity-preflight.yml', 'planetscale-production-migrations.yml',
+    'planetscale-account-audit.yml', 'planetscale-cutover-identity-preflight.yml',
     'planetscale-verifier-stats.yml', 'product-privilege-grants.yml', 'product-privilege-preflight.yml', 'production-release.yml'];
   for (const filename of fs.readdirSync(directory).filter(name => /\.ya?ml$/.test(name))) {
     if ([qualificationName, cleanupName].includes(filename)) continue;
@@ -704,6 +704,7 @@ test('only gated restore provider steps receive the dedicated secret; unrelated 
       continue;
     }
     assert.doesNotMatch(source, /PLANETSCALE_RESTORE_API_TOKEN/, filename);
+    if (filename === 'planetscale-production-migrations.yml') assert.doesNotMatch(source, /secrets|PLANETSCALE_API_TOKEN|uses:/i);
     if (sharedConsumers.includes(filename)) assert.match(source,
       /PLANETSCALE_API_TOKEN:\s*\$\{\{ secrets\.PLANETSCALE_API_TOKEN \}\}/, filename);
   }

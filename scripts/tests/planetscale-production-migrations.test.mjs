@@ -430,7 +430,7 @@ test('dedicated schema verifier grants metadata and aggregate-safe evidence colu
 });
 
 test('production migration workflow repairs and proves the real schema verifier', async () => {
-  const workflow = await (await import('node:fs/promises')).readFile('.github/workflows/planetscale-production-migrations.yml', 'utf8');
+  const workflow = await (await import('node:fs/promises')).readFile('scripts/tests/fixtures/retired/planetscale-production-migrations.yml.txt', 'utf8');
   assert.match(workflow, /PLANETSCALE_VERIFIER_DATABASE_URL: \$\{\{ secrets\.PLANETSCALE_SCHEMA_READ_DATABASE_URL \}\}/);
   assert.match(workflow, /Reconcile dedicated schema verifier metadata grants/);
   assert.match(workflow, /reconcile-planetscale-schema-verifier\.mjs/);

@@ -30,6 +30,6 @@
     "AUTHENTICATED_ACCEPTANCE_PROVEN": "false"
   },
   "hyperdrive": [
-    { "binding": "DB_ADMIN_FRESH", "id": "6bfbb0eab42642e8ad294dbf59294ed3" }
+    { "binding": "DB_ADMIN_FRESH", "id": "0744c22a3ddd49dab9eefa2a53e8c092" }
   ]
 }

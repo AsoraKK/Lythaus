@@ -1,8 +1,8 @@
 # New-Core release guard
 
 Run `node scripts/ci/new-core-release-guard.mjs staging` for an offline preview
-of the four Worker configurations. It replaces all six Hyperdrive assignments
-from the reviewed manifest and excludes routes, cron schedules and queue
+of the four Worker configurations. It checks all six Hyperdrive assignments
+against the reviewed manifest and excludes routes, cron schedules and queue
 consumers. It prints only the intended bindings. This does not disable existing
 provider triggers. Maintain the external writer fence. Resolve placeholders,
 verify the actual origin, secrets, storage and service bindings and check the
@@ -38,3 +38,14 @@ use their own protected paths outside these production activation workflows.
 
 Run `node --test scripts/tests/new-core-release-guard.test.mjs` for the
 configuration, readback, rollback and workflow wiring regressions.
+
+The retired migration entrypoint only refuses dispatch. Its historical text
+under scripts/tests/fixtures/retired is for regression tests only. Never
+restore that file as an executable workflow. The old administrator bootstrap
+and reassignment procedures receive no database administrator credential.
+Preserve the existing mapped administrator and closed enrollment. Any new
+migration or administrator repair requires destination-specific review.
+
+Keep activation locked until real pool tests, both protected restores, key
+rotation, asynchronous isolation and signed access checks pass. A successful
+offline configuration check cannot establish any of those results.

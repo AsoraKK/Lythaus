@@ -5,7 +5,7 @@ import {REBIND_OBJECTS_SQL,REBIND_SOURCE_STATE_SQL,rebindInstallConsent} from '.
 import {REBIND_EXECUTOR_SESSION_SQL,rebindExecutorRoleFingerprint,rebindRoleMapSha256} from '../ci/admin-subject-rebind-executor.mjs';
 import {branchQualifiedDatabaseTarget} from '../ci/planetscale-0021-target-identity.mjs';
 import {loadApprovedMigrations} from '../ci/planetscale-migration-manifest.mjs';
-import {roles} from './admin-subject-rebind-fixtures.mjs';
+import {roles,readHistoricalManifest} from './admin-subject-rebind-fixtures.mjs';
 
 const source='a'.repeat(40),repository=new URL('https://github.com/AsoraKK/Lythaus/').pathname.slice(1,-1);
 const canary='synthetic-password-never-in-packet',now=Date.parse('2026-11-15T04:00:00.000Z');
@@ -27,7 +27,7 @@ function fixture(){
   const objects={namespace_present:false,control_present:false,reader_present:false,restore_state_present:false,mutator_present:false};
   const capacity={namespace_create:true,functions_create:true,verifier_ready:true};
   const session={database_name:'postgres',current_role:'pscale_api_executor',session_role:'pscale_api_executor',may_set_owner:true,login_valid:true,apps_isolated:true};
-  const options={env,now,assertCheckout:async()=>{},read:async suffix=>{
+  const options={env,now,readManifest:readHistoricalManifest,assertCheckout:async()=>{},read:async suffix=>{
     if(suffix==='/branches/main')return branch;
     if(suffix.includes('/check-runs?'))return {total_count:checks.length,check_runs:checks};
     assert.ok(suffix.startsWith('/actions/runs?status='));return {total_count:0,workflow_runs:[]};
@@ -66,6 +66,13 @@ function separateFixture(){
   Object.assign(f.session,{current_role:role,session_role:role});
   return f;
 }
+
+test('active manifest rejects the legacy packet before opening SQL',async()=>{
+  const f=separateFixture();
+  delete f.options.readManifest;
+  await assert.rejects(prepareRebindInstallPacket(f.options),/admin_rebind_executor_target_mismatch/);
+  assert.equal(f.configs.length,0);
+});
 
 test('dedicated packet uses only the explicit separate binding and retains a non-executable exact-mode draft',async()=>{
   const f=separateFixture(),original=f.env.PLANETSCALE_ADMIN_DATABASE_URL,result=await prepareRebindInstallPacket(f.options);

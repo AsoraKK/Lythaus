@@ -5,22 +5,22 @@ import {selectRebindConnection} from './admin-subject-rebind-connection.mjs';
 import {rebindInstallConsent} from './admin-subject-rebind-capability.mjs';
 import {assertRebindExecutorTarget} from './admin-subject-rebind-executor.mjs';
 
-export function approvedRebindInstallationConnection(env,{committedOnly=env.CI==='true',now=Date.now()}={}) {
+export function approvedRebindInstallationConnection(env,{committedOnly=env.CI==='true',now=Date.now(),readManifest}={}) {
   const selected=selectRebindConnection(env,{stage:'install'});
   const consent=rebindInstallConsent(selected.env,{committedOnly,now});
   if(!consent)throw new Error('admin_rebind_install_consent_invalid');
   let roles,manifest;
   try {
     roles=JSON.parse(env.PSCALE_ROLE_IDENTIFIERS);
-    manifest=JSON.parse(fs.readFileSync('infrastructure/cloudflare/native-hyperdrive-production.json','utf8'));
+    manifest=readManifest?readManifest():JSON.parse(fs.readFileSync('infrastructure/cloudflare/native-hyperdrive-production.json','utf8'));
   } catch {throw new Error('admin_rebind_connection_selection_invalid');}
   assertRebindExecutorTarget(selected.env.PLANETSCALE_ADMIN_DATABASE_URL,roles,manifest.expectedMainOriginFingerprint,
     consent.record.executor);
   return {...selected,consent};
 }
 
-export function exportApprovedRebindInstallationConnection(env,{write=fs.appendFileSync,mask=console.log,now=Date.now()}={}) {
-  const selected=approvedRebindInstallationConnection(env,{now});
+export function exportApprovedRebindInstallationConnection(env,{write=fs.appendFileSync,mask=console.log,now=Date.now(),readManifest}={}) {
+  const selected=approvedRebindInstallationConnection(env,{now,readManifest});
   if(typeof env.GITHUB_ENV!=='string'||!path.isAbsolute(env.GITHUB_ENV)||typeof env.RUNNER_TEMP!=='string'
     ||!path.isAbsolute(env.RUNNER_TEMP)
     ||!path.resolve(env.GITHUB_ENV).startsWith(`${path.resolve(env.RUNNER_TEMP)}${path.sep}`))

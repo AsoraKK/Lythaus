@@ -54,6 +54,7 @@ export async function requireRebindPacketMain(env,read=suffix=>rebindPacketGithu
 }
 
 export async function prepareRebindInstallPacket({env=process.env,clientFactory,fetchImpl=fetch,read,root=process.cwd(),now=Date.now(),
+  readManifest=()=>JSON.parse(fs.readFileSync(path.join(root,'infrastructure/cloudflare/native-hyperdrive-production.json'),'utf8')),
   assertCheckout=()=>{
     const git=args=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:15000}).trim();
     check(git(['rev-parse','HEAD'])===env.RELEASE_SHA,'checkout_changed');git(['diff','--exit-code']);git(['diff','--cached','--exit-code']);
@@ -72,7 +73,7 @@ export async function prepareRebindInstallPacket({env=process.env,clientFactory,
   const observed=inventory.find(value=>value.base_username===target.role);
   const executor={mode:selection.mode,branchId:'vqa2g2xc9wsl',databaseName:'postgres',roleId:observed.id,
     roleFingerprint:rebindExecutorRoleFingerprint(target.role),originFingerprint:target.originFingerprint,roleMapSha256:rebindRoleMapSha256(roles)};
-  const manifest=JSON.parse(fs.readFileSync(path.join(root,'infrastructure/cloudflare/native-hyperdrive-production.json'),'utf8'));
+  const manifest=readManifest();
   assertRebindExecutorProviderProfile(observed,executor,{now,requiredThrough:now});
   assertRebindExecutorTarget(env.PLANETSCALE_ADMIN_DATABASE_URL,roles,manifest.expectedMainOriginFingerprint,executor);
   assertRebindMetadataVerifierTarget(env.PLANETSCALE_SCHEMA_READ_DATABASE_URL,manifest.expectedMainOriginFingerprint);

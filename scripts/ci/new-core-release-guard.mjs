@@ -22,6 +22,9 @@ const retired = [
 
 export function assertClean(value) {
   const normalized = value.toLowerCase();
+  if (/secrets\s*(?:\.\s*|\[\s*['"])(?:planetscale_(?:admin(?:_rebind)?|(?:development_)?schema_read)_database_url|pscale_role_identifiers)\b/.test(normalized)) {
+    throw new Error('retired_database_secret');
+  }
   if (retired.some(id => normalized.includes(id))) throw new Error('retired_database_target');
 }
 
@@ -57,7 +60,9 @@ export function stagingConfigs(read = path => readFileSync(path, 'utf8')) {
       || !isDeepStrictEqual(config.hyperdrive?.map(item => item.binding).sort(), Object.keys(bindings).sort())) {
       throw new Error('unexpected_staging_template');
     }
-    config.hyperdrive = Object.entries(bindings).map(([binding, id]) => ({ binding, id }));
+    if (config.hyperdrive.some(item => item.id !== bindings[item.binding])) {
+      throw new Error('unexpected_staging_binding');
+    }
     config.routes = [];
     config.triggers = { crons: [] };
     if (config.queues) config.queues.consumers = [];
