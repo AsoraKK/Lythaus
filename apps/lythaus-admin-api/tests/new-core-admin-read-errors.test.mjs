@@ -59,7 +59,7 @@ const env = {
   NEW_CORE_ACCESS_ISSUER: issuer, NEW_CORE_ACCESS_AUDIENCE_SHA256: createHash('sha256').update(audience).digest('hex'),
   DB_ADMIN_FRESH: { connectionString },
 };
-const assertion = await new jose.SignJWT({ sub: subject }).setIssuer(issuer).setAudience(audience)
+const assertion = await new jose.SignJWT({ sub: subject, type: 'app', email: 'owner@example.invalid' }).setIssuer(issuer).setAudience(audience)
   .setIssuedAt().setExpirationTime('5m').setProtectedHeader({ alg: 'RS256', kid: 'fixture' }).sign(keys.privateKey);
 const secrets = [rawMessage, connectionString, 'fixture-password', subject, key, digest, assertion];
 const log = mock.method(console, 'log', () => {});
@@ -126,6 +126,29 @@ test('signed reads use native binding fields even when its connection string is 
     assertPrivate(result);
   }
   assert.deepEqual(statements, [membershipSql, membershipSql]);
+});
+
+test('production rejects signed service identities and missing issuer before membership and rate-limit SQL', async () => {
+  const bindings = { ...env, EXPECTED_HOSTNAMES: 'admin.lythaus.co', CORS_ALLOWED_ORIGINS: 'https://admin.lythaus.co' };
+  const token = await new jose.SignJWT({ sub: subject, type: 'app', email: 'owner@example.invalid', common_name: 'fixture-service' })
+    .setIssuer(issuer).setAudience(audience).setIssuedAt().setExpirationTime('5m')
+    .setProtectedHeader({ alg: 'RS256', kid: 'fixture' }).sign(keys.privateKey);
+  for (const path of routes) {
+    const denied = await read(production, path, { token, bindings });
+    assert.equal(denied.status, 401);
+    assert.equal(denied.body.error, 'access_assertion_invalid');
+    assert.equal(JSON.stringify(denied).includes(token), false);
+    assertPrivate(denied);
+    const unconfigured = await read(production, path, { bindings: { ...bindings, ACCESS_TEAM_DOMAIN: undefined } });
+    assert.equal(unconfigured.status, 503);
+    assert.equal(unconfigured.body.error, 'access_verification_not_configured');
+    assertPrivate(unconfigured);
+  }
+  assert.deepEqual(statements, []);
+  const human = await read(production, routes[0], { bindings });
+  assert.equal(human.status, 403);
+  assert.equal(human.body.error, 'admin_role_required');
+  assert.deepEqual(statements, [membershipSql]);
 });
 
 test('missing or malformed assertions produce no diagnostic and never reach PostgreSQL', async () => {
