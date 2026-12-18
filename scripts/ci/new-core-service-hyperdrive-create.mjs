@@ -45,7 +45,7 @@ export function serviceCloudflare(token, role, fetchImpl = fetch) {
 // The protected caller must first establish complete classified inventories, approval,
 // credential authority, exclusivity and a fresh attachment baseline. Never expose this
 // kernel as a standalone command or accept a preflight assertion from workflow inputs.
-export async function createServiceOnce({role,api,password,before,baseline,recheck,scan,report,onAttempt}) {
+export async function createServiceOnce({role,api,password,before,baseline,recheck,scan,report,onAttempt,stage}) {
   const pin = servicePin(role);
   check(typeof password === 'string' && password.length > 0 && Array.isArray(before)
     && before.every(validId) && new Set(before).size === before.length
@@ -67,6 +67,7 @@ export async function createServiceOnce({role,api,password,before,baseline,reche
     id = (await api.create(role,password)).result?.id;
     check(validId(id),'invalid_acknowledgement');
   } catch {
+    stage?.('unconfirmed_create_do_not_retry');
     const rows = await connectorInventory(api);
     const candidates = rows.filter(row => !before.includes(row.id)
       && (row.name?.toLowerCase() === pin.name || row.origin?.user?.split('.')[0] === pin.user.split('.')[0]));
@@ -78,6 +79,7 @@ export async function createServiceOnce({role,api,password,before,baseline,reche
     }
     throw new CheckFailure('create_outcome_unconfirmed_do_not_retry');
   }
+  stage?.('post_create_readback');
   const readback = async () => {
     const [detail,rows] = await Promise.all([api.get('/hyperdrive/configs/'+id),connectorInventory(api)]);
     verify(id,detail.result,rows);

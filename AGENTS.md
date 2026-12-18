@@ -7,6 +7,7 @@ Authoritative, concise instructions for agents working in this repository via Co
 - Historical Git commits and files under `docs/history/` may accurately retain retired names. Do not rewrite Git history solely for branding.
 - Azure was fully deleted on 6 August 2026. Do not add Azure code, dependencies, configuration, deployment paths, credentials, or recovery fallbacks.
 - Cloudflare Workers are the only backend runtime. PlanetScale PostgreSQL is the canonical database.
+- Only New-Core may serve or recover production. Keep writers fenced on failure. Check the complete immutable binding set before application rollback. See `docs/runbooks/new-core-release-guard.md`.
 - Initial authentication retains email/password for launch (owner 11 October 2026), plus read-only guest browsing. Do not add Google, Apple, World ID, Entra, B2C, or generic OAuth provider selection.
 - Hive is prohibited. Authenticity logic must be provider-neutral, Lythaus-owned, and located under `packages/authenticity/`.
 - Read `docs/policy/current-policy-authority.md` before policy work. New standard appeals use timed community review with equal votes and no routine Editorial confirmation; historical cases retain their recorded policy version. Timing/quorum defaults and activation remain separate.

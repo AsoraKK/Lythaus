@@ -72,7 +72,7 @@ jobs:
       - name: Verify review before provider credential injection
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node --input-type=module -e "import {serviceControl} from './scripts/ci/new-core-service-hyperdrive-control.mjs'; await serviceControl(process.env,'create')"
+        run: node --input-type=module -e "import {serviceControl} from './scripts/ci/new-core-service-hyperdrive-control.mjs'; import {reportFailure} from './scripts/ci/new-core-service-diagnostics.mjs'; await serviceControl(process.env,'create').catch(error=>reportFailure('github_source_and_approval',error))"
       - name: Create once and independently verify service Hyperdrive
         id: connector
         env:

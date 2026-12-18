@@ -67,6 +67,8 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+      - name: Reject retired production database targets
+        run: node scripts/ci/new-core-release-guard.mjs config
       - name: Require exact current main SHA
         shell: bash
         env:

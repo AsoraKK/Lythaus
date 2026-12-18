@@ -62,6 +62,8 @@ jobs:
         with:
           ref: ${{ inputs.release_sha }}
           fetch-depth: 0
+      - name: Reject retired production database targets
+        run: node scripts/ci/new-core-release-guard.mjs config
       - name: Revalidate exact current protected main SHA
         shell: bash
         run: |
@@ -161,6 +163,7 @@ jobs:
             echo 'RELEASE_FAILURE_MESSAGE=accepted owner-test candidate activation failed'
           } >> "$GITHUB_ENV"
           echo 'ADMIN_WORKER_DEPLOYED=true' >> "$GITHUB_ENV"
+          node scripts/ci/new-core-release-guard.mjs lythaus-admin-api-development "${ADMIN_WORKER_VERSION_ID}@100" || exit 1
           npx --yes wrangler@4.123.0 versions deploy "${ADMIN_WORKER_VERSION_ID}@100" \
             --name lythaus-admin-api-development --yes --message "Activate exact accepted owner-test Admin candidate $RELEASE_SHA"
           echo 'ADMIN_WORKER_STATUS=ACTIVATED' >> "$GITHUB_ENV"
@@ -170,6 +173,7 @@ jobs:
             "$RUNNER_TEMP/production-cutover/admin-route-after.json" \
             'admin.lythaus.co/api/admin/*' lythaus-admin-api-development
           echo 'COORDINATOR_WORKER_DEPLOYED=true' >> "$GITHUB_ENV"
+          node scripts/ci/new-core-release-guard.mjs lythaus-auth-acceptance-coordinator-development "${COORDINATOR_WORKER_VERSION_ID}@100" || exit 1
           npx --yes wrangler@4.123.0 versions deploy "${COORDINATOR_WORKER_VERSION_ID}@100" \
             --name lythaus-auth-acceptance-coordinator-development --yes --message "Activate exact accepted owner-test Coordinator candidate $RELEASE_SHA"
           echo 'COORDINATOR_WORKER_STATUS=ACTIVATED' >> "$GITHUB_ENV"
@@ -248,10 +252,12 @@ jobs:
           fi
           if [[ "${COORDINATOR_WORKER_DEPLOYED:-false}" == true ]]; then
             coordinator_specs="$(jq -r '.workers.coordinator.versions | map(\"\(.versionId)@\(.percentage)\") | join(" ")' "$ACCEPTANCE_ROLLBACK_SNAPSHOT_PATH")"
+            node scripts/ci/new-core-release-guard.mjs lythaus-auth-acceptance-coordinator-development $coordinator_specs || exit 1
             npx --yes wrangler@4.123.0 versions deploy $coordinator_specs --name lythaus-auth-acceptance-coordinator-development --yes --message 'Restore exact owner-test Coordinator baseline' || rollback_failed=1
           fi
           if [[ "${ADMIN_WORKER_DEPLOYED:-false}" == true ]]; then
             admin_specs="$(jq -r '.workers.admin.versions | map(\"\(.versionId)@\(.percentage)\") | join(" ")' "$ACCEPTANCE_ROLLBACK_SNAPSHOT_PATH")"
+            node scripts/ci/new-core-release-guard.mjs lythaus-admin-api-development $admin_specs || exit 1
             npx --yes wrangler@4.123.0 versions deploy $admin_specs --name lythaus-admin-api-development --yes --message 'Restore exact owner-test Admin baseline' || rollback_failed=1
           fi
           if [[ "$rollback_failed" == 0 ]]; then

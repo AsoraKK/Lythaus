@@ -4,6 +4,9 @@ Lythaus is a human-first, public-interest social platform built for genuine huma
 
 ## Runtime
 
+Production releases must follow the [New-Core release guard](docs/runbooks/new-core-release-guard.md).
+Keep database traffic fenced until destination qualification and independent acceptance are complete.
+
 The canonical backend is three Cloudflare Workers backed by PlanetScale PostgreSQL through Hyperdrive:
 
 - `apps/lythaus-public-api` — public and authenticated product API

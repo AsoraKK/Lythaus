@@ -139,6 +139,8 @@ jobs:
         with:
           ref: ${{ inputs.release_sha }}
           fetch-depth: 0
+      - name: Reject retired production database targets
+        run: node scripts/ci/new-core-release-guard.mjs config
       - name: Require explicit production confirmation
         run: test "${{ inputs.confirm_production }}" = true
       - name: Keep identity-binding activation separate from owner-testing and diagnostic exceptions
@@ -1055,6 +1057,7 @@ jobs:
               return 1
             }
             read -r -a rollback_specs <<< "$specs"
+            node scripts/ci/new-core-release-guard.mjs "$worker_name" "${rollback_specs[@]}" || return 1
             npx --yes wrangler@4.123.0 versions deploy "${rollback_specs[@]}" --name "$worker_name" --yes --message "Restore exact predeployment Lythaus ${component} versions"
             return $?
           }

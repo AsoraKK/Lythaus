@@ -16,7 +16,7 @@ import { WorkflowEntrypoint } from 'cloudflare:workers';
 import { storePrivateExportObject } from './privacy-export-storage.ts';
 import { processBetaEvent, expireBetaWork } from './authenticity-beta.ts';
 import { processAlphaEvent, expireAlphaWork } from './authenticity-alpha.ts';
-import { deferMonthlyReputationAssessment, processMonthlyReputationAssessment, reconcileDeferredMonthlyReputation } from './monthly-reputation.ts';
+import { deferMonthlyReputationAssessment, isMonthlyPermissionError, processMonthlyReputationAssessment, reconcileDeferredMonthlyReputation } from './monthly-reputation.ts';
 import { processMonthlyEarningEvent, reconcileMonthlyEarning } from './monthly-earning.ts';
 import { reconcileMonthlyAssembly } from './monthly-assembly.ts';
 import { processMonthlyPeerParticipation, reconcileMonthlyPeerParticipation } from './monthly-peer-participation.ts';
@@ -2067,7 +2067,10 @@ export default {
         await purgeBetaMedia(env.DB_JOBS_FRESH,env.MEDIA_QUARANTINE);
       }
       if (env.AUTHENTICITY_ALPHA_ENABLED === 'true') await expireAlphaWork(env);
-      await reconcileDeferredMonthlyReputation(env);
+      const monthlyResult = await reconcileDeferredMonthlyReputation(env).catch((error: unknown) => {
+        if (isMonthlyPermissionError(error)) return error;
+        throw error;
+      });
       await reconcileMonthlyEarning(env);
       await reconcileCommunityAppeals(env);
       await reconcileMonthlyPeerParticipation(env);
@@ -2085,6 +2088,7 @@ export default {
         const runId = now.toISOString().slice(0, 10);
         await ensureWorkflowCreate(env.BACKUP_VALIDATION, `backup-validation-${runId}`, { runId });
       }
+      if (monthlyResult instanceof Error) throw monthlyResult;
     });
   },
 };
