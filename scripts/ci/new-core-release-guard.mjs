@@ -91,6 +91,8 @@ export function checkConfig(read = path => readFileSync(path, 'utf8')) {
   const files = [
     'infrastructure/cloudflare/native-hyperdrive-production.json',
     'infrastructure/lythaus-resource-registry.json',
+    'scripts/ci/verify-production-recovery-readiness.mjs',
+    'scripts/ci/new-core-recovery-reader.mjs',
     'scripts/owner-check/provider.mjs',
     'scripts/owner-check/run.mjs',
     'apps/lythaus-admin-api/src/owner-check.ts',

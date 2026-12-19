@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { planetScaleServiceTokenAuthorizationHeader } from '../planetscale/service-token-auth.mjs';
-import { assessPlanetScaleBackupEvidence, resolve0021BackupId } from './planetscale-0021-only-contract.mjs';
+import { readNewCoreCheckpoint } from './new-core-recovery-reader.mjs';
+import { assessPlanetScaleBackupEvidence, MAX_NATIVE_RECOVERY_EVIDENCE_AGE_MS, resolve0021BackupId } from './planetscale-0021-only-contract.mjs';
 import { read0021RestoreEvidenceRecord } from './planetscale-0021-restore-evidence-loader.mjs';
 import { ownerRecoveryContextFromEnvironment } from './owner-recovery-exception.mjs';
 
@@ -13,21 +13,22 @@ if (!/^[a-f0-9]{40}$/.test(process.env.RELEASE_SHA ?? '')) blockers.push('produc
 let branch = null;
 let backup = null;
 try {
-  const authorization = planetScaleServiceTokenAuthorizationHeader(process.env.PLANETSCALE_API_TOKEN ?? '');
-  const base = 'https://api.planetscale.com/v1/organizations/lythaus/databases/lythaus-core/branches/main';
-  if (!backupId) throw new Error('backup_id_missing');
-  const results = await Promise.allSettled([base, `${base}/backups/${encodeURIComponent(backupId)}`].map(async url => {
-    const response = await fetch(url, {
-      method: 'GET', headers: { Authorization: authorization, Accept: 'application/json' }, signal: AbortSignal.timeout(15_000),
-    });
-    if (!response.ok) throw new Error('provider_read_failed');
-    return response.json();
-  }));
-  if (results[0].status === 'fulfilled') branch = results[0].value;
-  if (results[1].status === 'fulfilled') backup = results[1].value;
-  if (results.some(result => result.status !== 'fulfilled')) blockers.push('production_recovery_provider_read_failed');
-} catch {
-  blockers.push('production_recovery_provider_inputs_missing_or_invalid');
+  const configured = process.env.PLANETSCALE_PRODUCTION_BACKUP_ID?.trim();
+  if (configured && configured !== backupId) throw Error('checkpoint_conflict');
+  ({branch, backup} = await readNewCoreCheckpoint(process.env.PLANETSCALE_API_TOKEN ?? '', backupId));
+  const started = Date.parse(backup.started_at);
+  const completed = Date.parse(backup.completed_at);
+  if (!Number.isFinite(started) || !Number.isFinite(completed) || started > completed
+    || Date.now() - started > MAX_NATIVE_RECOVERY_EVIDENCE_AGE_MS) {
+    blockers.push('production_recovery_checkpoint_window_invalid');
+  }
+} catch (error) {
+  const categories = new Map([
+    ['checkpoint_identity', 'production_recovery_destination_mismatch'],
+    ['checkpoint_conflict', 'production_recovery_backup_conflict'],
+    ['checkpoint_provider_read', 'production_recovery_provider_read_failed'],
+  ]);
+  blockers.push(categories.get(error?.message) ?? 'production_recovery_provider_inputs_missing_or_invalid');
 }
 const input = read0021RestoreEvidenceRecord(backupId, root);
 const assessment = assessPlanetScaleBackupEvidence({
