@@ -144,7 +144,7 @@ test('deployment identity materializer writes the selected auth flag into tempor
   for (const ownerTestingDeployment of [false, true]) {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'lythaus-deploy-identity-'));
     t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
-    for (const configPath of configPaths) {
+    for (const configPath of [...configPaths, 'database/planetscale/proposals/new-core-auth-acceptance-views.json']) {
       const destination = path.join(tempRoot, configPath);
       fs.mkdirSync(path.dirname(destination), { recursive: true });
       fs.copyFileSync(path.join(root, configPath), destination);
@@ -177,6 +177,9 @@ test('deployment identity materializer writes the selected auth flag into tempor
     for (const configPath of configPaths) {
       const config = fs.readFileSync(path.join(tempRoot, configPath), 'utf8');
       const production = config.slice(0, config.indexOf('"env"'));
+      const { vars } = JSON.parse(config);
+      assert.equal(vars.EXPECTED_DATABASE_RELATION_COUNT, '109');
+      assert.equal(vars.EXPECTED_DATABASE_SCHEMA_FINGERPRINT, '4f715ee14f3335a1da14993fc1facdff0f63216e7900e0c37ecdee09a91f3607');
       assert.match(production, new RegExp(`"AUTHENTICATED_ACCEPTANCE_PROVEN"\\s*:\\s*"${expected}"`));
     }
   }

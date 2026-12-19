@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import { test } from 'node:test';
 import { join, resolve } from 'node:path';
-import { canonicalReleaseSchemaContract } from '../ci/product-integrity-schema-contract.mjs';
+import { newCoreReleaseSchemaContract, runtimeSchemaFingerprint } from '../ci/product-integrity-schema-contract.mjs';
 import { REBIND_OBJECTS_SQL } from '../ci/admin-subject-rebind-capability.mjs';
 import { auditRoles } from '../planetscale/new-core-audit-production-contract.mjs';
 import { expectedOrigin } from '../ci/new-core-admin-hyperdrive-inventory.mjs';
@@ -127,7 +127,7 @@ test('PlanetScale account audit supplies verifier evidence without mutation or D
 test('actual audit wrapper preserves strict certification while emitting sanitized baseline and failure evidence', (t) => {
   const directory = mkdtempSync(join(os.tmpdir(), 'lythaus-account-audit-baseline-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const canonical = canonicalReleaseSchemaContract({ root, committedOnly: true });
+  const canonical = newCoreReleaseSchemaContract({ root, committedOnly: true });
   const pgModule = pathToFileURL(createRequire(import.meta.url).resolve('pg')).href;
   const calls = join(directory, 'calls.jsonl');
   const output = join(directory, 'contract.json');
@@ -180,6 +180,7 @@ test('actual audit wrapper preserves strict certification while emitting sanitiz
     '    }',
     "    if (sql.includes('SELECT table_type, table_schema, table_name FROM information_schema.tables')) return { rows: relations, rowCount: relations.length };",
     "    if (sql.includes('SELECT table_type, table_schema, table_name\\n')) return { rows: relations, rowCount: relations.length };",
+    "    if (sql.includes('AS view_digest')) return { rowCount: 1, rows: [{ view_count: 6, view_digest: process.env.AUDIT_FIXTURE_VIEWS }] };",
     "    if (sql.includes('COUNT(DISTINCT grantee)')) return { rows: [{ role_count: 4 }] };",
     "    if (sql.includes('FROM information_schema.role_table_grants')) return { rows: [{ privilege_type: 'SELECT', grant_count: 1 }] };",
     "    if (sql.includes('migration-artifact:') || /\\bAS present\\b/.test(sql) || sql.includes('SELECT EXISTS') || sql.includes(\"to_regclass('marketing.waitlist_signups')\") || sql.includes('has_schema_privilege($1')) {",
@@ -193,12 +194,13 @@ test('actual audit wrapper preserves strict certification while emitting sanitiz
     '} } });',
   ].join('\n');
   writeFileSync(fixturePath, fixture);
-  const staleFingerprint = 'd60ce56eda3165e4c21e880e594700b92425b75b0e6eec963caf75fc72d8c1e0';
+  const staleFingerprint = runtimeSchemaFingerprint(canonical.relations, canonical.migrations.slice(0, -1));
   const cases = [
     { fingerprint: staleFingerprint },
     { fingerprint: canonical.fingerprint },
     { fingerprint: staleFingerprint, connectionFails: true },
     { fingerprint: canonical.fingerprint, complete: true },
+    { fingerprint: canonical.fingerprint, complete: true, changedView: true },
     { fingerprint: staleFingerprint, complete: true },
     { fingerprint: staleFingerprint, queryFails: true },
     ...Object.keys(invalidRows).map(malformed => ({ fingerprint: staleFingerprint, malformed })),
@@ -218,7 +220,8 @@ test('actual audit wrapper preserves strict certification while emitting sanitiz
         PLANETSCALE_SCHEMA_READ_DATABASE_URL: 'postgresql://schema@fixture.invalid/postgres?sslmode=verify-full',
         PLANETSCALE_CONTRACT_AUDIT_OUTPUT: output,
         EXPECTED_DATABASE_SCHEMA_FINGERPRINT: fingerprint,
-        EXPECTED_DATABASE_RELATION_COUNT: '103',
+        EXPECTED_DATABASE_RELATION_COUNT: '109',
+        AUDIT_FIXTURE_VIEWS: scenario.changedView ? '0'.repeat(64) : canonical.coordinatorViewsSha256,
         PSCALE_ROLE_IDENTIFIERS: JSON.stringify({ lythaus_runtime: 'pscale_api_fixturepublic', lythaus_admin: 'pscale_api_fixtureadmin', lythaus_privacy: 'pscale_api_fixtureprivacy', lythaus_jobs: 'pscale_api_fixturejobs' }),
         AUDIT_FIXTURE_CONNECT_FAIL: String(connectionFails),
         AUDIT_FIXTURE_COMPLETE: String(complete),
@@ -226,7 +229,7 @@ test('actual audit wrapper preserves strict certification while emitting sanitiz
         AUDIT_FIXTURE_MALFORMED: malformed,
       }),
     });
-    const passed = fingerprint === canonical.fingerprint && complete && !connectionFails && !queryFails && !malformed;
+    const passed = fingerprint === canonical.fingerprint && complete && !connectionFails && !queryFails && !malformed && !scenario.changedView;
     assert.equal(result.status, passed ? 0 : 1, JSON.stringify(scenario) + '\n' + result.stderr + '\n' + readFileSync(verifierLog, 'utf8'));
     const report = JSON.parse(readFileSync(output, 'utf8'));
     assert.equal(report.verifierPassed, passed);
@@ -238,6 +241,7 @@ test('actual audit wrapper preserves strict certification while emitting sanitiz
     assert.equal(report.verifierDiagnostic.reason, fingerprint === staleFingerprint
       ? 'configured_release_identity_mismatch' : passed ? null : 'production_schema_verifier_failed');
     const operations = readFileSync(calls, 'utf8').trim().split('\n').map(JSON.parse);
+    if (scenario.changedView) assert.ok(operations.some(row => row.operation.includes('AS view_digest')));
     if (fingerprint === staleFingerprint) {
       assert.ok(operations.every(row => row.program.endsWith('audit-production-contract.mjs')),
         'stale identity must reject before the verifier connects; only the separate baseline connects');

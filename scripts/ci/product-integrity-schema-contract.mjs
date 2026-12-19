@@ -1,4 +1,7 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expectedDelta } from './new-core-coordinator-view-projection.mjs';
 import { APPROVED_MIGRATIONS, expectedMigrationPrefix, loadApprovedMigrations } from './planetscale-migration-manifest.mjs';
 
 export const REQUIRED_RELEASE_SCHEMA_VERSION = APPROVED_MIGRATIONS.at(-1).name;
@@ -15,8 +18,30 @@ export function canonicalReleaseSchemaContract({ root = process.cwd(), committed
   });
 }
 
+export function newCoreReleaseSchemaContract({
+  root = process.cwd(), committedOnly = process.env.CI === 'true',
+  read = path => readFileSync(join(root, path), 'utf8'),
+} = {}) {
+  const base = canonicalReleaseSchemaContract({ root, committedOnly });
+  const packet = JSON.parse(read('database/planetscale/proposals/new-core-auth-acceptance-views.json'));
+  expectedDelta(packet, 'lythaus_auth_acceptance');
+  const views = packet.statements.flatMap(sql => {
+    const name = /^CREATE VIEW system\.(acceptance_\w+) WITH /.exec(sql)?.[1];
+    return name ? [{ table_type: 'VIEW', table_schema: 'system', table_name: name }] : [];
+  });
+  const relations = normalizedRelations([...base.relations, ...views]);
+  if (views.length !== 6 || new Set(relations.map(r => r.table_schema + '.' + r.table_name)).size !== relations.length) {
+    throw new Error('ambiguous_destination_schema');
+  }
+  return Object.freeze({
+    ...base, relations: Object.freeze(relations), relationCount: relations.length,
+    fingerprint: runtimeSchemaFingerprint(relations, base.migrations),
+    coordinatorViewsSha256: packet.expectedViewsSha256,
+  });
+}
+
 export function approvedReleaseExpectation(configuredFingerprint = '', configuredRelationCount = '') {
-  const canonical = canonicalReleaseSchemaContract({ committedOnly: process.env.CI === 'true' });
+  const canonical = newCoreReleaseSchemaContract();
   const fingerprint = configuredFingerprint.trim() || canonical.fingerprint;
   const relationCount = String(configuredRelationCount ?? '').trim() ? Number(configuredRelationCount) : canonical.relationCount;
   if (fingerprint !== canonical.fingerprint || !Number.isInteger(relationCount) || relationCount !== canonical.relationCount) {

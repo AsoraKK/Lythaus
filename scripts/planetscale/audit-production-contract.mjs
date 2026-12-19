@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import pg from 'pg';
-import { APPLICATION_SCHEMAS, canonicalReleaseSchemaContract, REQUIRED_RELEASE_SCHEMA_VERSION, runtimeSchemaFingerprint } from '../ci/product-integrity-schema-contract.mjs';
+import { APPLICATION_SCHEMAS, newCoreReleaseSchemaContract, REQUIRED_RELEASE_SCHEMA_VERSION, runtimeSchemaFingerprint } from '../ci/product-integrity-schema-contract.mjs';
 
 const { Client } = pg;
 const databaseUrl = process.env.PLANETSCALE_SCHEMA_READ_DATABASE_URL ?? '';
@@ -17,7 +17,7 @@ const connection = new URL(databaseUrl);
 if (connection.searchParams.get('sslmode') !== 'verify-full') throw new Error('PlanetScale contract audit requires sslmode=verify-full');
 if (connection.searchParams.get('sslrootcert') === 'system') connection.searchParams.delete('sslrootcert');
 
-const canonical = canonicalReleaseSchemaContract({ committedOnly: process.env.CI === 'true' });
+const canonical = newCoreReleaseSchemaContract();
 const fingerprintText = (process.env.EXPECTED_DATABASE_SCHEMA_FINGERPRINT ?? '').trim();
 const relationCountText = (process.env.EXPECTED_DATABASE_RELATION_COUNT ?? '').trim();
 const configuredFingerprint = fingerprintText || canonical.fingerprint;

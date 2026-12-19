@@ -1,8 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { expectedDelta } from './new-core-coordinator-view-projection.mjs';
-import { canonicalReleaseSchemaContract, runtimeSchemaFingerprint } from './product-integrity-schema-contract.mjs';
+import { newCoreReleaseSchemaContract } from './product-integrity-schema-contract.mjs';
 
 const account = 'e5b7ae46e04698f507b7e4b3d4ef1af0';
 const privacy = 'b24857faaf624f139d87ffdec0ab71d8';
@@ -52,18 +51,8 @@ export function checkManifest(read = path => readFileSync(path, 'utf8')) {
 }
 
 export function newCoreStagingSchema(read = path => readFileSync(path, 'utf8')) {
-  const base = canonicalReleaseSchemaContract({ committedOnly: true });
-  const packet = JSON.parse(read('database/planetscale/proposals/new-core-auth-acceptance-views.json'));
-  expectedDelta(packet, 'lythaus_auth_acceptance');
-  const views = packet.statements.flatMap(sql => {
-    const name = /^CREATE VIEW system\.(acceptance_\w+) WITH /.exec(sql)?.[1];
-    return name ? [{ table_type: 'VIEW', table_schema: 'system', table_name: name }] : [];
-  });
-  const relations = [...base.relations, ...views];
-  if (views.length !== 6 || new Set(relations.map(r => r.table_schema + '.' + r.table_name)).size !== relations.length) {
-    throw new Error('ambiguous_destination_schema');
-  }
-  return { fingerprint: runtimeSchemaFingerprint(relations, base.migrations), count: relations.length };
+  const { fingerprint, relationCount } = newCoreReleaseSchemaContract({ read, committedOnly: true });
+  return { fingerprint, count: relationCount };
 }
 
 export function stagingConfigs(read = path => readFileSync(path, 'utf8')) {

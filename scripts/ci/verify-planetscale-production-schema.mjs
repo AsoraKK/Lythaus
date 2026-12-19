@@ -94,6 +94,17 @@ async function schemaContract(client, registryRows) {
   };
 }
 
+async function verifyCoordinatorViewIdentity(client, expected) {
+  const result = await client.query(`SELECT count(*)::int AS view_count,
+      encode(sha256(convert_to('[' || string_agg(row_to_json(v)::text, ',' ORDER BY relname COLLATE "C") || ']', 'UTF8')), 'hex') AS view_digest
+    FROM (SELECT relname, pg_get_userbyid(relowner) AS owner, reloptions, pg_get_viewdef(oid, false) AS definition
+      FROM pg_catalog.pg_class
+      WHERE relnamespace = 'system'::regnamespace AND relkind = 'v' AND starts_with(relname::text, 'acceptance_')) v`);
+  if (result.rowCount !== 1 || result.rows[0]?.view_count !== 6 || result.rows[0].view_digest !== expected) {
+    throw new Error('coordinator_views_changed');
+  }
+}
+
 function relationKey(row) {
   return `${row.table_type}:${row.table_schema}.${row.table_name}`;
 }
@@ -249,6 +260,7 @@ try {
       if (contract.relationCount !== releaseExpectation.relationCount) {
         throw new Error(`production ${releaseLabel} relation count is ${contract.relationCount}; expected ${releaseExpectation.relationCount}`);
       }
+      await verifyCoordinatorViewIdentity(client, releaseExpectation.canonical.coordinatorViewsSha256);
       console.log(`Observed ${releaseLabel} schema fingerprint: ${contract.fingerprint}`);
       console.log(`Observed ${releaseLabel} relation count: ${contract.relationCount}`);
       console.log(`Observed ${releaseLabel} catalog SHA-256: ${contract.catalogFingerprint}`);
