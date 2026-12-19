@@ -657,7 +657,7 @@ async function decideModeration(request: Request, env: Env, actor: { userId: str
         retentionClass: 'moderation',
         metadata: { decisionType: outcome },
         createdAt: new Date().toISOString(),
-      });
+      }, 'id');
     }
     if (moderationCase.subject_user_id && outcome !== 'queue') {
       const outcomeEventId = uuidv7();
@@ -697,7 +697,7 @@ async function decideModeration(request: Request, env: Env, actor: { userId: str
           appealable: false, retentionClass: 'ordinary',
           metadata: { contentType: moderationCase.parent_id ? 'reply' : moderationCase.content_type, creationMode: moderationCase.declared_creation_mode ?? 'human', moderationState: 'allowed' },
           createdAt: new Date().toISOString(),
-        });
+        }, 'id');
       }
     }
     await client.query(
@@ -839,19 +839,11 @@ async function adjudicateAppeal(request: Request, env: Env, actor: { userId: str
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now(),
                CASE WHEN $11 = 'resolved' THEN now() ELSE NULL END)
        ON CONFLICT (appeal_id) DO UPDATE SET
-         risk_class = EXCLUDED.risk_class,
-         reviewer_panel_decision = EXCLUDED.reviewer_panel_decision,
-         final_decision = EXCLUDED.final_decision,
-         completed_reviewers = EXCLUDED.completed_reviewers,
-         total_weight = EXCLUDED.total_weight,
-         overturn_weight = EXCLUDED.overturn_weight,
-         uphold_weight = EXCLUDED.uphold_weight,
-         winning_share = EXCLUDED.winning_share,
-         required_adjudicators = EXCLUDED.required_adjudicators,
-         state = EXCLUDED.state,
-         policy_version = EXCLUDED.policy_version,
-         evaluated_at = EXCLUDED.evaluated_at,
-         resolved_at = EXCLUDED.resolved_at`,
+         risk_class = $2, reviewer_panel_decision = $3, final_decision = $4,
+         completed_reviewers = $5, total_weight = $6, overturn_weight = $7,
+         uphold_weight = $8, winning_share = $9, required_adjudicators = $10,
+         state = $11, policy_version = $12, evaluated_at = now(),
+         resolved_at = CASE WHEN $11 = 'resolved' THEN now() ELSE NULL END`,
       [
         appealId, riskClass, evaluation.reviewerPanelDecision, evaluation.finalDecision,
         evaluation.completedReviewers, evaluation.totalWeight, evaluation.overturnWeight, evaluation.upholdWeight,
@@ -880,7 +872,7 @@ async function adjudicateAppeal(request: Request, env: Env, actor: { userId: str
       retentionClass: 'moderation',
       metadata: { appealState: outcomePlan.outcomeState, riskClass, outcome: input.decision },
       createdAt: new Date().toISOString(),
-    });
+    }, 'id');
     if (outcomePlan.reviewerPanelDecision) {
       await recordUserActivity(client, {
         id: uuidv7(),
@@ -902,7 +894,7 @@ async function adjudicateAppeal(request: Request, env: Env, actor: { userId: str
         retentionClass: 'moderation',
         metadata: { appealState: outcomePlan.outcomeState, riskClass, outcome: outcomePlan.reviewerPanelDecision },
         createdAt: new Date().toISOString(),
-      });
+      }, 'id');
     }
 
     if (outcomePlan.resolution) {
@@ -949,7 +941,7 @@ async function adjudicateAppeal(request: Request, env: Env, actor: { userId: str
         retentionClass: 'moderation',
         metadata: { appealState: outcomePlan.outcomeState, riskClass, outcome: resolution.finalDecision },
         createdAt: new Date().toISOString(),
-      });
+      }, 'id');
       await client.query(
         `INSERT INTO moderation.appeal_outcome_effects
            (id, appeal_id, effect_type, target_type, target_id, source_event_id)

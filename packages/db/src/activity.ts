@@ -17,8 +17,15 @@ function retentionUntil(createdAt: string, retentionDays: number): string {
   return new Date(createdTime + retentionDays * 86_400_000).toISOString();
 }
 
-export async function recordUserActivity(client: Client, input: ActivityEventInput): Promise<ActivityEvent> {
+export function recordUserActivity(client: Client, input: ActivityEventInput): Promise<ActivityEvent>;
+export function recordUserActivity(client: Client, input: ActivityEventInput, projection: 'id'): Promise<Pick<ActivityEvent, 'id'>>;
+export async function recordUserActivity(client: Client, input: ActivityEventInput, projection?: 'id'): Promise<Pick<ActivityEvent, 'id'>> {
   const event = buildActivityEvent(input);
+  const columns = projection === 'id' ? 'id' : `id, user_id AS "userId", actor_user_id AS "actorUserId", event_type AS "eventType",
+         category, source, source_event_id AS "sourceEventId", correlation_id AS "correlationId",
+         title, explanation, result, reason_code AS "reasonCode", policy_version AS "policyVersion",
+         object_type AS "objectType", object_id AS "objectId", reputation_effect AS "reputationEffect",
+         appealable, retention_class AS "retentionClass", metadata, created_at AS "createdAt"`;
   const result = await client.query<ActivityEvent>(
     `WITH inserted AS (
        INSERT INTO trust.user_activity_events
@@ -29,20 +36,11 @@ export async function recordUserActivity(client: Client, input: ActivityEventInp
          ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
           $16, $17, $18::jsonb, $19, $20, $21)
        ON CONFLICT (user_id, source_event_id, event_type) DO NOTHING
-       RETURNING id, user_id AS "userId", actor_user_id AS "actorUserId", event_type AS "eventType",
-         category, source, source_event_id AS "sourceEventId", correlation_id AS "correlationId",
-         title, explanation, result, reason_code AS "reasonCode", policy_version AS "policyVersion",
-         object_type AS "objectType", object_id AS "objectId", reputation_effect AS "reputationEffect",
-         appealable, retention_class AS "retentionClass", metadata, created_at AS "createdAt"
+       RETURNING ${columns}
      )
      SELECT *, $22::integer AS "retentionDays" FROM inserted
      UNION ALL
-     SELECT id, user_id AS "userId", actor_user_id AS "actorUserId", event_type AS "eventType",
-       category, source, source_event_id AS "sourceEventId", correlation_id AS "correlationId",
-       title, explanation, result, reason_code AS "reasonCode", policy_version AS "policyVersion",
-       object_type AS "objectType", object_id AS "objectId", reputation_effect AS "reputationEffect",
-       appealable, retention_class AS "retentionClass", metadata, created_at AS "createdAt",
-       $22::integer AS "retentionDays"
+     SELECT ${columns}, $22::integer AS "retentionDays"
        FROM trust.user_activity_events
       WHERE user_id = $2 AND source_event_id = $7 AND event_type = $4
      LIMIT 1`,
@@ -72,7 +70,7 @@ export async function recordUserActivity(client: Client, input: ActivityEventInp
     ],
   );
   if (!result.rows[0]) throw new Error('activity_event_not_recorded');
-  return Object.freeze(result.rows[0]);
+  return Object.freeze(projection === 'id' ? { id: result.rows[0].id } : result.rows[0]);
 }
 
 export async function listUserActivity(

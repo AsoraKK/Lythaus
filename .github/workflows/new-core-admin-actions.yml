@@ -1,0 +1,93 @@
+name: New-Core Admin search, decisions and appeals
+
+on:
+  workflow_dispatch:
+    inputs:
+      control_sha:
+        description: Exact reviewed main SHA
+        required: true
+        type: string
+      packet_sha256:
+        description: Reviewed Admin actions packet SHA-256
+        required: true
+        type: string
+      target:
+        required: true
+        type: choice
+        options: [lythaus/lythaus-new-core/main]
+
+permissions:
+  contents: read
+  actions: read
+  deployments: read
+
+env:
+  REQUESTED_CONTROL_SHA: ${{ inputs.control_sha }}
+  REQUESTED_SCHEMA_SHA: '050b1d1a3e973b367c28eae9617840e5d4816573'
+  REQUESTED_TARGET: ${{ inputs.target }}
+  REQUESTED_PACKET: ${{ inputs.packet_sha256 }}
+  NODE_OPTIONS: ''
+  NODE_DEBUG: ''
+
+concurrency:
+  group: lythaus-new-core-schema-only
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22.23.4'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify packet and print exact review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/new-core-admin-actions.mjs plan
+
+  apply:
+    name: Grant scoped Admin search, decision and appeal permissions
+    needs: plan
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22.23.4'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node --experimental-strip-types --test scripts/tests/new-core-admin-ledger*.test.mjs scripts/tests/new-core-admin-waitlist.test.mjs
+      - name: Verify the recorded production review before credential injection
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/new-core-admin-actions.mjs review
+      - id: before
+        name: Verify the actual production Admin login is denied before any change
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
+          LEDGER_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL }}
+        run: node scripts/ci/new-core-admin-actions.mjs before
+      - name: Verify the current primary and apply the exact reviewed permissions once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
+          LEDGER_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL }}
+        run: node scripts/ci/new-core-admin-actions.mjs apply
+      - name: Independently read back as Admin even if the commit reply was lost
+        if: ${{ !cancelled() && steps.before.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
+          LEDGER_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL }}
+        run: node scripts/ci/new-core-admin-actions.mjs after

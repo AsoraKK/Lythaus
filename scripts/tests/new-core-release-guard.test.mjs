@@ -91,6 +91,36 @@ test('only exact New-Core bindings on the requested Worker version are allowed',
   await assert.rejects(verifyVersions(worker, [version + '@100'], {}, reply([good])), /account/);
 });
 
+function enrolledAdmin(bindings, change = () => {}) {
+  const physical = '89391a349e454b3994bd43299c6386ed';
+  const parent = '21cb95cb-2240-40c1-b454-121a89184918';
+  const key = {name:'ACCESS_SUBJECT_HMAC_KEY',type:'secret_text'};
+  const current = {name:admin,id:physical,subdomain:{enabled:false,previews_enabled:false}};
+  const anchor = {id:parent,annotations:{'workers/tag':'ca37dfd71a44017267ef385bf6b0c9595fc79adf'},bindings:[key]};
+  const candidate = {id:version,bindings:[...bindings,key,{name:'PII_ENCRYPTION_KEY_V1',type:'secret_text'}]};
+  change(current,anchor,candidate);
+  return async url => {
+    if (url.includes('/workers/scripts/')) return reply(bindings)();
+    const root = 'https://api.cloudflare.com/client/v4/accounts/' + env.CLOUDFLARE_ACCOUNT_ID + '/workers/workers/' + physical;
+    const result = new Map([[root,current],[root+'/versions/'+parent,anchor],[root+'/versions/'+version,candidate]]).get(url);
+    return {ok:true,json:async()=>({success:true,result})};
+  };
+}
+
+test('Admin names cannot substitute for the enrolled physical Worker and its accepted parent', async () => {
+  const bindings = Object.entries(checkManifest().workers[admin]).map(([name,id])=>({name,id,type:'hyperdrive'}));
+  for (const change of [
+    worker=>{worker.id='c8cf659212be4915a78ec7f861e8ad81';},
+    worker=>{worker.name='lythaus-admin-api-new-core-test';},
+    worker=>{worker.subdomain.previews_enabled=true;},
+    (_,anchor)=>{anchor.annotations={};},
+    (_,anchor)=>{anchor.bindings=[];},
+    (_,anchor,candidate)=>{candidate.id=anchor.id;},
+    (_,anchor,candidate)=>{candidate.bindings.pop();},
+    (_,anchor,candidate)=>{candidate.bindings.push(...anchor.bindings);},
+  ]) await assert.rejects(verifyVersions(admin,[version+'@100'],env,enrolledAdmin(bindings,change)), /admin_/);
+});
+
 test('the proposed destination matches all six immutable binding assignments', async () => {
   const { workers, activationAuthorized } = checkManifest();
   assert.equal(activationAuthorized, false);
@@ -102,7 +132,7 @@ test('the proposed destination matches all six immutable binding assignments', a
   assert.notEqual(workers[admin].DB_ADMIN_FRESH, workers[coordinator].DB_ADMIN_FRESH);
   for (const [name, assignments] of Object.entries(workers)) {
     const bindings = Object.entries(assignments).map(([name, id]) => ({ name, id, type: 'hyperdrive' }));
-    await verifyVersions(name, [version + '@100'], env, reply(bindings));
+    await verifyVersions(name, [version + '@100'], env, name === admin ? enrolledAdmin(bindings) : reply(bindings));
     for (const binding of bindings) {
       const incomplete = bindings.filter(item => item !== binding);
       await assert.rejects(verifyVersions(name, [version + '@100'], env, reply(incomplete)), /missing_database_binding/);

@@ -17,6 +17,14 @@ on:
       - 'database/planetscale/verification/new-core-production-service-memberships.json'
       - 'database/planetscale/proposals/new-core-runtime-*.sql.proposal'
       - 'scripts/ci/new-core-admin-hyperdrive*.mjs'
+      - 'scripts/ci/new-core-admin-actions*.mjs'
+      - 'scripts/ci/new-core-admin-waitlist*.mjs'
+      - 'scripts/ci/new-core-admin-ledger*.mjs'
+      - 'scripts/tests/new-core-admin-ledger*.test.mjs'
+      - 'scripts/tests/new-core-admin-waitlist.test.mjs'
+      - '.github/workflows/new-core-admin-actions.yml'
+      - 'apps/lythaus-admin-api/src/index.ts'
+      - 'packages/db/src/activity.ts'
       - 'scripts/ci/new-core-coordinator-group.mjs'
       - 'scripts/ci/new-core-coordinator-membership.mjs'
       - 'scripts/ci/new-core-coordinator-view-*.mjs'
@@ -69,5 +77,13 @@ jobs:
         run: |
           docker pull postgres@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f
           node --test scripts/tests/new-core-coordinator-group.pg17.mjs
+      - name: Exercise Admin grants and handler denials on disposable PostgreSQL 17
+        run: |
+          docker run --rm --network none --user postgres --read-only --tmpfs /tmp:rw,mode=1777 \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/repo,readonly" \
+            --mount "type=bind,src=$(command -v node),dst=/usr/local/bin/node,readonly" \
+            --workdir /repo --env PG_STAGE2_BIN=/usr/lib/postgresql/17/bin \
+            --entrypoint /usr/local/bin/node postgres@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f \
+            --experimental-strip-types --test scripts/tests/new-core-admin-ledger*.test.mjs scripts/tests/new-core-admin-waitlist.test.mjs
       - name: Compare the read-only forecast with independently installed synthetic views
         run: node --test scripts/tests/new-core-coordinator-view-forecast.pg17.mjs
