@@ -102,5 +102,15 @@ source record nor a successful credential lookup is a restore.
 Require the native restore and its review before enabling writers. A fresh
 owner-only exception can address only independent recovery, on its bound
 SHA and runs. It cannot authorize a public release or change network access.
+
+## Rotation evidence
+
+The Access service-token workflow proves only its own replacement. Keep
+`LYTHAUS_CREDENTIAL_ROTATION_COMPLETED` false until the incident record
+accounts for the database logins, JWT and session keys, field protection,
+password pepper, mail, coordinator, challenge, operator and service access.
+Preserve the enrolled Admin subject key on its attested Worker lineage.
+Validate candidate key compatibility with controlled records and denial
+of superseded credentials. Never infer matching values from binding names.
 Keep admin enrollment closed, anonymous ingress blocked, queues paused and
 schedules disabled until separately reviewed activation.
