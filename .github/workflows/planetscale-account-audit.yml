@@ -7,6 +7,7 @@ on:
     paths:
       - 'scripts/planetscale/audit-account.mjs'
       - 'scripts/planetscale/audit-production-contract.mjs'
+      - 'scripts/planetscale/new-core-audit-production-contract.mjs'
       - 'scripts/ci/verify-planetscale-production-schema.mjs'
       - '.github/workflows/planetscale-account-audit.yml'
       - 'database/planetscale/**'
@@ -22,29 +23,32 @@ concurrency:
 jobs:
   inventory:
     name: Sanitized PlanetScale inventory
+    if: github.ref == 'refs/heads/main' && github.ref_protected
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: production
     permissions:
       contents: read
     env:
-      PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
       PLANETSCALE_ORGANIZATION: lythaus
-      PLANETSCALE_DATABASE: lythaus-core
+      PLANETSCALE_DATABASE: lythaus-new-core
       PLANETSCALE_AUDIT_OUTPUT: .artifacts/provider-inventory/planetscale.json
-      PLANETSCALE_SCHEMA_READ_DATABASE_URL: ${{ secrets.PLANETSCALE_SCHEMA_READ_DATABASE_URL }}
-      PSCALE_ROLE_IDENTIFIERS: ${{ secrets.PSCALE_ROLE_IDENTIFIERS }}
       EXPECTED_DATABASE_SCHEMA_FINGERPRINT: ${{ vars.PRODUCT_INTEGRITY_DATABASE_SCHEMA_FINGERPRINT }}
       EXPECTED_DATABASE_RELATION_COUNT: ${{ vars.PRODUCT_INTEGRITY_DATABASE_RELATION_COUNT }}
       PLANETSCALE_CONTRACT_AUDIT_OUTPUT: .artifacts/provider-inventory/planetscale-production-contract.json
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '22'
           cache: npm
       - run: npm ci --ignore-scripts
       - name: Capture read-only database and branch inventory
+        env:
+          PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
         run: node scripts/planetscale/audit-account.mjs
       - name: Enforce canonical production branch
         shell: bash
@@ -55,7 +59,10 @@ jobs:
       - name: Verify live production contract read-only
         id: production_contract
         continue-on-error: true
-        run: node scripts/planetscale/audit-production-contract.mjs
+        env:
+          PLANETSCALE_SCHEMA_READ_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_VERIFIER_DATABASE_URL }}
+          PSCALE_ROLE_IDENTIFIERS: ${{ secrets.LYTHAUS_NEW_CORE_ROLE_IDENTIFIERS }}
+        run: node scripts/planetscale/new-core-audit-production-contract.mjs
       - name: Persist sanitized audit locator and summary
         shell: bash
         run: |
