@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { assessOwnerRecoveryException, ownerRecoveryContextFromEnvironment, INDEPENDENT_RECOVERY_SCOPE, OWNER_RECOVERY_EXCEPTION_STATUS } from '../ci/owner-recovery-exception.mjs';
@@ -171,7 +172,7 @@ test('executable release gate accepts only complete native evidence and keeps pu
     runGit(['add', 'docs']);
     const outputFile = path.join(root, 'github-output');
     fs.writeFileSync(outputFile, '');
-    const result = spawnSync(process.execPath, ['--import', preload, 'scripts/ci/verify-production-recovery-readiness.mjs'], {
+    const result = spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, 'scripts/ci/verify-production-recovery-readiness.mjs'], {
       cwd: root, encoding: 'utf8', timeout: 15_000,
       env: { PATH: process.env.PATH, RELEASE_SHA: releaseSha, PLANETSCALE_API_TOKEN: 'synthetic:fixture',
         PLANETSCALE_PRODUCTION_BACKUP_ID: backup.id, OWNER_TESTING_DEPLOYMENT: 'true', OWNER_TESTING_RECOVERY_EXCEPTION: 'true',

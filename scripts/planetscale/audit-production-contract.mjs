@@ -1,3 +1,4 @@
+import { relationsSql } from '../ci/new-core-release-catalog.mjs';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -34,6 +35,8 @@ const verifier = spawnSync(process.execPath, ['scripts/ci/verify-planetscale-pro
   },
   encoding: 'utf8',
 });
+const stopped = /^CONTRACT_STOP (connect|migration_ledger|postconditions|catalog|coordinator_boundary|admin_waitlist|service_privileges|schema_identity|view_identity|rollback) (CHECK_FAILED|[0-9A-Z]{5})$/m
+  .exec(String(verifier.stderr ?? ''));
 const report = {
   schemaVersion: 4,
   capturedAt: new Date().toISOString(),
@@ -56,6 +59,7 @@ const report = {
     configuredMatchesRequired,
   },
   verifierDiagnostic: {
+    ...(verifier.status !== 0 && stopped ? { stage: stopped[1], code: stopped[2] } : {}),
     exitCode: Number.isInteger(verifier.status) ? verifier.status : null,
     reason: !configuredMatchesRequired ? 'configured_release_identity_mismatch'
       : verifier.status !== 0 ? 'production_schema_verifier_failed' : null,
@@ -82,11 +86,14 @@ try {
   phase = 'catalog';
   const versionResult = await client.query('SHOW server_version');
   const extensionsResult = await client.query('SELECT extname, extversion FROM pg_extension ORDER BY extname');
+  phase = 'migration_ledger';
   const migrationsResult = await client.query('SELECT version, checksum FROM system.schema_migrations ORDER BY version');
   if (!Array.isArray(migrationsResult.rows)) {
     throw Object.assign(new Error('audit_registry_rows_invalid'), { code: 'AUDIT_REGISTRY_ROWS_INVALID' });
   }
-  const relationsResult = await client.query('SELECT table_type, table_schema, table_name FROM information_schema.tables WHERE table_schema = ANY($1::text[]) ORDER BY table_type, table_schema, table_name', [APPLICATION_SCHEMAS]);
+  phase = 'relation_inventory';
+  const relationsResult = await client.query(relationsSql, [APPLICATION_SCHEMAS]);
+  phase = 'grants';
   const grantsResult = await client.query('SELECT privilege_type, COUNT(*)::int AS grant_count FROM information_schema.role_table_grants WHERE table_schema NOT IN (\'pg_catalog\', \'information_schema\') GROUP BY privilege_type ORDER BY privilege_type');
   const roleCountResult = await client.query('SELECT COUNT(DISTINCT grantee)::int AS role_count FROM information_schema.role_table_grants WHERE table_schema NOT IN (\'pg_catalog\', \'information_schema\')');
   phase = 'rollback';
