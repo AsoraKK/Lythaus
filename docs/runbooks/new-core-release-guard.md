@@ -61,3 +61,10 @@ offline configuration check cannot establish any of those results.
 The [private Admin check](new-core-private-admin.md) covers only the isolated
 human read path. Its stage, deployment and capacity receipts grant no
 authority to activate canonical versions or resume writers.
+
+The production account audit uses the destination inventory and read-only
+verifier. Its role map uses the same four production login pins as the pool
+checks. Reject any conflicting configured map. The pre-existing contract
+checks still require full application grants and a reviewed schema identity.
+A private Admin pass cannot make this broader audit pass. Never approve an
+older account audit that still names the retiring target.

@@ -106,6 +106,9 @@ export function checkConfig(read = path => readFileSync(path, 'utf8')) {
     'scripts/owner-check/run.mjs',
     'apps/lythaus-admin-api/src/owner-check.ts',
     '.github/workflows/new-core-private-admin.yml',
+    '.github/workflows/planetscale-account-audit.yml',
+    'scripts/planetscale/audit-account.mjs',
+    'scripts/planetscale/new-core-audit-production-contract.mjs',
     ...Array.from(approved.keys(), name => 'apps/' + name.replace(/-development$/, '') + '/wrangler.jsonc'),
     ...['native-workers-deploy', 'native-workers-owner-testing-activate', 'native-admin-bootstrap-activation',
       'production-release', 'canonical-app-only-release', 'planetscale-production-migrations']

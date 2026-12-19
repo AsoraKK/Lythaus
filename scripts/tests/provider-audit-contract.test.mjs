@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
@@ -7,6 +8,8 @@ import { test } from 'node:test';
 import { join, resolve } from 'node:path';
 import { canonicalReleaseSchemaContract } from '../ci/product-integrity-schema-contract.mjs';
 import { REBIND_OBJECTS_SQL } from '../ci/admin-subject-rebind-capability.mjs';
+import { auditRoles } from '../planetscale/new-core-audit-production-contract.mjs';
+import { expectedOrigin } from '../ci/new-core-admin-hyperdrive-inventory.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
 const read = (file) => readFileSync(resolve(root, file), 'utf8');
@@ -83,7 +86,30 @@ test('canonical production release requires the exact post-0021 schema identity'
   assert.doesNotMatch(productionReleaseWorkflow, /post0016Required|Observed post-0016/);
 });
 
+test('New-Core verifier is pinned to the primary and the four actual production logins', () => {
+  const url = new URL('postgresql://' + expectedOrigin.host + ':5432/postgres?sslmode=verify-full');
+  url.username = 'lythaus_verifier.xwkb9quljkzd';
+  url.password = 'fixture';
+  const raw = url.toString();
+  const roles = auditRoles(raw, '');
+  assert.deepEqual(roles, {
+    lythaus_runtime:'pscale_api_ewk14m4mlqyx', lythaus_admin:'pscale_api_llz7lfnin3rf',
+    lythaus_jobs:'pscale_api_hmrt4jathnoj', lythaus_privacy:'pscale_api_vh7k6gc2ep8n',
+  });
+  assert.deepEqual(auditRoles(raw,JSON.stringify(roles)),roles);
+  for (const wrong of [raw.replace('xwkb9quljkzd','wrong'),raw.replace('lythaus_verifier','other'),
+    raw.replace('verify-full','prefer'),raw.replace(expectedOrigin.host,'example.invalid'),
+    raw.replace(':5432',':6432'),raw.replace('/postgres?','/other?'),raw+'&host=example.invalid']) {
+    assert.throws(()=>auditRoles(wrong,''),/pinned verifier/);
+  }
+  assert.throws(()=>auditRoles(raw,JSON.stringify({...roles,lythaus_admin:roles.lythaus_jobs})),/pinned verifier/);
+});
+
 test('PlanetScale account audit supplies verifier evidence without mutation or DDL', () => {
+  assert.match(planetscaleWorkflow, /PLANETSCALE_DATABASE: lythaus-new-core/);
+  assert.match(planetscaleWorkflow, /secrets\.LYTHAUS_NEW_CORE_VERIFIER_DATABASE_URL/);
+  assert.doesNotMatch(planetscaleWorkflow, /secrets\.(?:PLANETSCALE_SCHEMA_READ_DATABASE_URL|PSCALE_ROLE_IDENTIFIERS)/);
+  assert.match(planetscaleWorkflow, /run: node scripts\/planetscale\/new-core-audit-production-contract.mjs/);
   assert.match(planetscaleAccountAudit, /planetScaleServiceTokenAuthorizationHeader\(process\.env\.PLANETSCALE_API_TOKEN \?\? ''\)/);
   assert.match(planetscaleAccountAudit, /Authorization: authorization/);
   assert.doesNotMatch(planetscaleAccountAudit, /Bearer.*token/);
@@ -102,7 +128,7 @@ test('actual audit wrapper preserves strict certification while emitting sanitiz
   const directory = mkdtempSync(join(os.tmpdir(), 'lythaus-account-audit-baseline-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const canonical = canonicalReleaseSchemaContract({ root, committedOnly: true });
-  const pgModule = createRequire(import.meta.url).resolve('pg');
+  const pgModule = pathToFileURL(createRequire(import.meta.url).resolve('pg')).href;
   const calls = join(directory, 'calls.jsonl');
   const output = join(directory, 'contract.json');
   const fixturePath = join(directory, 'fixture.mjs');
@@ -133,7 +159,7 @@ test('actual audit wrapper preserves strict certification while emitting sanitiz
     'if (Object.hasOwn(invalidRows, malformed)) registry.push(invalidRows[malformed]);',
     'const relations = ' + JSON.stringify(canonical.relations) + ';',
     'const spawn = cp.spawnSync;',
-    'cp.spawnSync = (command, args, options) => { const result = spawn(command, ["--experimental-test-module-mocks", "--import", ' + JSON.stringify(fixturePath) + ', ...args], options); fs.writeFileSync(' + JSON.stringify(verifierLog) + ', String(result.stderr ?? "")); return result; };',
+    'cp.spawnSync = (command, args, options) => { const result = spawn(command, ["--experimental-test-module-mocks", "--import", ' + JSON.stringify(pathToFileURL(fixturePath).href) + ', ...args], options); fs.writeFileSync(' + JSON.stringify(verifierLog) + ', String(result.stderr ?? "")); return result; };',
     'syncBuiltinESMExports();',
     "const record = (operation) => fs.appendFileSync(calls, JSON.stringify({ program: process.argv[1], operation }) + '\\n');",
     'mock.module(' + JSON.stringify(pgModule) + ', { defaultExport: { Client: class {',
@@ -183,7 +209,7 @@ test('actual audit wrapper preserves strict certification while emitting sanitiz
     const { fingerprint, connectionFails = false, complete = false, queryFails = false, malformed = '' } = scenario;
     writeFileSync(calls, '');
     const result = spawnSync(process.execPath, [
-      '--experimental-test-module-mocks', '--import', fixturePath, 'scripts/planetscale/audit-production-contract.mjs',
+      '--experimental-test-module-mocks', '--import', pathToFileURL(fixturePath).href, 'scripts/planetscale/audit-production-contract.mjs',
     ], {
       cwd: root,
       encoding: 'utf8',
@@ -280,13 +306,13 @@ test('PlanetScale account audit sends the service-token pair without a scheme or
     "  if ((init.method ?? 'GET') !== 'GET') throw new Error('Audit attempted a mutation');",
     "  appendFileSync(process.env.PLANETSCALE_TEST_REQUESTS, JSON.stringify({ url: String(url), authorization: init.headers?.Authorization }) + '\\n');",
     "  const payload = parsedUrl.pathname.endsWith('/branches')",
-    "    ? { data: [{ name: 'main', production: true }, { name: 'development', production: false }] }",
-    "    : { name: 'lythaus-core', branches_count: 2, region: { slug: 'us-east-1' } };",
+    "    ? { data: [{ id:process.env.FIXTURE_BRANCH ?? 'xwkb9quljkzd', name:'main', production:true, ready:true }] }",
+    "    : { id:'87dbkhprjh30', name:'lythaus-new-core', kind:'postgresql', branches_count:1 };",
     '  return new Response(JSON.stringify(payload), { status: 200 });',
     '};',
   ].join('\n'));
 
-  const result = spawnSync(process.execPath, ['--import', fixture, 'scripts/planetscale/audit-account.mjs'], {
+  const result = spawnSync(process.execPath, ['--import', pathToFileURL(fixture).href, 'scripts/planetscale/audit-account.mjs'], {
     cwd: root,
     env: auditTestEnvironment({
       PLANETSCALE_API_TOKEN: tokenPair,
@@ -303,10 +329,21 @@ test('PlanetScale account audit sends the service-token pair without a scheme or
   assert.equal(requests.length, 2);
   for (const request of requests) {
     assert.equal(new URL(request.url).hostname, 'api.planetscale.com');
+    assert.match(new URL(request.url).pathname, /^\/v1\/organizations\/lythaus\/databases\/lythaus-new-core(?:\/branches)?$/);
     assert.ok(request.authorization === tokenPair, 'PlanetScale service-token ID:Token must be sent verbatim');
     assert.ok(!request.authorization.startsWith('Bearer '), 'service-token authentication must not use Bearer');
   }
   assert.equal(JSON.parse(readFileSync(output, 'utf8')).assertions.exactlyOneProductionMain, true);
+  for (const override of [{PLANETSCALE_DATABASE:'wrong'},{PLANETSCALE_ORGANIZATION:'wrong'},{FIXTURE_BRANCH:'wrong'}]) {
+    const attempt = spawnSync(process.execPath, ['--import', pathToFileURL(fixture).href,'scripts/planetscale/audit-account.mjs'],{
+      cwd:root, encoding:'utf8', env:auditTestEnvironment({PLANETSCALE_API_TOKEN:tokenPair,
+        PLANETSCALE_TEST_REQUESTS:requestsPath, PLANETSCALE_AUDIT_OUTPUT:output+'.refused',...override}),
+    });
+    assert.notEqual(attempt.status,0);
+    assert.match(attempt.stderr,/audit target refused|destination inventory mismatch/);
+    assert.ok(!existsSync(output+'.refused'));
+  }
+  assert.equal(readFileSync(requestsPath,'utf8').trim().split('\n').length,4);
 });
 
 test('PlanetScale account audit rejects empty or malformed service-token pairs safely', (t) => {
@@ -331,7 +368,7 @@ test('PlanetScale account audit rejects empty or malformed service-token pairs s
 
   for (const [index, tokenPair] of invalidPairs.entries()) {
     const requestsPath = join(directory, 'requests-' + index + '.txt');
-    const result = spawnSync(process.execPath, ['--import', fixture, 'scripts/planetscale/audit-account.mjs'], {
+    const result = spawnSync(process.execPath, ['--import', pathToFileURL(fixture).href, 'scripts/planetscale/audit-account.mjs'], {
       cwd: root,
       env: auditTestEnvironment({
         PLANETSCALE_API_TOKEN: tokenPair,
@@ -368,7 +405,7 @@ test('PlanetScale account audit redacts echoed service-token values from provide
     '};',
   ].join('\n'));
 
-  const result = spawnSync(process.execPath, ['--import', fixture, 'scripts/planetscale/audit-account.mjs'], {
+  const result = spawnSync(process.execPath, ['--import', pathToFileURL(fixture).href, 'scripts/planetscale/audit-account.mjs'], {
     cwd: root,
     env: auditTestEnvironment({
       PLANETSCALE_API_TOKEN: tokenPair,
@@ -378,7 +415,8 @@ test('PlanetScale account audit redacts echoed service-token values from provide
   });
 
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /PlanetScale database inventory failed: 401 rejected \[redacted\] \[redacted\] \[redacted\]/);
+  assert.match(result.stderr, /PlanetScale database inventory failed: 401/);
+  assert.doesNotMatch(result.stderr, /rejected /);
   for (const credential of [tokenPair, tokenId, tokenSecret]) {
     assert.ok(!result.stderr.includes(credential), 'provider errors must not echo service-token components');
     assert.ok(!result.stdout.includes(credential), 'stdout must not contain service-token components');
@@ -400,7 +438,7 @@ test('actual auth incident audit records Queue facts with read-only SQL and no r
   const directory = mkdtempSync(join(os.tmpdir(), 'lythaus-auth-queue-audit-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const output = join(directory, 'audit.json'), calls = join(directory, 'calls.jsonl');
-  const pgModule = createRequire(import.meta.url).resolve('pg');
+  const pgModule = pathToFileURL(createRequire(import.meta.url).resolve('pg')).href;
   const fixture = `
     import fs from 'node:fs';
     import assert from 'node:assert/strict';
