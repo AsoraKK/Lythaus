@@ -1,0 +1,96 @@
+name: New-Core private read-only Admin
+
+on:
+  workflow_dispatch:
+    inputs:
+      control_sha:
+        description: Exact reviewed main SHA
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+  deployments: read
+
+env:
+  REQUESTED_CONTROL_SHA: ${{ inputs.control_sha }}
+  REQUESTED_SCHEMA_SHA: '050b1d1a3e973b367c28eae9617840e5d4816573'
+  REQUESTED_TARGET: lythaus/lythaus-new-core/main
+  NODE_OPTIONS: ''
+  NODE_DEBUG: ''
+
+concurrency:
+  group: lythaus-new-core-schema-only
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.build.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22.23.4'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm ci --prefix apps/control-panel --ignore-scripts --no-audit --no-fund
+      - id: build
+        run: node scripts/owner-check/build.mjs
+      - name: Print exact owner review for the immutable module and isolated hostname
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODULE_SHA: ${{ steps.build.outputs.sha }}
+        run: node --experimental-strip-types scripts/owner-check/run.mjs plan
+
+  apply:
+    name: Stage, verify and activate only on admin-new-core-test.lythaus.co
+    needs: plan
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      REVIEWED_MODULE_SHA: ${{ needs.plan.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22.23.4'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm ci --prefix apps/control-panel --ignore-scripts --no-audit --no-fund
+      - id: build
+        run: node scripts/owner-check/build.mjs
+      - run: >-
+          node --experimental-strip-types --experimental-test-coverage
+          --test-coverage-include='scripts/owner-check/provider.mjs'
+          --test-coverage-include='apps/lythaus-admin-api/src/owner-check.ts'
+          --test-coverage-lines=80 --test-coverage-functions=80
+          --test scripts/owner-check/*.test.mjs
+      - name: Verify approval and independently rebuilt module before injecting credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODULE_SHA: ${{ steps.build.outputs.sha }}
+        run: node --experimental-strip-types scripts/owner-check/run.mjs review
+      - name: Verify destination primary, closed membership and exact read queries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODULE_SHA: ${{ steps.build.outputs.sha }}
+          PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
+          ADMIN_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL }}
+        run: node --experimental-strip-types scripts/owner-check/run.mjs database
+      - name: Stage without traffic, read back, recheck approval and activate isolated reads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODULE_SHA: ${{ steps.build.outputs.sha }}
+          PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          LYTHAUS_NEW_CORE_OWNER_EMAIL: ${{ secrets.LYTHAUS_NEW_CORE_OWNER_EMAIL }}
+        run: node --experimental-strip-types scripts/owner-check/run.mjs deploy

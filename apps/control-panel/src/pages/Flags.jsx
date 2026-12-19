@@ -19,9 +19,9 @@ const MODERATION_GUIDE = {
   footnote: 'Appeals remain open until the independent reviewer and adjudication policy resolves them.'
 };
 
-function Flags() {
+function Flags({ readOnly = false }) {
   const [items, setItems] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(readOnly);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState(null);
   const [outcome, setOutcome] = useState('queue');
@@ -34,6 +34,7 @@ function Flags() {
     setError('');
     try {
       const response = await adminRequest('moderation/cases');
+      if (readOnly && !Array.isArray(response?.items)) throw new Error('The case list could not be verified.');
       setItems(response?.items || []);
       setSelected((current) => {
         if (!current) return null;
@@ -44,7 +45,7 @@ function Flags() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [readOnly]);
 
   useEffect(() => {
     loadCases();
@@ -76,8 +77,12 @@ function Flags() {
   return (
     <PageLayout
       title="Moderation cases"
-      subtitle="Review aggregated flags and record auditable visibility decisions."
-      guide={MODERATION_GUIDE}
+      subtitle={readOnly ? 'Private New-Core check · Read only' : 'Review aggregated flags and record auditable visibility decisions.'}
+      guide={readOnly ? {
+        title: 'Owner testing',
+        summary: 'This session uses the production Admin connection. Decisions and enrollment are disabled.',
+        items: ['Refresh to check the current case list.', 'An empty list is valid for a clean database.']
+      } : MODERATION_GUIDE}
     >
       <div className="page-grid">
         <LythCard variant="panel">
@@ -96,7 +101,7 @@ function Flags() {
               <span>Flags</span>
               <span>Policy</span>
               <span>Created</span>
-              <span>Actions</span>
+              <span>{readOnly ? 'Access' : 'Actions'}</span>
             </div>
             {items.map((item) => (
               <div key={item.id} className="data-row">
@@ -110,17 +115,17 @@ function Flags() {
                 <span>{item.policy_version}</span>
                 <span>{formatDateTime(item.created_at)}</span>
                 <span>
-                  <LythButton variant="ghost" type="button" onClick={() => setSelected(item)}>
+                  {readOnly ? 'Read only' : <LythButton variant="ghost" type="button" onClick={() => setSelected(item)}>
                     Decide
-                  </LythButton>
+                  </LythButton>}
                 </span>
               </div>
             ))}
           </div>
-          {!items.length && !loading ? <div className="empty-state">No moderation cases found.</div> : null}
+          {!items.length && !loading && !error ? <div className="empty-state">No moderation cases found.</div> : null}
         </LythCard>
 
-        <LythCard variant="panel">
+        {!readOnly && <LythCard variant="panel">
           <div className="panel-header"><h2>Record decision</h2></div>
           {!selected ? (
             <div className="empty-state">Select a moderation case.</div>
@@ -150,7 +155,7 @@ function Flags() {
               </div>
             </div>
           )}
-        </LythCard>
+        </LythCard>}
       </div>
     </PageLayout>
   );

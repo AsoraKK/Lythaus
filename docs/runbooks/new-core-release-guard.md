@@ -57,3 +57,7 @@ migration or administrator repair requires destination-specific review.
 Keep activation locked until real pool tests, both protected restores, key
 rotation, asynchronous isolation and signed access checks pass. A successful
 offline configuration check cannot establish any of those results.
+
+The [private Admin check](new-core-private-admin.md) covers only the isolated
+human read path. Its stage, deployment and capacity receipts grant no
+authority to activate canonical versions or resume writers.
