@@ -9,13 +9,23 @@ import {
 } from '../../packages/db/src/identity.ts';
 import { approvedPost0016Expectation, canonicalPost0016SchemaContract, canonicalReleaseSchemaContract, approvedReleaseExpectation, REQUIRED_RELEASE_SCHEMA_VERSION } from '../ci/product-integrity-schema-contract.mjs';
 
-test('current release derives its identity from the approved complete migration prefix', async () => {
+test('New-Core adds the reviewed views to the intact complete migration prefix', async () => {
   const canonical = canonicalReleaseSchemaContract();
   assert.equal(REQUIRED_RELEASE_SCHEMA_VERSION, '0021_media_quarantine_cleanup.sql');
   assert.equal(canonical.migrations.at(-1).version, REQUIRED_RELEASE_SCHEMA_VERSION);
   assert.equal(canonical.relationCount, canonical.relations.length);
   assert.equal(await buildSchemaFingerprint(canonical.relations, canonical.migrations), canonical.fingerprint);
-  assert.equal(approvedReleaseExpectation().fingerprint, canonical.fingerprint);
+  const destination = approvedReleaseExpectation();
+  assert.equal(canonical.relationCount, 103);
+  assert.equal(destination.relationCount, 109);
+  assert.deepEqual(destination.canonical.migrations, canonical.migrations);
+  assert.deepEqual(destination.canonical.relations.filter(row => !row.table_name.startsWith('acceptance_')), canonical.relations);
+  assert.equal(await buildSchemaFingerprint(destination.canonical.relations, canonical.migrations), destination.fingerprint);
+  assert.equal(destination.fingerprint, '4f715ee14f3335a1da14993fc1facdff0f63216e7900e0c37ecdee09a91f3607');
+  assert.equal(approvedReleaseExpectation(destination.fingerprint, '109').fingerprint, destination.fingerprint);
+  assert.throws(() => approvedReleaseExpectation(canonical.fingerprint, '103'), /approved migration contract/);
+  assert.throws(() => approvedReleaseExpectation(canonical.fingerprint, '109'), /approved migration contract/);
+  assert.throws(() => approvedReleaseExpectation(destination.fingerprint, '103'), /approved migration contract/);
   assert.throws(() => approvedReleaseExpectation('0'.repeat(64)), /approved migration contract/);
   assert.throws(() => approvedReleaseExpectation('', '97'), /approved migration contract/);
 });

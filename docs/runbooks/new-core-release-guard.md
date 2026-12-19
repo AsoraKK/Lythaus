@@ -8,13 +8,20 @@ provider triggers. Maintain the external writer fence. Resolve placeholders,
 verify the actual origin, secrets, storage and service bindings and check the
 complete immutable provider version before any activation.
 
-The offline projection derives schema identity from committed migrations
-and the six coordinator views in the verified proposal. It checks the
-proposal digest before projecting names. Independently validate live view
-definitions, ownership, grants and the migration ledger. Keep the base
-migration contract separate. A migration-only fingerprint in production
-variables is insufficient for this destination. Verify both identity fields
-on each candidate and require successful readiness under the actual logins.
+Staging, release checks and the production account audit derive the destination
+identity from the approved 22-migration prefix and the six reviewed coordinator
+views. Keep the migration-only inventory of 103 relations separate. The
+production verifier also checks the digest of the live view definitions,
+owners and options. Verify effective grants and candidate readiness under the
+actual service logins separately.
+
+After confirming the protected source, live schema and ledger, set both
+`PRODUCT_INTEGRITY_DATABASE_RELATION_COUNT` and
+`PRODUCT_INTEGRITY_DATABASE_SCHEMA_FINGERPRINT` in the production environment.
+For this revision the pair is `109` and
+`4f715ee14f3335a1da14993fc1facdff0f63216e7900e0c37ecdee09a91f3607`.
+Keep release dispatches fenced during the update. Read both values back and
+reject stale or mixed pairs. These settings authorize no deployment.
 
 Run `node scripts/ci/new-core-release-guard.mjs manifest` to check the proposed
 destination in `infrastructure/cloudflare/new-core-serving-bindings.json`.
