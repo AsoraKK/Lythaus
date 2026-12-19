@@ -1,0 +1,67 @@
+.owner-check {
+  width: min(100%, 1080px);
+  margin: 0 auto;
+  padding: 0 clamp(16px, 4vw, 32px) 32px;
+  overflow-wrap: anywhere;
+}
+
+.owner-header {
+  border-bottom: 1px solid var(--outline);
+  padding: 20px 0;
+  margin-bottom: 28px;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.owner-header span {
+  font-size: 0.875rem;
+  color: var(--info);
+}
+
+.owner-check .page-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.owner-check .page,
+.owner-check .lyth-card--panel {
+  animation: none;
+}
+
+.owner-check .panel-header {
+  flex-wrap: wrap;
+}
+
+.owner-check button {
+  min-height: 44px;
+}
+
+.owner-check .page-guide {
+  position: static;
+}
+
+.owner-case {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px 16px;
+  margin: 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--outline);
+}
+
+.owner-case dt {
+  color: var(--on-surface-muted);
+}
+
+.owner-case dd {
+  margin: 0;
+}
+
+@media (max-width: 480px) {
+  .owner-check .lyth-card--panel {
+    padding: 16px;
+  }
+
+  .owner-check .page-header h1 {
+    font-size: 1.7rem;
+  }
+}

@@ -52,7 +52,7 @@ const ctx = {sha:'a'.repeat(40),runId:'123',team:'team.cloudflareaccess.com',aud
   bytes:Buffer.from('worker'),owner:'owner@example.invalid'};
 const id = '11111111-1111-4111-8111-111111111111';
 const wanted = candidate(ctx);
-const valid = {...wanted,id,number:7,urls:[],bindings:wanted.bindings.map(b=>
+const valid = {...wanted,id,number:8,urls:[],bindings:wanted.bindings.map(b=>
   ['inherit','secret_text'].includes(b.type)?{name:b.name,type:'secret_text'}:b)};
 test('the isolated hostname, sole human, original parent and all pool settings stay pinned',async()=>{
   const worker={id:RECORDED_WORKER_ID,name:TARGET.worker,subdomain:{enabled:false,previews_enabled:false},
@@ -61,15 +61,15 @@ test('the isolated hostname, sole human, original parent and all pool settings s
     domain:TARGET.hostname,aud:ctx.aud};
   const route={script:TARGET.worker,id:RECORDED_ROUTE_ID,pattern:TARGET.hostname+'/*',request_limit_fail_open:false};
   const rows={worker,logging:{observability:null,logpush:false},routes:[route],cron:{schedules:[]},
-    versions:[ROUTED_PARENT_ID,ROUTED_CHILD_ID,ROUTED_REPAIR_ID,ROUTED_BINDING_ID,parentId,
-      'b1335f16-727c-484a-a8eb-a96154a0fb03',id].map(id=>({id})),
+    versions:[ROUTED_PARENT_ID,ROUTED_CHILD_ID,ROUTED_REPAIR_ID,ROUTED_BINDING_ID,
+      '260d15e3-dd61-47db-bbf4-5dd3839141a5','b1335f16-727c-484a-a8eb-a96154a0fb03',parentId,id].map(id=>({id})),
     apps:[app],policies:[{decision:'allow',precedence:1,include:[{email:{email:ctx.owner}}]},
       {decision:'deny',precedence:2,include:[{everyone:{}}]}],
     issuer:{auth_domain:ctx.team},child:valid,
-    parent:{id:parentId,number:5,urls:[],annotations:{'workers/tag':'fc1dce9683219edee3312cf339526b2850385aa2'},
-      bindings:[...valid.bindings.slice(0,5),{name:'EXPECTED_HOSTNAMES',type:'plain_text',text:TARGET.hostname},
-        {type:'hyperdrive',id:pools.ISOLATED,name:'DB_ADMIN_FRESH'}]},
-    deployments:{deployments:[{id:'9a2ebdb2-33e2-4c8c-8315-010140aeb6c0',
+    parent:{id:parentId,number:7,urls:[],annotations:{'workers/tag':'f1d4ea5b19477f2cfb64353b24c1b0c2c1acd62f',
+      'workers/message':'isolated owner read 50468960550'},
+      bindings:valid.bindings.map(b=>b.name==='OWNER_SOURCE'?{...b,text:'f1d4ea5b19477f2cfb64353b24c1b0c2c1acd62f'}:b)},
+    deployments:{deployments:[{id:'baab67ed-df39-459e-9b23-a8ae9ee5616c',
       versions:[{version_id:parentId,percentage:100}]}]}};
   for(const k of ['admin','privacy','isolated']){
     const name=k.toUpperCase();
@@ -83,6 +83,8 @@ test('the isolated hostname, sole human, original parent and all pool settings s
     {routes:[{...route,request_limit_fail_open:true}]},{cron:{schedules:[{}]}},{apps:[app,{...app,domain:'*.lythaus.co'}]},
     {policies:[...rows.policies,{decision:'bypass'}]},{issuer:{auth_domain:'other.cloudflareaccess.com'}},
     {pool_ADMIN:rows.pool_ISOLATED},{pool_PRIVACY:{...rows.pool_PRIVACY,caching:{disabled:false}}},
+    {parent:{...rows.parent,number:5}},{parent:{...rows.parent,bindings:rows.parent.bindings.slice(1)}},
+    {parent:{...rows.parent,bindings:rows.parent.bindings.map(b=>b.type==='hyperdrive'?{...b,id:pools.ISOLATED}:b)}},
     {versions:rows.versions.slice(1)},{deployments:{deployments:[{id}]}}]) await assert.rejects(check(change));
 });
 test('the pinned parent supplies the only HMAC and the child must match the complete binding set',async()=>{
@@ -90,7 +92,7 @@ test('the pinned parent supplies the only HMAC and the child must match the comp
   assert.deepEqual(wanted.bindings.filter(b=>b.type==='hyperdrive').map(b=>b.id),
     ['03fc521e96be4ec8a614745a48d09b0d','b24857faaf624f139d87ffdec0ab71d8']);
   verifyChild(valid,id,wanted);
-  for(const delta of [{number:8},{id:parentId},{urls:['preview']},{assets:{}},{compatibility_flags:[]},
+  for(const delta of [{number:7},{id:parentId},{urls:['preview']},{assets:{}},{compatibility_flags:[]},
     {modules:[{...valid.modules[0],content_base64:'bad'}]},{annotations:{}},
     {bindings:[...valid.bindings,{type:'service'}]},{bindings:valid.bindings.slice(1)},
     {bindings:valid.bindings.map(b=>b.type==='hyperdrive'?{...b,id:'bad'}:b)}]){

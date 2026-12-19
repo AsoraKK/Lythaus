@@ -6,10 +6,11 @@ import { ACCOUNT, ZONE, SCRIPT, RECORDED_WORKER, RECORDED_WORKER_ID, RECORDED_RO
 import { workerBoundaryEvidence, scriptLoggingEvidence } from '../ci/new-core-isolated-worker-boundary.mjs';
 import { checkOrigin, pools } from '../probes/new-core-private/control.mjs';
 
-export const parentId = '260d15e3-dd61-47db-bbf4-5dd3839141a5';
-const prior = [ROUTED_PARENT_ID, ROUTED_CHILD_ID, ROUTED_REPAIR_ID, ROUTED_BINDING_ID, parentId,
-  'b1335f16-727c-484a-a8eb-a96154a0fb03'];
-const deploymentId = '9a2ebdb2-33e2-4c8c-8315-010140aeb6c0';
+export const parentId = 'f32c1da8-a70d-4818-bad3-62d29a820bf2';
+const parentSource = 'f1d4ea5b19477f2cfb64353b24c1b0c2c1acd62f';
+const prior = [ROUTED_PARENT_ID, ROUTED_CHILD_ID, ROUTED_REPAIR_ID, ROUTED_BINDING_ID,
+  '260d15e3-dd61-47db-bbf4-5dd3839141a5','b1335f16-727c-484a-a8eb-a96154a0fb03',parentId];
+const deploymentId = 'baab67ed-df39-459e-9b23-a8ae9ee5616c';
 const accessId = 'edd1c92d-bb85-4cd3-b31b-5971a7b12d13';
 const versions = RECORDED_WORKER+'/versions';
 const deployments = SCRIPT+'/deployments';
@@ -65,17 +66,21 @@ export function candidate({sha,runId,owner,team,aud,bytes}) {
   };
 }
 
-export function verifyChild(child,id,wanted) {
+function verifyBindings(child,wanted) {
   const expected = wanted.bindings.map(b => ['inherit','secret_text'].includes(b.type)
     ? {name:b.name,type:'secret_text'} : b);
+  requireCheck(child.bindings?.length === expected.length
+    && expected.every(b=>child.bindings.some(actual=>equal(actual,b))),'bindings_readback');
+}
+
+export function verifyChild(child,id,wanted) {
   requireCheck(uuid.test(id) && !prior.includes(id) && child?.id === id && child.number === prior.length+1
     && Object.keys(wanted.annotations).every(k=>child.annotations?.[k] === wanted.annotations[k])
     && child.compatibility_date === wanted.compatibility_date && equal(child.compatibility_flags,wanted.compatibility_flags)
     && equal(child.urls,[]) && child.assets == null && child.main_module === wanted.main_module
     && child.modules?.length === 1 && Object.entries(wanted.modules[0]).every(([k,v])=>child.modules[0][k]===v),
   'module_readback');
-  requireCheck(child.bindings?.length === expected.length
-    && expected.every(b=>child.bindings.some(actual=>equal(actual,b))),'bindings_readback');
+  verifyBindings(child,wanted);
 }
 
 export async function inspect(api,ctx,id,active = false) {
@@ -97,12 +102,10 @@ export async function inspect(api,ctx,id,active = false) {
   const app = applications.find(a=>a.id === accessId);
   requireCheck(evidence.intendedOwnerVerified && evidence.applicationId === accessId
     && app.session_duration === '1h','owner_policy');
-  const plain = name=>parent.bindings.find(b=>b.type==='plain_text' && b.name===name)?.text;
-  requireCheck(parent.id === parentId && parent.number === 5 && equal(parent.urls,[])
-    && parent.annotations?.['workers/tag'] === 'fc1dce9683219edee3312cf339526b2850385aa2'
-    && parent.bindings.some(b=>equal(b,key)) && plain('ACCESS_TEAM_DOMAIN') === org.auth_domain
-    && plain('ACCESS_AUDIENCES') === app.aud && plain('EXPECTED_HOSTNAMES') === TARGET.hostname
-    && parent.bindings.some(b=>b.name==='DB_ADMIN_FRESH' && b.type==='hyperdrive' && b.id===pools.ISOLATED),'parent');
+  requireCheck(parent.id === parentId && parent.number === 7 && equal(parent.urls,[])
+    && parent.annotations?.['workers/tag'] === parentSource
+    && parent.annotations?.['workers/message'] === 'isolated owner read 50468960550','parent');
+  verifyBindings(parent,candidate({...ctx,sha:parentSource,aud:app.aud,team:org.auth_domain}));
   for (const name of ['ADMIN','PRIVACY','ISOLATED']) {
     const config = await api('pool_'+name,ACCOUNT+'/hyperdrive/configs/'+pools[name]);
     try { checkOrigin(name,config); } catch { throw new Refusal('origin_'+name); }

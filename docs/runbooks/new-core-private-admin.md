@@ -47,6 +47,13 @@ The SQL step checks the destination primary and all 22 ledger entries under
 the actual Admin login before testing the enrolled principal and case query.
 It cannot migrate or grant. The Worker inherits the enrolled subject key
 from its pinned serving parent on the same Worker ID. No key is exported.
+For the phone layout repair require version 7 from run 50468960550 as the
+sole serving parent. Compare its complete binding set, including the
+production Admin and Privacy connections. Keep all earlier versions inactive.
+Before dispatch, run `node scripts/owner-check/build.mjs` then
+`node scripts/owner-check/mobile.mjs <module-sha256>` with the local
+Playwright WebKit browser. This checks bundled assets against fixtures.
+The live human sign-in remains a separate step.
 
 Keep all four production Workers fenced. The isolated version is outside
 the six production bindings. The expired October independent recovery
@@ -67,6 +74,9 @@ Never replay an unverified deployment or reopen bootstrap.
    and sign in as the existing owner. Look for “Private New-Core check · Read
    only” and a loaded case list. Select Refresh. A failed request must never
    display a successful empty result.
+   On a phone the owner header must appear above the heading. Check that the
+   case list fits the viewport and that no empty column headings or stale
+   rows appear. The rest of the control panel is intentionally unavailable.
 3. Verify the actual version, source, timestamp and list shape using the
    signed session procedure in `new-core-isolated-admin-setup.md`. Correlate
    the window with Admin and Privacy pool events. Record only status,
