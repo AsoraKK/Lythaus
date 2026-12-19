@@ -7,6 +7,10 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import pg from 'pg';
+import { APPLICATION_SCHEMAS } from '../ci/product-integrity-schema-contract.mjs';
+import { classifyMigrationState, assertCompleteMigrationPostconditions, relationOid } from '../ci/planetscale-migration-reconciliation.mjs';
+import { columnsSql, relationsSql, verifyAcceptanceBoundary, verifyAdminWaitlist } from '../ci/new-core-release-catalog.mjs';
+import { capacityLogins } from '../ci/new-core-physical-capacity-budget.mjs';
 import { checkSql, transactionSql } from '../ci/new-core-verifier-ledger-sql.mjs';
 import { grant as submitGrant, recipient } from '../ci/new-core-verifier-ledger.mjs';
 import { newCoreReleaseSchemaContract } from '../ci/product-integrity-schema-contract.mjs';
@@ -127,6 +131,53 @@ test('disposable PG17 rejects drift, rolls back on failed postcondition and refu
       await assert.rejects(verifier.query('SELECT * FROM system.schema_migrations LIMIT 0'),{code:'42501'});
       await assert.rejects(verifier.query('SELECT * FROM identity.users LIMIT 0'),{code:'42501'});
       await assert.rejects(verifier.query('SELECT * FROM moderation.cases LIMIT 0'),{code:'42501'});
+      assert.throws(()=>relationOid('marketing.waitlist_signups;'),/invalid_catalog_identifier/);
+      const inventory = await verifier.query(relationsSql,[APPLICATION_SCHEMAS]);
+      assert.equal(inventory.rowCount,109);
+      const columns = await verifier.query(columnsSql,[APPLICATION_SCHEMAS]);
+      assert.ok(columns.rows.some(c=>c.table_schema==='marketing' && c.table_name==='waitlist_signups' && c.column_name==='email_ciphertext'));
+      const release = migrations.map(m=>m.name).filter(name=>name>='0017_');
+      for(const state of await classifyMigrationState(verifier,release)) assertCompleteMigrationPostconditions(state);
+      const {admin,coordinator}=capacityLogins();
+      const roles={lythaus_admin:admin,lythaus_auth_acceptance:coordinator};
+      await root.query(`CREATE ROLE lythaus_admin NOLOGIN;
+        CREATE ROLE lythaus_production_admin NOLOGIN;
+        CREATE ROLE ${admin} LOGIN IN ROLE lythaus_production_admin;
+        CREATE ROLE ${coordinator} LOGIN IN ROLE lythaus_auth_acceptance;`);
+      const list = ()=>verifyAdminWaitlist(verifier,admin);
+      await assert.rejects(list(),/waitlist_usage_list_read_status_transition_audit_append/);
+      await root.query(`GRANT USAGE ON SCHEMA marketing,system TO ${admin};
+        GRANT SELECT(id,status,source,created_at,retention_hold,email_ciphertext,encryption_key_version,
+          invited_at,converted_at,purge_after) ON marketing.waitlist_signups TO ${admin};
+        GRANT UPDATE(status,updated_at,invited_at,converted_at,purge_after) ON marketing.waitlist_signups TO ${admin};`);
+      await assert.rejects(list(),/permissions_audit_append$/);
+      await root.query(`GRANT INSERT(id,actor_id,action,target_type,target_id,reason_code,correlation_id,metadata)
+        ON system.audit_events TO ${admin}`);
+      await list();
+      for(const excess of ['SELECT(email_lookup_hmac) ON marketing.waitlist_signups','UPDATE(retention_hold) ON marketing.waitlist_signups',
+        'UPDATE(action) ON system.audit_events','DELETE ON system.audit_events']) {
+        await root.query('GRANT '+excess+' TO '+admin);
+        await assert.rejects(list(),/permissions_bounded/);
+        await root.query('REVOKE '+excess+' FROM '+admin);
+        await list();
+      }
+      const verify = ()=>verifyAcceptanceBoundary(verifier,roles);
+      await verify();
+      await assert.rejects(verifyAcceptanceBoundary(verifier,{...roles,lythaus_auth_acceptance:admin}),/login_mismatch/);
+      for(const drift of [
+        'GRANT SELECT ON system.production_auth_acceptance_runs TO lythaus_production_admin',
+        'GRANT SELECT(id) ON system.production_auth_acceptance_events TO '+admin,
+        'GRANT SELECT(provider_message_id) ON system.transactional_email_outbox TO '+admin,
+        'GRANT SELECT(provider_message_id) ON system.transactional_email_outbox TO '+coordinator,
+        'GRANT lythaus_production_admin TO '+coordinator,
+        'REVOKE SELECT ON system.acceptance_mail_observations FROM lythaus_auth_acceptance',
+      ]) {
+        await root.query(drift);
+        await assert.rejects(verify(),/dedicated_acceptance_boundary_failed/);
+        await root.query(drift.startsWith('GRANT')?drift.replace('GRANT','REVOKE').replace(' TO ',' FROM '):
+          drift.replace('REVOKE','GRANT').replace(' FROM ',' TO '));
+        await verify();
+      }
       await root.query('ALTER VIEW system.acceptance_accounts SET (security_barrier=false)');
       await assert.rejects(recipient(verifier,true,approved),/views/);
       await root.query('ALTER VIEW system.acceptance_accounts SET (security_barrier=true)');

@@ -95,8 +95,10 @@ test('New-Core verifier is pinned to the primary and the four actual production 
   assert.deepEqual(roles, {
     lythaus_runtime:'pscale_api_ewk14m4mlqyx', lythaus_admin:'pscale_api_llz7lfnin3rf',
     lythaus_jobs:'pscale_api_hmrt4jathnoj', lythaus_privacy:'pscale_api_vh7k6gc2ep8n',
+    lythaus_auth_acceptance:'pscale_api_zz9u4vjqr8j6',
   });
   assert.deepEqual(auditRoles(raw,JSON.stringify(roles)),roles);
+  assert.throws(()=>auditRoles(raw,JSON.stringify({...roles,lythaus_auth_acceptance:roles.lythaus_admin})),/pinned verifier/);
   for (const wrong of [raw.replace('xwkb9quljkzd','wrong'),raw.replace('lythaus_verifier','other'),
     raw.replace('verify-full','prefer'),raw.replace(expectedOrigin.host,'example.invalid'),
     raw.replace(':5432',':6432'),raw.replace('/postgres?','/other?'),raw+'&host=example.invalid']) {
@@ -178,12 +180,13 @@ test('actual audit wrapper preserves strict certification while emitting sanitiz
     '      if (malformed === "rows_object") return { rows: { value: "fixture-private-marker" }, rowCount: 1 };',
     '      return { rows: registry, rowCount: malformed === "reported_count" ? "fixture-private-marker" : registry.length };',
     '    }',
-    "    if (sql.includes('SELECT table_type, table_schema, table_name FROM information_schema.tables')) return { rows: relations, rowCount: relations.length };",
-    "    if (sql.includes('SELECT table_type, table_schema, table_name\\n')) return { rows: relations, rowCount: relations.length };",
+    "    if (sql.includes('END AS table_type')) return { rows: relations, rowCount: relations.length };",
+    "    if (sql.includes('AS waitlist_usage')) return {rows:[{waitlist_usage:true,list_read:true,status_transition:true,audit_append:true,bounded:true}]};",
+    "    if (sql.includes('AS coordinator_grants')) return {rows:[{coordinator_grants:true,admin_separated:true,delivery_separated:true}]};",
     "    if (sql.includes('AS view_digest')) return { rowCount: 1, rows: [{ view_count: 6, view_digest: process.env.AUDIT_FIXTURE_VIEWS }] };",
     "    if (sql.includes('COUNT(DISTINCT grantee)')) return { rows: [{ role_count: 4 }] };",
     "    if (sql.includes('FROM information_schema.role_table_grants')) return { rows: [{ privilege_type: 'SELECT', grant_count: 1 }] };",
-    "    if (sql.includes('migration-artifact:') || /\\bAS present\\b/.test(sql) || sql.includes('SELECT EXISTS') || sql.includes(\"to_regclass('marketing.waitlist_signups')\") || sql.includes('has_schema_privilege($1')) {",
+    "    if (sql.includes('migration-artifact:') || /\\bAS present\\b/.test(sql) || sql.includes('SELECT EXISTS') || sql.includes(\"AS waitlist_table\") || sql.includes('has_schema_privilege($1')) {",
     "      const row = Object.fromEntries([...sql.matchAll(/\\bAS\\s+([a-z_][a-z0-9_]*)/g)].map(match => [match[1], true]));",
     "      if ('index_build_is_active' in row) row.index_build_is_active = false;",
     "      for (const name of ['runtime_admin_memberships_insert','runtime_user_entitlements_insert','runtime_select','admin_select_hmac','admin_update_ciphertext','admin_verification_token_hash_select','admin_reset_token_hash_select','admin_acceptance_context_select','privacy_select_ciphertext','jobs_verification_hash_select','jobs_reset_hash_select']) if (name in row) row[name] = false;",
@@ -203,6 +206,8 @@ test('actual audit wrapper preserves strict certification while emitting sanitiz
     { fingerprint: canonical.fingerprint, complete: true, changedView: true },
     { fingerprint: staleFingerprint, complete: true },
     { fingerprint: staleFingerprint, queryFails: true },
+    { fingerprint: canonical.fingerprint, queryFails: true },
+    { fingerprint: canonical.fingerprint, connectionFails: true },
     ...Object.keys(invalidRows).map(malformed => ({ fingerprint: staleFingerprint, malformed })),
     ...['rows_null', 'rows_object', 'reported_count'].map(malformed => ({ fingerprint: staleFingerprint, malformed })),
     { fingerprint: canonical.fingerprint, complete: true, malformed: 'checksum' },
@@ -222,7 +227,7 @@ test('actual audit wrapper preserves strict certification while emitting sanitiz
         EXPECTED_DATABASE_SCHEMA_FINGERPRINT: fingerprint,
         EXPECTED_DATABASE_RELATION_COUNT: '109',
         AUDIT_FIXTURE_VIEWS: scenario.changedView ? '0'.repeat(64) : canonical.coordinatorViewsSha256,
-        PSCALE_ROLE_IDENTIFIERS: JSON.stringify({ lythaus_runtime: 'pscale_api_fixturepublic', lythaus_admin: 'pscale_api_fixtureadmin', lythaus_privacy: 'pscale_api_fixtureprivacy', lythaus_jobs: 'pscale_api_fixturejobs' }),
+        PSCALE_ROLE_IDENTIFIERS: JSON.stringify({ lythaus_runtime: 'pscale_api_fixturepublic', lythaus_admin: 'pscale_api_llz7lfnin3rf', lythaus_privacy: 'pscale_api_fixtureprivacy', lythaus_jobs: 'pscale_api_fixturejobs' }),
         AUDIT_FIXTURE_CONNECT_FAIL: String(connectionFails),
         AUDIT_FIXTURE_COMPLETE: String(complete),
         AUDIT_FIXTURE_QUERY_FAIL: String(queryFails),
@@ -238,6 +243,10 @@ test('actual audit wrapper preserves strict certification while emitting sanitiz
     assert.equal(report.releaseIdentity.configured.fingerprint, fingerprint);
     assert.equal(report.releaseIdentity.required.fingerprint, canonical.fingerprint);
     assert.equal(report.releaseIdentity.configuredMatchesRequired, fingerprint === canonical.fingerprint);
+    if (fingerprint === canonical.fingerprint && (queryFails || connectionFails)) {
+      assert.equal(report.verifierDiagnostic.stage, connectionFails ? 'connect' : 'migration_ledger');
+      assert.equal(report.verifierDiagnostic.code, connectionFails ? '28P01' : '42501');
+    }
     assert.equal(report.verifierDiagnostic.reason, fingerprint === staleFingerprint
       ? 'configured_release_identity_mismatch' : passed ? null : 'production_schema_verifier_failed');
     const operations = readFileSync(calls, 'utf8').trim().split('\n').map(JSON.parse);
@@ -247,7 +256,7 @@ test('actual audit wrapper preserves strict certification while emitting sanitiz
         'stale identity must reject before the verifier connects; only the separate baseline connects');
     }
     if (connectionFails || queryFails || malformed === 'rows_null' || malformed === 'rows_object') {
-      assert.deepEqual(report.baselineFailure, { phase: connectionFails ? 'connect' : 'catalog',
+      assert.deepEqual(report.baselineFailure, { phase: connectionFails ? 'connect' : 'migration_ledger',
         code: connectionFails ? '28P01' : queryFails ? '42501' : 'AUDIT_REGISTRY_ROWS_INVALID' });
       assert.equal(report.baselineStatus, 'UNKNOWN/BLOCKED');
       assert.equal(report.transactionReadOnly, !connectionFails);

@@ -484,7 +484,8 @@ test('production migrations remain explicit while Worker deployment verifies rea
   assert.match(verifier, /REQUIRED_RELEASE_SCHEMA_VERSION/);
   assert.match(verifier, /production \$\{releaseLabel\} schema fingerprint mismatch/);
   assert.match(verifier, /production \$\{releaseLabel\} relation count/);
-  assert.match(verifier, /to_regclass\('marketing\.waitlist_signups'\)/);
+  assert.match(verifier, /relationOid\('marketing\.waitlist_signups'\)\} IS NOT NULL AS waitlist_table/);
+  assert.doesNotMatch(verifier, /to_regclass\('marketing\./);
   assert.match(verifier, /system\.rate_limit_windows/);
   const deployIdentity = fs.readFileSync(path.join(root, 'scripts/ci/validate-product-integrity-deploy-identity.mjs'), 'utf8');
   assert.match(workflow, /MATERIALIZE_PRODUCT_INTEGRITY_DEPLOY_CONFIGS: 'true'/);

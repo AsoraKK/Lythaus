@@ -3,6 +3,13 @@ import path from 'node:path';
 import { APPROVED_MIGRATIONS, expectedMigrationPrefix } from './planetscale-migration-manifest.mjs';
 import { MEDIA_QUARANTINE_INDEX_DEFINITION, MEDIA_QUARANTINE_INDEX_PREDICATE } from './planetscale-media-quarantine-contract.mjs';
 
+export function relationOid(qualified) {
+  if (!/^[a-z_][a-z_0-9]*\.[a-z_][a-z_0-9]*$/.test(qualified)) throw Error('invalid_catalog_identifier');
+  const [schema,name] = qualified.split('.');
+  return `(SELECT c.oid FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname='${schema}' AND c.relname='${name}')`;
+}
+
 const root = process.cwd();
 const sqlStringLiteral = (value) => `'${value.replace(/'/g, "''")}'`;
 
@@ -144,7 +151,7 @@ const columnContracts = {
 
 const relationContractSql = (label, relation, fingerprint) => `/* migration-artifact:${label} */
 WITH resolved AS (
-  SELECT to_regclass('${relation}') AS relation_oid
+  SELECT ${relationOid(relation)} AS relation_oid
 ), contract AS (
   SELECT jsonb_build_object(
     'columns', COALESCE((SELECT jsonb_agg(jsonb_build_object('name', attribute.attname, 'type', format_type(attribute.atttypid, attribute.atttypmod), 'notNull', attribute.attnotnull, 'default', pg_get_expr(default_value.adbin, default_value.adrelid)) ORDER BY attribute.attnum) FROM pg_attribute attribute LEFT JOIN pg_attrdef default_value ON default_value.adrelid = attribute.attrelid AND default_value.adnum = attribute.attnum WHERE attribute.attrelid = resolved.relation_oid AND attribute.attnum > 0 AND NOT attribute.attisdropped), '[]'::jsonb),
@@ -154,7 +161,7 @@ WITH resolved AS (
   FROM resolved
 )
 SELECT resolved.relation_oid IS NOT NULL
-  AND encode(digest(contract.value::text, 'sha256'), 'hex') = '${fingerprint}' AS present
+  AND encode(sha256(convert_to(contract.value::text, 'UTF8')), 'hex') = '${fingerprint}' AS present
 FROM resolved CROSS JOIN contract`;
 
 const dollarQuote = (value) => {
@@ -255,7 +262,7 @@ const artifacts = {
     { artifact: 'beta_upload_session_purpose_not_null', kind: 'schema_artifact', sql: `SELECT EXISTS (
       SELECT 1
         FROM pg_attribute attribute
-       WHERE attribute.attrelid = to_regclass('media.upload_sessions')
+       WHERE attribute.attrelid = ${relationOid('media.upload_sessions')}
          AND attribute.attname = 'purpose'
          AND attribute.attnum > 0
          AND NOT attribute.attisdropped
@@ -265,7 +272,7 @@ const artifacts = {
     { artifact: 'beta_upload_session_purpose_check', kind: 'schema_artifact', sql: `SELECT EXISTS (
       SELECT 1
         FROM pg_constraint constraint_entry
-       WHERE constraint_entry.conrelid = to_regclass('media.upload_sessions')
+       WHERE constraint_entry.conrelid = ${relationOid('media.upload_sessions')}
          AND constraint_entry.conname = 'upload_sessions_purpose_check'
          AND constraint_entry.contype = 'c'
          AND constraint_entry.convalidated
@@ -273,23 +280,23 @@ const artifacts = {
     ) AS present` },
   ],
   '0013_marketing_waitlist.sql': [
-    { artifact: 'waitlist_table', kind: 'schema_artifact', sql: "SELECT to_regclass('marketing.waitlist_signups') IS NOT NULL AS present" },
+    { artifact: 'waitlist_table', kind: 'schema_artifact', sql: `SELECT ${relationOid('marketing.waitlist_signups')} IS NOT NULL AS present` },
     { artifact: 'waitlist_purge_after', kind: 'schema_artifact', sql: "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'marketing' AND table_name = 'waitlist_signups' AND column_name = 'purge_after') AS present" },
     { artifact: 'waitlist_hold', kind: 'schema_artifact', sql: "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'marketing' AND table_name = 'waitlist_signups' AND column_name = 'retention_hold') AS present" },
     { artifact: 'waitlist_unique_hmac', kind: 'schema_artifact', sql: "SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'waitlist_signups_email_lookup_hmac_unique' AND contype = 'u') AS present" },
-    { artifact: 'waitlist_cursor_index', kind: 'schema_artifact', sql: "SELECT to_regclass('marketing.waitlist_signups_created_cursor_idx') IS NOT NULL AS present" },
-    { artifact: 'waitlist_purge_index', kind: 'schema_artifact', sql: "SELECT to_regclass('marketing.waitlist_signups_due_purge_idx') IS NOT NULL AS present" },
+    { artifact: 'waitlist_cursor_index', kind: 'schema_artifact', sql: `SELECT ${relationOid('marketing.waitlist_signups_created_cursor_idx')} IS NOT NULL AS present` },
+    { artifact: 'waitlist_purge_index', kind: 'schema_artifact', sql: `SELECT ${relationOid('marketing.waitlist_signups_due_purge_idx')} IS NOT NULL AS present` },
     { artifact: 'waitlist_no_plaintext_columns', kind: 'data_invariant', sql: "SELECT NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'marketing' AND table_name = 'waitlist_signups' AND column_name IN ('email', 'plain_email', 'raw_ip', 'ip_address', 'user_agent', 'turnstile_token')) AS present" },
   ],
   '0014_transactional_email_outbox.sql': [
-    { artifact: 'transactional_email_outbox_table', kind: 'schema_artifact', sql: "SELECT to_regclass('system.transactional_email_outbox') IS NOT NULL AS present" },
-    { artifact: 'transactional_email_outbox_claim_index', kind: 'schema_artifact', sql: "SELECT to_regclass('system.transactional_email_outbox_claim_idx') IS NOT NULL AS present" },
+    { artifact: 'transactional_email_outbox_table', kind: 'schema_artifact', sql: `SELECT ${relationOid('system.transactional_email_outbox')} IS NOT NULL AS present` },
+    { artifact: 'transactional_email_outbox_claim_index', kind: 'schema_artifact', sql: `SELECT ${relationOid('system.transactional_email_outbox_claim_idx')} IS NOT NULL AS present` },
     { artifact: 'transactional_email_outbox_no_plaintext_recipient', kind: 'data_invariant', sql: "SELECT NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'system' AND table_name = 'transactional_email_outbox' AND column_name IN ('email', 'recipient_email', 'plain_email')) AS present" },
   ],
   '0015_production_auth_acceptance_coordinator.sql': [
-    { artifact: 'production_auth_acceptance_runs_table', kind: 'schema_artifact', sql: "SELECT to_regclass('system.production_auth_acceptance_runs') IS NOT NULL AS present" },
-    { artifact: 'production_auth_acceptance_events_table', kind: 'schema_artifact', sql: "SELECT to_regclass('system.production_auth_acceptance_events') IS NOT NULL AS present" },
-    { artifact: 'production_auth_acceptance_expiry_index', kind: 'schema_artifact', sql: "SELECT to_regclass('system.production_auth_acceptance_runs_expiry_idx') IS NOT NULL AS present" },
+    { artifact: 'production_auth_acceptance_runs_table', kind: 'schema_artifact', sql: `SELECT ${relationOid('system.production_auth_acceptance_runs')} IS NOT NULL AS present` },
+    { artifact: 'production_auth_acceptance_events_table', kind: 'schema_artifact', sql: `SELECT ${relationOid('system.production_auth_acceptance_events')} IS NOT NULL AS present` },
+    { artifact: 'production_auth_acceptance_expiry_index', kind: 'schema_artifact', sql: `SELECT ${relationOid('system.production_auth_acceptance_runs_expiry_idx')} IS NOT NULL AS present` },
     { artifact: 'production_auth_acceptance_no_plaintext_columns', kind: 'data_invariant', sql: "SELECT NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'system' AND table_name = 'production_auth_acceptance_runs' AND column_name IN ('email', 'password', 'token', 'refresh_token')) AS present" },
   ],
   '0016_transactional_email_envelope_boundary.sql': [
@@ -297,18 +304,18 @@ const artifacts = {
     { artifact: 'transactional_email_outbox_delivery_envelope_key_check', kind: 'schema_artifact', sql: "SELECT EXISTS (SELECT 1 FROM pg_constraint constraint_entry JOIN pg_class relation_entry ON relation_entry.oid = constraint_entry.conrelid JOIN pg_namespace relation_namespace ON relation_namespace.oid = relation_entry.relnamespace WHERE relation_namespace.nspname = 'system' AND relation_entry.relname = 'transactional_email_outbox' AND constraint_entry.conname = 'transactional_email_outbox_delivery_envelope_key_check' AND constraint_entry.contype = 'c' AND constraint_entry.convalidated IS TRUE AND pg_get_constraintdef(constraint_entry.oid) ILIKE '%delivery_envelope_ciphertext IS NULL%' AND pg_get_constraintdef(constraint_entry.oid) ILIKE '%delivery_envelope_encryption_key_version IS NOT NULL%') AS present" },
   ],
   '0018_authenticity_private_alpha.sql': [
-    { artifact: 'authenticity_alpha_table', kind: 'schema_artifact', sql: "SELECT to_regclass('moderation.authenticity_alpha') IS NOT NULL AS present" },
-    { artifact: 'authenticity_alpha_steps_table', kind: 'schema_artifact', sql: "SELECT to_regclass('moderation.authenticity_alpha_steps') IS NOT NULL AS present" },
-    { artifact: 'authenticity_alpha_feedback_table', kind: 'schema_artifact', sql: "SELECT to_regclass('moderation.authenticity_alpha_feedback') IS NOT NULL AS present" },
-    { artifact: 'authenticity_alpha_owner_index', kind: 'schema_artifact', sql: "SELECT to_regclass('moderation.authenticity_alpha_owner_created') IS NOT NULL AS present" },
-    { artifact: 'authenticity_alpha_expiry_index', kind: 'schema_artifact', sql: "SELECT to_regclass('moderation.authenticity_alpha_expiry') IS NOT NULL AS present" },
+    { artifact: 'authenticity_alpha_table', kind: 'schema_artifact', sql: `SELECT ${relationOid('moderation.authenticity_alpha')} IS NOT NULL AS present` },
+    { artifact: 'authenticity_alpha_steps_table', kind: 'schema_artifact', sql: `SELECT ${relationOid('moderation.authenticity_alpha_steps')} IS NOT NULL AS present` },
+    { artifact: 'authenticity_alpha_feedback_table', kind: 'schema_artifact', sql: `SELECT ${relationOid('moderation.authenticity_alpha_feedback')} IS NOT NULL AS present` },
+    { artifact: 'authenticity_alpha_owner_index', kind: 'schema_artifact', sql: `SELECT ${relationOid('moderation.authenticity_alpha_owner_created')} IS NOT NULL AS present` },
+    { artifact: 'authenticity_alpha_expiry_index', kind: 'schema_artifact', sql: `SELECT ${relationOid('moderation.authenticity_alpha_expiry')} IS NOT NULL AS present` },
     { artifact: 'authenticity_alpha_purpose_check', kind: 'schema_artifact', sql: "SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'upload_sessions_purpose_check' AND pg_get_constraintdef(oid) ILIKE '%authenticity_alpha%') AS present" },
     { artifact: 'authenticity_alpha_status_check', kind: 'schema_artifact', sql: "SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'upload_sessions_status_check' AND pg_get_constraintdef(oid) ILIKE '%cancelled%') AS present" },
-    { artifact: 'record_alpha_location_function', kind: 'schema_artifact', sql: "SELECT to_regprocedure('privacy.record_alpha_location(uuid,uuid)') IS NOT NULL AS present" },
-    { artifact: 'remove_alpha_location_function', kind: 'schema_artifact', sql: "SELECT to_regprocedure('privacy.remove_alpha_location(uuid,uuid)') IS NOT NULL AS present" },
+    { artifact: 'record_alpha_location_function', kind: 'schema_artifact', sql: `SELECT EXISTS (SELECT FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='privacy' AND p.proname='record_alpha_location' AND p.proargtypes='2950 2950'::oidvector AND p.prokind='f') AS present` },
+    { artifact: 'remove_alpha_location_function', kind: 'schema_artifact', sql: `SELECT EXISTS (SELECT FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='privacy' AND p.proname='remove_alpha_location' AND p.proargtypes='2950 2950'::oidvector AND p.prokind='f') AS present` },
   ],
   '0019_authenticity_alpha_hardening.sql': [
-    { artifact: 'authenticity_alpha_purge_index', kind: 'schema_artifact', sql: "SELECT to_regclass('moderation.authenticity_alpha_purge_idx') IS NOT NULL AS present" },
+    { artifact: 'authenticity_alpha_purge_index', kind: 'schema_artifact', sql: `SELECT ${relationOid('moderation.authenticity_alpha_purge_idx')} IS NOT NULL AS present` },
   ],
   '0020_auth_recovery_delivery.sql': [
     { artifact: 'password_changed_notification_purpose', kind: 'schema_artifact', sql: "SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='system.transactional_email_outbox'::regclass AND conname='transactional_email_outbox_purpose_check' AND convalidated AND pg_get_constraintdef(oid) ILIKE '%password_changed%') AS present" },
@@ -319,7 +326,7 @@ const artifacts = {
       SELECT 1 FROM pg_attribute attribute
         JOIN pg_class relation_entry ON relation_entry.oid = attribute.attrelid
         LEFT JOIN pg_attrdef default_value ON default_value.adrelid = attribute.attrelid AND default_value.adnum = attribute.attnum
-       WHERE relation_entry.oid = to_regclass('media.upload_sessions')
+       WHERE relation_entry.oid = ${relationOid('media.upload_sessions')}
          AND relation_entry.relkind = 'r'
          AND attribute.attname = 'quarantine_deleted_at'
          AND attribute.attnum > 0 AND NOT attribute.attisdropped
@@ -337,7 +344,7 @@ const artifacts = {
        WHERE index_namespace.nspname = 'media'
          AND index_relation.relname = 'media_upload_quarantine_cleanup_idx'
          AND index_relation.relkind = 'i'
-         AND index_entry.indrelid = to_regclass('media.upload_sessions')
+         AND index_entry.indrelid = ${relationOid('media.upload_sessions')}
          AND index_entry.indisvalid AND index_entry.indisready
          AND access_method.amname = 'btree'
          AND index_entry.indnatts = 2 AND index_entry.indnkeyatts = 2

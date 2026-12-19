@@ -18,8 +18,9 @@ export function auditRoles(raw, configured) {
     if (configured) {
       const supplied = JSON.parse(configured);
       if (!Object.keys(expected).every(key=>supplied[key] === expected[key])) throw Error();
+      if (Object.hasOwn(supplied,'lythaus_auth_acceptance') && supplied.lythaus_auth_acceptance !== logins.coordinator) throw Error();
     }
-    return expected;
+    return { ...expected, lythaus_auth_acceptance: logins.coordinator };
   } catch { throw new Error('New-Core audit requires the pinned verifier and production identities'); }
 }
 

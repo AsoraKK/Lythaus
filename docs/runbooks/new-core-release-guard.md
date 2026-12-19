@@ -70,8 +70,22 @@ human read path. Its stage, deployment and capacity receipts grant no
 authority to activate canonical versions or resume writers.
 
 The production account audit uses the destination inventory and read-only
-verifier. Its role map uses the same four production login pins as the pool
-checks. Reject any conflicting configured map. The pre-existing contract
-checks still require full application grants and a reviewed schema identity.
+verifier. Use the PostgreSQL catalog to inventory application relations and
+columns even when the verifier has no access to the underlying records.
+The ledger still requires its two independently approved column reads.
+Reject conflicting login pins for all five pools.
+
+The two Admin waitlist checks require more than a readable address and a
+writable status. Verify the exact listing and transition columns, marketing
+schema usage and the append-only audit fields used by both handlers. Deny
+lookup hashes, retention overrides and changes to existing audit events.
+The two acceptance tables belong to the dedicated coordinator. Verify its
+76 reviewed privileges, the six view definitions and separation from human
+Admin. Neither login may read the raw mail provider identifier. The
+coordinator uses only its reviewed digest view for that observation.
+
+On failure, inspect the sanitized verifier stage and SQLSTATE in the audit
+artifact. The separate baseline inventory cannot satisfy a failed verifier.
+No audit operation repairs permissions, reopens enrollment or enables writes.
 A private Admin pass cannot make this broader audit pass. Never approve an
 older account audit that still names the retiring target.
