@@ -25,7 +25,7 @@ export async function publicationAdmissionFixture(connectionString, bindings, ac
     format: 'esm', platform: 'node', target: 'es2022', external: ['cloudflare:workers'],
     banner: { js: "import { createRequire } from 'node:module'; const require = createRequire('file:///fixture.mjs');" },
     plugins: [{ name: 'admission-disposable-pg-transport', setup(builder) {
-      builder.onLoad({ filter: /packages\/db\/src\/index\.ts$/ }, args => {
+      builder.onLoad({ filter: /packages[\\/]db[\\/]src[\\/]index\.ts$/ }, args => {
         const original = readFileSync(args.path, 'utf8');
         const start = original.indexOf('export async function query<');
         const end = original.indexOf('export function assertVerifyFull(');

@@ -18,7 +18,7 @@ if (!['127.0.0.1', 'localhost'].includes(target.hostname) || !target.pathname.st
 const name = `lythaus_support_test_workflow_${uuidv7().replaceAll('-', '')}`;
 const local = new URL(target); local.pathname = `/${name}`;
 const source = readFileSync('packages/db/tests/support-feedback.postgres.mjs', 'utf8');
-const literal = source.match(/const policy=\(\)=>\(([\s\S]*?)\);\nconst problem=/)[1];
+const literal = source.match(/const policy=\(\)=>\(([\s\S]*?)\);\r?\nconst problem=/)[1];
 const candidate = JSON.parse(JSON.stringify(runInNewContext(`(${literal})`)));
 candidate.privacy.requestStates = ['received', 'completed'];
 const policy = applyApprovedSupportCompletionLimits(candidate);
