@@ -80,8 +80,7 @@ function Flags({ readOnly = false }) {
       subtitle={readOnly ? 'Private New-Core check · Read only' : 'Review aggregated flags and record auditable visibility decisions.'}
       guide={readOnly ? {
         title: 'Owner testing',
-        summary: 'This session uses the production Admin connection. Decisions and enrollment are disabled.',
-        items: ['Refresh to check the current case list.', 'An empty list is valid for a clean database.']
+        summary: 'Only moderation cases are available in this private test. You can refresh the list. Decisions and administrator enrollment are disabled.'
       } : MODERATION_GUIDE}
     >
       <div className="page-grid">
@@ -93,7 +92,18 @@ function Flags({ readOnly = false }) {
             </LythButton>
           </div>
           {error ? <div className="notice error">{error}</div> : null}
-          <div className="data-table">
+          {readOnly && loading && <div role="status">Loading cases…</div>}
+          {readOnly && !loading && !error && items.map((item) => (
+            <dl key={item.id} className="owner-case">
+              <dt>Case</dt><dd>{item.id}</dd>
+              <dt>Content</dt><dd>{item.content_type} {item.content_id}</dd>
+              <dt>State</dt><dd>{item.state}</dd>
+              <dt>Flags</dt><dd>{item.flag_count}</dd>
+              <dt>Policy</dt><dd>{item.policy_version}</dd>
+              <dt>Created</dt><dd>{formatDateTime(item.created_at)}</dd>
+            </dl>
+          ))}
+          {!readOnly && <div className="data-table">
             <div className="data-row header">
               <span>Case</span>
               <span>Content</span>
@@ -101,7 +111,7 @@ function Flags({ readOnly = false }) {
               <span>Flags</span>
               <span>Policy</span>
               <span>Created</span>
-              <span>{readOnly ? 'Access' : 'Actions'}</span>
+              <span>Actions</span>
             </div>
             {items.map((item) => (
               <div key={item.id} className="data-row">
@@ -115,14 +125,14 @@ function Flags({ readOnly = false }) {
                 <span>{item.policy_version}</span>
                 <span>{formatDateTime(item.created_at)}</span>
                 <span>
-                  {readOnly ? 'Read only' : <LythButton variant="ghost" type="button" onClick={() => setSelected(item)}>
+                  <LythButton variant="ghost" type="button" onClick={() => setSelected(item)}>
                     Decide
-                  </LythButton>}
+                  </LythButton>
                 </span>
               </div>
             ))}
-          </div>
-          {!items.length && !loading && !error ? <div className="empty-state">No moderation cases found.</div> : null}
+          </div>}
+          {!items.length && !loading && !error ? <div className="empty-state" role="status">No moderation cases found.</div> : null}
         </LythCard>
 
         {!readOnly && <LythCard variant="panel">

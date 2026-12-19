@@ -4,15 +4,16 @@ import AdminAccessGate from './components/AdminAccessGate.jsx';
 import Flags from './pages/Flags.jsx';
 import './styles/tokens.css';
 import './styles.css';
+import './owner-check.css';
 
 ReactDOM.createRoot(document.getElementById('root')).render(
-  <main className="main">
-    <header className="panel-header">
+  <div className="owner-check">
+    <header className="panel-header owner-header">
       <strong>Lythaus · Admin</strong>
       <span>Private owner session</span>
     </header>
     <AdminAccessGate>
-      <Flags readOnly />
+      <main><Flags readOnly /></main>
     </AdminAccessGate>
-  </main>
+  </div>
 );
