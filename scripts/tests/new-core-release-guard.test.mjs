@@ -71,6 +71,9 @@ test('active inputs reject historical identities even when copied from receipts'
     return path.startsWith('docs/') || path.includes('unbound-service-pins') ? pins.database : 'lythaus-new-core';
   }), /activation_not_authorized/);
   assert.throws(() => checkConfig(path => path.includes('wrangler') ? pins.database : ''), /wrangler/);
+  for (const file of ['scripts/ci/verify-production-recovery-readiness.mjs','scripts/ci/new-core-recovery-reader.mjs']) {
+    assert.throws(() => checkConfig(path => path === file ? pins.database : readFileSync(path, 'utf8')), new RegExp(file));
+  }
   assert.throws(() => checkConfig(() => { throw new Error('private'); }), /retired_or_unreadable/);
 });
 

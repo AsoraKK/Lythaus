@@ -25,9 +25,9 @@ const artifact = {
   bytes: Buffer.from('synthetic native restore fixture only\n'),
 };
 artifact.sha256 = hash0021RestoreEvidenceArtifact(artifact.bytes);
-const branch = { id: 'source123', name: 'main', kind: 'postgresql', state: 'ready', ready: true,
+const branch = { id: 'xwkb9quljkzd', name: 'main', kind: 'postgresql', state: 'ready', ready: true,
   production: true, deleted_at: null, deletion_protected: true };
-const backup = { id: 'backup123', state: 'success', created_at: '2026-10-21T08:00:00Z',
+const backup = { id: 'backup123abc', state: 'success', started_at: '2026-10-21T08:00:00Z', created_at: '2026-10-21T08:00:00Z',
   completed_at: '2026-10-21T08:05:00Z', expires_at: '2026-10-22T08:05:00Z', protected: true, deleted_at: null,
   database_branch: { id: branch.id, name: 'main', deleted_at: null } };
 function record() {
@@ -146,7 +146,7 @@ test('executable release gate accepts only complete native evidence and keeps pu
   runGit(['init', '--quiet']);
   fs.cpSync('database/planetscale/migrations', path.join(root, 'database/planetscale/migrations'), { recursive: true });
   for (const relative of [
-    'scripts/ci/verify-production-recovery-readiness.mjs', 'scripts/ci/planetscale-0021-only-contract.mjs',
+    'scripts/ci/new-core-recovery-reader.mjs', 'scripts/ci/verify-production-recovery-readiness.mjs', 'scripts/ci/planetscale-0021-only-contract.mjs',
     'scripts/ci/planetscale-migration-reconciliation.mjs', 'scripts/ci/planetscale-migration-manifest.mjs',
     'scripts/ci/planetscale-media-quarantine-contract.mjs', 'scripts/ci/owner-recovery-exception.mjs',
     'scripts/ci/planetscale-0021-restore-evidence-loader.mjs', 'scripts/planetscale/service-token-auth.mjs',
@@ -161,9 +161,21 @@ test('executable release gate accepts only complete native evidence and keeps pu
   fs.writeFileSync(preload, `const NativeDate = Date; globalThis.Date = class extends NativeDate {
     constructor(...args) { super(...(args.length ? args : [${now}])); } static now() { return ${now}; }
   }; globalThis.fetch = async (url, options) => {
-    if (options.method !== 'GET') throw new Error('test forbids mutations');
-    if (url === 'https://api.planetscale.com/v1/organizations/lythaus/databases/lythaus-core/branches/main') return { ok: true, json: async () => (${JSON.stringify(branch)}) };
-    if (url.endsWith('/backups/${backup.id}')) return { ok: true, json: async () => (${JSON.stringify(backup)}) };
+    if (options.method !== 'GET' || options.redirect !== 'error') throw new Error('test forbids mutations or redirects');
+    const base = 'https://api.planetscale.com/v1/organizations/lythaus/databases/lythaus-new-core';
+    const drift = process.env.FIXTURE_DRIFT;
+    const db = {id:'87dbkhprjh30',name:'lythaus-new-core',kind:'postgresql'};
+    const primary = ${JSON.stringify(branch)};
+    const snapshot = ${JSON.stringify(backup)};
+    if (drift === 'database') db.id='hzhe0cbn6rxi';
+    if (drift === 'branch') primary.id='vqa2g2xc9wsl';
+    if (drift === 'backup') snapshot.database_branch.id='vqa2g2xc9wsl';
+    if (drift === 'missing') delete snapshot.database_branch.id;
+    if (drift === 'stale') snapshot.started_at='2026-10-20T09:59:00Z';
+    if (drift === 'future') snapshot.started_at='2026-10-21T10:00:01Z';
+    if (url === base) return {ok:true,json:async()=>db};
+    if (url === base+'/branches/main') return {ok:true,json:async()=>primary};
+    if (url === base+'/branches/main/backups/${backup.id}') return {ok:true,json:async()=>snapshot};
     throw new Error('unexpected provider target');
   };`);
   const run = (value, overrides = {}) => {
@@ -187,6 +199,16 @@ test('executable release gate accepts only complete native evidence and keeps pu
   assert.equal(owner.report.ready, true);
   assert.match(owner.outputs, /independent_recovery_status=DEFERRED_BY_OWNER_EXCEPTION/);
   assert.deepEqual(owner.report.restoreEvidence.unresolvedGates, [INDEPENDENT_RECOVERY_SCOPE]);
+  for (const drift of ['database','branch','backup','missing','stale','future']) {
+    const result = run(record(), {FIXTURE_DRIFT:drift});
+    assert.equal(result.status, 1);
+    assert.ok(result.report.blockers.includes(['stale','future'].includes(drift)
+      ? 'production_recovery_checkpoint_window_invalid' : 'production_recovery_destination_mismatch'));
+    assert.match(result.outputs,/recovery_readiness_status=BLOCKED/);
+  }
+  const conflicting = run(record(), {PLANETSCALE_0021_BACKUP_ID:'different123'});
+  assert.equal(conflicting.status,1);
+  assert.ok(conflicting.report.blockers.includes('production_recovery_backup_conflict'));
   const publicRelease = run(record(), { OWNER_TESTING_DEPLOYMENT: 'false', OWNER_TESTING_RECOVERY_EXCEPTION: 'false' });
   assert.equal(publicRelease.status, 1, publicRelease.stderr);
   assert.ok(publicRelease.report.blockers.includes(`restore_evidence_scope_missing:${INDEPENDENT_RECOVERY_SCOPE}`));

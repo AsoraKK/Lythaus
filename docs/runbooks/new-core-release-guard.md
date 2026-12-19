@@ -89,3 +89,28 @@ artifact. The separate baseline inventory cannot satisfy a failed verifier.
 No audit operation repairs permissions, reopens enrollment or enables writes.
 A private Admin pass cannot make this broader audit pass. Never approve an
 older account audit that still names the retiring target.
+
+## Destination recovery
+
+The executable release check and the recovery evidence reader use the same
+read-only New-Core provider lookup. Match database `87dbkhprjh30`, main
+branch `xwkb9quljkzd` and the selected backup's source before accepting
+evidence. Reject conflicting backup selectors. Check the 24-hour window from
+the start of the backup as well as completion and expiry. Neither an old
+source record nor a successful credential lookup is a restore.
+
+Require the native restore and its review before enabling writers. A fresh
+owner-only exception can address only independent recovery, on its bound
+SHA and runs. It cannot authorize a public release or change network access.
+
+## Rotation evidence
+
+The Access service-token workflow proves only its own replacement. Keep
+`LYTHAUS_CREDENTIAL_ROTATION_COMPLETED` false until the incident record
+accounts for the database logins, JWT and session keys, field protection,
+password pepper, mail, coordinator, challenge, operator and service access.
+Preserve the enrolled Admin subject key on its attested Worker lineage.
+Validate candidate key compatibility with controlled records and denial
+of superseded credentials. Never infer matching values from binding names.
+Keep admin enrollment closed, anonymous ingress blocked, queues paused and
+schedules disabled until separately reviewed activation.

@@ -96,7 +96,7 @@ export async function textReviewQueueFixture() {
   const bundle = await build({ absWorkingDir: root, bundle: true, write: false, format: 'esm', platform: 'node', target: 'es2022',
     external: ['cloudflare:workers'], banner: { js: "import { createRequire } from 'node:module'; const require = createRequire('file:///fixture.mjs');" },
     plugins: [{ name: 'scripted-transport-only', setup(builder) {
-      builder.onLoad({ filter: /\/packages\/db\/src\/budget\.ts$/ }, () => ({ loader: 'js', contents: `
+      builder.onLoad({ filter: /[\\/]packages[\\/]db[\\/]src[\\/]budget\.ts$/ }, () => ({ loader: 'js', contents: `
         import { env } from 'cloudflare:workers';
         export const BUDGET_RESERVATION_STATUSES = [];
         export async function reserveBudget(_binding, input) {

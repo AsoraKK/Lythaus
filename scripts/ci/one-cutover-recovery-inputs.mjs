@@ -5,7 +5,7 @@ import { read0021RestoreEvidenceRecord } from './planetscale-0021-restore-eviden
 import { assessPlanetScaleBackupEvidence } from './planetscale-0021-only-contract.mjs';
 import { githubRead } from './planetscale-native-restore-evidence.mjs';
 import { githubArtifactDownloader } from './planetscale-native-restore-cleanup-artifact-transport.mjs';
-import { planetScaleServiceTokenAuthorizationHeader } from '../planetscale/service-token-auth.mjs';
+import { readNewCoreCheckpoint } from './new-core-recovery-reader.mjs';
 import { assessOneCutoverRecovery, oneCutoverApprovalComments, oneCutoverEvidenceReviewComment,
   oneCutoverRehearsalBytes } from './one-cutover-recovery-policy.mjs';
 
@@ -79,18 +79,8 @@ async function checkedTransition(releaseSha) {
 }
 
 export async function readNewCoreNativeAssessment(env, packet, {fetchImpl = fetch, evidence = read0021RestoreEvidenceRecord, now = Date.now()} = {}) {
-  const authorization = planetScaleServiceTokenAuthorizationHeader(env.PLANETSCALE_API_TOKEN ?? '');
   const backupId = packet.native?.backupId;
-  check(typeof backupId === 'string' && /^[a-z0-9]{12}$/.test(backupId), 'checkpoint_id');
-  const base = 'https://api.planetscale.com/v1/organizations/lythaus/databases/lythaus-new-core';
-  const [db, branch, backup] = await Promise.all(['','/branches/main','/branches/main/backups/' + backupId].map(async path => {
-    const response = await fetchImpl(base + path, {method:'GET', redirect:'error', headers:{Authorization:authorization,Accept:'application/json'},
-      signal:AbortSignal.timeout(15000)});
-    check(response.ok, 'checkpoint_provider_read');
-    return response.json();
-  }));
-  check(db.id === '87dbkhprjh30' && db.name === 'lythaus-new-core' && db.kind === 'postgresql'
-    && branch.id === 'xwkb9quljkzd' && backup.id === backupId && backup.database_branch?.id === branch.id, 'checkpoint_identity');
+  const {branch,backup} = await readNewCoreCheckpoint(env.PLANETSCALE_API_TOKEN ?? '', backupId, fetchImpl);
   const input = evidence(backupId, process.cwd());
   const assessment=assessPlanetScaleBackupEvidence({branch, backup, backupId, restoreEvidenceRecord:input.record,
     restoreEvidenceRecordPath:input.recordPath, restoreEvidenceArtifact:input.evidenceArtifact, now});

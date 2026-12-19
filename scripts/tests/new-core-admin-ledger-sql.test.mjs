@@ -7,6 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import pg from 'pg';
+import {checkSql as waitlistCheck,transactionSql as waitlistSql} from '../ci/new-core-admin-waitlist-sql.mjs';
+import {grant as submitWaitlist,recipient as waitlistRecipient} from '../ci/new-core-admin-waitlist.mjs';
 import { checkSql, transactionSql } from '../ci/new-core-admin-ledger-sql.mjs';
 import { grant as submitGrant, recipient } from '../ci/new-core-admin-ledger.mjs';
 import { initialAdminColumns } from '../ci/new-core-initial-admin-overlay.mjs';
@@ -74,15 +76,20 @@ test('disposable PG17 rejects drift, rolls back on failed postcondition and acce
         await root.query('CREATE SCHEMA '+schema+' AUTHORIZATION '+owner);
         await db.query('GRANT USAGE ON SCHEMA '+schema+' TO '+group);
       }
+      const {migrations} = loadApprovedMigrations();
+      const migration = prefix=>migrations.find(row=>row.name.startsWith(prefix)).contents.toString('utf8');
+      await root.query(migration('0013_'));
+      await root.query('ALTER SCHEMA marketing OWNER TO '+owner+'; ALTER TABLE marketing.waitlist_signups OWNER TO '+owner);
       for (const [table,rights] of Object.entries(initialAdminColumns.initialAdminOnly)) {
         const columns = [...new Set(Object.values(rights).flat())].map(col=>col+' text');
-        await db.query('CREATE TABLE '+table+' ('+columns.join(',')+')');
+        if (table==='system.audit_events') {
+          await db.query(migration('0002_').match(/CREATE TABLE system\.audit_events \([\s\S]*?\);/)[0]);
+        } else await db.query('CREATE TABLE '+table+' ('+columns.join(',')+')');
         for (const [operation,names] of Object.entries(rights)) {
           await db.query('GRANT '+operation+' ('+names.join(',')+') ON '+table+' TO '+group);
         }
       }
       await db.query('CREATE TABLE system.schema_migrations(version text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())');
-      const {migrations} = loadApprovedMigrations();
       for (const migration of migrations) {
         await db.query('INSERT INTO system.schema_migrations(version,checksum) VALUES ($1,$2)',[migration.name,migration.checksum]);
       }
@@ -117,6 +124,7 @@ test('disposable PG17 rejects drift, rolls back on failed postcondition and acce
       await reject(transactionSql.replace(grant,grant.replace(';',' WITH GRANT OPTION;')),/admin_ledger_postcondition/);
       assert.equal(await check(),'READY');
       const approved=migrations.map(({name,checksum})=>({version:name,checksum}));
+      assert.equal(await check(db,waitlistCheck),'STOP_DRIFT');
       assert.equal(await recipient(admin,false,approved),'ADMIN_LEDGER_DENIAL_VERIFIED');
       assert.equal(await submitGrant(db,async()=>{}),'GRANT_SUBMITTED');
       assert.equal(await recipient(admin,true,approved),'ADMIN_LEDGER_VERIFIED');
@@ -127,6 +135,34 @@ test('disposable PG17 rejects drift, rolls back on failed postcondition and acce
       assert.deepEqual((await admin.query(read)).rows,migrations.map(({name,checksum})=>({version:name,checksum})));
       await assert.rejects(admin.query('SELECT applied_at FROM system.schema_migrations'),{code:'42501'});
       await assert.rejects(admin.query('DELETE FROM system.schema_migrations WHERE false'),{code:'42501'});
+      const ready=()=>check(db,waitlistCheck);
+      assert.equal(await ready(),'READY');
+      assert.equal(await waitlistRecipient(admin,false,approved),'ADMIN_WAITLIST_DENIAL_VERIFIED');
+      for (const [right,role] of [['SELECT(email_lookup_hmac) ON marketing.waitlist_signups',group],
+        ['USAGE ON SCHEMA marketing',group],['UPDATE(retention_hold) ON marketing.waitlist_signups',login],
+        ['UPDATE(action) ON system.audit_events','PUBLIC']]) {
+        await db.query('GRANT '+right+' TO '+role);
+        await reject(waitlistSql,/admin_waitlist_precondition/);
+        await db.query('REVOKE '+right+' FROM '+role);
+      }
+      await reject(waitlistSql.replace('GRANT SELECT (id, email_ciphertext','GRANT SELECT (id, email_lookup_hmac, email_ciphertext'),
+        /admin_waitlist_postcondition/);
+      assert.equal(await ready(),'READY');
+      await assert.rejects(submitWaitlist(db,async()=>{throw Error('expired');}),/expired/);
+      assert.equal(await ready(),'READY');
+      assert.equal(await submitWaitlist(db,async()=>{}),'GRANT_SUBMITTED');
+      assert.equal(await ready(),'VERIFIED');
+      assert.equal(await waitlistRecipient(admin,true,approved),'ADMIN_WAITLIST_VERIFIED');
+      await reject(waitlistSql,/admin_waitlist_precondition/);
+      for (const denial of ['SELECT email_lookup_hmac FROM marketing.waitlist_signups LIMIT 0',
+        'UPDATE marketing.waitlist_signups SET retention_hold=false WHERE false',
+        'UPDATE marketing.waitlist_signups SET email_ciphertext=NULL WHERE false',
+        'DELETE FROM marketing.waitlist_signups WHERE false','DELETE FROM system.audit_events WHERE false',
+        'UPDATE system.audit_events SET action=NULL WHERE false']) {
+        await assert.rejects(admin.query(denial),{code:'42501'});
+      }
+      assert.equal((await db.query('SELECT FROM system.audit_events')).rowCount,0);
+      assert.equal((await db.query('SELECT FROM marketing.waitlist_signups')).rowCount,0);
     } finally {
       await Promise.all([admin,db,root].map(client=>client.end().catch(()=>{})));
       if (started) run('pg_ctl',['-D',data,'-m','fast','-w','stop']);

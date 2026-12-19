@@ -7,6 +7,7 @@ const script = readFileSync(new URL('../cloudflare/rotate-lythaus-access-service
 
 test('Access rotation is protected, Lythaus-scoped, and sanitized', () => {
   assert.match(workflow, /environment: production/);
+  assert.doesNotMatch(workflow, /LYTHAUS_CREDENTIAL_ROTATION_COMPLETED/);
   assert.match(workflow, /actions: write/);
   assert.match(workflow, /LYTHAUS_GITHUB_ADMIN_TOKEN/);
   assert.doesNotMatch(workflow, /GH_TOKEN: \$\{\{ github\.token \}\}/);

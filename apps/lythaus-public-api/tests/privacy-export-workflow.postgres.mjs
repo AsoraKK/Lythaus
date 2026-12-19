@@ -211,7 +211,7 @@ test('a fresh-instance retry of an expired manifest does not renew download auth
 
 test('overlapping fresh instances serialize publication with a support passport for the same request', async () => {
   const source = readFileSync('packages/db/tests/support-feedback.postgres.mjs', 'utf8');
-  const literal = source.match(/const policy=\(\)=>\(([\s\S]*?)\);\nconst problem=/)[1];
+  const literal = source.match(/const policy=\(\)=>\(([\s\S]*?)\);\r?\nconst problem=/)[1];
   const candidate = JSON.parse(JSON.stringify(runInNewContext(`(${literal})`)));
   candidate.privacy.requestStates = ['received', 'completed'];
   const supportPolicy = applyApprovedSupportCompletionLimits(candidate);
