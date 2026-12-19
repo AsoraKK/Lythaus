@@ -42,3 +42,36 @@ against the exact two additions. No automatic hash updates.
    readback and provider ACLs before deciding anything else. Do not replay
    the transaction. Keep the fence. Any corrective privilege change requires
    separate explicit approval.
+
+## Subsequent waitlist packet
+
+Use the same New-Core primary and existing production Admin role. Preserve
+all 42 original grants and both ledger reads. The separate workflow
+`new-core-admin-waitlist.yml` checks role membership, exclusive use, owners,
+ledger contents and the full grant inventory under the schema lock. Only a
+fresh READY state can proceed. The four statements add marketing USAGE,
+10 waitlist SELECT columns, five status and timestamp UPDATE columns and
+eight INSERT columns on the audit log. Listing also writes an audit event.
+No permission to alter audit history, modify retention holds, read lookup
+hashes or access acceptance data is included.
+
+1. Verify the exact protected main tree and green CI. Rehearse
+   `node --test scripts/tests/new-core-admin-ledger-sql.test.mjs scripts/tests/new-core-admin-waitlist.test.mjs`
+   with `PG_STAGE2_BIN` set to disposable PostgreSQL 17 binaries. Inspect
+   the rendered SQL and compute the packet hash from the reviewed source
+   with `node --input-type=module -e "import {packet} from './scripts/ci/new-core-admin-waitlist.mjs';console.log(packet)"`.
+2. Keep writers fenced. Confirm no concurrent role, credential or schema
+   work and dispatch once with that hash, exact control SHA and target
+   `lythaus/lythaus-new-core/main`. The owner reviews production using the
+   exact plan comment within the 29-minute run window. A ledger approval
+   cannot approve this packet.
+3. Require ADMIN_WAITLIST_DENIAL_VERIFIED, GRANT_SUBMITTED and a fresh
+   ADMIN_WAITLIST_VERIFIED from the actual Admin login. The last step
+   checks column permissions, reads zero rows and plans both writes without
+   execution. If any receipt is missing, reconcile catalog state read-only
+   before proceeding. Never replay an ambiguous submission.
+4. Independently verify the exact grant delta and denied operations. Run
+   the protected account audit. Before enabling the handler verify matching
+   protected field encryption keys and exercise application audit writes
+   under the separate owner-only writer controls. Keep the private case
+   viewer read-only.

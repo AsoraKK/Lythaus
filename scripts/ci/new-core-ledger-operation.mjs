@@ -9,7 +9,7 @@ import { verifiedOriginIssuers } from './lythaus-new-core-admin-inputs.mjs';
 import { branchQualifiedDatabaseTarget } from './planetscale-0021-target-identity.mjs';
 import { canonicalReleaseSchemaContract } from './product-integrity-schema-contract.mjs';
 
-export function ledgerOperation({workflow,login,grantee,checkSql,transactionSql,recipient,label}) {
+export function ledgerOperation({workflow,login,grantee,checkSql,transactionSql,recipient,label,approvalScope}) {
   const grantor='lythaus_migrations';
   const packet=createHash('sha256').update(transactionSql).digest('hex');
   function ensure(value) { if (!value) throw Error('ledger_refused'); }
@@ -20,7 +20,8 @@ export function ledgerOperation({workflow,login,grantee,checkSql,transactionSql,
     ensure(Number.isSafeInteger(id) && id>0 && (plan || env.GITHUB_JOB==='apply')
       && env.GITHUB_WORKFLOW_REF===env.GITHUB_REPOSITORY+'/'+workflow+'@refs/heads/main'
       && env.GITHUB_WORKFLOW_SHA===env.GITHUB_SHA && env.REQUESTED_PACKET===packet);
-    const comment='Approve one GRANT SELECT (version, checksum) ON system.schema_migrations TO '+grantee+' on lythaus-new-core/main xwkb9quljkzd at '+env.GITHUB_SHA+' run '+id+' packet '+packet;
+    const scope=approvalScope ?? 'GRANT SELECT (version, checksum) ON system.schema_migrations';
+    const comment='Approve one '+scope+' TO '+grantee+' on lythaus-new-core/main xwkb9quljkzd at '+env.GITHUB_SHA+' run '+id+' packet '+packet;
     const [ref,run,approval]=await Promise.all([read('/git/ref/heads/main'),read('/actions/runs/'+id),
       gate({env,environmentId:18972418184,requireApproval:!plan,approvalComment:comment})]);
     const age=Date.now()-Date.parse(run.created_at);
@@ -99,7 +100,7 @@ export function ledgerOperation({workflow,login,grantee,checkSql,transactionSql,
       const state=['42501','55P03','57014','40001','P0001','28P01'].includes(error?.code)?error.code:'withheld';
       const reason=['identity_or_acl','inventory','views','expected_denial','ledger_mismatch','owner_precheck'].includes(error?.message)
         ? ' '+error.message : '';
-      console.error(label+' ledger stopped at '+stage+reason+' SQLSTATE '+state);
+      console.error(label+(approvalScope?' stopped at ':' ledger stopped at ')+stage+reason+' SQLSTATE '+state);
       process.exitCode=1;
     }
   }

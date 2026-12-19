@@ -36,7 +36,7 @@ test('Admin-only release validation leaves stable acceptance keys untouched', ()
   assert.equal(lifecycle.acceptanceState.action, 'reuse_not_touched');
   assert.doesNotThrow(() => verifyScopedWorkerSecretBindings({
     publicNames: new Set(['AUTH_PASSWORD_PEPPER_V1', 'JWT_PRIVATE_KEY', 'JWT_KEY_ID', 'JWT_PUBLIC_JWKS', 'PII_ENCRYPTION_KEY_V1', 'PII_HMAC_KEY_V1', TRANSACTIONAL_EMAIL_KEY]),
-    adminNames: new Set(['ACCESS_SUBJECT_HMAC_KEY']),
+    adminNames: new Set(['ACCESS_SUBJECT_HMAC_KEY', 'PII_ENCRYPTION_KEY_V1']),
     jobsNames: new Set([TRANSACTIONAL_EMAIL_KEY]),
     coordinatorManaged: false,
   }));
@@ -64,10 +64,15 @@ test('bootstrap ledger query uses only non-null aggregate-safe columns', () => {
 
 test('post-upload inventory proves least-privilege worker secret boundaries by name only', () => {
   const publicNames = new Set(['AUTH_PASSWORD_PEPPER_V1', 'JWT_PRIVATE_KEY', 'JWT_KEY_ID', 'JWT_PUBLIC_JWKS', 'PII_ENCRYPTION_KEY_V1', 'PII_HMAC_KEY_V1', TRANSACTIONAL_EMAIL_KEY]);
-  const adminNames = new Set(['ACCESS_SUBJECT_HMAC_KEY']);
+  const adminNames = new Set(['ACCESS_SUBJECT_HMAC_KEY', 'PII_ENCRYPTION_KEY_V1']);
   const jobsNames = new Set([TRANSACTIONAL_EMAIL_KEY]);
   const coordinatorNames = new Set([ACCEPTANCE_STATE_KEY]);
   assert.doesNotThrow(() => verifyScopedWorkerSecretBindings({ publicNames, adminNames, jobsNames, coordinatorNames }));
+  for (const missing of adminNames) {
+    const partial = new Set(adminNames);
+    partial.delete(missing);
+    assert.throws(() => verifyScopedWorkerSecretBindings({ publicNames, adminNames: partial, jobsNames, coordinatorNames }), new RegExp(missing));
+  }
   assert.throws(() => verifyScopedWorkerSecretBindings({ publicNames, adminNames, jobsNames: new Set(['PII_ENCRYPTION_KEY_V1', TRANSACTIONAL_EMAIL_KEY]), coordinatorNames }), /Jobs must not/);
   assert.throws(() => verifyScopedWorkerSecretBindings({ publicNames, adminNames, jobsNames, coordinatorNames: new Set([ACCEPTANCE_STATE_KEY, 'ACCESS_SUBJECT_HMAC_KEY']) }), /acceptance coordinator must not/);
 });

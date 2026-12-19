@@ -21,9 +21,9 @@ if (destination.database !== 'lythaus-new-core' || destination.databaseId !== '8
 }
 
 const literal = value => "'" + JSON.stringify(value).replaceAll("'", "''") + "'::jsonb";
-function stateSql(readOnly) {
+export function adminLedgerScope(readOnly, requireLedger = false) {
   return `${inventory[0]}), expected AS (
-  SELECT value AS item FROM jsonb_array_elements(${literal(prior)})
+  SELECT value AS item FROM jsonb_array_elements(${literal(requireLedger ? prior.concat(delta) : prior)})
 ), actual AS (
   SELECT jsonb_build_array(kind,name,grantor,grantee,privilege,grantable) AS item
   FROM entries WHERE grantee IN ('${group}','${login}')
@@ -77,7 +77,11 @@ function stateSql(readOnly) {
     AND NOT has_column_privilege(c.oid,t.oid,'applied_at','SELECT')
     AND NOT EXISTS (SELECT FROM entries WHERE grantee='PUBLIC' AND
       ((kind='relation' AND name='system.schema_migrations') OR (kind='column' AND starts_with(name,'system.schema_migrations.'))))
-)
+)`;
+}
+
+function stateSql(readOnly) {
+  return `${adminLedgerScope(readOnly)}
 SELECT coalesce((SELECT CASE
   WHEN NOT EXISTS (SELECT FROM extra) AND NOT has_any_column_privilege(candidate,ledger,'SELECT') THEN 'READY'
   WHEN (SELECT count(*)=2 AND jsonb_agg(item) @> ${literal(delta)} FROM extra)
