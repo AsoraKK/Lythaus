@@ -118,3 +118,63 @@ by itself. Any change to this proposal requires review of the revised text.
 The public route still requires the independent encrypted restore, separate
 custody, a distinct human reviewer, full live acceptance and a new release
 decision.
+
+## Restricted release amendment
+
+**Approved for preparation and code review only on 20 December 2026.**
+The existing activation lock, production rollout and public recovery rules
+remain unchanged. This section supersedes the migration-run requirement above
+only in the proposed restricted review when no migration is needed.
+
+1. Preserve [native run 50636675247](https://github.com/AsoraKK/Lythaus/actions/runs/50636675247)
+   and its original protected backup identity, restored child, timing and
+   marker comparisons. Preserve the subsequent cleanup record separately.
+   Removing protection left a century-long expiry. The owner authorized
+   replacing the temporary backup and deleting it after verification.
+   **The replacement was never restored.** Keep the failed retention finding
+   with its resolution. A digest of the detached record binds the review to
+   these exact facts. Keep the records and artifacts in restricted custody.
+2. The [review code](../../scripts/ci/new-core-owner-review.mjs) requires
+   separate AI findings and disposition, an authenticated founder review
+   of the full plan digest, distinct first-attempt run IDs, the protected
+   source and a successful reviewed PlanetScale account audit on that SHA.
+   Use the existing account audit only when a direct read-only check confirms
+   all 22 migration checksums. On drift stop and seek destination-specific
+   review. Never dispatch the retired migration or use a release rerun.
+3. Read the finite successor from the provider before and after verification.
+   The window must close before its expiry, within eight hours of its start,
+   within 24 hours of verified native recovery and within 24 hours of approval.
+   Never extend retention or substitute another checkpoint automatically.
+   Reconcile every intervening change. Compare the full primary inventory,
+   access and schema digests, write counters, server start and statistics
+   reset marker. Verify closed Admin enrollment and the existing identity.
+   Compare live deployment and Access pins, firewall rule, delivery pauses,
+   zero schedules and the account change history since the checkpoint.
+   Only the four observed undeployed uploads may appear as changes. Treat
+   missing, delayed or unexplained evidence as a hold. A snapshot alone
+   cannot prove that no transient write was accepted.
+4. The four [staged predecessors](https://github.com/AsoraKK/Lythaus/actions/runs/50651111480)
+   cover six bindings on five New-Core pools. Preserve the enrolled Admin
+   parent on its exact physical Worker and the dedicated coordinator identity.
+   Keep every deployed source path fenced. Require fresh immutable candidates
+   built with the reviewed restrictions before activation. A verified
+   predecessor or secret name cannot certify a replacement credential.
+5. The [request boundary](../../scripts/owner-check/restricted-entry.mjs)
+   uses the existing signed human Access verifier on the Admin origin. Pass
+   only trusted release configuration. Require the single audience, owner pin,
+   fresh signed subject, version tag and window. Keep all in-handler identity,
+   authorization, moderation and privacy checks. Deny direct public and
+   service-token requests. Refuse new requests automatically at expiry and
+   suppress late responses. Keep schedules and Workflows stopped and retry
+   unexpected queue deliveries without acknowledging them.
+
+The draft runs in tests only. It changes no serving entry point, route, secret
+or workflow. The four staged predecessors lack this boundary. Before a later
+activation review, verify restricted routing through the existing Access
+application, deny all alternate entry points, enforce controlled recipients
+and test events, and prevent in-flight writes and deliveries across expiry.
+Discarding a late HTTP response cannot undo committed work. Require real
+key compatibility and superseded credential denial, owner-only acceptance,
+and the exact expiring founder authorization. Keep independent recovery
+outstanding and the public release blocked. Fail to maintenance with New-Core
+only.

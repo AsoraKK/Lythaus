@@ -53,28 +53,28 @@ const uploads=new Set(pins.slice(0,4).map(p=>versions(p)+'?deploy=false'));
 
 const staged = new Map([
   [pins[0].id, {
-    id:'2fa0f6db-2a49-4fa4-95ad-cb2d8ef5902a',
+    id:'5028c4d6-1573-4581-8717-688e07266e5f',
     module:'226ca3f8f42a6d52fc3f986fc733bcef89f226040ca860752957c696dd997168',
     settings:'7798170a083731b00ab781a2fc2a90a28cd614413dba37526c8f077d29b4c49b',
   }],
   [pins[1].id, {
-    id:'95ac1747-8355-48d4-9e8c-e6db3efefd64',
+    id:'f0aa7f69-8f9e-456f-b32c-aa53745006c8',
     module:'ec756b1b3fd0a5d8e7d0284af923bb32b23144619930d780087299859be7eac9',
     settings:'a42c6510c25f36804f4a9b7e93cf2c1b152e3a3ff99b34b5ce0703cbbe23770f',
   }],
   [pins[2].id, {
-    id:'afea7a20-3842-4bd3-bfe7-194860d9a9c1',
+    id:'14ae4248-4877-4284-86b2-862ee18348d4',
     module:'8ce5d2fa5a8ff54a62f8d78019a58f9f5167c32543dd17e8052f49cf1cacafb5',
     settings:'99533dc91acd54f5de92e6a64ca21da39949a5fe382bc1163a93aa6e8ac524eb',
   }],
   [pins[3].id, {
-    id:'601614bf-e4f5-499a-a73d-2168e2dabe30',
+    id:'3e720d07-8cda-4c6e-8475-f9f66ad0e947',
     module:'330a8d46ebb49fd746f8d0625a774920f426bd16170aac903666b28b38150501',
     settings:'032ebc34dc9f488a5427d4d5919ca98d8b9221d27cdb49118d0d1d039846e1f0',
   }],
 ]);
-const source='67fbd5a5935b431480e181a3cb8d0009c4c040af';
-const annotation='New-Core staged 50612669628';
+const source='399b2eec8327ddc0f2495d59990f8ab428c7db30';
+const annotation='New-Core staged 50651111480';
 
 function canonical(value) {
   if (Array.isArray(value)) return value.map(canonical);
