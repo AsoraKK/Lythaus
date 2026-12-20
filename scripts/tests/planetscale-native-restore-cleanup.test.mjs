@@ -682,6 +682,29 @@ test('only gated restore provider steps receive the dedicated secret; unrelated 
   for (const filename of fs.readdirSync(directory).filter(name => /\.ya?ml$/.test(name))) {
     if ([qualificationName, cleanupName].includes(filename)) continue;
     const source = fs.readFileSync(new URL(filename, directory), 'utf8');
+    if (filename === 'new-core-native-recovery.yml') {
+      const candidate=YAML.parse(source), job=candidate.jobs.observer;
+      assert.deepEqual(Object.keys(candidate.on),['workflow_dispatch']);
+      assert.deepEqual(Object.keys(candidate.jobs),['source','observer']);
+      assert.deepEqual(candidate.permissions,{actions:'read',contents:'read',deployments:'read'});
+      assert.equal(job.environment,'production');
+      assert.match(job.if,/github\.ref_protected/);
+      assert.match(job.if,/github\.run_attempt == 1/);
+      assert.equal(job.steps[0].with['persist-credentials'],false);
+      const steps=job.steps.filter(step=>Object.hasOwn(step.env??{},key));
+      assert.deepEqual(steps.map(step=>step.run),['checkpoint','lineage','cleanup'].map(mode=>
+        'node --experimental-strip-types scripts/ci/one-cutover-recovery-native.mjs '+mode));
+      for (const step of steps) {
+        assert.deepEqual(step.env,{GH_TOKEN:'${{ github.token }}',[key]:value});
+        assert.equal(step.if,undefined);
+        assert.equal(step['continue-on-error'],undefined);
+      }
+      assert.equal(source.split(key).length-1,6);
+      assert.doesNotMatch(source,/PLANETSCALE_API_TOKEN|CLOUDFLARE_API_TOKEN/);
+      assert.doesNotMatch(JSON.stringify(job),/DATABASE_URL|secrets\[|toJSON\(secrets/i);
+      assert.doesNotMatch(JSON.stringify(candidate.jobs.source),/PLANETSCALE_RESTORE_API_TOKEN/);
+      continue;
+    }
     if (filename === 'new-core-real-data-recovery.yml') {
       const candidate=YAML.parse(source), job=candidate.jobs.credential;
       assert.deepEqual(Object.keys(candidate.on),['workflow_dispatch']);

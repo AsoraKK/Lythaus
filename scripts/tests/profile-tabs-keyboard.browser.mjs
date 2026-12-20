@@ -16,6 +16,7 @@ try {
       await button(page, 'Open profile tabs').click();
       const group = page.getByRole('group', { name: 'Profile sections' });
       const tabList = group.getByRole('tablist');
+      await tabList.first().waitFor();
       assert.equal(await tabList.count(), 1);
       const tab = name => page.getByRole('tab', { name: new RegExp('^' + name) });
       const panel = page.getByRole('tabpanel');

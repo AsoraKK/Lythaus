@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { Decrypter, Encrypter, identityToRecipient } from 'age-encryption';
+import { source } from './new-core-source.mjs';
+export { source };
 
 const endpoint = 'e5b7ae46e04698f507b7e4b3d4ef1af0.eu.r2.cloudflarestorage.com';
 const bucket = 'lythaus-cutover-recovery-eu';
-export const source = Object.freeze({organization:'lythaus',database:'lythaus-new-core',databaseId:'87dbkhprjh30',branch:'main',branchId:'xwkb9quljkzd',logicalDatabase:'postgres'});
 const maxBytes = 128 * 1024 * 1024;
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const hash = s => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s) && !/^0+$/.test(s);

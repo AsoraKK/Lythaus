@@ -6,7 +6,7 @@ import { APPLICATION_SCHEMAS } from '../ci/product-integrity-schema-contract.mjs
 import { branchQualifiedDatabaseTarget } from '../ci/planetscale-0021-target-identity.mjs';
 import { TARGET } from '../ci/lythaus-new-core-isolation-review.mjs';
 import { verifiedOriginIssuers } from '../ci/lythaus-new-core-admin-inputs.mjs';
-import { source } from './new-core-archive.mjs';
+import { source } from './new-core-source.mjs';
 
 const maxDumpBytes = 80 * 1024 * 1024;
 const verifiedProxy = Symbol('verified PlanetScale peer');
@@ -48,6 +48,15 @@ export function dumpFromSnapshot({pgBin, environment, snapshot, schemas}) {
 // pg_dump imports this snapshot while the verified reader transaction stays open.
 // row_security=off makes PostgreSQL error if it would filter any selected rows.
 export async function readSnapshot(client, {role, branch, database, schemas}, dump, peer) {
+  return inspect(client,{role,branch,database,schemas},dump,peer);
+}
+
+export async function inspectNativeSnapshot(client, {role,branch}, verify) {
+  verifiedOriginIssuers(client.connection.stream,client.host);
+  return inspect(client,{role,branch,database:'postgres',schemas:APPLICATION_SCHEMAS},null,verifiedProxy,verify);
+}
+
+async function inspect(client,{role, branch, database, schemas},dump,peer,verify) {
   await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
   try {
     await client.query("SET LOCAL search_path=pg_catalog; SET LOCAL row_security=off; SET LOCAL TIME ZONE 0");
@@ -81,6 +90,12 @@ export async function readSnapshot(client, {role, branch, database, schemas}, du
         encode(sha256(convert_to(coalesce(string_agg(h,'' ORDER BY h COLLATE "C"),''),'UTF8')),'hex') AS digest
         FROM (SELECT encode(sha256(convert_to(to_jsonb(r)::text,'UTF8')),'hex') AS h FROM ONLY `+row.name+' r) AS hashes');
       tableHashes.push([row.name,aggregate.count,aggregate.digest]);
+    }
+    if (verify) {
+      const facts=await verify(client);
+      requireResult(JSON.stringify(before)===JSON.stringify(await sequences()),'sequence_changed');
+      return {snapshotAt:point.at.toISOString(),walLsn:point.wal,
+        inventorySha256:hash(JSON.stringify({tableHashes,sequences:before})),tables:tableHashes.length,sequences:before.length,facts};
     }
     const bytes = await dump(point.snapshot);
     requireResult(Buffer.isBuffer(bytes) && bytes.length <= maxDumpBytes && bytes.subarray(0,5).toString()==='PGDMP', 'dump_incomplete');
