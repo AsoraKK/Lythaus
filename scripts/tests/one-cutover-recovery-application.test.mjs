@@ -134,6 +134,21 @@ test('real application dispatcher excludes alternate ingress, unapproved address
   let retry=0;entry.queue({retryAll:()=>retry++});assert.equal(retry,1);
 });
 
+test('owner routes cover application writes and keep enrollment and arbitrary delivery inaccessible',()=>{
+  const id=randomUUID();
+  const route=(service,method,path)=>{
+    const origin=service==='public'?'https://app.lythaus.co':'https://admin.lythaus.co';
+    return allowedRoute(service,new Request(origin+'/api/'+path,{method,headers:{origin}}));
+  };
+  for (const [method,path] of [['POST','posts'],['GET','custom-feeds/'+id+'/items'],['PATCH','users/me'],
+    ['POST','posts/'+id+'/reactions'],['DELETE','posts/'+id+'/reactions'],['GET','feed/discover']])
+    assert.ok(route('public',method,path));
+  for (const [method,path] of [['GET','health'],['GET','users/search'],['POST','moderation/cases/'+id+'/decision'],
+    ['GET','appeals/'+id+'/evidence'],['POST','appeals/'+id+'/triage']]) assert.ok(route('admin',method,'admin/'+path));
+  for (const path of ['bootstrap','users','waitlist/'+id+'/invite','users/'+id+'/resend-verification','privacy/legal-holds'])
+    assert.equal(route('admin','POST','admin/'+path),false);
+});
+
 test('scoped mail reserves one effect, rejects stale or wrong recipients and never retries an unknown send',async()=>{
   const {bucket,provider}=make();
   const p={...await provider.authorize('public',version('public'),'signed'),mail:true};

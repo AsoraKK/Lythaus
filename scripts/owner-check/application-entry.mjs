@@ -10,23 +10,27 @@ const services={
 };
 const routes={
   public:{
-    GET:['health','feed','feed/discover','feed/news','news-board','auth/userinfo','users/me','users/me/posts','users/me/comments',
-      'users/me/activity','users/me/region','users/me/retention','reputation/me','reputation/me/ledger','rewards/me','rewards/me/monthly',
+    GET:['feed','feed/discover','feed/news','auth/userinfo','users/me','users/me/posts','users/me/comments',
+      'users/:id','users/:id/follow','activity','users/me/region','users/me/retention','reputation/me','reputation/me/ledger','rewards/me','rewards/me/monthly',
+      'posts/:id/owner-view','comments/:id/owner-view','custom-feeds/:id','custom-feeds/:id/items','storage/usage',
       'privacy/requests','subscription/status','notifications','notifications/preferences','notifications/unread-count','bookmarks',
       'blocks','mutes','follows','custom-feeds','posts/:id','posts/:id/comments','comments/:id','appeals','appeals/:id',
       'appeals/review/queue','appeals/reviewer/assignments','feedback/post/:id','feedback/comment/:id','analytics/activity-consent'],
     POST:['auth/email','auth/email/verify','auth/password/reset/request','auth/password/reset/complete','auth/refresh','auth/logout',
       'posts','posts/:id/comments','comments/:id/replies','appeals','appeals/:id/vote','appeals/:id/recuse','appeals/:id/withdraw',
       'feedback/post/:id/quality','feedback/comment/:id/quality','feedback/post/:id/emotion','feedback/comment/:id/emotion',
-      'flags','content/flags','privacy/requests','bookmarks','users/follow','users/block','users/mute','analytics/activity'],
-    PATCH:['users/me','posts/:id','comments/:id','notifications/preferences'],
-    PUT:['users/me','users/me/region','notifications/preferences','analytics/activity-consent'],
-    DELETE:['posts/:id','comments/:id','bookmarks/:id'],
+      'flags','content/flags','privacy/requests','bookmarks','users/follow','users/block','users/mute','analytics/activity',
+      'posts/:id/reactions','blocks','mutes','custom-feeds','follows','users/:id/follow','notifications/:id/read','notifications/:id/dismiss'],
+    PATCH:['users/me','posts/:id','comments/:id','notifications/preferences','custom-feeds/:id'],
+    PUT:['users/me','users/me/region','notifications/preferences','analytics/activity-consent','posts/:id','comments/:id','custom-feeds/:id'],
+    DELETE:['posts/:id','comments/:id','bookmarks/:id','blocks/:id','mutes/:id','users/:id/follow','follows/:id','posts/:id/reactions','custom-feeds/:id'],
   },
   admin:{
     GET:['health','overview','activity-measurement','account-support/access','privacy/requests','privacy/legal-holds','moderation/cases','audit',
-      'waitlist','users','users/search','users/:id','appeals/pending-adjudication','appeals/community/queue','authenticity/cases'],
-    POST:['waitlist/:id/status','moderation/cases/:id/decision','appeals/:id/adjudications','account-support/lookup'],
+      'auth/summary','email-health','account-support/users/:id/history','waitlist','users','users/search','users/:id',
+      'appeals/pending-adjudication','appeals/community/queue','appeals/:id/evidence','authenticity/cases'],
+    POST:['waitlist/:id/status','moderation/cases/:id/decision','moderation/cases/:id/rereview',
+      'appeals/:id/adjudications','appeals/:id/triage','account-support/lookup'],
   },
   coordinator:{GET:['turnstile','runs/:id','observer']},
   jobs:{GET:['readiness/database-identity'],POST:['readiness/transactional-email-key-compatibility']},
@@ -89,7 +93,7 @@ export function applicationEntry(service,handler,authority,roles) {
         if (request.method!=='GET') {
           const key=headers.get('idempotency-key');
           if (key && !/^[a-zA-Z0-9._:-]{8,180}$/.test(key)) return closed(400);
-          if (!key && !pathname.startsWith('/api/auth/') && request.method==='POST') return closed(400);
+          if (!key && !pathname.startsWith('/api/auth/')) return closed(400);
           if (key) {
             const claim=await checksum(JSON.stringify([permit.epoch,service,request.method,pathname,key]));
             if (!await provider.reserve(permit.stamp,permit.cutoff,'mutation',claim)) return closed(409);
@@ -105,9 +109,7 @@ export function applicationEntry(service,handler,authority,roles) {
             },
           };
         }
-        const target=service==='admin' && pathname==='/api/admin/health'
-          ? new Request('https://admin.lythaus.co/health',{headers}):new Request(request,{headers});
-        const result=await handler.fetch(target,scoped);
+        const result=await handler.fetch(new Request(request,{headers}),scoped);
         if (!await current()) return closed(503);
         const response=new Response(await result.arrayBuffer(),result);
         if (!await current()) return closed(503);

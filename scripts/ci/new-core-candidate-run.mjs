@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { compareAccess } from './new-core-effective-access.mjs';
+import { compareAccess, connectionSnapshot } from './new-core-effective-access.mjs';
 import { pathToFileURL } from 'node:url';
 import pg from 'pg';
 import { githubRead } from './planetscale-native-restore-evidence.mjs';
@@ -68,6 +68,7 @@ async function baseline(env) {
     const r=await db.query(emptySql);
     check(r.rowCount===1 && r.rows[0].empty_and_qualified===true,'credential_dependencies');
     const report=await compareAccess(db);
+    console.log(JSON.stringify({primarySample:await connectionSnapshot(db),continuousExclusionProven:false}));
     const {entries,matrixSha256,rolesMissing,missing,drift,safety}=report;
     console.log(JSON.stringify({entries,matrixSha256,rolesMissing,missing,
       driftCount:drift.length,safetyCount:safety.length}));

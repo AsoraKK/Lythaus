@@ -10,7 +10,7 @@ import pg from 'pg';
 import {recordUserActivityId} from '../../apps/lythaus-admin-api/src/admin-activity.ts';
 import {verifyOwnerReadSession} from '../../apps/lythaus-admin-api/src/owner-check.ts';
 import { restrictedClient } from '../../packages/db/src/restricted-session.ts';
-import { compareAccess } from '../ci/new-core-effective-access.mjs';
+import { compareAccess, connectionSnapshot } from '../ci/new-core-effective-access.mjs';
 import {grant as submitActions,recipient as actionsRecipient} from '../ci/new-core-admin-actions.mjs';
 import {checkSql as actionsCheck,transactionSql as actionsSql,additions} from '../ci/new-core-admin-actions-sql.mjs';
 import {checkSql as waitlistCheck,transactionSql as waitlistSql} from '../ci/new-core-admin-waitlist-sql.mjs';
@@ -314,6 +314,13 @@ test('disposable PG17 rejects drift, rolls back on failed postcondition and acce
       assert.deepEqual(report.missing.filter(([name])=>name==='admin'),[]);
       assert.deepEqual(report.safety,[]);
       assert.deepEqual(report.drift,[]);
+      await admin.query('BEGIN');
+      const sample=await connectionSnapshot(root);
+      assert.equal(sample.clients,2);
+      assert.equal(sample.service_identity,1);
+      assert.equal(sample.privileged_clients,1);
+      assert.equal(sample.open_transactions,1);
+      await admin.query('ROLLBACK');
     } finally {
       await Promise.all([admin,db,root].map(client=>client.end().catch(()=>{})));
       if (started) run('pg_ctl',['-D',data,'-m','fast','-w','stop']);

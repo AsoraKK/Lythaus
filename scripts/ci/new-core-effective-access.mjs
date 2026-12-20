@@ -46,6 +46,32 @@ matrix AS (
 SELECT service,kind,object,op,actual,reviewed FROM matrix
 WHERE actual OR reviewed OR (kind='schema' AND op='USAGE') ORDER BY service,kind,object,op`;
 
+export async function connectionSnapshot(client) {
+  const {rows:[summary]}=await client.query(`WITH sessions AS (
+    SELECT a.state, a.wait_event_type, a.xact_start, a.usename=ANY($1::name[]) AS pooled_identity,
+      a.client_addr IS NULL OR a.state IS NULL AS incomplete,
+      r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication OR r.rolbypassrls
+        OR r.rolname IN ('postgres','lythaus_migrations') AS privileged
+    FROM pg_catalog.pg_stat_activity a LEFT JOIN pg_catalog.pg_roles r ON r.oid=a.usesysid
+    WHERE a.pid<>pg_backend_pid() AND a.datname=current_database() AND a.backend_type='client backend'
+  )
+  SELECT clock_timestamp() AS observed, pg_postmaster_start_time() AS boot,
+    (SELECT stats_reset FROM pg_stat_database WHERE datname=current_database()) AS reset,
+    current_setting('max_connections')::int AS maximum,
+    current_setting('superuser_reserved_connections')::int + current_setting('reserved_connections')::int AS reserved,
+    count(*)::int AS clients, count(*) FILTER(WHERE pooled_identity)::int AS service_identity,
+    count(*) FILTER(WHERE pooled_identity IS NOT TRUE)::int AS other_clients,
+    count(*) FILTER(WHERE privileged)::int AS privileged_clients,
+    count(*) FILTER(WHERE incomplete)::int AS incomplete_clients,
+    count(*) FILTER(WHERE state='active')::int AS active,
+    count(*) FILTER(WHERE state='idle')::int AS idle,
+    count(*) FILTER(WHERE wait_event_type='Lock')::int AS lock_waiters,
+    count(*) FILTER(WHERE xact_start IS NOT NULL)::int AS open_transactions,
+    (SELECT count(*)::int FROM pg_prepared_xacts WHERE database=current_database()) AS prepared
+  FROM sessions`,[Object.values(capacityLogins())]);
+  return summary;
+}
+
 export async function compareAccess(client) {
   const logins=capacityLogins();
   const subjects=Object.entries(groups).map(([service,grp])=>({service,grp,login:logins[service]}));
