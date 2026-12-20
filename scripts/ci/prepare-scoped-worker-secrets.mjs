@@ -1,10 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import pg from 'pg';
 import { assertOwnerTestingScopedKeys } from './verify-owner-testing-auth-scope.mjs';
-
-const { Client } = pg;
 
 export const TRANSACTIONAL_EMAIL_KEY = 'TRANSACTIONAL_EMAIL_ENCRYPTION_KEY_V1';
 export const ACCEPTANCE_STATE_KEY = 'AUTH_ACCEPTANCE_STATE_ENCRYPTION_KEY_V1';
@@ -64,6 +61,9 @@ export function assertBootstrapLedgerPreconditions(counts, lifecycle) {
 async function readBootstrapLedgerCounts() {
   const databaseUrl = process.env.PLANETSCALE_SCHEMA_READ_DATABASE_URL ?? '';
   if (!databaseUrl) throw new Error('PLANETSCALE_SCHEMA_READ_DATABASE_URL is required for scoped-key bootstrap');
+  const { auditRoles } = await import('../planetscale/new-core-audit-production-contract.mjs');
+  auditRoles(databaseUrl, process.env.PSCALE_ROLE_IDENTIFIERS);
+  const { default: { Client } } = await import('pg');
   const connection = new URL(databaseUrl);
   if (connection.searchParams.get('sslmode') !== 'verify-full') {
     throw new Error('scoped-key bootstrap requires PlanetScale sslmode=verify-full');
@@ -103,7 +103,6 @@ export function buildScopedSecretPayloads({
   base,
   turnstile = {},
   coordinatorManaged = true,
-  lifecycleReadToken = '',
   acceptanceEmailBase = '',
   acceptanceSecondaryEmailBase = '',
   transactionalEmailKey = '',
@@ -114,17 +113,22 @@ export function buildScopedSecretPayloads({
   if (Object.prototype.hasOwnProperty.call(base, 'CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN')) {
     throw new Error('lifecycle observer credential must not be included in base runtime secret payload');
   }
+  if (Object.keys(base).some(name => !['DATABASE_READINESS_TOKEN', 'CLOUDFLARE_ACCOUNT_ID'].includes(name))
+    || Object.keys(turnstile).some(name => name !== 'TURNSTILE_SECRET_KEY')) {
+    throw new Error('unexpected shared or Turnstile credential');
+  }
 
   const publicSecrets = { ...base, ...turnstile };
   const jobsSecrets = { ...base };
   const coordinatorSecrets = { ...base };
   if (coordinatorManaged) {
-    if (!lifecycleReadToken) throw new Error('CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN is required');
     if (!acceptanceEmailBase) throw new Error('AUTH_ACCEPTANCE_EMAIL_BASE is required');
     if (!acceptanceSecondaryEmailBase) throw new Error('AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE is required');
+    if (acceptanceEmailBase.trim().toLowerCase() === acceptanceSecondaryEmailBase.trim().toLowerCase()) {
+      throw new Error('distinct acceptance mailboxes are required');
+    }
     coordinatorSecrets.AUTH_ACCEPTANCE_EMAIL_BASE = acceptanceEmailBase;
     coordinatorSecrets.AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE = acceptanceSecondaryEmailBase;
-    coordinatorSecrets.CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN = lifecycleReadToken;
   }
   if (transactionalEmailKey) {
     publicSecrets[TRANSACTIONAL_EMAIL_KEY] = transactionalEmailKey;
@@ -160,7 +164,6 @@ async function main() {
     base,
     turnstile,
     coordinatorManaged,
-    lifecycleReadToken: coordinatorManaged ? requiredEnvironment('CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN') : '',
     acceptanceEmailBase: coordinatorManaged ? requiredEnvironment('AUTH_ACCEPTANCE_EMAIL_BASE') : '',
     acceptanceSecondaryEmailBase: coordinatorManaged ? requiredEnvironment('AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE') : '',
     transactionalEmailKey: lifecycle.transactionalEmail.action === 'bootstrap' ? randomBytes(32).toString('base64') : '',

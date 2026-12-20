@@ -3,6 +3,11 @@ name: Production auth incident audit
 on:
   workflow_dispatch:
     inputs:
+      lifecycle_only:
+        description: 'Only check the email lifecycle queue and subscription. No SQL, delivery or authentication acceptance.'
+        type: boolean
+        default: false
+        required: false
       send_probe:
         description: 'Explicitly approve sending one entitlement probe to the dedicated acceptance mailbox'
         type: boolean
@@ -18,7 +23,7 @@ concurrency:
 
 jobs:
   audit:
-    if: github.ref == 'refs/heads/main' && github.ref_protected
+    if: github.ref == 'refs/heads/main' && github.ref_protected && !inputs.lifecycle_only
     name: Audit production signup and email delivery
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -112,3 +117,31 @@ jobs:
             echo 'Production auth remains NO-GO: incident evidence did not pass all gates.' >&2
             exit 1
           }
+
+  lifecycle:
+    if: github.ref == 'refs/heads/main' && github.ref_protected && inputs.lifecycle_only
+    name: Read Cloudflare email lifecycle metadata only
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Reject a simultaneous request to send mail
+        if: inputs.send_probe
+        run: exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22'
+      - name: Verify the existing queue and all required subscription events
+        env:
+          CLOUDFLARE_ACCOUNT_ID: e5b7ae46e04698f507b7e4b3d4ef1af0
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          import { lifecycleSubscription } from './scripts/ci/observe-auth-email-lifecycle.mjs';
+          const { observedAt, events } = await lifecycleSubscription(process.env);
+          console.log(JSON.stringify({ scope: 'lifecycle_metadata_only', observedAt, eventCount: events.length }));
+          JS

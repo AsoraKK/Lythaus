@@ -16,6 +16,31 @@ const ADMIN_REQUIRED = Object.freeze(['ACCESS_SUBJECT_HMAC_KEY', 'PII_ENCRYPTION
 const JOBS_FORBIDDEN = Object.freeze(['PII_ENCRYPTION_KEY_V1', 'PII_HMAC_KEY_V1']);
 const COORDINATOR_FORBIDDEN = Object.freeze(['PII_ENCRYPTION_KEY_V1', 'PII_HMAC_KEY_V1', 'ACCESS_SUBJECT_HMAC_KEY']);
 
+const common = ['CLOUDFLARE_ACCOUNT_ID', 'DATABASE_READINESS_TOKEN'];
+const requiredByWorker = new Map([
+  ['lythaus-public-api-development', [...common, ...PUBLIC_REQUIRED, 'TURNSTILE_SECRET_KEY']],
+  ['lythaus-admin-api-development', [...common, ...ADMIN_REQUIRED]],
+  ['lythaus-jobs-development', [...common, TRANSACTIONAL_EMAIL_KEY]],
+  ['lythaus-auth-acceptance-coordinator-development', [...common, ACCEPTANCE_STATE_KEY,
+    'AUTH_ACCEPTANCE_EMAIL_BASE', 'AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE']],
+]);
+const managed = new Set([...Array.from(requiredByWorker.values()).flat(), 'CLOUDFLARE_API_TOKEN',
+  'PLANETSCALE_API_TOKEN', 'CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN', 'GOOGLE_CLIENT_SECRET', 'OWNER_PIN']);
+
+export function verifyVersionCredentials(worker, bindings) {
+  const requiredNames = requiredByWorker.get(worker);
+  if (!requiredNames || !Array.isArray(bindings)) throw new Error('invalid_worker_credential_target');
+  const remaining = new Set(requiredNames);
+  for (const binding of bindings) {
+    if (worker === 'lythaus-public-api-development' && binding.name === 'EMAIL_PROVIDER_TOKEN') {
+      throw new Error('obsolete_public_mail_credential');
+    }
+    if (!managed.has(binding.name)) continue;
+    if (binding.type !== 'secret_text' || !remaining.delete(binding.name)) throw new Error('invalid_worker_credential_scope');
+  }
+  if (remaining.size) throw new Error('missing_worker_credentials ' + [...remaining].join(','));
+}
+
 function required(name) {
   const value = process.env[name] ?? '';
   if (!value) throw new Error(`${name} is required`);

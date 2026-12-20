@@ -82,6 +82,8 @@ jobs:
           RELEASE_SHA: ${{ inputs.release_sha }}
           ADR003_API_BASE_URL: ${{ inputs.api_base_url }}
           ADR003_AUTH_ACCEPTANCE_EVIDENCE_SOURCE: protected_probe
+          CLOUDFLARE_ACCOUNT_ID: e5b7ae46e04698f507b7e4b3d4ef1af0
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           ADR003_AUTH_ACCEPTANCE_EVIDENCE_URL: https://admin.lythaus.co/api/admin/production-auth-acceptance/observer
           ADR003_AUTH_ACCEPTANCE_EVIDENCE_PATH: ${{ runner.temp }}/adr003-auth-acceptance-observation.json
           ADR003_ACCEPTANCE_RUN_ID: ${{ inputs.acceptance_run_id }}

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { newCoreReleaseSchemaContract } from './product-integrity-schema-contract.mjs';
+import { verifyVersionCredentials } from './verify-scoped-worker-secret-bindings.mjs';
 
 const account = 'e5b7ae46e04698f507b7e4b3d4ef1af0';
 const privacy = 'b24857faaf624f139d87ffdec0ab71d8';
@@ -91,6 +92,8 @@ export function checkConfig(read = path => readFileSync(path, 'utf8')) {
   const files = [
     'AGENTS.md',
     'scripts/ci/new-core-verifier-env.mjs',
+    'scripts/ci/prepare-scoped-worker-secrets.mjs',
+    'scripts/ci/verify-scoped-worker-secret-bindings.mjs',
     'scripts/ci/prepare-subject-diagnostic-policy.mjs',
     'infrastructure/cloudflare/native-hyperdrive-production.json',
     'infrastructure/lythaus-resource-registry.json',
@@ -159,13 +162,20 @@ async function verifyAdminLineage(worker, id, env, request) {
 }
 
 export async function verifyVersions(worker, specs, env = process.env, request = fetch) {
-  const expected = approved.get(worker);
-  if (!expected || !specs.length) throw new Error('unqualified_worker_or_version');
-  if (env.CLOUDFLARE_ACCOUNT_ID !== account || !env.CLOUDFLARE_API_TOKEN) throw new Error('account_unverified');
-  for (const spec of specs) {
+  const ids = specs.map(spec => {
     const match = /^([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})@\d+(?:\.\d+)?$/.exec(spec);
     if (!match) throw new Error('invalid_version_spec');
-    const id = match[1];
+    return match[1];
+  });
+  await verifyImmutableVersions(worker, ids, env, request);
+}
+
+async function verifyImmutableVersions(worker, ids, env, request) {
+  const expected = approved.get(worker);
+  if (!expected || !ids.length) throw new Error('unqualified_worker_or_version');
+  if (env.CLOUDFLARE_ACCOUNT_ID !== account || !env.CLOUDFLARE_API_TOKEN) throw new Error('account_unverified');
+  for (const id of ids) {
+    if (typeof id !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)) throw new Error('invalid_version_spec');
     const url = 'https://api.cloudflare.com/client/v4/accounts/' + account + '/workers/scripts/' + worker + '/versions/' + id;
     const envelope = await readCloudflare(url, env, request);
     const bindings = envelope?.result?.resources?.bindings;
@@ -186,6 +196,34 @@ export async function verifyVersions(worker, specs, env = process.env, request =
     }
     if (remaining.size) throw new Error('missing_database_binding');
     if (worker === 'lythaus-admin-api-development') await verifyAdminLineage(worker, id, env, request);
+    verifyVersionCredentials(worker, bindings);
+  }
+}
+
+export async function verifyResolvedVersions(env = process.env, request = fetch) {
+  const workers = {
+    PUBLIC: 'lythaus-public-api-development',
+    ADMIN: 'lythaus-admin-api-development',
+    JOBS: 'lythaus-jobs-development',
+    COORDINATOR: 'lythaus-auth-acceptance-coordinator-development',
+  };
+  for (const [prefix, worker] of Object.entries(workers)) {
+    const status = env[prefix + '_WORKER_STATUS'];
+    const id = env[prefix + '_WORKER_VERSION_ID'];
+    if (prefix === 'COORDINATOR' && env.OWNER_TESTING_DEPLOYMENT === 'true'
+      && env.OWNER_TESTING_SUBJECT_DIAGNOSTIC === 'false') {
+      if (status !== 'DEFERRED_OWNER_TEST' || id !== '') throw new Error('unexpected_owner_coordinator');
+      continue;
+    }
+    let ids;
+    if (status === 'NEW_CANDIDATE') ids = [id];
+    else if (status === 'REUSED_PRODUCTION') {
+      try { ids = JSON.parse(env[prefix + '_REUSED_PRODUCTION_VERSION_IDS_JSON']); }
+      catch { throw new Error('invalid_reused_versions'); }
+      if (!Array.isArray(ids) || !ids.includes(id) || new Set(ids).size !== ids.length
+        || ids.some(value => typeof value !== 'string')) throw new Error('invalid_reused_versions');
+    } else throw new Error('unresolved_worker_status');
+    await verifyImmutableVersions(worker, ids, env, request);
   }
 }
 
@@ -193,6 +231,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const [mode, ...specs] = process.argv.slice(2);
   try {
     if (mode === 'manifest' && !specs.length) checkManifest();
+    else if (mode === 'resolved' && !specs.length) await verifyResolvedVersions();
     else if (mode === 'staging' && !specs.length) {
       for (const config of stagingConfigs()) {
         console.log(JSON.stringify({ worker: config.name, bindings: config.hyperdrive, activationAuthorized: false }));

@@ -21,7 +21,11 @@ test('stable coordinator binds the certified release and candidate source separa
   assert.match(coordinator, /loadRun\(env, id, false\)/);
   assert.match(coordinator, /Cloudflare-Workers-Version-Overrides/);
   assert.match(coordinator, /candidate_version_response_mismatch/);
-  assert.match(coordinator, /requiredSecret\(env, 'CLOUDFLARE_ACCOUNT_ID'\)/);
+  assert.match(coordinator, /status: 'PROVIDER_CHECK_REQUIRED'/);
+  assert.doesNotMatch(coordinator, /CLOUDFLARE_(?:EMAIL_LIFECYCLE_READ|API)_TOKEN/);
+  const observer = fs.readFileSync('scripts/ci/observe-auth-email-lifecycle.mjs', 'utf8');
+  assert.match(observer, /env\.CLOUDFLARE_ACCOUNT_ID !== ACCOUNT/);
+  assert.match(observer, /const ACCOUNT = 'e5b7ae46e04698f507b7e4b3d4ef1af0'/);
   assert.match(migration, /release_sha text NOT NULL CHECK \(release_sha ~ '\^\[0-9a-f\]\{40\}\$'\)/);
   assert.match(migration, /expires_at timestamptz NOT NULL/);
   assert.match(migration, /production_auth_acceptance_active_candidate_uidx/);

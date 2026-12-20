@@ -54,8 +54,6 @@ interface AcceptanceContextPayload {
 }
 
 const RUN_TTL_MS = 45 * 60 * 1000;
-const REQUIRED_EVENTS = ['message.delivered', 'message.deferred', 'message.bounced', 'message.failed', 'message.rejected', 'message.complained'];
-const LIFECYCLE_QUEUE = 'lythaus-email-lifecycle-dev';
 const ACCEPTANCE_COMPONENTS = ['public', 'admin', 'jobs', 'coordinator'] as const;
 const ACCEPTANCE_WORKERS: Record<(typeof ACCEPTANCE_COMPONENTS)[number], string> = {
   public: 'lythaus-public-api-development',
@@ -829,29 +827,6 @@ function opaqueReferenceFromDigest(value: string): string {
   return `pmid-${value.replace(/[^a-f0-9]/gi, '').slice(0, 36)}`;
 }
 
-async function lifecycleSubscription(env: Env): Promise<{ source: string; domain: string; status: string; events: string[]; observedAt: string }> {
-  const accountId = requiredSecret(env, 'CLOUDFLARE_ACCOUNT_ID');
-  const token = requiredSecret(env, 'CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN');
-  const call = async (path: string): Promise<unknown[]> => {
-    const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}${path}`, { headers: { authorization: `Bearer ${token}` }, redirect: 'manual', signal: AbortSignal.timeout(15_000) });
-    const body = await response.json().catch(() => null) as { success?: boolean; result?: unknown } | null;
-    if (!response.ok || body?.success !== true || !Array.isArray(body.result)) throw new Error('cloudflare_lifecycle_observation_unavailable');
-    return body.result;
-  };
-  const queues = await call('/queues?per_page=100');
-  const queue = queues.filter((entry) => (entry as { queue_name?: string; name?: string }).queue_name === LIFECYCLE_QUEUE || (entry as { name?: string }).name === LIFECYCLE_QUEUE);
-  const queueId = (queue[0] as { queue_id?: string; id?: string } | undefined)?.queue_id ?? (queue[0] as { id?: string } | undefined)?.id;
-  if (queue.length !== 1 || !queueId) throw new Error('cloudflare_lifecycle_queue_ambiguous');
-  const subscriptions = await call('/event_subscriptions/subscriptions?per_page=100');
-  const matches = subscriptions.filter((entry) => {
-    const value = entry as { destination?: { queue_id?: string }; source?: { type?: string; domain?: string; sending_domain?: string }; enabled?: boolean; events?: unknown[] };
-    return value.destination?.queue_id === queueId && value.source?.type === 'email.sending' && (value.source.domain ?? value.source.sending_domain) === 'mail.lythaus.co';
-  });
-  const subscription = matches[0] as { enabled?: boolean; events?: unknown[] } | undefined;
-  const events = Array.isArray(subscription?.events) ? subscription!.events.filter((event): event is string => typeof event === 'string').sort() : [];
-  if (matches.length !== 1 || subscription?.enabled !== true || JSON.stringify(events) !== JSON.stringify([...REQUIRED_EVENTS].sort())) throw new Error('cloudflare_lifecycle_subscription_drift');
-  return { source: 'cloudflare_email_sending_queue_subscription_observation', domain: 'mail.lythaus.co', status: 'enabled', events: events.map(event => event.replace(/^message\./, '')), observedAt: new Date().toISOString() };
-}
 
 async function observer(request: Request, env: Env): Promise<Response> {
   await requireKeeper(request, env);
@@ -994,9 +969,8 @@ async function observer(request: Request, env: Env): Promise<Response> {
        FROM system.acceptance_mail_observations
       WHERE correlation_id = $1 AND challenge_id = ANY($2::uuid[]) AND created_at >= $3::timestamptz AND created_at <= now()
       GROUP BY purpose, state, provider, provider_error_category`, [run.id, summaryChallengeIds, asIso(run.candidate_staged_at)!]);
-  const lifecycle = await lifecycleSubscription(env);
   const evidence = {
-    formatVersion: 'lythaus-real-email-acceptance-v3', source: 'runtime_observation', status: 'PASSED', releaseSha: run.release_sha, acceptanceRunId: run.id, candidate, candidateDependencies: dependencies, lifecycleSubscription: lifecycle, mailboxProviders,
+    formatVersion: 'lythaus-real-email-acceptance-v3', source: 'runtime_observation', status: 'PROVIDER_CHECK_REQUIRED', releaseSha: run.release_sha, acceptanceRunId: run.id, candidate, candidateDependencies: dependencies, mailboxProviders,
     outboxSummary: { source: 'read_only_database_query', lifecycleSource: 'authenticated_lifecycle_handler', capturedAt: new Date().toISOString(), rows: summaryRows.rows.map((row) => ({ purpose: row.purpose, state: row.state, provider: row.provider, providerErrorCategory: row.provider_error_category, rowCount: Number(row.row_count), providerMessageIdCount: Number(row.provider_message_id_count), distinctProviderMessageIdCount: Number(row.distinct_provider_message_id_count), acceptedCount: Number(row.accepted_count), deliveredCount: Number(row.delivered_count) })) },
     acceptanceAccount: { class: 'production_acceptance', createdAt: asIso(primary.rows[0].created_at), metricIsolation: 'excluded' },
     turnstile: { status: 'verified', observedAt: asIso(run.turnstile_verified_at), hostname: run.turnstile_hostname, action: run.turnstile_action },

@@ -26,6 +26,40 @@ retiring secrets. The repository test checks their dispatch-only shape.
 It cannot establish live enablement. The disposable CI cluster name is a
 fixture and must never supply a production branch ID.
 
+## Credential checks before owner testing
+
+For a protected metadata check while writers are fenced, run Production auth
+incident audit on the reviewed main commit with `lifecycle_only=true` and
+`send_probe=false`. Review the single production job for that commit. It
+uses the same two Cloudflare reads as acceptance, without SQL or mail. The
+result cannot certify registration, delivery or consumer readiness.
+
+The protected GitHub acceptance collector uses the existing
+`CLOUDFLARE_API_TOKEN` for [queue metadata](https://developers.cloudflare.com/api/queues/methods/list/)
+and [event subscriptions](https://developers.cloudflare.com/api/queues/subscriptions/methods/list/).
+The coordinator returns the observed mailbox, account and session results
+with status `PROVIDER_CHECK_REQUIRED`. Only the protected collector can finish
+that observation. It binds the release and run, reads the provider directly
+and verifies the complete evidence against the candidate. A missing or
+ambiguous subscription blocks the run. There is no second token to create.
+Keep Cloudflare API tokens out of all Worker versions, including the coordinator.
+
+The protected deployment resolves the actual version IDs and runs
+`node scripts/ci/new-core-release-guard.mjs resolved` before staging or
+resuming acceptance. The guard checks the managed credential names, types,
+Worker scope and database bindings on each immutable version. An ordinary
+owner deployment must still defer the coordinator. Both test mailboxes
+belong only on a managed coordinator. Verify provider independence during
+mail acceptance. Remove obsolete public mail and login credentials from
+replacement versions. Preserve the enrolled Admin subject key and closed
+enrollment. Supply the same fresh field key to Public and Admin using the
+separately approved rotation procedure. No other Worker receives that key.
+
+A binding name cannot establish a token's permissions, prove secret rotation
+or prove key equality. Require scoped provider readback, application round
+trips and revocation evidence before attesting completion. Keep the source
+isolated and the credential completion variable false until then.
+
 Staging, release checks and the production account audit derive the destination
 identity from the approved 22-migration prefix and the six reviewed coordinator
 views. Keep the migration-only inventory of 103 relations separate. The

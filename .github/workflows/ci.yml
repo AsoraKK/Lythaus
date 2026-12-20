@@ -484,7 +484,21 @@ jobs:
       - name: Pin OpenAPI generator version
         env:
           OPENAPI_GENERATOR_CLI_SEARCH_URL: DEFAULT
-        run: npx openapi-generator-cli version-manager set 7.7.0
+          GENERATOR_SHA256: 3a757276c31d249a4f06a14651b1ff1f1a5cf46e110a70adcc4a6a2834f85561
+        run: |
+          set -euo pipefail
+          version=7.7.0
+          test "$(jq -r '."generator-cli".version' openapitools.json)" = "$version"
+          artifact="org/openapitools/openapi-generator-cli/$version/openapi-generator-cli-$version.jar"
+          jar="$RUNNER_TEMP/openapi-generator.jar"
+          download() {
+            curl --fail --silent --show-error --connect-timeout 15 --max-time 90 \
+              "https://$1/maven2/$artifact" --output "$jar"
+          }
+          download repo1.maven.org || download maven-central.storage-download.googleapis.com
+          echo "$GENERATOR_SHA256  $jar" | sha256sum --check --strict
+          install -D -m 0644 "$jar" "node_modules/@openapitools/openapi-generator-cli/versions/$version.jar"
+          npx openapi-generator-cli version-manager set 7.7.0
       - run: npm run openapi:gen:dart
       - run: npm run openapi:check:dart
       - run: npm run openapi:test:dart

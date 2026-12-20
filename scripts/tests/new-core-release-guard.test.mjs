@@ -6,7 +6,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { expectedOrigin } from '../ci/new-core-admin-hyperdrive-inventory.mjs';
 import { capacityLogins } from '../ci/new-core-physical-capacity-budget.mjs';
-import { assertClean, checkConfig, checkManifest, stagingConfigs, verifyVersions } from '../ci/new-core-release-guard.mjs';
+import { assertClean, checkConfig, checkManifest, stagingConfigs, verifyResolvedVersions, verifyVersions } from '../ci/new-core-release-guard.mjs';
 
 const worker = 'lythaus-public-api-development';
 const coordinator = 'lythaus-auth-acceptance-coordinator-development';
@@ -15,6 +15,18 @@ const env = { CLOUDFLARE_ACCOUNT_ID: 'e5b7ae46e04698f507b7e4b3d4ef1af0', CLOUDFL
 const version = '00000000-0000-0000-0000-000000000001';
 const good = { name: 'DB_APP_FRESH', type: 'hyperdrive', id: 'ef74d89767024f0db38d0e8f2d0f4fcf' };
 const old = { ...good, id: '3e59f07db51345aa896333ca861d1adf' };
+const jobs = 'lythaus-jobs-development';
+const secretBindings = name => [
+  'DATABASE_READINESS_TOKEN', 'CLOUDFLARE_ACCOUNT_ID',
+  ...({
+    [worker]: ['AUTH_PASSWORD_PEPPER_V1', 'PII_ENCRYPTION_KEY_V1', 'PII_HMAC_KEY_V1', 'TURNSTILE_SECRET_KEY',
+      'JWT_KEY_ID', 'JWT_PUBLIC_JWKS', 'JWT_PRIVATE_KEY', 'TRANSACTIONAL_EMAIL_ENCRYPTION_KEY_V1'],
+    [admin]: ['ACCESS_SUBJECT_HMAC_KEY', 'PII_ENCRYPTION_KEY_V1'],
+    [jobs]: ['TRANSACTIONAL_EMAIL_ENCRYPTION_KEY_V1'],
+    [coordinator]: ['AUTH_ACCEPTANCE_STATE_ENCRYPTION_KEY_V1', 'AUTH_ACCEPTANCE_EMAIL_BASE',
+      'AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE'],
+  })[name],
+].map(key => ({ name: key, type: 'secret_text' }));
 const reply = (bindings, id = version) => async () => ({
   ok: true, json: async () => ({ success: true, result: { id, resources: { bindings } } }),
 });
@@ -124,9 +136,21 @@ test('protected acceptance and diagnostic jobs reject retired selectors and keep
     'native-worker-readiness-diagnostic', 'admin-runtime-target-pass-fail', 'production-auth-incident-audit']) {
     const file = '.github/workflows/' + name + '.yml';
     const raw = readFileSync(file, 'utf8');
-    const [job] = Object.values(YAML.parse(raw).jobs);
+    const [job, lifecycle] = Object.values(YAML.parse(raw).jobs);
     assert.equal(job.environment, 'production');
-    assert.equal(job.if, "github.ref == 'refs/heads/main' && github.ref_protected");
+    const protectedMain = "github.ref == 'refs/heads/main' && github.ref_protected";
+    if (name === 'production-auth-incident-audit') {
+      assert.equal(job.if, protectedMain + ' && !inputs.lifecycle_only');
+      assert.equal(lifecycle.if, protectedMain + ' && inputs.lifecycle_only');
+      assert.equal(lifecycle.environment, 'production');
+      assert.equal(lifecycle.steps[0].if, 'inputs.send_probe');
+      assert.equal(lifecycle.steps[0].run, 'exit 1');
+      assert.deepEqual(JSON.stringify(lifecycle).match(/secrets\.\w+/g), ['secrets.CLOUDFLARE_API_TOKEN']);
+      assert.match(lifecycle.steps.at(-1).run, /await lifecycleSubscription\(process.env\)/);
+      assert.doesNotMatch(JSON.stringify(lifecycle), /send\/|npm ci|database_url|acceptance_run_id/i);
+    } else {
+      assert.equal(job.if, protectedMain);
+    }
     assert.match(raw, /secrets\.LYTHAUS_NEW_CORE_VERIFIER_DATABASE_URL/);
     assert.throws(() => checkConfig(path => path === file ? 'secrets.PSCALE_ROLE_IDENTIFIERS' : readFileSync(path, 'utf8')),
       new RegExp(name));
@@ -170,7 +194,7 @@ test('active inputs reject historical identities even when copied from receipts'
 
 test('only exact New-Core bindings on the requested Worker version are allowed', async () => {
   const verify = (read, name = worker) => verifyVersions(name, [version + '@100'], env, read);
-  await verify(reply([good]));
+  await verify(reply([good, ...secretBindings(worker)]));
   for (const bindings of [[], [old], [good, old], [good, good], [{ ...good, id: 'unknown' }],
     [good, { name: 'DATABASE_URL', type: 'secret_text' }], [good, { name: 'EXTRA', type: 'hyperdrive' }]]) {
     await assert.rejects(verify(reply(bindings)));
@@ -191,7 +215,7 @@ function enrolledAdmin(bindings, change = () => {}) {
   const candidate = {id:version,bindings:[...bindings,key,{name:'PII_ENCRYPTION_KEY_V1',type:'secret_text'}]};
   change(current,anchor,candidate);
   return async url => {
-    if (url.includes('/workers/scripts/')) return reply(bindings)();
+    if (url.includes('/workers/scripts/')) return reply([...bindings, ...secretBindings(admin)])();
     const root = 'https://api.cloudflare.com/client/v4/accounts/' + env.CLOUDFLARE_ACCOUNT_ID + '/workers/workers/' + physical;
     const result = new Map([[root,current],[root+'/versions/'+parent,anchor],[root+'/versions/'+version,candidate]]).get(url);
     return {ok:true,json:async()=>({success:true,result})};
@@ -223,7 +247,7 @@ test('the proposed destination matches all six immutable binding assignments', a
   assert.notEqual(workers[admin].DB_ADMIN_FRESH, workers[coordinator].DB_ADMIN_FRESH);
   for (const [name, assignments] of Object.entries(workers)) {
     const bindings = Object.entries(assignments).map(([name, id]) => ({ name, id, type: 'hyperdrive' }));
-    await verifyVersions(name, [version + '@100'], env, name === admin ? enrolledAdmin(bindings) : reply(bindings));
+    await verifyVersions(name, [version + '@100'], env, name === admin ? enrolledAdmin(bindings) : reply([...bindings, ...secretBindings(name)]));
     for (const binding of bindings) {
       const incomplete = bindings.filter(item => item !== binding);
       await assert.rejects(verifyVersions(name, [version + '@100'], env, reply(incomplete)), /missing_database_binding/);
@@ -235,6 +259,75 @@ test('the proposed destination matches all six immutable binding assignments', a
   await assert.rejects(verifyVersions(coordinator, [version + '@100'], env, reply([
     { name: 'DB_ADMIN_FRESH', type: 'hyperdrive', id: workers[admin].DB_ADMIN_FRESH },
   ])), /unexpected_database_binding/);
+});
+
+test('candidate credentials are checked on the requested immutable version even at zero traffic', async () => {
+  for (const [name, assignments] of Object.entries(checkManifest().workers)) {
+    const db = Object.entries(assignments).map(([binding, id]) => ({ name: binding, id, type: 'hyperdrive' }));
+    const credentials = secretBindings(name);
+    const check = async list => {
+      const read = async url => url.includes('/workers/scripts/')
+        ? reply([...db, ...list])() : enrolledAdmin(db)(url);
+      return verifyVersions(name, [version + '@0'], env, read);
+    };
+    await check(credentials);
+    for (const key of credentials) {
+      const partial = credentials.filter(entry => entry !== key);
+      await assert.rejects(check(partial), /missing_worker_credentials/);
+      await assert.rejects(check([...partial, { ...key, type: 'plain_text' }]), /invalid_worker_credential_scope/);
+      await assert.rejects(check([...credentials, key]), /invalid_worker_credential_scope/);
+    }
+    const other = [worker, admin, jobs, coordinator].flatMap(secretBindings)
+      .filter(item => !credentials.some(entry => entry.name === item.name));
+    for (const key of [...other, ...['CLOUDFLARE_API_TOKEN', 'PLANETSCALE_API_TOKEN', 'CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN', 'OWNER_PIN', 'GOOGLE_CLIENT_SECRET']
+      .map(key => ({ name: key, type: 'secret_text' }))]) {
+      await assert.rejects(check([...credentials, key]), /invalid_worker_credential_scope/);
+    }
+  }
+  await assert.rejects(verifyVersions(worker, [version + '@100'], env, reply([good, ...secretBindings(worker),
+    { name: 'EMAIL_PROVIDER_TOKEN', type: 'secret_text' }])), /obsolete_public_mail_credential/);
+});
+
+test('resuming verifies candidates and every reused version before any probe', async () => {
+  const second = version.slice(0, -1) + '2';
+  const candidate = { ...env, OWNER_TESTING_DEPLOYMENT: 'false', OWNER_TESTING_SUBJECT_DIAGNOSTIC: 'false' };
+  for (const prefix of ['PUBLIC', 'ADMIN', 'JOBS', 'COORDINATOR']) {
+    candidate[prefix + '_WORKER_VERSION_ID'] = version;
+    candidate[prefix + '_WORKER_STATUS'] = 'NEW_CANDIDATE';
+  }
+  candidate.JOBS_WORKER_STATUS = 'REUSED_PRODUCTION';
+  candidate.JOBS_REUSED_PRODUCTION_VERSION_IDS_JSON = JSON.stringify([version, second]);
+  const calls = [];
+  const assignments = checkManifest().workers;
+  const db = name => Object.entries(assignments[name]).map(([name, id]) => ({ name, id, type: 'hyperdrive' }));
+  const read = async url => {
+    const match = url.match(/\/workers\/scripts\/([^/]+)\/versions\/([^/]+)$/);
+    if (!match) return enrolledAdmin(db(admin))(url);
+    const [, name, id] = match;
+    calls.push(name + '/' + id);
+    return reply([...db(name), ...secretBindings(name)], id)();
+  };
+  await verifyResolvedVersions(candidate, read);
+  assert.deepEqual(calls, [worker, admin, jobs, jobs, coordinator].map((name, i) => name + '/' + (i === 3 ? second : version)));
+  await assert.rejects(verifyResolvedVersions(candidate, url => url.endsWith(second)
+    ? reply(db(jobs), second)() : read(url)), /missing_worker_credentials/);
+  for (const raw of ['bad', '[]', JSON.stringify([second]), JSON.stringify([version, version])]) {
+    await assert.rejects(verifyResolvedVersions({ ...candidate, JOBS_REUSED_PRODUCTION_VERSION_IDS_JSON: raw }, read),
+      { message: 'invalid_reused_versions' });
+  }
+  const deferred = { ...candidate, COORDINATOR_WORKER_STATUS: 'DEFERRED_OWNER_TEST', COORDINATOR_WORKER_VERSION_ID: '' };
+  await assert.rejects(verifyResolvedVersions(deferred, read), /unresolved_worker_status/);
+  await assert.rejects(verifyResolvedVersions({ ...candidate, OWNER_TESTING_DEPLOYMENT: 'true' }, read), /unexpected_owner_coordinator/);
+  calls.length = 0;
+  await verifyResolvedVersions({ ...deferred, OWNER_TESTING_DEPLOYMENT: 'true' }, read);
+  assert.equal(calls.some(call => call.startsWith(coordinator)), false);
+  const jobsConfig = YAML.parse(readFileSync('.github/workflows/native-workers-deploy.yml', 'utf8')).jobs;
+  const steps = Object.values(jobsConfig).flatMap(job => job.steps ?? []);
+  const gate = steps.findIndex(step => step.run === 'node scripts/ci/new-core-release-guard.mjs resolved');
+  assert.ok(gate > 0);
+  assert.match(steps[gate - 1].name, /Resolve changed candidates/);
+  assert.match(steps[gate + 1].name, /Stage candidate/);
+  assert.equal(steps[gate].if, undefined);
 });
 
 test('manifest rejects drift, additional targets, role substitution and activation', () => {
@@ -255,7 +348,7 @@ test('manifest rejects drift, additional targets, role substitution and activati
 test('the entire serving set including zero-weight versions must qualify', async () => {
   const second = version.slice(0, -1) + '2';
   await assert.rejects(verifyVersions(worker, [version + '@100', second + '@0'], env,
-    url => url.endsWith(second) ? reply([old], second)() : reply([good])()), /retired_database_target/);
+    url => url.endsWith(second) ? reply([old], second)() : reply([good, ...secretBindings(worker)])()), /retired_database_target/);
 });
 
 test('the retired migration workflow can only refuse dispatch without credentials', () => {
