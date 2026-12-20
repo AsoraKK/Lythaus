@@ -700,7 +700,7 @@ jobs:
       - name: Capture PlanetScale production contract
         id: planetscale_audit
         continue-on-error: true
-        run: node scripts/planetscale/audit-production-contract.mjs
+        run: node scripts/planetscale/new-core-audit-production-contract.mjs
       - name: Summarize exact-SHA provider evidence
         id: summary
         if: always()

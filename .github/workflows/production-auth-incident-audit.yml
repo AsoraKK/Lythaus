@@ -18,6 +18,7 @@ concurrency:
 
 jobs:
   audit:
+    if: github.ref == 'refs/heads/main' && github.ref_protected
     name: Audit production signup and email delivery
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -25,18 +26,13 @@ jobs:
     permissions:
       contents: read
     env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: e5b7ae46e04698f507b7e4b3d4ef1af0
-      CLOUDFLARE_ZONE_ID: 7bc572c8b7cd3c00be9c655176c29382
-      PLANETSCALE_SCHEMA_READ_DATABASE_URL: ${{ secrets.PLANETSCALE_SCHEMA_READ_DATABASE_URL }}
-      CODEX_TEST_EMAIL: ${{ secrets.CODEX_TEST_EMAIL }}
-      AUTH_EMAIL_SENDING_DOMAIN: mail.lythaus.co
-      AUTH_EMAIL_FROM: no-reply@mail.lythaus.co
       AUTH_INCIDENT_AUDIT_OUTPUT: .artifacts/auth-incident/production-auth-incident.json
       AUTH_INCIDENT_SEND_PROBE: ${{ inputs.send_probe }}
     steps:
       - name: Checkout exact main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
 
       - name: Set up Node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
@@ -50,7 +46,17 @@ jobs:
       - name: Run sanitized production auth incident audit
         id: incident_audit
         continue-on-error: true
-        run: node scripts/ci/audit-production-auth-incident.mjs
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: e5b7ae46e04698f507b7e4b3d4ef1af0
+          CLOUDFLARE_ZONE_ID: 7bc572c8b7cd3c00be9c655176c29382
+          PLANETSCALE_SCHEMA_READ_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_VERIFIER_DATABASE_URL }}
+          CODEX_TEST_EMAIL: ${{ secrets.CODEX_TEST_EMAIL }}
+          AUTH_EMAIL_SENDING_DOMAIN: mail.lythaus.co
+          AUTH_EMAIL_FROM: no-reply@mail.lythaus.co
+          PSCALE_BRANCH_NAME: main
+          PSCALE_ROLE_IDENTIFIERS: ${{ secrets.LYTHAUS_NEW_CORE_ROLE_IDENTIFIERS }}
+        run: node --import ./scripts/ci/new-core-verifier-env.mjs scripts/ci/audit-production-auth-incident.mjs
 
       - name: Summarize sanitized evidence
         if: always()

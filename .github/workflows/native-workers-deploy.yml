@@ -799,7 +799,7 @@ jobs:
           REQUIRE_PRODUCT_INTEGRITY_MIGRATION: 'true'
           EXPECTED_DATABASE_SCHEMA_FINGERPRINT: ${{ vars.PRODUCT_INTEGRITY_DATABASE_SCHEMA_FINGERPRINT }}
           EXPECTED_DATABASE_RELATION_COUNT: ${{ vars.PRODUCT_INTEGRITY_DATABASE_RELATION_COUNT }}
-        run: node scripts/ci/verify-planetscale-production-schema.mjs
+        run: node --import ./scripts/ci/new-core-verifier-env.mjs scripts/ci/verify-planetscale-production-schema.mjs
       - name: Provision and verify Cloudflare Email Sending lifecycle infrastructure
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -1660,7 +1660,7 @@ jobs:
           echo 'RELEASE_FAILURE_GATE=INFRASTRUCTURE' >> "$GITHUB_ENV"
           echo 'RELEASE_FAILURE_CODE=production_schema_verification_failed' >> "$GITHUB_ENV"
           echo 'RELEASE_FAILURE_MESSAGE=production database schema verification failed' >> "$GITHUB_ENV"
-          node scripts/ci/verify-planetscale-production-schema.mjs
+          node --import ./scripts/ci/new-core-verifier-env.mjs scripts/ci/verify-planetscale-production-schema.mjs
       - name: INFRASTRUCTURE - Record exact structural readiness evidence
         run: |
           # shellcheck disable=SC2129

@@ -17,8 +17,8 @@ Authoritative, concise instructions for agents working in this repository via Co
 ## PlanetScale Database
 
 - Organization: `lythaus`
-- Database: `lythaus-core`
-- Production branch: `main`
+- Database: `lythaus-new-core` (`87dbkhprjh30`)
+- Production branch: `main` (`xwkb9quljkzd`)
 - Hosted branches: production-only `main`; do not recreate `development`, `ai-development` or automatic `ci-*` branches
 - The old `ai-development` label was a Git convention only, not a hosted validation target.
 - Validation database: disposable local PostgreSQL 17 with synthetic data

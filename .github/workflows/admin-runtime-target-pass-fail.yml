@@ -50,8 +50,8 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: e5b7ae46e04698f507b7e4b3d4ef1af0
-          PLANETSCALE_SCHEMA_READ_DATABASE_URL: ${{ secrets.PLANETSCALE_SCHEMA_READ_DATABASE_URL }}
-          PSCALE_ROLE_IDENTIFIERS: ${{ secrets.PSCALE_ROLE_IDENTIFIERS }}
+          PLANETSCALE_SCHEMA_READ_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_VERIFIER_DATABASE_URL }}
+          PSCALE_ROLE_IDENTIFIERS: ${{ secrets.LYTHAUS_NEW_CORE_ROLE_IDENTIFIERS }}
           PSCALE_BRANCH_NAME: main
           DATABASE_READINESS_TOKEN: ${{ secrets.DATABASE_READINESS_TOKEN }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
@@ -69,7 +69,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node scripts/ci/admin-runtime-target-pass-fail.mjs
+          node --import ./scripts/ci/new-core-verifier-env.mjs scripts/ci/admin-runtime-target-pass-fail.mjs
       - name: Verify the diagnostic inputs in place without staging a candidate
         if: inputs.inspect_subject_recovery == true && inputs.health_denial_correlation == '' && inputs.health_observed_before_utc == ''
         env:
@@ -78,8 +78,8 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: e5b7ae46e04698f507b7e4b3d4ef1af0
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
-          PLANETSCALE_SCHEMA_READ_DATABASE_URL: ${{ secrets.PLANETSCALE_SCHEMA_READ_DATABASE_URL }}
-          PSCALE_ROLE_IDENTIFIERS: ${{ secrets.PSCALE_ROLE_IDENTIFIERS }}
+          PLANETSCALE_SCHEMA_READ_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_VERIFIER_DATABASE_URL }}
+          PSCALE_ROLE_IDENTIFIERS: ${{ secrets.LYTHAUS_NEW_CORE_ROLE_IDENTIFIERS }}
           PSCALE_BRANCH_NAME: main
           PRODUCT_INTEGRITY_ACCESS_TEAM_DOMAIN: ${{ vars.PRODUCT_INTEGRITY_ACCESS_TEAM_DOMAIN }}
           EXPECTED_ADMIN_API_AUDIENCE_SNAPSHOT: cee241b59a461d2c0199404312504688a92949276b74b1a2364464bf8554810c

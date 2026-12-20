@@ -39,11 +39,18 @@ on:
       - 'scripts/ci/new-core-physical-capacity-budget.mjs'
       - 'scripts/ci/new-core-service-*.mjs'
       - 'scripts/ci/new-core-release-guard.mjs'
+      - 'scripts/ci/new-core-verifier-env.mjs'
+      - 'scripts/ci/prepare-subject-diagnostic-policy.mjs'
+      - 'scripts/planetscale/new-core-audit-production-contract.mjs'
+      - 'scripts/tests/prepare-subject-diagnostic-policy.test.mjs'
+      - 'AGENTS.md'
       - 'scripts/tests/new-core-release-guard.test.mjs'
       - 'apps/lythaus-jobs/tests/monthly-policy-guard.test.mjs'
       - 'apps/lythaus-jobs/src/monthly-reputation.ts'
       - 'packages/db/src/monthly-reputation.ts'
       - '.github/workflows/native-*.yml'
+      - '.github/workflows/admin-runtime-target-pass-fail.yml'
+      - '.github/workflows/production-auth-incident-audit.yml'
       - '.github/workflows/production-release.yml'
       - '.github/workflows/canonical-app-only-release.yml'
       - '.github/workflows/planetscale-production-migrations.yml'
@@ -72,6 +79,7 @@ jobs:
         run: >-
           node --test scripts/tests/new-core-service-hyperdrive-*.test.mjs
           scripts/tests/new-core-release-guard.test.mjs
+          scripts/tests/prepare-subject-diagnostic-policy.test.mjs
           scripts/tests/new-core-admin-ledger.test.mjs
           scripts/tests/new-core-admin-waitlist.test.mjs
           scripts/tests/admin-subject-rebind-connection.test.mjs

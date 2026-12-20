@@ -2,7 +2,10 @@ import YAML from 'yaml';
 import { build } from 'esbuild';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { expectedOrigin } from '../ci/new-core-admin-hyperdrive-inventory.mjs';
+import { capacityLogins } from '../ci/new-core-physical-capacity-budget.mjs';
 import { assertClean, checkConfig, checkManifest, stagingConfigs, verifyVersions } from '../ci/new-core-release-guard.mjs';
 
 const worker = 'lythaus-public-api-development';
@@ -60,6 +63,79 @@ test('offline staging projects all six destination bindings without enabling tri
       const raw = readFileSync(path, 'utf8');
       return path.endsWith('wrangler.jsonc') ? JSON.stringify({ ...JSON.parse(raw), ...change }) : raw;
     }), /unexpected_staging_template|retired_database_target|unsupported_binding/);
+  }
+});
+
+test('release verification derives the reviewed logins before starting a client and refuses drift', () => {
+  const url = new URL('postgresql://' + expectedOrigin.host + ':5432/postgres?sslmode=verify-full');
+  url.username = 'lythaus_verifier.xwkb9quljkzd';
+  url.password = 'synthetic-private-marker';
+  const logins = capacityLogins();
+  const roles = {
+    lythaus_admin: logins.admin, lythaus_runtime: logins.runtime, lythaus_jobs: logins.jobs,
+    lythaus_privacy: logins.privacy, lythaus_auth_acceptance: logins.coordinator,
+  };
+  const run = patch => spawnSync(process.execPath, [
+    '--import', './scripts/ci/new-core-verifier-env.mjs', '-e',
+    'require("node:assert/strict").deepEqual(JSON.parse(process.env.PSCALE_ROLE_IDENTIFIERS), ' + JSON.stringify(roles) + ')',
+  ], {
+    encoding: 'utf8',
+    env: { PSCALE_BRANCH_NAME: 'main', PLANETSCALE_SCHEMA_READ_DATABASE_URL: url.toString(), ...patch },
+  });
+  for (const patch of [{}, { PSCALE_ROLE_IDENTIFIERS: '' }, { PSCALE_ROLE_IDENTIFIERS: JSON.stringify(roles) }]) {
+    const result = run(patch);
+    assert.equal(result.status, 0);
+    assert.equal(result.stdout + result.stderr, '');
+  }
+  for (const patch of [
+    { PSCALE_BRANCH_NAME: 'other' }, { PLANETSCALE_ORGANIZATION: 'wrong' }, { PLANETSCALE_DATABASE: 'other' },
+    { PLANETSCALE_SCHEMA_READ_DATABASE_URL: '' },
+    { PLANETSCALE_SCHEMA_READ_DATABASE_URL: url.toString().replace('verify-full', 'require') },
+    { PLANETSCALE_SCHEMA_READ_DATABASE_URL: url.toString().replace('xwkb9quljkzd', 'wrong') },
+    { PSCALE_ROLE_IDENTIFIERS: 'invalid' },
+    { PSCALE_ROLE_IDENTIFIERS: JSON.stringify({ ...roles, lythaus_admin: logins.runtime }) },
+    { PSCALE_ROLE_IDENTIFIERS: JSON.stringify({ ...roles, lythaus_auth_acceptance: logins.admin }) },
+  ]) {
+    const result = run(patch);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /new_core_verifier_target_invalid|requires the pinned verifier/);
+    assert.doesNotMatch(result.stderr, /synthetic-private-marker|postgresql:\/\//);
+  }
+});
+
+test('only archived manual workflows and the disposable cluster label retain historical targets', () => {
+  const retired = new Set(['deploy-public-waitlist.yml', 'planetscale-cutover-identity-preflight.yml',
+    'planetscale-native-restore-check.yml', 'planetscale-schema-verifier-grants.yml', 'planetscale-verifier-stats.yml',
+    'product-privilege-grants.yml', 'product-privilege-preflight.yml']);
+  for (const name of readdirSync('.github/workflows').filter(file => /\.ya?ml$/.test(file))) {
+    const source = readFileSync('.github/workflows/' + name, 'utf8');
+    if (retired.has(name)) {
+      assert.deepEqual(Object.keys(YAML.parse(source).on), ['workflow_dispatch'], name);
+      continue;
+    }
+    const fixture = "POSTGRES_INITDB_ARGS: '--set=cluster_name=fixture-vqa2g2xc9wsl'";
+    assert.doesNotThrow(() => assertClean(name === 'ci.yml' ? source.replace(fixture, '') : source), name);
+  }
+});
+
+test('protected acceptance and diagnostic jobs reject retired selectors and keep probes gated', () => {
+  for (const name of ['native-adr003-acceptance', 'native-budget-acceptance',
+    'native-worker-readiness-diagnostic', 'admin-runtime-target-pass-fail', 'production-auth-incident-audit']) {
+    const file = '.github/workflows/' + name + '.yml';
+    const raw = readFileSync(file, 'utf8');
+    const [job] = Object.values(YAML.parse(raw).jobs);
+    assert.equal(job.environment, 'production');
+    assert.equal(job.if, "github.ref == 'refs/heads/main' && github.ref_protected");
+    assert.match(raw, /secrets\.LYTHAUS_NEW_CORE_VERIFIER_DATABASE_URL/);
+    assert.throws(() => checkConfig(path => path === file ? 'secrets.PSCALE_ROLE_IDENTIFIERS' : readFileSync(path, 'utf8')),
+      new RegExp(name));
+    if (name.endsWith('acceptance')) {
+      assert.match(raw, /--import \.\/scripts\/ci\/new-core-verifier-env\.mjs scripts\/ci\/verify-planetscale-production-schema/);
+      const guard = job.steps.findIndex(step => step.run?.includes('new-core-release-guard.mjs config'));
+      assert.ok(guard >= 0 && guard < job.steps.findIndex(step => step.env?.DATABASE_READINESS_TOKEN));
+      assert.match(job.steps[guard].run, /test "\$PROBE_URL" = "https:\/\//);
+    }
   }
 });
 

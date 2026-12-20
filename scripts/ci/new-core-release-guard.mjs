@@ -89,6 +89,9 @@ export function stagingConfigs(read = path => readFileSync(path, 'utf8')) {
 
 export function checkConfig(read = path => readFileSync(path, 'utf8')) {
   const files = [
+    'AGENTS.md',
+    'scripts/ci/new-core-verifier-env.mjs',
+    'scripts/ci/prepare-subject-diagnostic-policy.mjs',
     'infrastructure/cloudflare/native-hyperdrive-production.json',
     'infrastructure/lythaus-resource-registry.json',
     'scripts/ci/verify-production-recovery-readiness.mjs',
@@ -102,6 +105,8 @@ export function checkConfig(read = path => readFileSync(path, 'utf8')) {
     'scripts/planetscale/new-core-audit-production-contract.mjs',
     ...Array.from(approved.keys(), name => 'apps/' + name.replace(/-development$/, '') + '/wrangler.jsonc'),
     ...['native-workers-deploy', 'native-workers-owner-testing-activate', 'native-admin-bootstrap-activation',
+      'native-adr003-acceptance', 'native-budget-acceptance', 'native-worker-readiness-diagnostic',
+      'admin-runtime-target-pass-fail', 'production-auth-incident-audit',
       'production-release', 'canonical-app-only-release', 'planetscale-production-migrations']
       .map(name => '.github/workflows/' + name + '.yml'),
   ];
