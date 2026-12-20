@@ -93,6 +93,7 @@ test('direct hosts, public aliases and login redirects outside the issuer cannot
   assert.equal(browserHosts(0,project,id,sha).length,3);
   assert.throws(()=>browserHosts(0,project,id,'a'.repeat(40)));
   assert.throws(()=>browserHosts(0,project,randomUUID(),sha));
+  assert.throws(()=>browserHosts(0,{...project,subdomain:'unexpected.pages.dev'},id,sha));
   assert.throws(()=>browserHosts(0,{...project,domains:[...project.domains,'other.invalid']},id,sha));
   const check=(status,location,login=false)=>anonymousDenied(url,'owner.cloudflareaccess.com',login,async(_,o)=>{
     assert.equal(o.redirect,'manual');

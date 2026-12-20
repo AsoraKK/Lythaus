@@ -9,8 +9,8 @@ const guard=(ok,code)=>{if(!ok) throw Error('window_'+code);};
 const root='/accounts/'+TARGET.account,zone='/zones/'+TARGET.zone;
 const appId='edd1c92d-bb85-4cd3-b31b-5971a7b12d13';
 const projects=[
-  ['lythaus-web','d00dfa8e-e4e1-47e0-8387-e3bc24de3493','app.lythaus.co','lythaus-web.pages.dev'],
-  ['lythaus-control-panel','93ac4df5-86c3-4986-93ea-74650e9f35d4','admin.lythaus.co','asora-6bi.pages.dev'],
+  ['lythaus-web','d00dfa8e-e4e1-47e0-8387-e3bc24de3493','app.lythaus.co','dc5f49c0bcc5e131849a1f1c38ce76dfa1acfae56e8e6108edeb25ee8805b412'],
+  ['lythaus-control-panel','93ac4df5-86c3-4986-93ea-74650e9f35d4','admin.lythaus.co','d6d5f611c45d236cbc28c05fe0db88ac20efdb033e5362bb2c99c4ca2d1e3637'],
 ];
 
 export function ownerRoutes(routes,domains,block) {
@@ -26,8 +26,9 @@ export function ownerRoutes(routes,domains,block) {
 }
 
 export function browserHosts(index,project,id,sha) {
-  const [name,projectId,host,alias]=projects[index],d=project.canonical_deployment;
-  guard(project.id===projectId && project.name===name && project.subdomain===alias
+  const [name,projectId,host,aliasDigest]=projects[index],d=project.canonical_deployment,alias=project.subdomain;
+  guard(project.id===projectId && project.name===name && /^[a-z0-9-]+\.pages\.dev$/.test(alias)
+    && createHash('sha256').update(alias).digest('hex')===aliasDigest
     && project.production_branch==='main' && same([...project.domains].sort(),[alias,host].sort())
     && d.environment==='production' && d.latest_stage?.status==='success'
     && d.deployment_trigger?.metadata?.commit_hash===sha && d.id===id
