@@ -142,6 +142,56 @@ admission and before commit. Removing it fences new work. Reconcile in-flight
 claims against the outbox and database audit before retrying any uncertain effect.
 Queue retries, disabled schedules and stopped Workflows remain in force.
 
+### Separate restricted opening
+
+The founder accepted only scheduled checkpoint `r1xiwtlstl6h` as the proposed
+unrestored option, with zero added expenditure. At 22:42 UTC on 20 December the
+provider still reported success for New-Core main, completion at 20:01:10.036 UTC
+and expiry on 22 December at 20:00:07.485 UTC. The live database counters
+(31 inserts, 7 updates, 0 deletes), boot time and reset marker matched the native
+baseline. Five queue consumers were paused, no Jobs schedule or admission object
+was present and no unfinished Workflow was observed. Keep the open findings
+until the protected checks and exclusive writer coordination are verified.
+Neither this acceptance nor a merge authorizes live testing.
+
+Wait for owner availability. After a successful placement, reconcile its
+`placementDigest` against the four actual deployments. Keep admission empty
+through all route and browser changes. Protect the default and immutable Pages
+addresses before publishing. Move only the existing private human Access
+application to `app.lythaus.co` with its audience and owner policy unchanged.
+Keep canonical Admin behind its existing human Access and application controls.
+Move the Admin route and direct Admin domain to the enrolled physical Worker.
+Remove the old test route. Route `app.lythaus.co/api/*` to Public. Preserve the
+coordinator route. The reviewed firewall expression removes only the canonical
+Admin host from the existing block and keeps direct API hosts fenced.
+Check both direct hosts, aliases and every service before any policy write.
+
+Use the original placement payload unchanged with one additional top-level
+`window` object. Set `action` to `OPEN_OWNER_ONLY`, include the exact numeric
+`placementRunId`, the read-back `placementDigest`, the two production deployment
+IDs in `pages` (app, control), and the unchanged staging MX record in `observed`.
+Require `publicTraffic`, `ordinaryBackground` and `ordinaryDelivery` false.
+Require `allowControlledWrites`, `allowTestMail` and `exclusiveChangeWindow` true.
+Use UTC millisecond timestamps for `authorizedAt` and `expiresAt` inside the
+reviewed interval, allowing time for verification before the start.
+
+Dispatch `new-core-owner-window.yml` on the same reviewed main with that packet.
+Render the separate production review using
+`node --experimental-strip-types scripts/ci/new-core-owner-window.mjs --comment PACKET.json RUN_ID`.
+This job cannot deploy, change routes, grant database permissions or resume queues.
+It rechecks both approvals, the primary, administrator, immutable versions,
+Pages, Access, denials and mailboxes. It writes one future-dated policy only
+under exclusive change control. The storage REST operation has no atomic
+create-only guarantee. Exclude other policy writers for the operation.
+
+If storage confirmation fails, reconcile the exact object immediately.
+Emergency stop removes only `restricted-application/current.json` from
+`lythaus-audit-archive-dev`. Verify absence and denial. Leave claims and audit
+evidence intact. An unrelated object must be investigated before removal.
+The Workers check expiry even if the policy object remains. Reconcile accepted
+transactions and delivery before further action. Do not retry a failed opening
+or assume that a denied response reversed a write.
+
 ## Recovery decision and capacity
 
 The seven-finding review and the six-finding reassessment remain separate.

@@ -54,10 +54,18 @@ export function bindingsFor(logical,record,id) {
 }
 
 export async function readPlacement(api,plan,placed) {
+  return await inspectBindings(api,plan,placed,closedIngress);
+}
+
+export async function installedBindings(api,plan) {
+  return await inspectBindings(api,plan,Object.values(plan.versions),null);
+}
+
+async function inspectBindings(api,plan,placed,boundary) {
   requireProof(plan.application===true && plan.publicTraffic===false && plan.ownerTestingOnly===true
     && same(plan.workers,workers) && Array.isArray(placed) && placed.every(uuid)
     && placed.every(id=>plan.candidates.some(c=>c.id===id)) && new Set(placed).size===placed.length,'scope');
-  await closedIngress(api);
+  if (boundary) await boundary(api);
   const latest=await verifyRestrictedSet(api,plan);
   const services=[];
   for(const [index,logical] of Object.keys(workers).entries()){
@@ -73,7 +81,7 @@ export async function readPlacement(api,plan,placed) {
   }
   const legacy=pins[4];
   await deployment(api,legacy,legacy.version,true);
-  await closedIngress(api);
+  if (boundary) await boundary(api);
   for(const [index,row] of services.entries())
     requireProof(await deployment(api,pins[index],row.version,!row.active)===row.deploymentId,'changed');
   const count=services.reduce((n,item)=>n+item.databases.length,0);

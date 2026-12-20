@@ -1,0 +1,58 @@
+name: New-Core restricted owner window
+run-name: Admit controlled owner testing after verified placement at ${{ inputs.control_sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      control_sha:
+        description: Exact protected main used for placement
+        required: true
+        type: string
+      packet:
+        description: Exact placement packet with separately reviewed window and Pages deployment IDs
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+  deployments: read
+
+concurrency:
+  group: lythaus-canonical-production-release
+  cancel-in-progress: false
+
+jobs:
+  open:
+    if: github.repository_id == '1010752912' && github.actor_id == '211295889' && github.ref_protected && github.ref == 'refs/heads/main' && github.sha == inputs.control_sha && github.run_attempt == 1
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22.23.4'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Require separate founder review and verify the live targets before writing one expiring policy
+        env:
+          NODE_OPTIONS: ''
+          NODE_DEBUG: ''
+          REQUESTED_CONTROL_SHA: ${{ inputs.control_sha }}
+          REQUESTED_SCHEMA_SHA: '050b1d1a3e973b367c28eae9617840e5d4816573'
+          REQUESTED_TARGET: lythaus/lythaus-new-core/main
+          OWNER_PACKET: ${{ inputs.packet }}
+          GH_TOKEN: ${{ github.token }}
+          PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ADMIN_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL }}
+          LEDGER_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL }}
+          LYTHAUS_NEW_CORE_OWNER_EMAIL: ${{ secrets.LYTHAUS_NEW_CORE_OWNER_EMAIL }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          CODEX_TEST_EMAIL: ${{ secrets.CODEX_TEST_EMAIL }}
+          CODEX_TEST_SECONDARY_EMAIL: ${{ secrets.CODEX_TEST_SECONDARY_EMAIL }}
+        run: node --experimental-strip-types scripts/ci/new-core-owner-window.mjs --open

@@ -193,6 +193,10 @@ export function verifyFenceSettings(rules,queues) {
   check(block?.id==='9a433ad8fbc84b9697bad88c927b552f' && block.action==='block' && block.enabled===true
     && block.last_updated==='2026-12-18T07:31:55.654578Z'
     && createHash('sha256').update(block.expression).digest('hex')==='a68d130bbc26d7ee136a2ba40c7959fe6cfa127f97c57d61cb5370cc3a8933e1','firewall');
+  verifyPausedQueues(queues);
+}
+
+export function verifyPausedQueues(queues) {
   const consumers=queues.filter(q=>q.queue_name.startsWith('lythaus-') && q.consumers.length>0);
   const actual=consumers.map(q=>[q.queue_name,q.modified_on,q.settings?.delivery_paused,q.consumers.length]).sort();
   check(same(actual,[
@@ -207,10 +211,9 @@ export function verifyFenceSettings(rules,queues) {
 export async function verifyIngressAndWorkflows(api) {
   const root='/accounts/'+checkManifest().accountId;
   const zone='/zones/7bc572c8b7cd3c00be9c655176c29382';
-  const [routes,domains,flows]=await Promise.all([
+  const [routes,domains]=await Promise.all([
     api('routes',zone+'/workers/routes'),
     api('domains',root+'/workers/domains?zone_name=lythaus.co&per_page=100'),
-    api('workflows',root+'/workflows?per_page=100'),
   ]);
   check(same(routes.map(r=>[r.pattern,r.script]).sort(),[
     ['admin.lythaus.co/api/admin/production-auth-acceptance/*',pins[3].name],
@@ -220,6 +223,12 @@ export async function verifyIngressAndWorkflows(api) {
   check(same(domains.map(d=>[d.hostname,d.service]).sort(),[
     ['admin-api.lythaus.co',pins[4].name],['api.lythaus.co',pins[0].name],
   ]),'domains');
+  await verifyInactiveWorkflows(api);
+}
+
+export async function verifyInactiveWorkflows(api) {
+  const root='/accounts/'+checkManifest().accountId;
+  const flows=await api('workflows',root+'/workflows?per_page=100');
   const names=['account-delete','account-export','appeal-lifecycle','backup-validation','retention-cleanup']
     .map(n=>'lythaus-'+n+'-dev');
   check(same(flows.map(f=>f.name).sort(),names),'workflows');
