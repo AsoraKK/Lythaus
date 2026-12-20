@@ -133,7 +133,10 @@ for (const [engineName, engine] of Object.entries({ chromium, webkit })) for (co
     let browser, page, finished=false;
     t.after(async () => {
       try {
-        if (!finished && page && !page.isClosed()) t.diagnostic(JSON.stringify({ calls,errors,consoleErrors,screen:await page.locator('flt-semantics,main').allTextContents() }));
+        if (!finished) t.diagnostic(JSON.stringify({
+          calls:calls.map(({path,method,status,cookiePresent})=>({path,method,status,cookiePresent})),
+          pageErrors:errors.length,consoleErrors:consoleErrors.length,
+        }));
       } finally { if (browser) await browser.close(); await fixture.close(); }
     });
     browser = await engine.launch({ headless:true, proxy:{ server:fixture.proxy },
@@ -222,7 +225,13 @@ for (const [engineName, engine] of Object.entries({ chromium, webkit })) for (co
       await page.screenshot({ path:path.join(process.env.AUTH_QA_DIR,`real-handler-${engineName}-${width}-signed-in.png`) });
     }
     const cookies=await context.cookies('https://api.lythaus.co');
-    assert.ok(cookies.some(cookie=>cookie.name==='__Host-lythaus_refresh' && cookie.httpOnly && cookie.secure && cookie.sameSite==='Strict'));
+    const refresh = cookies.find(cookie=>cookie.name==='__Host-lythaus_refresh');
+    assert.ok(refresh, 'Refresh cookie missing from API origin');
+    assert.equal(refresh.domain, 'api.lythaus.co');
+    assert.equal(refresh.path, '/');
+    assert.equal(refresh.httpOnly, true, 'Refresh cookie requires HttpOnly');
+    assert.equal(refresh.secure, true, 'Refresh cookie requires Secure');
+    assert.equal(refresh.sameSite, 'Strict', 'Refresh cookie requires SameSite=Strict');
     assert.ok(calls.some(call=>call.path.endsWith('/auth/refresh') && call.cookiePresent && call.status===200));
     assert.ok(!(await page.evaluate(()=>Object.keys(localStorage))).some(key=>/^(jwt|refreshToken|userData)$/.test(key)));
     const secondTab=await context.newPage(); secondTab.setDefaultTimeout(30000);
@@ -259,12 +268,9 @@ for (const [engineName, engine] of Object.entries({ chromium, webkit })) for (co
     await page.waitForURL('https://app.lythaus.co/');
     await enableFlutter(page);
     await page.locator('flt-semantics').getByText('No public posts yet',{ exact:true }).waitFor();
-    if (width<700) {
-      await page.getByRole('button',{ name:/^Profile(?:\b|$)/ }).click();
-      await page.getByRole('button',{ name:'Open settings',exact:true }).click();
-    } else {
-      await page.getByRole('button',{ name:'Settings',exact:true }).click();
-    }
+    await page.getByRole('button',{ name:'Menu',exact:true }).click();
+    await page.getByRole('button',{ name:'Profile',exact:true }).click();
+    await page.getByRole('button',{ name:'Open settings',exact:true }).click();
     await page.waitForURL(url=>url.pathname==='/settings');
     await page.getByText('Account security',{ exact:true }).click();
     await page.getByRole('button',{ name:'Sign out of all sessions',exact:true }).click();

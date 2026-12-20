@@ -566,6 +566,32 @@ jobs:
         run: node scripts/check-auth-flutter-coverage.mjs
       - name: Install authentication test browsers
         run: npx playwright install --with-deps chromium webkit
+      - name: Verify signup, recovery and logout against the local API and PostgreSQL 17
+        timeout-minutes: 15
+        env:
+          PUBLIC_TURNSTILE_SITE_KEY: synthetic-local-browser
+          AUTH_WEB_ARTIFACT_DIR: build/web
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --prefix apps/marketing-site
+          npm --prefix apps/marketing-site run build
+          POSTGRES_PASSWORD="$(openssl rand -hex 32)"
+          export POSTGRES_PASSWORD
+          database="$(docker run -d --rm -p 127.0.0.1::5432 -e POSTGRES_PASSWORD \
+            -e POSTGRES_DB=lythaus_auth_test_browser \
+            postgres@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f)"
+          trap 'docker stop "$database" >/dev/null' EXIT
+          port="$(docker port "$database" 5432/tcp | cut -d: -f2)"
+          [[ "$port" =~ ^[0-9]+$ ]]
+          for _ in {1..30}; do
+            if docker exec "$database" pg_isready -h 127.0.0.1 -U postgres -d lythaus_auth_test_browser; then break; fi
+            sleep 1
+          done
+          export PLANETSCALE_PG17_TEST_DATABASE_URL="postgresql://postgres:$POSTGRES_PASSWORD@127.0.0.1:$port/lythaus_auth_test_browser?sslmode=disable"
+          unset POSTGRES_PASSWORD
+          node scripts/ci/validate-planetscale-postgres17.mjs
+          node --experimental-strip-types --experimental-test-module-mocks --test --test-concurrency=1 \
+            --test-timeout=180000 apps/lythaus-public-api/tests/auth-journey.browser.mjs
       - name: Verify app-only browser acceptance against a synthetic API
         env:
           APP_ONLY_AUTH_SYNTHETIC_ARTIFACT: ${{ github.workspace }}/build/web

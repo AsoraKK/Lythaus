@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import pg from 'pg';
+import {recordUserActivityId} from '../../apps/lythaus-admin-api/src/admin-activity.ts';
+import {grant as submitActions,recipient as actionsRecipient} from '../ci/new-core-admin-actions.mjs';
+import {checkSql as actionsCheck,transactionSql as actionsSql,additions} from '../ci/new-core-admin-actions-sql.mjs';
 import {checkSql as waitlistCheck,transactionSql as waitlistSql} from '../ci/new-core-admin-waitlist-sql.mjs';
 import {grant as submitWaitlist,recipient as waitlistRecipient} from '../ci/new-core-admin-waitlist.mjs';
 import { checkSql, transactionSql } from '../ci/new-core-admin-ledger-sql.mjs';
@@ -56,8 +59,9 @@ test('disposable PG17 rejects drift, rolls back on failed postcondition and acce
       writeFileSync(pwfile,password,{mode:0o600,flag:'wx'});
       run('initdb',['-D',data,'-U','fixture_owner','-A','scram-sha-256','--pwfile='+pwfile,'--no-locale','--encoding=UTF8']);
       rmSync(pwfile);
+      const sockets=process.platform==='win32'?'':' -k '+tmp;
       run('pg_ctl',['-D',data,'-l',path.join(tmp,'postgres.log'),'-w','-o',
-        '-h 127.0.0.1 -p '+port+' -c cluster_name=xwkb9quljkzd','start'],{stdio:'ignore'});
+        '-h 127.0.0.1 -p '+port+sockets+' -c cluster_name=xwkb9quljkzd','start'],{stdio:'ignore'});
       started = true;
       await root.connect();
       await root.query(`CREATE ROLE postgres CREATEROLE NOINHERIT;
@@ -72,24 +76,21 @@ test('disposable PG17 rejects drift, rolls back on failed postcondition and acce
         RESET ROLE;`);
       await db.connect();
       await admin.connect();
-      for (const schema of initialAdminColumns.schemas) {
-        await root.query('CREATE SCHEMA '+schema+' AUTHORIZATION '+owner);
-        await db.query('GRANT USAGE ON SCHEMA '+schema+' TO '+group);
-      }
       const {migrations} = loadApprovedMigrations();
-      const migration = prefix=>migrations.find(row=>row.name.startsWith(prefix)).contents.toString('utf8');
-      await root.query(migration('0013_'));
-      await root.query('ALTER SCHEMA marketing OWNER TO '+owner+'; ALTER TABLE marketing.waitlist_signups OWNER TO '+owner);
+      await root.query('SET search_path TO public; SET row_security=on');
+      for (const row of migrations) await root.query(row.contents.toString('utf8'));
+      await root.query('SET search_path TO pg_catalog');
+      for (const schema of [...initialAdminColumns.schemas,'marketing','content','trust']) {
+        await root.query('ALTER SCHEMA '+schema+' OWNER TO '+owner);
+        const {rows}=await root.query("SELECT tablename FROM pg_tables WHERE schemaname=$1",[schema]);
+        for (const {tablename} of rows) await root.query('ALTER TABLE '+schema+'.'+tablename+' OWNER TO '+owner);
+      }
+      for (const schema of initialAdminColumns.schemas) await db.query('GRANT USAGE ON SCHEMA '+schema+' TO '+group);
       for (const [table,rights] of Object.entries(initialAdminColumns.initialAdminOnly)) {
-        const columns = [...new Set(Object.values(rights).flat())].map(col=>col+' text');
-        if (table==='system.audit_events') {
-          await db.query(migration('0002_').match(/CREATE TABLE system\.audit_events \([\s\S]*?\);/)[0]);
-        } else await db.query('CREATE TABLE '+table+' ('+columns.join(',')+')');
         for (const [operation,names] of Object.entries(rights)) {
           await db.query('GRANT '+operation+' ('+names.join(',')+') ON '+table+' TO '+group);
         }
       }
-      await db.query('CREATE TABLE system.schema_migrations(version text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())');
       for (const migration of migrations) {
         await db.query('INSERT INTO system.schema_migrations(version,checksum) VALUES ($1,$2)',[migration.name,migration.checksum]);
       }
@@ -163,6 +164,107 @@ test('disposable PG17 rejects drift, rolls back on failed postcondition and acce
       }
       assert.equal((await db.query('SELECT FROM system.audit_events')).rowCount,0);
       assert.equal((await db.query('SELECT FROM marketing.waitlist_signups')).rowCount,0);
+      assert.equal(await check(db,actionsCheck),'STOP_DRIFT');
+      const principal='01940000-0000-7000-8000-100000000000';
+      await root.query("INSERT INTO identity.users(id,status) VALUES ($1,'locked')",[principal]);
+      await root.query(`INSERT INTO identity.admin_memberships(user_id,role,access_subject_hmac)
+        VALUES ($1,'administrator',sha256('synthetic'::bytea))`,[principal]);
+      await root.query(`INSERT INTO system.audit_events(id,action,actor_id,target_type,target_id,correlation_id)
+        VALUES ($1,'identity.first_admin_bootstrapped',$1,'admin_membership',$1,'fixture')`,[principal]);
+      assert.equal(await check(db,actionsCheck),'READY');
+      await root.query('UPDATE identity.admin_memberships SET active=false');
+      await reject(actionsSql,/admin_actions_precondition/);
+      await root.query('UPDATE identity.admin_memberships SET active=true');
+      for (const [right,role] of [['UPDATE(status) ON identity.users',login],
+        ['SELECT(metadata) ON trust.user_activity_events',group],['UPDATE(action) ON system.audit_events','PUBLIC']]) {
+        await db.query('GRANT '+right+' TO '+role);
+        await reject(actionsSql,/admin_actions_precondition/);
+        await db.query('REVOKE '+right+' FROM '+role);
+      }
+      await reject(actionsSql.replace('GRANT SELECT (display_name, created_at)',
+        'GRANT SELECT (display_name, created_at, updated_at)'),/admin_actions_postcondition/);
+      assert.equal(await check(db,actionsCheck),'READY');
+      assert.equal(await actionsRecipient(admin,false,approved),'ADMIN_ACTIONS_DENIAL_VERIFIED');
+      assert.equal(await submitActions(db,async()=>{}),'GRANT_SUBMITTED');
+      assert.equal(await check(db,actionsCheck),'VERIFIED');
+      await reject(actionsSql,/admin_actions_precondition/);
+      assert.equal(await actionsRecipient(admin,true,approved),'ADMIN_ACTIONS_VERIFIED');
+      const source = readFileSync('apps/lythaus-admin-api/src/index.ts','utf8');
+      const handlers = source.slice(source.indexOf('async function searchUsers'),source.indexOf('async function setUserTier'))
+        + source.slice(source.indexOf('async function decideModeration'),source.indexOf('async function updateReviewerQualification'));
+      const queries = [...handlers.matchAll(/\x60([^\x60]+)\x60/g)].map(m=>m[1].trim())
+        .filter(sql=>/^(SELECT|INSERT|UPDATE) /.test(sql));
+      assert.equal(queries.length,33);
+      const explain = sql => admin.query('EXPLAIN '+sql,
+        Array(Math.max(0,...[...sql.matchAll(/\$(\d+)/g)].map(m=>Number(m[1])))).fill(null));
+      for (const sql of queries) {
+        assert.doesNotMatch(sql,/\$\{/);
+        if (sql.includes('social.profiles') && !sql.startsWith('SELECT has_schema_privilege')) {
+          await assert.rejects(explain(sql),{code:'42501'});
+        } else {
+          try { await explain(sql); } catch (error) { throw Error(sql.slice(0,100),{cause:error}); }
+        }
+      }
+      const ids = Array.from({length:10},(_,i)=>'01940000-0000-7000-8000-00000000000'+i);
+      const [user,actor,caseId,post,event,appeal,activityId,decision,adjudication,audit]=ids;
+      await root.query('INSERT INTO identity.users (id,display_name) VALUES ($1,$3),($2,$4)',[user,actor,'Example','Reviewer']);
+      await root.query("INSERT INTO moderation.cases (id,content_type,content_id,policy_version,source_event_id) VALUES ($1,'post',$2,'v1',$3)",[caseId,post,event]);
+      await root.query('INSERT INTO moderation.appeals (id,case_id,appellant_id) VALUES ($1,$2,$3)',[appeal,caseId,user]);
+      const statement = prefix => {
+        const matched = queries.filter(sql=>sql.startsWith(prefix));
+        assert.equal(matched.length,1);
+        return matched[0];
+      };
+      const result = await admin.query(statement('SELECT u.id,'),[user,'%example%']);
+      assert.deepEqual(result.rows.map(row=>row.id),[user]);
+      await admin.query('BEGIN');
+      await admin.query(statement('INSERT INTO moderation.decisions'),[decision,caseId,'block','Under review','v1',actor]);
+      const update = statement('UPDATE moderation.cases');
+      assert.equal((await admin.query(update,['resolved',caseId,post,null])).rowCount,0);
+      assert.equal((await admin.query(update,['resolved',caseId,event,null])).rowCount,1);
+      const activity={id:activityId,userId:user,actorUserId:actor,eventType:'moderation.decision_applied',
+        category:'moderation',source:'admin_api',sourceEventId:decision,correlationId:audit,
+        title:'Moderation',explanation:'Decision',result:'succeeded',policyVersion:'v1',
+        reputationEffect:'none',appealable:true,retentionClass:'moderation',createdAt:new Date().toISOString()};
+      assert.deepEqual(await recordUserActivityId(admin,activity),{id:activityId});
+      assert.deepEqual(await recordUserActivityId(admin,{...activity,id:post}),{id:activityId});
+      await admin.query(statement('INSERT INTO moderation.appeal_adjudications'),[adjudication,appeal,actor,'uphold','REASON','v1']);
+      const upsert=statement('INSERT INTO moderation.appeal_outcomes');
+      await admin.query(upsert,[appeal,'standard','uphold',null,3,3,1,2,0.67,1,'pending_adjudication','v1']);
+      await admin.query(upsert,[appeal,'high','overturn','overturn',4,5,4,1,0.8,2,'resolved','v2']);
+      await admin.query(queries.find(sql=>sql.startsWith('INSERT INTO system.audit_events') && sql.includes('moderation.decision')),
+        [audit,actor,caseId,'REASON',audit,'{}']);
+      await admin.query('COMMIT');
+      const persisted=(await root.query('SELECT * FROM moderation.appeal_outcomes WHERE appeal_id=$1',[appeal])).rows[0];
+      assert.deepEqual({...persisted,evaluated_at:true,resolved_at:true},{appeal_id:appeal,risk_class:'high',
+        reviewer_panel_decision:'overturn',final_decision:'overturn',completed_reviewers:4,total_weight:5,
+        overturn_weight:4,uphold_weight:1,winning_share:'0.8',required_adjudicators:2,state:'resolved',
+        policy_version:'v2',evaluated_at:true,resolved_at:true});
+      assert.ok(persisted.evaluated_at && persisted.resolved_at);
+      assert.equal((await root.query('SELECT FROM system.audit_events')).rowCount,2);
+      assert.equal((await root.query("SELECT FROM identity.admin_memberships WHERE user_id=$1 AND role='administrator' AND active",[principal])).rowCount,1);
+      await assert.rejects(admin.query('SELECT final_decision FROM moderation.appeal_outcomes'),{code:'42501'});
+      await assert.rejects(admin.query('UPDATE system.audit_events SET action=NULL'),{code:'42501'});
+      await assert.rejects(admin.query('DELETE FROM system.audit_events'),{code:'42501'});
+      const extra = [];
+      await recordUserActivityId({query:async (sql,args)=>{
+        queries.push(sql);
+        return {rows:[{id:args[0]}]};
+      }},activity);
+      for (const [kind,name,,,op] of additions) {
+        const [schema,table,column]=name.split('.');
+        const right = kind==='schema' ? 'USAGE ON SCHEMA '+name : op+'('+column+') ON '+schema+'.'+table;
+        const target = kind==='schema' ? name+'.' : schema+'.'+table;
+        await db.query('REVOKE '+right+' FROM '+group);
+        let needed=false;
+        for (const sql of queries.filter(q=>q.includes(target) && !q.includes('social.profiles'))) {
+          try { await explain(sql); }
+          catch (e) { if (e.code!=='42501') throw e; needed=true; break; }
+        }
+        if (!needed) extra.push(right);
+        await db.query('GRANT '+right+' TO '+group);
+      }
+      assert.deepEqual(extra,[]);
     } finally {
       await Promise.all([admin,db,root].map(client=>client.end().catch(()=>{})));
       if (started) run('pg_ctl',['-D',data,'-m','fast','-w','stop']);

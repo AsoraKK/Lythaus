@@ -18,6 +18,18 @@ function request(method, body, origin = 'https://admin.lythaus.co') {
   });
 }
 
+test('retired subject rebind cannot inspect credentials, query or replace the enrolled administrator', async () => {
+  const inaccessible = new Proxy({}, { get() { assert.fail('unexpected environment access'); } });
+  for (const method of ['GET', 'POST', 'OPTIONS']) {
+    const response = await bootstrapWorker.fetch(new Request(
+      'https://admin.lythaus.co/api/admin/recovery/subject-rebind', { method },
+    ), inaccessible);
+    assert.equal(response.status, 404);
+    assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    assert.equal(await response.text(), '');
+  }
+});
+
 test('bootstrap route is POST-only and no-store', async () => {
   const response = await bootstrapWorker.fetch(request('GET'), env);
   assert.equal(response.status, 404);

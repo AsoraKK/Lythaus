@@ -105,6 +105,13 @@ SHA and runs. It cannot authorize a public release or change network access.
 
 ## Rotation evidence
 
+The former subject-rebind implementation pins a retired database origin.
+The Admin entry point rejects its route before processing Access or database
+bindings. Keep the protocol and its fixtures offline for historical review.
+The activation runner rejects retired targets before provider or SQL access.
+Never use a rebind to compensate for a missing subject key. The serving
+bundle check scans all four compiled entry points in addition to configuration.
+
 The Access service-token workflow proves only its own replacement. Keep
 `LYTHAUS_CREDENTIAL_ROTATION_COMPLETED` false until the incident record
 accounts for the database logins, JWT and session keys, field protection,

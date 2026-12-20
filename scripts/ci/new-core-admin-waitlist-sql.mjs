@@ -8,6 +8,7 @@ const audit = 'system.audit_events';
 const rights = [[list,'SELECT',waitlistReads],[list,'UPDATE',waitlistUpdates],[audit,'INSERT',auditAppends]];
 const delta = [['schema','marketing',owner,group,'USAGE',false],
   ...rights.flatMap(([table,op,names])=>names.map(name=>['column',table+'.'+name,owner,group,op,false]))];
+export { delta as waitlistDelta };
 if (delta.length!==24 || new Set(delta.map(row=>JSON.stringify(row))).size!==24) throw Error('admin_waitlist_scope');
 const statements = ['GRANT USAGE ON SCHEMA marketing TO '+group+';',
   ...rights.map(([table,op,names])=>'GRANT '+op+' ('+names.join(', ')+') ON '+table+' TO '+group+';')];

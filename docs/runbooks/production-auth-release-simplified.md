@@ -100,7 +100,11 @@ The local real browser/handler test requires disposable PostgreSQL 17, a built
 marketing artifact and the canonical Flutter web artifact. It routes all browser
 hosts through a local TLS proxy, uses the actual API handlers and restricted
 database roles, and replaces only Turnstile/password screening/email providers
-with synthetic fixtures. Run it with an explicitly local
+with synthetic fixtures. The Flutter CI job runs it on Linux with a disposable
+loopback database. For local replay, build the marketing site with
+`PUBLIC_TURNSTILE_SITE_KEY=synthetic-local-browser` in the build process only.
+An empty key prevents the fixture from reaching the API. Never publish that
+marketing build. Run the test with an explicitly local
 `PLANETSCALE_PG17_TEST_DATABASE_URL` whose database name begins
 `lythaus_auth_test`, `AUTH_WEB_ARTIFACT_DIR` pointing to the web artifact, and
 `node --experimental-strip-types --experimental-test-module-mocks --test --test-concurrency=1 --test-timeout=180000 apps/lythaus-public-api/tests/auth-journey.browser.mjs`.

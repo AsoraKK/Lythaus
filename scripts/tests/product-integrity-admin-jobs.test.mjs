@@ -48,8 +48,9 @@ test('appeal adjudication uses the shared policy and durable outcome records', (
 });
 
 test('jobs recover canonical privacy payloads and record outcome notifications', () => {
-  const privacy = between(jobs, 'async function resolvePrivacyRequestPayload', 'const MAX_IMAGE_PIXELS');
-  assert.match(privacy, /aggregate_id/);
+  const privacy = between(jobs, 'async function resolvePrivacyRequestPayload', 'const AUTHENTICITY_PROVIDER');
+  assert.match(privacy, /env\.DB_JOBS_FRESH[\s\S]*FROM system\.outbox_events[\s\S]*WHERE id = \$1 AND event_type = 'privacy\.request\.created'/);
+  assert.match(privacy, /reconcilePrivacyRequestPayload\([\s\S]*aggregateId: canonical\.aggregate_id[\s\S]*actorId: canonical\.actor_id[\s\S]*requestType: canonical\.request_type/);
   assert.match(jobsRuntimePolicy, /privacy_request_id_mismatch/);
   assert.match(jobsRuntimePolicy, /privacy\.export_requested/);
   assert.match(jobs, /privacy\.export_generated/);
@@ -103,8 +104,10 @@ test('admin and jobs user-visible mutations keep activity atomic, deduplicated, 
   assert.match(clearHold, /if \(updated\.rowCount !== 1\) throw new Error\('legal_hold_not_found'\)/);
 
   const media = between(jobs, 'async function processMediaUpload', 'async function processProfileModeration');
-  assert.match(media, /const settleRejected = async[\s\S]*transaction\(env\.DB_JOBS_FRESH[\s\S]*UPDATE media\.upload_sessions[\s\S]*recordUserActivity\(client/);
-  assert.match(media, /transaction\(env\.DB_JOBS_FRESH[\s\S]*UPDATE media\.upload_sessions SET status = 'approved'[\s\S]*recordUserActivity\(client/);
+  const settlement = between(media, 'const finalState = await transaction<', '\n  });');
+  assert.match(settlement, />\(env\.DB_JOBS_FRESH, async client => \{/);
+  assert.match(settlement, /const settleRejected = async[\s\S]*client\.query\([\s\S]*UPDATE media\.upload_sessions SET status = 'rejected'[\s\S]*updated\.rowCount !== 1[\s\S]*recordUserActivity\(client[\s\S]*'content\.media_upload_rejected'/);
+  assert.match(settlement, /const completed = await client\.query\([\s\S]*UPDATE media\.upload_sessions SET status = 'approved'[\s\S]*completed\.rowCount !== 1[\s\S]*recordUserActivity\(client[\s\S]*'content\.media_upload_approved'/);
 
   const panel = between(jobs, 'async function processAppealVoteLocked', 'async function processMessage');
   assert.match(panel, /transaction\(env\.DB_JOBS_FRESH, async \(client\) => \{/);

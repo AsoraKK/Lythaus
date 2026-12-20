@@ -1,3 +1,4 @@
+import { recordUserActivityId } from './admin-activity.ts';
 import { casesSql } from './owner-cases.ts';
 import { databaseExpectationsFromEnv, databaseReadinessResponse, inspectDatabaseIdentity, query, recordUserActivity, transaction, createSupportFeedbackRuntime, handleSupportFeedbackRequest, isSupportFeedbackPath, supportAuthentication, type HyperdriveBinding } from '@lythaus/db';
 import type { EnvBindings } from '@lythaus/cloudflare-env';
@@ -636,7 +637,7 @@ async function decideModeration(request: Request, env: Env, actor: { userId: str
       [uuidv7(), caseId, moderationCase.subject_user_id, outcome, input.reasonCode, moderationCase.policy_version, actor.userId],
     );
     if (moderationCase.subject_user_id) {
-      await recordUserActivity(client, {
+      await recordUserActivityId(client, {
         id: uuidv7(),
         userId: moderationCase.subject_user_id,
         actorUserId: actor.userId,
@@ -680,7 +681,7 @@ async function decideModeration(request: Request, env: Env, actor: { userId: str
           })],
       );
       if (outcome === 'allow' && (moderationCase.content_type === 'post' || moderationCase.content_type === 'comment')) {
-        await recordUserActivity(client, {
+        await recordUserActivityId(client, {
           id: uuidv7(), userId: moderationCase.subject_user_id, actorUserId: actor.userId,
           eventType: moderationCase.content_type === 'post'
             ? 'content.post_published'
@@ -839,19 +840,11 @@ async function adjudicateAppeal(request: Request, env: Env, actor: { userId: str
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now(),
                CASE WHEN $11 = 'resolved' THEN now() ELSE NULL END)
        ON CONFLICT (appeal_id) DO UPDATE SET
-         risk_class = EXCLUDED.risk_class,
-         reviewer_panel_decision = EXCLUDED.reviewer_panel_decision,
-         final_decision = EXCLUDED.final_decision,
-         completed_reviewers = EXCLUDED.completed_reviewers,
-         total_weight = EXCLUDED.total_weight,
-         overturn_weight = EXCLUDED.overturn_weight,
-         uphold_weight = EXCLUDED.uphold_weight,
-         winning_share = EXCLUDED.winning_share,
-         required_adjudicators = EXCLUDED.required_adjudicators,
-         state = EXCLUDED.state,
-         policy_version = EXCLUDED.policy_version,
-         evaluated_at = EXCLUDED.evaluated_at,
-         resolved_at = EXCLUDED.resolved_at`,
+         risk_class = $2, reviewer_panel_decision = $3, final_decision = $4,
+         completed_reviewers = $5, total_weight = $6, overturn_weight = $7,
+         uphold_weight = $8, winning_share = $9, required_adjudicators = $10,
+         state = $11, policy_version = $12, evaluated_at = now(),
+         resolved_at = CASE WHEN $11 = 'resolved' THEN now() ELSE NULL END`,
       [
         appealId, riskClass, evaluation.reviewerPanelDecision, evaluation.finalDecision,
         evaluation.completedReviewers, evaluation.totalWeight, evaluation.overturnWeight, evaluation.upholdWeight,
@@ -859,7 +852,7 @@ async function adjudicateAppeal(request: Request, env: Env, actor: { userId: str
       ],
     );
 
-    await recordUserActivity(client, {
+    await recordUserActivityId(client, {
       id: uuidv7(),
       userId: appeal.appellant_id,
       actorUserId: actor.userId,
@@ -882,7 +875,7 @@ async function adjudicateAppeal(request: Request, env: Env, actor: { userId: str
       createdAt: new Date().toISOString(),
     });
     if (outcomePlan.reviewerPanelDecision) {
-      await recordUserActivity(client, {
+      await recordUserActivityId(client, {
         id: uuidv7(),
         userId: appeal.appellant_id,
         actorUserId: actor.userId,
@@ -928,7 +921,7 @@ async function adjudicateAppeal(request: Request, env: Env, actor: { userId: str
          SELECT $1, a.case_id, $2, $3, $4, $5, $6 FROM moderation.appeals a WHERE a.id = $7`,
         [uuidv7(), appeal.subject_user_id, resolution.enforcementAction, input.reasonCode, evaluation.policyVersion, actor.userId, appealId],
       );
-      const finalActivity = await recordUserActivity(client, {
+      const finalActivity = await recordUserActivityId(client, {
         id: uuidv7(),
         userId: appeal.appellant_id,
         actorUserId: actor.userId,

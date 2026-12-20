@@ -117,6 +117,42 @@ export function checkConfig(read = path => readFileSync(path, 'utf8')) {
   if (!checkManifest(read).activationAuthorized) throw new Error('activation_not_authorized');
 }
 
+async function readCloudflare(url, env, request) {
+  try {
+    const response = await request(url, {
+      headers: { Authorization: 'Bearer ' + env.CLOUDFLARE_API_TOKEN },
+      redirect: 'error', signal: AbortSignal.timeout(15000),
+    });
+    if (response.ok) return await response.json();
+  } catch {
+    throw new Error('version_read_failed');
+  }
+  throw new Error('version_read_failed');
+}
+
+async function verifyAdminLineage(worker, id, env, request) {
+  const { RECORDED_WORKER_ID } = await import('./new-core-isolated-cloudflare.mjs');
+  const root = 'https://api.cloudflare.com/client/v4/accounts/' + account + '/workers/workers/' + RECORDED_WORKER_ID;
+  const parent = '21cb95cb-2240-40c1-b454-121a89184918';
+  const current = await readCloudflare(root, env, request);
+  if (current.success !== true || current.result?.id !== RECORDED_WORKER_ID || current.result.name !== worker
+    || current.result.subdomain?.enabled !== false || current.result.subdomain?.previews_enabled !== false) {
+    throw new Error('admin_worker_identity');
+  }
+  const hasSecret = (bindings, name) => {
+    const matches = bindings?.filter(binding => binding.name === name);
+    return matches?.length === 1 && matches[0].type === 'secret_text';
+  };
+  const anchor = await readCloudflare(root + '/versions/' + parent, env, request);
+  if (anchor.success !== true || anchor.result?.id !== parent
+    || anchor.result.annotations?.['workers/tag'] !== 'ca37dfd71a44017267ef385bf6b0c9595fc79adf'
+    || !hasSecret(anchor.result.bindings, 'ACCESS_SUBJECT_HMAC_KEY')) throw new Error('admin_enrolled_parent');
+  const candidate = await readCloudflare(root + '/versions/' + id, env, request);
+  if (candidate.success !== true || candidate.result?.id !== id || id === parent
+    || !hasSecret(candidate.result.bindings, 'ACCESS_SUBJECT_HMAC_KEY')
+    || !hasSecret(candidate.result.bindings, 'PII_ENCRYPTION_KEY_V1')) throw new Error('admin_candidate_secrets');
+}
+
 export async function verifyVersions(worker, specs, env = process.env, request = fetch) {
   const expected = approved.get(worker);
   if (!expected || !specs.length) throw new Error('unqualified_worker_or_version');
@@ -126,16 +162,7 @@ export async function verifyVersions(worker, specs, env = process.env, request =
     if (!match) throw new Error('invalid_version_spec');
     const id = match[1];
     const url = 'https://api.cloudflare.com/client/v4/accounts/' + account + '/workers/scripts/' + worker + '/versions/' + id;
-    let envelope;
-    try {
-      const response = await request(url, {
-        headers: { Authorization: 'Bearer ' + env.CLOUDFLARE_API_TOKEN },
-        redirect: 'error', signal: AbortSignal.timeout(15000),
-      });
-      if (response.ok) envelope = await response.json();
-    } catch {
-      throw new Error('version_read_failed');
-    }
+    const envelope = await readCloudflare(url, env, request);
     const bindings = envelope?.result?.resources?.bindings;
     if (envelope?.success !== true || envelope.result?.id !== id || !Array.isArray(bindings)) {
       throw new Error('version_identity_unverified');
@@ -153,6 +180,7 @@ export async function verifyVersions(worker, specs, env = process.env, request =
       remaining.delete(binding.name);
     }
     if (remaining.size) throw new Error('missing_database_binding');
+    if (worker === 'lythaus-admin-api-development') await verifyAdminLineage(worker, id, env, request);
   }
 }
 
