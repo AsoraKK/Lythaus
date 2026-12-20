@@ -1,0 +1,27 @@
+{
+  "review": {
+    "kind": "AI_TECHNICAL",
+    "packetSha256": "bb5f6705ed5bd50bdce1e862e2a6076410fbf42929b66548c506bdafee7a467c",
+    "humanApproval": false,
+    "reviewedAt": "2026-12-20T19:41:59.000Z",
+    "findingsSha256": "58abc7f5b64607acaf39d0a89398fd0382fbdbbec84cae35b3a2fcba60dea1d7",
+    "dispositionSha256": "a26224fb66266faf52943ccc93e69475c8514203397ef88e7d2f0b0dd06334b8",
+    "openBlockers": 6
+  },
+  "head": "59ceec7ffa705fde45d382906050c6fea6a24877",
+  "tree": "3083a5caade5ef38c72c69af9e7344b587ef9611",
+  "base": "97c63aee8dbbde11f726a9b89dc4d75c56bffdc2",
+  "decision": "HOLD_RESTRICTED_ACTIVATION",
+  "closed": [
+    "B01"
+  ],
+  "open": [
+    "B02",
+    "B03",
+    "B04",
+    "B05",
+    "B06",
+    "B07"
+  ],
+  "source": "Founder-forwarded machine record. Original findings and disposition hashes retained. Document bytes were not supplied for this reassessment."
+}

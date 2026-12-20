@@ -20,6 +20,37 @@ void main() {
   });
 
   group('CanonicalApiPathInterceptor', () {
+    test('owner writes keep one replay key on the approved host', () async {
+      final dio = Dio(BaseOptions(baseUrl: 'https://app.lythaus.co/api'));
+      addTearDown(dio.close);
+      dio.interceptors.add(CanonicalApiPathInterceptor(ownerTesting: true));
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) =>
+              handler.resolve(Response<void>(requestOptions: options)),
+        ),
+      );
+      final write = await dio.post<void>('/posts');
+      expect(
+        write.requestOptions.headers['Idempotency-Key'],
+        startsWith('owner-'),
+      );
+      final keyed = await dio.patch<void>(
+        '/users/me',
+        options: Options(headers: {'Idempotency-Key': 'caller-owned'}),
+      );
+      expect(keyed.requestOptions.headers['Idempotency-Key'], 'caller-owned');
+      for (final response in [
+        await dio.get<void>('/posts'),
+        await dio.post<void>('https://example.org/api/posts'),
+      ]) {
+        expect(
+          response.requestOptions.headers.containsKey('Idempotency-Key'),
+          isFalse,
+        );
+      }
+    });
+
     for (final (baseUrl, path, expected) in [
       (
         'https://api.lythaus.co/api',

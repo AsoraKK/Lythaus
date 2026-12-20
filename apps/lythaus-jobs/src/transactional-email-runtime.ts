@@ -7,6 +7,7 @@ import { TRANSACTIONAL_EMAIL_DISPATCH_TYPE, verifyTransactionalEmailDispatchMess
 
 export interface TransactionalEmailRelayEnv extends EnvBindings {
   DB_JOBS_FRESH: HyperdriveBinding;
+  restrictedMailSince?: string;
   SUPPORT_REPLY_TO_EMAIL?: string;
 }
 
@@ -89,6 +90,7 @@ async function messageForRow(env: TransactionalEmailRelayEnv, row: ClaimedEmail)
     encryptionKeyVersion: row.delivery_envelope_encryption_key_version,
   }, env.TRANSACTIONAL_EMAIL_ENCRYPTION_KEY_V1).then((envelope) => {
     const message = renderTransactionalEmail({
+      restrictedOwner: env.restrictedMailSince !== undefined,
       purpose: row.purpose,
       token: envelope.token,
       verificationBaseUrl: env.EMAIL_VERIFICATION_BASE_URL,
@@ -160,8 +162,10 @@ export async function sendTransactionalEmail(env: TransactionalEmailRelayEnv, me
 }
 
 async function claimTransactionalEmails(env: TransactionalEmailRelayEnv, database: EmailDatabase, outboxId?: string): Promise<ClaimedEmail[]> {
+  const restricted = env.restrictedMailSince !== undefined;
+  if (restricted && (!outboxId || !Number.isFinite(Date.parse(env.restrictedMailSince!)))) throw Error('restricted_mail_scope');
   return database.transaction(env.DB_JOBS_FRESH, async (client) => {
-    await client.query(
+    if (!restricted) await client.query(
       `UPDATE system.transactional_email_outbox
           SET state = 'failed', terminal_at = now(), updated_at = now(),
               delivery_envelope_ciphertext = NULL, delivery_envelope_encryption_key_version = NULL,
@@ -174,6 +178,7 @@ async function claimTransactionalEmails(env: TransactionalEmailRelayEnv, databas
            FROM system.transactional_email_outbox
           WHERE state = 'queued' AND next_attempt_at <= now()
           ${outboxId ? 'AND id = $2::uuid' : ''}
+          ${restricted ? "AND created_at >= $3::timestamptz AND purpose IN ('verification','password_reset','password_changed')" : ''}
           ORDER BY created_at
           LIMIT $1
           FOR UPDATE SKIP LOCKED
@@ -187,7 +192,7 @@ async function claimTransactionalEmails(env: TransactionalEmailRelayEnv, databas
        RETURNING outbox.id, outbox.user_id, outbox.purpose,
                  outbox.delivery_envelope_ciphertext, outbox.delivery_envelope_encryption_key_version,
                  outbox.template_version, outbox.attempt_count, outbox.correlation_id`,
-      outboxId ? [1, outboxId] : [1],
+      restricted ? [1, outboxId, env.restrictedMailSince] : outboxId ? [1, outboxId] : [1],
     );
     return result.rows;
   });

@@ -42,7 +42,7 @@ const allocatedJobsDiagnosticFiles = new Map([
   // PR #1127 adds independently reviewed, default-off feedback and privacy hooks.
   ['apps/lythaus-jobs/src/index.ts', '5c44fcbbdebae9de780705f42a9716aea05e058c'],
   // Ordinary links retain their token/password form while invitations require the matching address.
-  ['apps/lythaus-public-api/src/index.ts', '9fc28f5402dc45f225cfad71c36980bf063d4d19'],
+  ['apps/lythaus-public-api/src/index.ts', '8005e4c9b500cbda8b84933669b4f0cd247af5dc'],
   ['apps/lythaus-jobs/src/reputation-session-diagnostic.ts', '058811914e95c404369a31d696c834b4d43d77f8'],
   ['apps/lythaus-public-api/src/jobs-reputation-session-bridge.ts', 'be480beb3c083c9ce4c7edc9310781c42987db31'],
   ['packages/contracts/src/jobs-reputation-session.ts', 'eb501f6cfa74188b6b3a280507b2f17575893e27'],
@@ -1336,7 +1336,19 @@ test('allocated Jobs pins reject altered historical and unrelated source paths',
     assert.notEqual(changed, expected);
     assert.throws(() => assertAllocatedJobsDiagnosticFile(filename, changed), assert.AssertionError);
     if (filename === 'apps/lythaus-public-api/src/index.ts') {
+      const original = readFileSync(path.join(root, filename), 'utf8').replace(/\r\n/g, '\n')
+        .replace(`    const account = await client.query(
+      "SELECT id FROM identity.users WHERE id = $1 AND status = 'active' AND deleted_at IS NULL FOR UPDATE",
+      [user.userId],
+    );
+    if (account.rowCount !== 1) throw new Error('authentication_required');
+`, '')
+        .replace('FROM privacy.retention_rules WHERE user_id = $1 AND content_type = $2`',
+          'FROM privacy.retention_rules WHERE user_id = $1 AND content_type = $2 FOR UPDATE`');
+      assert.equal(execFileSync('git', ['hash-object', '--stdin'], { cwd: root, encoding: 'utf8', input: original }).trim(),
+        '9fc28f5402dc45f225cfad71c36980bf063d4d19');
       for (const previousPublicApiBlob of [
+        '9fc28f5402dc45f225cfad71c36980bf063d4d19',
         '36635cfd97bcedcb047bfed4f3c2de3b95a4e70d',
         '5ca637b72d241d89df5178bec6f0f730aafe41cd',
         'c04b83e9fa36f07b8d5807c260e5eb7f82aceb8c',

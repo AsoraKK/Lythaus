@@ -43,7 +43,10 @@ export async function authFetch(input: string, init: RequestInit, fetcher = fetc
   globalThis.addEventListener?.('pagehide', cancel, { once: true });
   try {
     return await withAuthDeadline((async () => {
-      const response = await fetcher(input, { ...init, headers, cache: 'no-store', referrerPolicy: 'no-referrer', signal: controller.signal });
+      const owner = globalThis.location?.origin === 'https://app.lythaus.co'
+        && input.startsWith('https://app.lythaus.co/api/auth/');
+      const response = await fetcher(input, { ...init, ...(owner ? {credentials:'same-origin', redirect:'error'} : {}),
+        headers, cache: 'no-store', referrerPolicy: 'no-referrer', signal: controller.signal });
       if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('network_response_invalid');
       const reader = response.body?.getReader();
       if (!reader) throw new Error('network_response_invalid');

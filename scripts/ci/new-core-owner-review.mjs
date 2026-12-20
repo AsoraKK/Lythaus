@@ -8,7 +8,8 @@ import { cloudflare, preflight, reconcileStaged, verifyRestrictedSet, pins } fro
 import { checkManifest } from './new-core-release-guard.mjs';
 import { assertOwnerMainDispatch, verifyProductionReviewGate } from './lythaus-new-core-secret-preflight.mjs';
 import { MAX_OWNER_RECOVERY_EXCEPTION_MS } from './owner-recovery-exception.mjs';
-import { reviewedPacket, requireReassessment } from './new-core-review-evidence.mjs';
+import { reviewedPacket } from './new-core-review-evidence.mjs';
+import { reviewInline,inlineDigest } from './new-core-inline-review.mjs';
 import { accessEvidence } from './lythaus-new-core-isolation-review.mjs';
 
 const control='26cbc53f985a2d76a2d73099419a8ee1c5578350';
@@ -51,6 +52,24 @@ export function originalEvidence(evidence,retention) {
     replacement:retention.replacement[1].finiteVerified,run:evidence.run,approval:evidence.packetSha256};
 }
 
+const scheduled=Object.freeze({"id":"r1xiwtlstl6h","source":"xwkb9quljkzd","main":"main","started":"2026-12-20T20:00:07.979Z","completed":"2026-12-20T20:01:10.036Z","expires":"2026-12-22T20:00:07.485Z","bytes":9315593,"logicalBytes":51567208,"volume":27917287424,"state":"success","required":true,"protected":false,"emergency":false,"deleted":null});
+
+export function reviewedSuccessor(history,plan) {
+  const originalId=history.replacement.id;
+  const useScheduled=plan.successorId===scheduled.id;
+  check(originalId==='j7z5mg1ow3t9' && (useScheduled || plan.successorId===originalId)
+    && plan.acceptSuccessorRisk===true && plan.successorRestored===false
+    && plan.application===true && plan.ownerTestingOnly===true && plan.publicTraffic===false,'checkpoint_choice');
+  const replacement=useScheduled?scheduled:history.replacement;
+  const decision={nativeRun:history.run,prior:originalId,checkpoint:replacement,
+    database:'87dbkhprjh30',branch:main,unrestored:true,ownerOnly:true,
+    authorizedAt:plan.approvedAt,expiresAt:plan.expiresAt};
+  check(plan.recoveryDecisionDigest===inlineDigest(decision) && time(replacement.completed)<=time(plan.approvedAt)
+    && time(plan.expiresAt)<time(replacement.expires) && time(plan.expiresAt)<=time(replacement.started)+8*hour
+    && time(plan.expiresAt)<=time(history.verifiedAt)+MAX_OWNER_RECOVERY_EXCEPTION_MS,'checkpoint_decision');
+  return {...history,replacement};
+}
+
 export function verifySuccessor(history,branch,b,marker,now,until) {
   check(branch?.id===main && branch.name==='main' && branch.kind==='postgresql' && branch.production===true
     && branch.state==='ready' && branch.ready===true && branch.deleted_at===null
@@ -58,7 +77,7 @@ export function verifySuccessor(history,branch,b,marker,now,until) {
   const r=history.replacement;
   check(b?.id===r.id && b.id!==history.restoredId && b.database_branch?.id===main
     && b.database_branch.name==='main' && b.database_branch.deleted_at===null && b.state==='success'
-    && b.deleted_at===null && b.required===false && b.emergency===false && b.protected===false
+    && b.deleted_at===null && b.required===(r.id===scheduled.id) && b.emergency===false && b.protected===false
     && b.size===r.bytes && b.uncompressed_size===r.logicalBytes && b.pvc_size===r.volume
     && b.started_at===r.started && b.completed_at===r.completed && b.expires_at===r.expires,'successor');
   check(time(history.marker.snapshotAt)<time(r.started) && time(r.started)<=time(r.completed)
@@ -90,7 +109,7 @@ export function verifyReview(plan,review,env,now) {
     && [plan.auditRunId,plan.releaseRunId].every(x=>Number.isSafeInteger(x) && x>0)
     && new Set([plan.auditRunId,plan.releaseRunId,50636675247,stageRun]).size===4,'run_binding');
   check(start<=now && now<end && end-start<=MAX_OWNER_RECOVERY_EXCEPTION_MS,'expiry');
-  check(plan.nativeDigest===original && plan.retentionDigest===cleanup && plan.reviewDigest===digest(review)
+  check(plan.nativeDigest===original && plan.retentionDigest===cleanup && plan.reviewDigest===(plan.application===true?inlineDigest(review):digest(review))
     && review.kind==='AI_TECHNICAL' && review.packetSha256===packet && review.humanApproval===false
     && time(review.reviewedAt)>=time('2026-12-20T15:09:59Z') && time(review.reviewedAt)<=start
     && hash(review.findingsSha256) && hash(review.dispositionSha256) && review.openBlockers===0,'technical_review');
@@ -222,8 +241,9 @@ export async function verifyCanonicalAccess(api,ownerEmail,clientId,until,now=Da
 
 export async function reviewOnly({plan,review,files,evidence,retention,env}) {
   assertOwnerMainDispatch(env);
-  requireReassessment(files,review);
-  const history=originalEvidence(evidence,retention);
+  const resultReview=reviewInline(files,plan);
+  check(plan.application===true && same(resultReview.review,review) && resultReview.openBlockers===0,'reassessment');
+  const history=reviewedSuccessor(originalEvidence(evidence,retention),plan);
   const end=verifyReview(plan,review,env,Date.now());
   check(plan.successorId===history.replacement.id && plan.successorStartedAt===history.replacement.started
     && time(history.replacement.completed)<=time(plan.approvedAt) && end<time(history.replacement.expires)
@@ -239,7 +259,7 @@ export async function reviewOnly({plan,review,files,evidence,retention,env}) {
   check(ref.ref==='refs/heads/main' && ref.object.sha===plan.sha && env.GITHUB_WORKFLOW_SHA===plan.sha
     && env.GITHUB_WORKFLOW_REF===env.GITHUB_REPOSITORY+'/.github/workflows/production-release.yml@refs/heads/main','source');
   const gate=await verifyProductionReviewGate({env,environmentId:18972418184,requireApproval:true,
-    approvalComment:'Review restricted '+plan.releaseRunId+' '+digest(plan)});
+    approvalComment:'Review restricted '+plan.releaseRunId+' '+inlineDigest(plan)});
   check(gate.existing_owner_review_gate_verified && gate.owner_approval_recorded,'review');
   await verified(history.run,control,'new-core-native-recovery','Approve native '+history.run+' '+history.approval);
   await verified(stageRun,stageSha,'new-core-private-stage');
@@ -255,7 +275,7 @@ export async function reviewOnly({plan,review,files,evidence,retention,env}) {
   const latest=await verifyRestrictedSet(api,plan);
   const candidates=boundCandidates(latest,plan.workers);
   const fence=async()=>{
-    const boundary=await preflight(api,env.LYTHAUS_NEW_CORE_OWNER_EMAIL,latest);
+    const boundary=await preflight(api,env.LYTHAUS_NEW_CORE_OWNER_EMAIL,latest,true);
     const rules=await api('rule','/zones/7bc572c8b7cd3c00be9c655176c29382/rulesets/phases/http_request_firewall_custom/entrypoint');
     const queues=await api('queues','/accounts/'+checkManifest().accountId+'/queues?per_page=100');
     verifyFenceSettings(rules,queues);
@@ -268,7 +288,8 @@ export async function reviewOnly({plan,review,files,evidence,retention,env}) {
   const access=await fence();
   const ownerPin=createHash('sha256').update('lythaus:owner-panel:v1:'+plan.sha+':'+env.LYTHAUS_NEW_CORE_OWNER_EMAIL.toLowerCase()).digest('hex');
   check(ownerPin===plan.ownerPin && access.ACCESS_TEAM_DOMAIN===plan.team
-    && access.ACCESS_AUDIENCES.split(',')[0]===plan.audience,'access');
+    && access.ACCESS_AUDIENCES.split(',')[0]===plan.audience
+    && access.OWNER_APPLICATION_AUDIENCE===plan.appAudience && hash(plan.mailboxProofDigest),'access');
   const checkpoint=()=>readNewCoreCheckpoint(env.PLANETSCALE_API_TOKEN,plan.successorId);
   const first=await checkpoint();
   await database(env.ADMIN_DATABASE_URL);

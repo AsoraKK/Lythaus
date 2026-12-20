@@ -1298,7 +1298,9 @@ export default {
         return cors(json(reopened, { headers: { 'x-correlation-id': id, 'cache-control': 'private, no-store' } }));
       }
       if (request.method === 'GET' && url.pathname === '/api/admin/audit') {
-        const result = await query(env.DB_ADMIN_FRESH,
+        const result = await query(env.DB_ADMIN_FRESH, keeperEnv.ownerReports
+          ? 'SELECT id, actor_id, action, target_type, target_id, created_at FROM system.audit_events ORDER BY created_at DESC LIMIT 200'
+          :
           `SELECT id, actor_id, action, target_type, target_id, reason_code, correlation_id, metadata, created_at
            FROM system.audit_events ORDER BY created_at DESC LIMIT 200`);
         return cors(json({ items: result.rows }, { headers: { 'x-correlation-id': id, 'cache-control': 'private, no-store' } }));

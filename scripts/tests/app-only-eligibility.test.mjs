@@ -48,6 +48,9 @@ test('full-stack recovery and focus changes stay outside the reviewed app-only i
   const git = (...args) => execFileSync('git', args, { env, encoding: 'utf8' }).trim();
   try {
     const fullStackChanges = [
+      ['lib/core/network/dio_client.dart', '7615f338e66db950b5b6fc002cca5bdf54740ffc', '19f975e7c578b5f82a7229ed9cb8ef5da545800f'],
+      ['lib/features/auth/presentation/auth_choice_screen.dart', '03477f3ed7ff69347e9f8ede39829c354dc2d76f', '982136d284448153fe6bc842f49e1250b82e9a16'],
+      ['test/core/network/dio_client_test.dart', 'a45cdd7a1e7f66ee74bdbd1a1191e04115ad179b', 'f47f325ca6c7b219a1d24a5a4dc00ea50c1d441f'],
       ['lib/design_system/components/lyth_icon_button.dart', '56b7eebd7803088353ff15d97ac14a4b1a5aa060', '0c840fbc2f0105646f33daffc39ce2349b958aff'],
       ['lib/design_system/theme/lyth_theme.dart', 'b6038404dd2aa3c22492b8aa940fbb65157a1a6f', '828d8e209fbdd2ace0920da1027e138b6b8cc05a'],
       ['test/design_system/lyth_icon_slider_test.dart', 'a2ef3e66488dce3df6886d31bb9b55003255f4b2', 'e6f342bb9c44de7fe360df4c2890a02d0d046dfe'],

@@ -1,5 +1,91 @@
 # New-Core release guard
 
+## Restricted application candidates
+
+The prior four uploads remain historical. Build fresh versions from one protected
+commit with `new-core-private-stage.yml`. The job is limited to undeployed
+versions. Its approval cannot enable an application window. It compares effective
+permissions across all five logins with their roles and checks the reviewed
+operations. Additional dynamic SQL and feature paths still need qualification.
+Use `node scripts/ci/new-core-candidate-build.mjs --check` for local compilation,
+fixture credentials and a binding round trip. Each upload requires provider
+readback of the actual module, settings and six Hyperdrive assignments.
+
+For an offline integration run, use a clean dependency install and run
+`node --experimental-strip-types scripts/ci/new-core-candidate-build.mjs` once.
+With `PG_STAGE2_BIN` set to local PostgreSQL 17 binaries and
+`LYTHAUS_LOCAL_OWNER_TEST=1`, run
+`node --experimental-strip-types --test scripts/tests/new-core-admin-ledger-sql.test.mjs`.
+The fixture uses ephemeral identities, a loopback database and local Workerd.
+It intercepts Access signing-key lookup, password screening, Turnstile and
+outbound email. It exercises Public, Admin and Jobs, including registration,
+replay rejection, refresh, logout, retention settings, comment replay denial
+and emergency closure. A separate synthetic published post tests interactions.
+New submissions stay withheld under the existing authorship rules.
+This does not verify a detector, real mail, external credentials or live SQL.
+
+The local run found and corrected a retention row lock that required direct
+update access. Lock the active account and keep the existing security-definer
+function as the sole retention writer. Admin reports use a second check of
+the same signed human assertion, audience and epoch in the Runtime service.
+Only activity fields and aggregate verification and delivery metrics cross
+that boundary. No credential rows, session data or new grants are required.
+The administrator continues to be denied owner-role-only operations.
+
+Build Flutter with the pinned SDK and locked packages using
+`flutter build web --release --no-pub --dart-define=ENVIRONMENT=production --dart-define=RESTRICTED_OWNER=true --dart-define=API_BASE_URL=https://app.lythaus.co/api --dart-define=AUTH_URL=https://app.lythaus.co/api`.
+Build the existing control panel and the marketing project separately. Set
+`PUBLIC_API_BASE_URL=https://app.lythaus.co` and the reviewed public
+`PUBLIC_TURNSTILE_SITE_KEY` when building account pages. In a fresh build
+directory run `node scripts/ci/new-core-owner-web.mjs` from the repository root
+with that site key. The app output includes only the five account flows and
+their shared assets alongside Flutter. Leave the marketing deployment alone.
+The fixture-only `--check` output must never be published.
+
+The existing human Access application must cover the app host and same-origin
+API before opening ingress. Preserve the private host until its replacement is
+verified. Keep Admin on its enrolled physical Worker. Reverify coverage, deny
+alternate hosts, and prove the signed owner subject and the two mailbox pins.
+The admin-only secret binds the owner, app audience, protected MX observation
+and recipients. The active policy must match all four immutable versions.
+No active policy means no application access. Its R2 version is checked on
+admission and before commit. Removing it fences new work. Reconcile in-flight
+claims against the outbox and database audit before retrying any uncertain effect.
+Queue retries, disabled schedules and stopped Workflows remain in force.
+
+## Recovery decision and capacity
+
+The seven-finding review and the six-finding reassessment remain separate.
+The latter closes only B01. Hash the inline review using recursively sorted
+object keys, unchanged array order, compact UTF-8 JSON and one final LF.
+Bind the evidence, exact interval and candidates before review. The protected
+founder decision also covers the review hash and the resulting dispatch ID.
+The review function has no deployment authority. Keep public recovery blocked.
+
+Native run 50636675247 restored the historical checkpoint only. The finite
+successor j7z5mg1ow3t9 expires at 2026-12-20T21:04:10.079Z. The separate
+scheduled option r1xiwtlstl6h requires explicit acceptance in the exact protected
+decision, fresh metadata, unchanged primary markers and continuous writer
+exclusion. Its eight-hour bound ends at 2026-12-21T04:00:07.979Z. Neither
+successor was restored. Do not extend retention or choose another backup.
+
+Preserve failed runs 50306485412 and 50313565776 alongside 50333845283.
+The latter covered up to 35 clients and 880 read-only rounds. The cooperating
+transactions compete for three shared advisory locks. This bounds admitted
+transactions only. With five pools, the isolated pool, direct clients, responders
+and reserved slots, 46 of 50 connections are modeled. There are four spare
+slots until the isolated ten-connection pool is demonstrably drained and retired.
+Verify actual backend counts, waiters, memory, latency and emergency access
+under the final bounded workload. Keep the public physical gate intact.
+
+## Incident ledger, 20 December
+
+At 20:49 UTC six legacy canonical assignments remained behind the firewall.
+Five consumers were paused and Jobs had no schedules. The private Admin retained
+both destination assignments. The first local compiled check rejected a plaintext
+owner pin. The corrected build requires an Admin-only secret. No release window,
+provider write, production SQL change or rotation is recorded by these tests.
+
 Run `node scripts/ci/new-core-release-guard.mjs staging` for an offline preview
 of the four Worker configurations. It checks all six Hyperdrive assignments
 against the reviewed manifest and excludes routes, cron schedules and queue

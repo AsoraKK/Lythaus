@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { compareAccess, connectionSnapshot } from './new-core-effective-access.mjs';
 import { pathToFileURL } from 'node:url';
 import pg from 'pg';
 import { githubRead } from './planetscale-native-restore-evidence.mjs';
@@ -65,6 +67,13 @@ async function baseline(env) {
     await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     const r=await db.query(emptySql);
     check(r.rowCount===1 && r.rows[0].empty_and_qualified===true,'credential_dependencies');
+    const report=await compareAccess(db);
+    console.log(JSON.stringify({primarySample:await connectionSnapshot(db),continuousExclusionProven:false}));
+    const {entries,matrixSha256,rolesMissing,missing,drift,safety}=report;
+    console.log(JSON.stringify({entries,matrixSha256,rolesMissing,missing,
+      driftCount:drift.length,safetyCount:safety.length}));
+    check(!report.rolesMissing.length && !report.missing.length && !report.drift.length && !report.safety.length,
+      'effective_access_drift');
     await db.query('ROLLBACK');
   } finally { await db.end(); }
   check(!disconnected,'disconnect');
@@ -98,16 +107,25 @@ async function run(env,mode) {
   stage='fence';
   const api=cloudflare(env.CLOUDFLARE_API_TOKEN);
   const previous=await reconcileStaged(api);
-  const access=await preflight(api,env.LYTHAUS_NEW_CORE_OWNER_EMAIL,previous);
+  const access=await preflight(api,env.LYTHAUS_NEW_CORE_OWNER_EMAIL,previous,true);
   const widget=await widgetRead(api);
+  stage='mailbox_providers';
+  const {observeMailboxProviders}=await import('../../apps/lythaus-auth-acceptance-coordinator/src/mailbox-provider.ts');
+  const observed=await observeMailboxProviders(env.CODEX_TEST_EMAIL,env.CODEX_TEST_SECONDARY_EMAIL);
+  const mailPins=[env.CODEX_TEST_EMAIL,env.CODEX_TEST_SECONDARY_EMAIL].map(address=>
+    createHash('sha256').update('lythaus:owner-mail:v1:'+env.GITHUB_SHA+':'+address.toLowerCase()).digest('hex'));
+  const proof={sha:env.GITHUB_SHA,run:env.GITHUB_RUN_ID,observed,mailPins};
+  const mailboxProofDigest=createHash('sha256').update(JSON.stringify(proof)+'\n').digest('hex');
+  console.log(JSON.stringify({mailboxProofDigest,observed}));
   stage='application_keys';
   const keys=await freshKeys(env,widget);
-  const modules=JSON.parse(readFileSync('node_modules/.new-core-candidates.json','utf8'));
-  const items=prepare({modules,sha:env.GITHUB_SHA,runId:env.GITHUB_RUN_ID,access,sitekey:widget.sitekey,keys});
+  const modules=JSON.parse(readFileSync('node_modules/.restricted-candidates.json','utf8'));
+  const ownerPin=createHash('sha256').update('lythaus:owner-panel:v1:'+env.GITHUB_SHA+':'+env.LYTHAUS_NEW_CORE_OWNER_EMAIL.toLowerCase()).digest('hex');
+  const items=prepare({modules,sha:env.GITHUB_SHA,runId:env.GITHUB_RUN_ID,access,sitekey:widget.sitekey,keys,ownerPin,mailboxProofDigest});
   stage='versions_only';
   await upload(api,items,async created=>{
     await authorize(env);
-    const next=await preflight(api,env.LYTHAUS_NEW_CORE_OWNER_EMAIL,{...previous,...created});
+    const next=await preflight(api,env.LYTHAUS_NEW_CORE_OWNER_EMAIL,{...previous,...created},true);
     check(JSON.stringify(next)===JSON.stringify(access),'access_drift');
   },row=>console.log(JSON.stringify(row)));
   console.log('Four versions stored outside deployments. No activation or live rotation attested.');

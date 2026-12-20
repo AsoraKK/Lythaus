@@ -7,6 +7,7 @@ import { verifyVersionCredentials } from './verify-scoped-worker-secret-bindings
 import { checkOrigin, pools, account } from '../probes/new-core-private/control.mjs';
 import { accessEvidence } from './lythaus-new-core-isolation-review.mjs';
 import { Refusal, requireCheck as check } from '../owner-check/provider.mjs';
+import { checkRestrictedModule } from './new-core-restricted-build.mjs';
 
 export const pins = [
   {
@@ -91,7 +92,7 @@ export function verifyStagedParent(i,v,pin) {
   verifyModule(i,v,pin,source,annotation);
 }
 
-function verifyModule(i,v,pin,sha,message) {
+function verifyModule(i,v,pin,sha,message,ownerApplication=false) {
   const p=pins[i];
   check(v.id===pin.id && same(v.urls,[]) && v.annotations?.['workers/tag']===sha
     && v.annotations?.['workers/message']===message,'prior_identity_'+i);
@@ -100,8 +101,17 @@ function verifyModule(i,v,pin,sha,message) {
     && hash(Buffer.from(v.modules[0].content_base64,'base64'))===pin.module,'prior_module_'+i);
   check(Array.isArray(v.bindings) && stagedSettings(v)===pin.settings,'prior_settings_'+i);
   const logical=i===1?pins[4].name:p.name;
-  verifyVersionCredentials(logical,v.bindings,{exactSecrets:true});
+  verifyVersionCredentials(logical,v.bindings,{exactSecrets:true,ownerApplication});
   assertClean(JSON.stringify(v.bindings));
+}
+
+function capabilities(i) {
+  if (i===1) return [{name:'AUDIT_ARCHIVE',type:'r2_bucket',bucket_name:'lythaus-audit-archive-dev'},
+    {name:'OWNER_REPORTS',type:'service',environment:'production',service:pins[0].name,entrypoint:'OwnerReports'}];
+  const list=[{name:'OWNER_AUTHORITY',type:'service',environment:'production',service:pins[1].name,entrypoint:'OwnerAuthority'}];
+  if (i===0) list.push({name:'JOBS_COMPATIBILITY',type:'service',environment:'production',service:pins[2].name,entrypoint:'OwnerJobs'});
+  if (i===2) list.push({name:'EMAIL',type:'send_email',allowed_sender_addresses:['no-reply@mail.lythaus.co']});
+  return list;
 }
 
 export async function verifyRestrictedSet(api,plan) {
@@ -119,11 +129,16 @@ export async function verifyRestrictedSet(api,plan) {
     check(physicalWorker(logical)===p.name && pin.workerId===p.id && pin.id===id
       && uuid.test(id) && !previous.includes(id),'restricted_target_'+i);
     const v=await api('restricted_'+i,versions(p)+'/'+id+'?include=modules');
-    verifyModule(i,v,pin,plan.sha,'New-Core restricted '+plan.restrictedStageRunId);
+    verifyModule(i,v,pin,plan.sha,'New-Core restricted '+plan.restrictedStageRunId,plan.application===true);
+    const extra=v.bindings.filter(b=>!['hyperdrive','secret_text','version_metadata','plain_text'].includes(b.type));
+    if(plan.application===true) {
+      checkRestrictedModule(i,Buffer.from(v.modules[0].content_base64,'base64').toString('utf8'));
+      check(same(sort(extra),sort(capabilities(i))) && /^[a-f0-9]{64}$/.test(plan.ownerPin),'restricted_service_'+i);
+    } else check(extra.length===0,'restricted_capabilities_'+i);
     const db=v.bindings.filter(b=>b.type==='hyperdrive').map(b=>[b.name,b.id]).sort();
     check(new Set(v.bindings.map(b=>b.name)).size===v.bindings.length
       && same(db,Object.entries(drives).sort())
-      && v.bindings.every(b=>['hyperdrive','secret_text','version_metadata','plain_text'].includes(b.type)
+      && v.bindings.every(b=>(['hyperdrive','secret_text','version_metadata','plain_text'].includes(b.type) || capabilities(i).some(x=>same(b,x)))
         && !/DATABASE_URL|POSTGRES_URL|PGHOST/i.test(b.name)
         && (!b.name.startsWith('DB_') || b.type==='hyperdrive'))
       && same(v.bindings.filter(b=>b.type==='version_metadata').map(b=>b.name),['WORKER_VERSION']),
@@ -166,7 +181,7 @@ export function cloudflare(token,request=fetch) {
   };
 }
 
-export async function preflight(api,owner,created={}) {
+export async function preflight(api,owner,created={},withOwnerAudience=false) {
   const access='edd1c92d-bb85-4cd3-b31b-5971a7b12d13';
   const [rules,queues,cron,apps,policies,org]=await Promise.all([
     api('fence',zone+'/rulesets/phases/http_request_firewall_custom/entrypoint'),
@@ -202,7 +217,9 @@ export async function preflight(api,owner,created={}) {
     const h=await api('pool_'+role,root+'/hyperdrive/configs/'+pools[role]);
     try { checkOrigin(role,h); } catch { throw new Refusal('pool_identity_'+role); }
   }));
-  return {ACCESS_AUDIENCES:audiences.join(','),ACCESS_TEAM_DOMAIN:org.auth_domain,
+  const ownerAudience=apps.find(a=>a.id===access)?.aud;
+  if(withOwnerAudience) check(/^[0-9a-f]{64}$/.test(ownerAudience) && !audiences.includes(ownerAudience),'app_audience');
+  return {...(withOwnerAudience?{OWNER_APPLICATION_AUDIENCE:ownerAudience}:{}),ACCESS_AUDIENCES:audiences.join(','),ACCESS_TEAM_DOMAIN:org.auth_domain,
     ACCESS_JWKS_URL:'https://'+org.auth_domain+'/cdn-cgi/access/certs'};
 }
 
@@ -212,7 +229,8 @@ export async function freshKeys(env,widget) {
   const mailboxes=[env.CODEX_TEST_EMAIL,env.CODEX_TEST_SECONDARY_EMAIL];
   check(mailboxes.every(x=>/^[^@+\s]{1,120}(?:\+[^@\s]+)?@[^@\s]+\.[^@\s]+$/.test(x)) && mailboxes[0].split('@')[1].toLowerCase()!==mailboxes[1].split('@')[1].toLowerCase(),'mailbox_scope');
   check(widget.name==='Lythaus Website Waitlist' && widget.mode==='managed'
-    && same([...widget.domains].sort(),['admin.lythaus.co','lythaus.co','www.lythaus.co'])
+    && (same([...widget.domains].sort(),['admin.lythaus.co','lythaus.co','www.lythaus.co'])
+      || same([...widget.domains].sort(),['admin.lythaus.co','app.lythaus.co','lythaus.co','www.lythaus.co']))
     && /^[a-zA-Z0-9_-]{20,64}$/.test(widget.sitekey) && widget.secret && env.DATABASE_READINESS_TOKEN,'external_keys');
   const key=()=>randomBytes(32).toString('base64');
   const field=key(), lookup=key(), mail=key(), state=key(), pepper=key();
@@ -240,7 +258,7 @@ export async function freshKeys(env,widget) {
   ];
 }
 
-export function prepare({modules,sha,runId,access,sitekey,keys}) {
+export function prepare({modules,sha,runId,access,sitekey,keys,ownerPin,mailboxProofDigest}) {
   check(/^[a-f0-9]{40}$/.test(sha) && /^[1-9]\d+$/.test(runId),'build_identity');
   const [runtime,admin,jobs,coordinator]=keys;
   const material=[runtime.PII_ENCRYPTION_KEY_V1,runtime.PII_HMAC_KEY_V1,runtime.AUTH_PASSWORD_PEPPER_V1,
@@ -254,11 +272,26 @@ export function prepare({modules,sha,runId,access,sitekey,keys}) {
     const p=pins[i];
     check(c.name===(i===1?pins[4].name:p.name) && physicalWorker(c.name)===p.name,'logical_target');
     const vars={...c.vars};
-    if(i===1 || i===3) Object.assign(vars,access);
+    const {OWNER_APPLICATION_AUDIENCE:appAudience,...adminAccess}=access;
+    if(i===1 || i===3) Object.assign(vars,adminAccess);
+    if(ownerPin!==undefined) {
+      check([ownerPin,appAudience,mailboxProofDigest].every(x=>/^[0-9a-f]{64}$/.test(x))
+        && !adminAccess.ACCESS_AUDIENCES.split(',').includes(appAudience) && typeof modules[c.name]==='string','owner_input');
+      checkRestrictedModule(i,Buffer.from(modules[c.name],'base64').toString('utf8'));
+      if(i===0) {
+        vars.EXPECTED_HOSTNAMES='app.lythaus.co';
+        vars.TURNSTILE_EXPECTED_HOSTNAMES='app.lythaus.co';
+      }
+      vars.TRANSACTIONAL_EMAIL_DISPATCH_ENABLED='false';
+    }
     if(i===3) vars.AUTH_ACCEPTANCE_TURNSTILE_SITE_KEY=sitekey;
     const bindings=[
       ...Object.entries(vars).map(([name,text])=>({name,type:'plain_text',text})),
       ...Object.entries(keys[i]).map(([name,text])=>({name,type:'secret_text',text})),
+      ...(i===1 && ownerPin!==undefined?[{type:'secret_text',name:'OWNER_PIN',
+        text:JSON.stringify({ownerPin,appAudience,mailboxProofDigest,mailPins:
+          [coordinator.AUTH_ACCEPTANCE_EMAIL_BASE,coordinator.AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE].map(address=>
+            hash('lythaus:owner-mail:v1:'+sha+':'+address.toLowerCase()))})}]:[]),
       ...(i===1?[{type:'inherit',name:adminKey,version_id:p.version}]:[]),
       ...c.hyperdrive.map(b=>({name:b.binding,type:'hyperdrive',id:b.id})),
       {name:c.version_metadata.binding,type:'version_metadata'},
@@ -270,15 +303,21 @@ export function prepare({modules,sha,runId,access,sitekey,keys}) {
       ...(c.workflows??[]).map(b=>({name:b.binding,type:'workflow',workflow_name:b.name,class_name:b.class_name})),
       ...(c.ai?[{name:c.ai.binding,type:'ai',project:'<catalog>'}]:[]),
     ];
+    if(ownerPin!==undefined) {
+      for(let j=bindings.length-1;j>=0;j--) {
+        if(!['hyperdrive','version_metadata','plain_text','secret_text','inherit'].includes(bindings[j].type)) bindings.splice(j,1);
+      }
+      bindings.push(...capabilities(i));
+    }
     const expected=bindings.map(b=>['inherit','secret_text'].includes(b.type)?{name:b.name,type:'secret_text'}:b);
-    verifyVersionCredentials(c.name,expected,{exactSecrets:true});
+    verifyVersionCredentials(c.name,expected,{exactSecrets:true,ownerApplication:ownerPin!==undefined});
     check(!JSON.stringify(expected).includes('REPLACE_WITH_') && new Set(expected.map(b=>b.name)).size===bindings.length
       && bindings.every(b=>b.type!=='secret_text' || (typeof b.text==='string' && b.text.length>0)),'candidate_input');
     assertClean(JSON.stringify(expected));
     const name=basename(c.main,'.ts')+'.js';
     check(modules[c.name]?.length>0,'missing_module');
     const payload={bindings,main_module:name,compatibility_date:c.compatibility_date,compatibility_flags:c.compatibility_flags,
-      annotations:{'workers/tag':sha,'workers/message':'New-Core staged '+runId},
+      annotations:{'workers/tag':sha,'workers/message':(ownerPin===undefined?'New-Core staged ':'New-Core restricted ')+runId},
       modules:[{name,content_type:'application/javascript+module',content_base64:modules[c.name]}]};
     return {p,expected,payload};
   });
@@ -299,7 +338,8 @@ export async function upload(api,items,recheck,report) {
       && read.modules?.length===1 && read.modules[0].name===payload.main_module
       && read.modules[0].content_base64===payload.modules[0].content_base64,'source_readback_'+i);
     check(same(sort(read.bindings),sort(expected)),'binding_readback_'+i);
-    report({worker:p.name,id:result.id,status:'VERIFIED_UNDEPLOYED',module:hash(Buffer.from(read.modules[0].content_base64,'base64'))});
+    report({worker:p.name,workerId:p.id,id:result.id,status:'VERIFIED_UNDEPLOYED',settings:stagedSettings(read),
+      module:hash(Buffer.from(read.modules[0].content_base64,'base64'))});
   }
   await recheck(created);
   return created;

@@ -11,7 +11,10 @@ on:
       - 'scripts/ci/new-core-owner-review.mjs'
       - 'scripts/ci/lythaus-new-core-isolation-review.mjs'
       - 'scripts/ci/new-core-review-evidence.mjs'
-      - 'scripts/owner-check/restricted-entry.mjs'
+      - 'scripts/owner-check/*.mjs'
+      - 'scripts/ci/new-core-inline-review.mjs'
+      - 'scripts/ci/new-core-restricted-build.mjs'
+      - 'packages/db/src/restricted-session.ts'
       - 'apps/lythaus-admin-api/src/owner-check.ts'
       - 'docs/runbooks/receipts/restricted-review-50636675247.json'
       - 'scripts/tests/*recovery-authority.test.mjs'
@@ -31,6 +34,8 @@ jobs:
           node-version: '22.23.4'
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm ci --prefix scripts/recovery --ignore-scripts --no-audit --no-fund
+      - name: Compile all four restricted entrypoints without credentials
+        run: node scripts/ci/new-core-candidate-build.mjs --check
       - name: Verify policy, inventory and deployment review contracts
         run: node --test scripts/tests/one-cutover-recovery*.test.mjs scripts/tests/new-core-recovery-authority.test.mjs scripts/tests/lythaus-new-core-isolation-review.test.mjs
       - name: Round-trip an encrypted synthetic dump over local TLS
