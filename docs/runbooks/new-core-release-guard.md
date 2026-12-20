@@ -55,8 +55,12 @@ Reconcile the latest versions and update the reviewed pins before any new
 attempt. Do not deploy an incomplete set or mix its keys with another run.
 The activation lock, recovery gates and incident rotation flag remain unchanged.
 
+The [restricted owner amendment](owner-only-native-recovery-proposal.md#restricted-release-amendment)
+is for code review only. Its output cannot authorize deployment or attest rotation.
+
 The next private staging operation first verifies all four undeployed versions
-from [run 50612669628](https://github.com/AsoraKK/Lythaus/actions/runs/50612669628).
+from [run 50651111480](https://github.com/AsoraKK/Lythaus/actions/runs/50651111480).
+This set supersedes the earlier versions after rotation of the readiness token.
 Their physical IDs, module bytes, full settings, source and run must match.
 The deployed versions and the accepted Admin parent are checked separately.
 During upload only a verified replacement can advance the latest version for

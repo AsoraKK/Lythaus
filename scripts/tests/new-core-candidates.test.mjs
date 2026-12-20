@@ -89,7 +89,7 @@ test('verified staged versions can be latest without replacing the enrolled depl
   await assert.rejects(reconcileStaged(async(stage,path,body)=>{
     assert.equal(stage,'prior_0');
     assert.equal(body,undefined);
-    assert.ok(path.endsWith('/'+pins[0].id+'/versions/2fa0f6db-2a49-4fa4-95ad-cb2d8ef5902a?include=modules'));
+    assert.ok(path.endsWith('/'+pins[0].id+'/versions/5028c4d6-1573-4581-8717-688e07266e5f?include=modules'));
     return {id:randomUUID()};
   }),/prior_identity_0/);
 });
@@ -97,7 +97,7 @@ test('verified staged versions can be latest without replacing the enrolled depl
 test('private staging binds physical versions to reviewed bytes and all settings',async()=>{
   for (const [i,item] of make(await freshKeys(env,widget)).entries()) {
     const v={...item.payload,id:randomUUID(),bindings:item.expected,urls:[],annotations:{
-      'workers/tag':'67fbd5a5935b431480e181a3cb8d0009c4c040af','workers/message':'New-Core staged 50612669628'}};
+      'workers/tag':'399b2eec8327ddc0f2495d59990f8ab428c7db30','workers/message':'New-Core staged 50651111480'}};
     const pin={id:v.id,settings:stagedSettings(v),
       module:createHash('sha256').update(Buffer.from(v.modules[0].content_base64,'base64')).digest('hex')};
     verifyStagedParent(i,{...v,bindings:[...v.bindings].reverse()},pin);
