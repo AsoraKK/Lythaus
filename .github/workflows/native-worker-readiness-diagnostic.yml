@@ -25,6 +25,7 @@ concurrency:
 
 jobs:
   diagnose:
+    if: github.ref == 'refs/heads/main' && github.ref_protected
     name: Probe existing protected Worker versions
     runs-on: ubuntu-latest
     environment: production
@@ -47,6 +48,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
+          persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
@@ -69,13 +71,15 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_AUDIT_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: e5b7ae46e04698f507b7e4b3d4ef1af0
-          PLANETSCALE_SCHEMA_READ_DATABASE_URL: ${{ secrets.PLANETSCALE_SCHEMA_READ_DATABASE_URL }}
-          PSCALE_ROLE_IDENTIFIERS: ${{ secrets.PSCALE_ROLE_IDENTIFIERS }}
+          PLANETSCALE_SCHEMA_READ_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_VERIFIER_DATABASE_URL }}
+          PSCALE_ROLE_IDENTIFIERS: ${{ secrets.LYTHAUS_NEW_CORE_ROLE_IDENTIFIERS }}
           PSCALE_BRANCH_NAME: main
         shell: bash
         run: |
           set -euo pipefail
           node scripts/ci/verify-cloudflare-hyperdrive-targets.mjs > .artifacts/worker-readiness-diagnostic/hyperdrive-targets.json
+          node scripts/ci/new-core-release-guard.mjs lythaus-public-api-development "${PUBLIC_WORKER_VERSION_ID}@0"
+          node scripts/ci/new-core-release-guard.mjs lythaus-admin-api-development "${ADMIN_WORKER_VERSION_ID}@0"
           echo 'HYPERDRIVE_VERIFIED_MAIN=true' >> "$GITHUB_ENV"
       - name: Probe existing Public version without identity writes
         id: public_probe

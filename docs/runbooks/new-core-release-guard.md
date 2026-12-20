@@ -8,6 +8,24 @@ provider triggers. Maintain the external writer fence. Resolve placeholders,
 verify the actual origin, secrets, storage and service bindings and check the
 complete immutable provider version before any activation.
 
+The production schema checks use the same branch-qualified New-Core verifier
+and five service identities as the account audit. The reviewed service logins
+are sufficient when `LYTHAUS_NEW_CORE_ROLE_IDENTIFIERS` is absent. Any supplied
+mapping must match the reviewed identities. Resolve mismatches before retrying.
+Never copy a legacy credential into a New-Core secret. The Admin diagnostic
+checks this target before reading provider metadata. Candidate readiness checks
+also inspect immutable bindings. The ADR-003 and budget probes require protected
+main, production review, canonical endpoints and an authorized release. A
+successful read-only audit does not open traffic or authorize email delivery.
+
+Seven source-only manual workflows remain disabled for incident evidence.
+They cover the prior waitlist deploy, identity preflight, native restore,
+verifier grants and statistics, and product privilege preflight and grants.
+Keep them disabled. Confirm this independently in GitHub Actions before
+retiring secrets. The repository test checks their dispatch-only shape.
+It cannot establish live enablement. The disposable CI cluster name is a
+fixture and must never supply a production branch ID.
+
 Staging, release checks and the production account audit derive the destination
 identity from the approved 22-migration prefix and the six reviewed coordinator
 views. Keep the migration-only inventory of 103 relations separate. The

@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { verifyCloudflareAdminAccess } from './verify-cloudflare-admin-access.mjs';
 import { verifyHyperdriveTargets } from './verify-cloudflare-hyperdrive-targets.mjs';
 import { branchQualifiedDatabaseTarget } from './planetscale-0021-target-identity.mjs';
+import { auditRoles } from '../planetscale/new-core-audit-production-contract.mjs';
 import { planetScaleServiceTokenAuthorizationHeader } from '../planetscale/service-token-auth.mjs';
 import { validateSubjectDiagnosticPolicy, SUBJECT_DIAGNOSTIC_MAX_WINDOW_SECONDS } from '../../apps/lythaus-admin-api/src/solo-recovery/diagnostic-policy.ts';
 
@@ -33,17 +34,16 @@ function adminBindingId() {
   return matches[0].hyperdriveId;
 }
 
-function branchMetadata(databaseUrl, roleIdentifiers, branchName) {
-  const target = branchQualifiedDatabaseTarget(databaseUrl);
-  const role = roleIdentifiers.lythaus_admin;
-  if (branchName !== 'main' || target.branchId !== BRANCH_ID
-    || !/^pscale_api_[a-z0-9]+$/.test(target.role)
-    || !/^pscale_api_[a-z0-9]+$/.test(role)
-    || target.sqlDatabaseName !== 'postgres'
-    || !target.origin.host.toLowerCase().endsWith('.psdb.cloud')) {
+function branchMetadata(environment) {
+  try {
+    const raw = environment.PLANETSCALE_SCHEMA_READ_DATABASE_URL;
+    const roles = auditRoles(raw, environment.PSCALE_ROLE_IDENTIFIERS);
+    const { branchId, originFingerprint } = branchQualifiedDatabaseTarget(raw);
+    if (environment.PSCALE_BRANCH_NAME !== 'main' || branchId !== BRANCH_ID) throw new Error();
+    return { branchId, originFingerprint, roles };
+  } catch {
     throw new Error('subject_diagnostic_main_metadata_target_invalid');
   }
-  return { branchId: target.branchId, role, originFingerprint: target.originFingerprint };
 }
 
 async function verifyPlanetScaleMainBranch(branchId, environment, fetchImpl) {
@@ -81,12 +81,9 @@ export async function buildSubjectDiagnosticPolicy({
     || !/^[a-f0-9]{40}$/.test(environment.RELEASE_SHA ?? '') || environment.RELEASE_SHA !== environment.GITHUB_SHA) {
     throw new Error('subject_diagnostic_release_context_invalid');
   }
-  const roleIdentifiers = JSON.parse(environment.PSCALE_ROLE_IDENTIFIERS ?? '{}');
-  const databaseTarget = branchMetadata(
-    environment.PLANETSCALE_SCHEMA_READ_DATABASE_URL ?? '', roleIdentifiers,
-    environment.PSCALE_BRANCH_NAME ?? '',
-  );
-  const { branchId, role } = databaseTarget;
+  const databaseTarget = branchMetadata(environment);
+  const { branchId, roles } = databaseTarget;
+  const role = roles.lythaus_admin;
   await verifyPlanetScaleMainBranch(branchId, environment, fetchImpl);
   const access = await verifyCloudflareAdminAccess({ environment, fetchImpl,
     verifyHuman: email => humanPin(environment.RELEASE_SHA, email) === intendedHumanPin });
@@ -105,7 +102,7 @@ export async function buildSubjectDiagnosticPolicy({
   if (org?.success !== true || org.result?.auth_domain !== domain) throw new Error('subject_diagnostic_access_issuer_invalid');
 
   const targets = await verifyTargets({
-    environment: { ...environment, HYPERDRIVE_VERIFY_IDS: adminBindingId() },
+    environment: { ...environment, PSCALE_ROLE_IDENTIFIERS: JSON.stringify(roles), HYPERDRIVE_VERIFY_IDS: adminBindingId() },
     fetchImpl,
     readOnlyGetOnly: true,
   });

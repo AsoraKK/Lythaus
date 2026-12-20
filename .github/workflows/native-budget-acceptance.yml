@@ -14,10 +14,14 @@ permissions:
 
 jobs:
   acceptance:
+    if: github.ref == 'refs/heads/main' && github.ref_protected
+    environment: production
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: 22
@@ -29,19 +33,28 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
           PLANETSCALE_ORGANIZATION: lythaus
-          PLANETSCALE_DATABASE: lythaus-core
-          PLANETSCALE_SCHEMA_READ_DATABASE_URL: ${{ secrets.PLANETSCALE_SCHEMA_READ_DATABASE_URL }}
-          PLANETSCALE_DEVELOPMENT_SCHEMA_READ_DATABASE_URL: ${{ secrets.PLANETSCALE_DEVELOPMENT_SCHEMA_READ_DATABASE_URL }}
+          PLANETSCALE_DATABASE: lythaus-new-core
+          PLANETSCALE_SCHEMA_READ_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_VERIFIER_DATABASE_URL }}
+          PSCALE_ROLE_IDENTIFIERS: ${{ secrets.LYTHAUS_NEW_CORE_ROLE_IDENTIFIERS }}
+          PLANETSCALE_DEVELOPMENT_SCHEMA_READ_DATABASE_URL: ''
           PSCALE_BRANCH_NAME: main
         run: npm run validate:cloudflare-hyperdrive-targets
       - name: Verify approved post-0021 schema read-only
         env:
-          PLANETSCALE_SCHEMA_READ_DATABASE_URL: ${{ secrets.PLANETSCALE_SCHEMA_READ_DATABASE_URL }}
+          PLANETSCALE_SCHEMA_READ_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_VERIFIER_DATABASE_URL }}
+          PSCALE_ROLE_IDENTIFIERS: ${{ secrets.LYTHAUS_NEW_CORE_ROLE_IDENTIFIERS }}
           PSCALE_BRANCH_NAME: main
           REQUIRE_PRODUCT_INTEGRITY_MIGRATION: 'true'
           EXPECTED_DATABASE_SCHEMA_FINGERPRINT: ${{ vars.PRODUCT_INTEGRITY_DATABASE_SCHEMA_FINGERPRINT }}
           EXPECTED_DATABASE_RELATION_COUNT: ${{ vars.PRODUCT_INTEGRITY_DATABASE_RELATION_COUNT }}
-        run: node scripts/ci/verify-planetscale-production-schema.mjs
+        run: node --import ./scripts/ci/new-core-verifier-env.mjs scripts/ci/verify-planetscale-production-schema.mjs
+      - name: Require an authorized release and canonical endpoint before probing
+        env:
+          PROBE_URL: ${{ inputs.jobs_api_base_url }}
+        run: |
+          set -euo pipefail
+          test "$PROBE_URL" = "https://jobs-api.lythaus.co"
+          node scripts/ci/new-core-release-guard.mjs config
       - name: Probe jobs structural readiness
         env:
           DATABASE_READINESS_TOKEN: ${{ secrets.DATABASE_READINESS_TOKEN }}
