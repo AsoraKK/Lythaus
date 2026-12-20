@@ -28,6 +28,33 @@ fixture and must never supply a production branch ID.
 
 ## Credential checks before owner testing
 
+Run **New-Core private candidate staging** with the reviewed protected main
+SHA and `stage_only=true`. Review that exact first attempt in production.
+It checks the provider primary, the existing locked administrator and the
+empty credential, session, encrypted mail, waitlist and outbox tables in
+read-only sessions. If these checks fail, preserve all rows and stop. The
+migration role is used only for the aggregate read. Keep the fence in place.
+
+This operation uploads four versions **outside deployments**. It applies the
+canonical Admin module and two approved bindings to the physical Worker
+`89391a349e454b3994bd43299c6386ed`. Only the subject key is inherited from
+accepted version `21cb95cb-2240-40c1-b454-121a89184918`. The private owner
+route continues serving its original version. No rename, Access change,
+new resource, password write or change to a serving deployment is allowed.
+Keep the distinct former Admin Worker fenced. A later reviewed routing
+change must preserve the accepted physical ID, resolve the canonical route
+and custom domain, and qualify the existing human before retiring it.
+
+New ES256, password, field, lookup, mail and acceptance keys exist only in
+runner memory and the scoped version bindings. Readiness, Turnstile and
+mailbox inputs remain existing dependencies. They are not attested as
+rotated. Require a separate review before deploying any version. Check
+the exact module, credentials, service origins and all six bindings again.
+On partial upload, preserve version IDs and investigate the first mismatch.
+Reconcile the latest versions and update the reviewed pins before any new
+attempt. Do not deploy an incomplete set or mix its keys with another run.
+The activation lock, recovery gates and incident rotation flag remain unchanged.
+
 For a protected metadata check while writers are fenced, run Production auth
 incident audit on the reviewed main commit with `lifecycle_only=true` and
 `send_probe=false`. Review the single production job for that commit. It

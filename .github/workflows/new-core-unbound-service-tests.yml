@@ -5,6 +5,9 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/new-core-unbound-service-tests.yml'
+      - '.github/workflows/new-core-private-stage.yml'
+      - 'scripts/ci/new-core-candidate*.mjs'
+      - 'scripts/tests/new-core-candidates.test.mjs'
       - '.github/workflows/new-core-production-service-hyperdrive.yml'
       - '.github/workflows/new-core-coordinator-views.yml'
       - 'docs/runbooks/receipts/coordinator-view-forecast-49016778554.json'
@@ -81,6 +84,10 @@ jobs:
         with:
           node-version: '22.23.4'
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Check private staging and verify all four dry builds without credentials
+        run: |
+          node scripts/ci/new-core-candidate-build.mjs
+          node --experimental-strip-types --experimental-test-coverage --test-coverage-lines=80 --test-coverage-functions=80 --test-coverage-include='scripts/ci/new-core-candidates.mjs' --test scripts/tests/new-core-candidates.test.mjs
       - name: Verify unbound connector staging without provider credentials
         run: >-
           node --test scripts/tests/new-core-service-hyperdrive-*.test.mjs

@@ -1,0 +1,71 @@
+name: New-Core private candidate staging
+run-name: Store four undeployed New-Core versions at ${{ inputs.control_sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      control_sha:
+        description: Exact reviewed protected main
+        type: string
+        required: true
+      stage_only:
+        description: Generate application keys and upload four versions only. No activation, routes or SQL writes.
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  actions: read
+  contents: read
+  deployments: read
+
+concurrency:
+  group: lythaus-new-core-schema-only
+  cancel-in-progress: false
+
+jobs:
+  stage:
+    if: inputs.stage_only && inputs.control_sha == github.sha && github.ref == 'refs/heads/main' && github.ref_protected && github.actor_id == '211295889' && github.repository_id == '1010752912' && github.run_attempt == 1
+    name: Verify Admin identity and stage fresh application keys without deployment
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 12
+    env:
+      REQUESTED_CONTROL_SHA: ${{ inputs.control_sha }}
+      REQUESTED_SCHEMA_SHA: '050b1d1a3e973b367c28eae9617840e5d4816573'
+      REQUESTED_TARGET: lythaus/lythaus-new-core/main
+      NODE_OPTIONS: ''
+      NODE_DEBUG: ''
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22.23.4'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Require recorded owner approval on the current protected main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --experimental-strip-types scripts/ci/new-core-candidate-run.mjs review
+      - run: node scripts/ci/new-core-candidate-build.mjs
+      - name: Verify the primary, enrolled identity and empty key dependencies in read-only sessions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
+          ADMIN_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL }}
+          LEDGER_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL }}
+        run: node --experimental-strip-types scripts/ci/new-core-candidate-run.mjs database
+      - name: Upload versions outside all deployments and verify immutable source and bindings
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          DATABASE_READINESS_TOKEN: ${{ secrets.DATABASE_READINESS_TOKEN }}
+          LYTHAUS_NEW_CORE_OWNER_EMAIL: ${{ secrets.LYTHAUS_NEW_CORE_OWNER_EMAIL }}
+          CODEX_TEST_EMAIL: ${{ secrets.CODEX_TEST_EMAIL }}
+          CODEX_TEST_SECONDARY_EMAIL: ${{ secrets.CODEX_TEST_SECONDARY_EMAIL }}
+        run: node --experimental-strip-types scripts/ci/new-core-candidate-run.mjs upload
