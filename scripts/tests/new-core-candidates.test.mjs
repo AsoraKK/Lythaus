@@ -21,11 +21,12 @@ const make=keys=>prepare({modules,sha,runId:'42',sitekey:widget.sitekey,access,k
 
 test('only exact protected owner reviews authorize storage outside deployments',async()=>{
   const path='.github/workflows/new-core-private-stage.yml', actor={id:211295889};
-  const ctx={GITHUB_ACTIONS:'true',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_REPOSITORY:'AsoraKK/Lythaus',
+  const repository='AsoraKK/Lythaus', [owner]=repository.split('/');
+  const ctx={GITHUB_ACTIONS:'true',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_REPOSITORY:repository,
     GITHUB_REPOSITORY_ID:'1010752912',GITHUB_REF:'refs/heads/main',GITHUB_REF_PROTECTED:'true',GITHUB_RUN_ATTEMPT:'1',
-    GITHUB_RUN_ID:'42',GITHUB_ACTOR:'AsoraKK',GITHUB_ACTOR_ID:'211295889',GITHUB_TRIGGERING_ACTOR:'AsoraKK',
+    GITHUB_RUN_ID:'42',GITHUB_ACTOR:owner,GITHUB_ACTOR_ID:'211295889',GITHUB_TRIGGERING_ACTOR:owner,
     REQUESTED_SCHEMA_SHA:SCHEMA_SHA,REQUESTED_TARGET:'lythaus/lythaus-new-core/main',GITHUB_SHA:sha,
-    REQUESTED_CONTROL_SHA:sha,GITHUB_WORKFLOW_SHA:sha,GITHUB_JOB:'stage',GITHUB_WORKFLOW_REF:'AsoraKK/Lythaus/'+path+'@refs/heads/main'};
+    REQUESTED_CONTROL_SHA:sha,GITHUB_WORKFLOW_SHA:sha,GITHUB_JOB:'stage',GITHUB_WORKFLOW_REF:repository+'/'+path+'@refs/heads/main'};
   const run={id:42,head_sha:sha,head_branch:'main',path,event:'workflow_dispatch',repository:{id:1010752912},actor,
     triggering_actor:actor,run_attempt:1,status:'in_progress',created_at:new Date().toISOString()};
   const read=async p=>p.startsWith('/git/')?{ref:ctx.GITHUB_REF,object:{sha}}:run;
