@@ -34,7 +34,7 @@ export async function review(env,read=p=>githubRead(env,p),gate=verifyProduction
 }
 
 let stage = 'review';
-async function database(raw) {
+export async function database(raw) {
   stage = 'admin_target';
   const parsed = target(raw,'after');
   const expected = canonicalReleaseSchemaContract({committedOnly:true}).migrations;
