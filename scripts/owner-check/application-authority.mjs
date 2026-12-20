@@ -39,7 +39,7 @@ export async function existingMember(env,subject,allowed,run=transaction) {
   const match=await checksum(Uint8Array.from(atob(hmacLookup(subject,env.ACCESS_SUBJECT_HMAC_KEY)),c=>c.charCodeAt(0)));
   check(allowed());
   return run(env.DB_ADMIN_FRESH,async client=>{
-    await verifyOwnerReadSession(client,'pscale_api_llz7lfnin3rf',allowed);
+    await verifyOwnerReadSession(client,'pscale_api_llz7lfnin3rf',allowed,true);
     const result=await client.query(SUBJECT_DIAGNOSTIC_SQL);
     const r=result.rows[0];
     return allowed() && result.rowCount===1 && result.rows.length===1 && r.binding_checksum===match

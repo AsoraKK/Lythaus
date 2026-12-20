@@ -337,7 +337,7 @@ test('owner diagnostic can record exact same-run acceptance while public readine
   assert.equal(expiredManifest.recovery.independentRecoveryStatus, 'DEFERRED_BY_OWNER_EXCEPTION');
   assert.deepEqual(expiredManifest.recovery.publicReleaseBlockers, ['independent_recovery_destination']);
 
-  const workflow = fs.readFileSync('.github/workflows/production-release.yml', 'utf8');
+  const workflow = fs.readFileSync('.github/workflows/production-release.yml', 'utf8').replaceAll('\r\n', '\n');
   const assertion = workflow.split('- name: Assert owner testing remains uncertified')[1].split('\n      - name:')[0]
     .split('run: |\n')[1].split('\n').map(line => line.replace(/^          /, '')).join('\n');
   const assertionDirectory = path.join(directory, 'assertion');
@@ -426,7 +426,7 @@ for (const state of ['ROLLED_BACK', 'BLOCKED']) {
     assert.equal(manifest.authAcceptance.status, 'OWNER_TEST_PENDING');
     assert.equal(manifest.authAcceptance.ownerTesting.status, 'PENDING');
     assert.deepEqual(manifest.failureDomains, [blocker]);
-    const workflow = fs.readFileSync('.github/workflows/production-release.yml', 'utf8');
+    const workflow = fs.readFileSync('.github/workflows/production-release.yml', 'utf8').replaceAll('\r\n', '\n');
     const assertion = workflow.split('- name: Assert owner testing remains uncertified')[1].split('\n      - name:')[0]
       .split('run: |\n')[1].split('\n').map((line) => line.replace(/^          /, '')).join('\n');
     const summary = path.join(directory, 'summary.md');

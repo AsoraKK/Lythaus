@@ -1,13 +1,15 @@
 import { createHash } from 'node:crypto';
 import { capacityLogins } from './new-core-physical-capacity-budget.mjs';
 import { APPLICATION_SCHEMAS } from './product-integrity-schema-contract.mjs';
-import { additions } from './new-core-admin-actions-sql.mjs';
+import { additions,decisionReads,ledgerReads } from './new-core-admin-actions-sql.mjs';
 import { waitlistDelta } from './new-core-admin-waitlist-sql.mjs';
 import { requirements } from './new-core-service-session-inputs.mjs';
 
 const groups={admin:'lythaus_production_admin',runtime:'lythaus_runtime',jobs:'lythaus_jobs',
   privacy:'lythaus_privacy',coordinator:'lythaus_auth_acceptance'};
 const required=[
+  ...decisionReads.map(column=>['admin','column','moderation.decisions.'+column,'SELECT']),
+  ...ledgerReads.map(column=>['runtime','column','trust.reputation_events.'+column,'SELECT']),
   ...[...additions,...waitlistDelta].map(([type,object,,,action])=>['admin',type,object,action]),
   ...requirements.flatMap(({schema,relation,columns})=>Object.entries(columns).flatMap(([action,cols])=>
     cols.map(col=>['runtime','column',schema+'.'+relation+'.'+col,action]))),

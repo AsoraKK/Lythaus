@@ -3,7 +3,7 @@ import { isDeepStrictEqual as same } from 'node:util';
 import { basename } from 'node:path';
 import { exportJWK, exportPKCS8, generateKeyPair } from 'jose';
 import { assertClean, checkManifest, stagingConfigs, physicalWorker } from './new-core-release-guard.mjs';
-import { verifyVersionCredentials } from './verify-scoped-worker-secret-bindings.mjs';
+import { restrictedSecrets, verifyVersionCredentials } from './verify-scoped-worker-secret-bindings.mjs';
 import { checkOrigin, pools, account } from '../probes/new-core-private/control.mjs';
 import { accessEvidence } from './lythaus-new-core-isolation-review.mjs';
 import { Refusal, requireCheck as check } from '../owner-check/provider.mjs';
@@ -285,9 +285,10 @@ export function prepare({modules,sha,runId,access,sitekey,keys,ownerPin,mailboxP
       vars.TRANSACTIONAL_EMAIL_DISPATCH_ENABLED='false';
     }
     if(i===3) vars.AUTH_ACCEPTANCE_TURNSTILE_SITE_KEY=sitekey;
+    const credentials=ownerPin===undefined?keys[i]:restrictedSecrets(c.name,keys[i]);
     const bindings=[
       ...Object.entries(vars).map(([name,text])=>({name,type:'plain_text',text})),
-      ...Object.entries(keys[i]).map(([name,text])=>({name,type:'secret_text',text})),
+      ...Object.entries(credentials).map(([name,text])=>({name,type:'secret_text',text})),
       ...(i===1 && ownerPin!==undefined?[{type:'secret_text',name:'OWNER_PIN',
         text:JSON.stringify({ownerPin,appAudience,mailboxProofDigest,mailPins:
           [coordinator.AUTH_ACCEPTANCE_EMAIL_BASE,coordinator.AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE].map(address=>

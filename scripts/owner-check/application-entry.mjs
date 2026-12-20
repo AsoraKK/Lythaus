@@ -81,11 +81,13 @@ export function applicationEntry(service,handler,authority,roles) {
         const scoped={};
         for (const [key,value] of Object.entries(env)) if (typeof value==='string' && key!=='OWNER_PIN') scoped[key]=value;
         scoped.WORKER_VERSION=env.WORKER_VERSION;
+        scoped.ownerReadOnly=service==='coordinator';
         scoped.EXPECTED_HOSTNAMES=services[service][0];
         scoped.CORS_ALLOWED_ORIGINS='https://'+services[service][0];
         scoped.TRANSACTIONAL_EMAIL_DISPATCH_ENABLED='false';
         for (const [name,role] of Object.entries(services[service][1])) {
           scoped[name]=ownerDatabase(env[name],{role:roles[role],cutoff:permit.cutoff,signal:request.signal,current,
+            readOnly:scoped.ownerReadOnly,
             uncertain(){uncertain=true;console.error(JSON.stringify({event:'owner_commit_uncertain',id,service,epoch:permit.epoch}));}});
         }
         const headers=new Headers(request.headers);

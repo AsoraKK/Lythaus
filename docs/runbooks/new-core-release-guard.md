@@ -18,8 +18,9 @@ With `PG_STAGE2_BIN` set to local PostgreSQL 17 binaries and
 `node --experimental-strip-types --test scripts/tests/new-core-admin-ledger-sql.test.mjs`.
 The fixture uses ephemeral identities, a loopback database and local Workerd.
 It intercepts Access signing-key lookup, password screening, Turnstile and
-outbound email. It exercises Public, Admin and Jobs, including registration,
-replay rejection, refresh, logout, retention settings, comment replay denial
+outbound email. It exercises Public, Admin, Jobs and the dedicated coordinator,
+including registration, replay rejection, refresh, password reset, old-session
+and old-password denial, logout, retention settings, comment replay denial
 and emergency closure. A separate synthetic published post tests interactions.
 New submissions stay withheld under the existing authorship rules.
 This does not verify a detector, real mail, external credentials or live SQL.
@@ -32,8 +33,90 @@ Only activity fields and aggregate verification and delivery metrics cross
 that boundary. No credential rows, session data or new grants are required.
 The administrator continues to be denied owner-role-only operations.
 
+The restricted coordinator uses a read-only PostgreSQL transaction even for
+an expired run summary. It receives no mailbox addresses. Public and Admin
+receive no readiness token. The staging job compares a fresh primary marker
+with the projection of the accepted native receipt. It reports changes to data,
+sequences, grants, checksums, schema, writes, boot or statistics reset. The
+projection excludes snapshot time and WAL position. A match alone cannot
+establish uninterrupted writer exclusion. Reconcile any differences before
+admission and leave activation locked.
+
+### Fenced placement
+
+At 22:34 UTC on 20 December the New-Core primary confirmed zero of three
+selected Admin decision reads and zero of twelve Runtime ledger reads.
+The migration digest matched all 22 files. All five logins inherited their
+expected roles. A single locked administrator and no application sessions,
+ordinary outbox rows or mail rows were observed. The two other visible
+clients were local, privileged and idle. This sample cannot prove ongoing
+writer exclusion.
+
+The protected Admin actions workflow selects the combined packet only by
+its exact digest
+`d214cee42248a3323775c402d451b1f53a277f647a971cf5f9fd5c69a76dcb90`.
+Require separate production review. The only Admin reads added on
+`moderation.decisions` are outcome, policy_version and decided_by. Runtime
+receives SELECT on the twelve columns used by the subject-filtered
+`/api/reputation/me/ledger` query on `trust.reputation_events`. This is
+column access across rows. The authenticated handler must continue to bind
+the subject from the validated session. No role gains a mutation privilege.
+Check the denials and exact preceding grants before either change and verify
+both effective permission sets afterward.
+Stop on partial rights or additional privileges. The handler uses the default
+audit timestamp and refuses an out-of-order review cycle.
+
+Use the approved first-attempt run as `decisionReadRunId` and include
+`decisionReadPacket` in the release plan. Stage after that run. Bind the
+observed full `currentAcl` to the plan. In the same read-only snapshot,
+independently reproduce the original permission digest by reversing only the
+fifteen reviewed column reads in memory, checking the exact grantor, recipient,
+grant options and effective rights. Both digests must match. Every other
+recovery comparison stays exact. A restore of an earlier checkpoint would
+need a separate reviewed replay of the permission change before use.
+
+Use the canonical production release mode `owner_testing_fenced` only for the
+four reviewed versions. Keep all other modes on the existing release guard.
+The record must bind `action` to `FENCED_PLACEMENT_ONLY`, the five exact
+security and CI run IDs in dispatch order as strings in `checks`, and the
+actual modules, settings, version IDs, intervals and external evidence.
+Require exclusive control of database clients and deployments for the window.
+Set `exclusiveChangeWindow` true only after confirming that control and the
+direct-client inventory. Require `openIngress`, `enableBackground` and
+`authorizeWrites` false. Do not fill gaps in proof with operator assertions.
+
+Prepare the inline payload with
+`node --experimental-strip-types scripts/ci/new-core-owner-dispatch.mjs --prepare RECEIPT_DIRECTORY REVIEW.json`.
+The input contains the plan without a release run ID and the independent
+review files as JSON. Only the pinned digest projection from the accepted
+restore is carried forward. Supply the compact output unchanged to
+`release_resume_context_json`. After dispatch, use `--comment PAYLOAD.json RUN_ID`
+on the same command to bind the production approval to this plan and run.
+No protected dispatch is valid with open findings, stale recovery evidence,
+unverified credentials or an unqualified capacity envelope.
+
+The job rebuilds the exact modules and rechecks the primary before every
+deployment. It places Jobs, coordinator, Public API and the enrolled Admin,
+in that order, with queues and schedules disabled and no admission object.
+Treat an ambiguous response as a possible completed change. Stop, reconcile
+all immutable deployment IDs, and prepare a reviewed forward correction.
+Never retry a partial run blindly or restore an old version. Do not open
+routes, change Access, publish Pages or enable owner writes in this job.
+Check the custom domain, the default Pages domains and immutable aliases
+for unauthorized access before publishing any restricted browser assets.
+The public release and separate encrypted recovery remain outstanding.
+
+For a fenced placement readback, run
+`node --experimental-strip-types scripts/ci/new-core-owner-placement.mjs PLAN.json`
+in the protected environment. It uses the provider's deployment list,
+physical Worker identities, both immutable version APIs and the reviewed
+module, setting and binding digests. It demands one 100% selection per
+service and the same deployment on a second read. Its receipt still reports
+the predecessor Admin service and pending route cutover. It cannot authorize
+serving, claim retirement, or change ingress.
+
 Build Flutter with the pinned SDK and locked packages using
-`flutter build web --release --no-pub --dart-define=ENVIRONMENT=production --dart-define=RESTRICTED_OWNER=true --dart-define=API_BASE_URL=https://app.lythaus.co/api --dart-define=AUTH_URL=https://app.lythaus.co/api`.
+`flutter build web --release --no-pub --no-web-resources-cdn --output build/owner-local-renderer --dart-define=ENVIRONMENT=production --dart-define=RESTRICTED_OWNER=true --dart-define=API_BASE_URL=https://app.lythaus.co/api --dart-define=AUTH_URL=https://app.lythaus.co/api`.
 Build the existing control panel and the marketing project separately. Set
 `PUBLIC_API_BASE_URL=https://app.lythaus.co` and the reviewed public
 `PUBLIC_TURNSTILE_SITE_KEY` when building account pages. In a fresh build
@@ -41,6 +124,12 @@ directory run `node scripts/ci/new-core-owner-web.mjs` from the repository root
 with that site key. The app output includes only the five account flows and
 their shared assets alongside Flutter. Leave the marketing deployment alone.
 The fixture-only `--check` output must never be published.
+To exercise the assembled release locally, repeat the disposable test with
+`LYTHAUS_LOCAL_OWNER_BROWSER=1` as well. Playwright serves only the local
+web files and intercepted Worker requests. It checks parallel dashboard
+loads, the protected overview denial, a real Flutter form submission, the
+secure session cookie and refresh after reload. It does not authenticate a
+real owner or contact a mail provider.
 
 The existing human Access application must cover the app host and same-origin
 API before opening ingress. Preserve the private host until its replacement is
@@ -53,6 +142,56 @@ admission and before commit. Removing it fences new work. Reconcile in-flight
 claims against the outbox and database audit before retrying any uncertain effect.
 Queue retries, disabled schedules and stopped Workflows remain in force.
 
+### Separate restricted opening
+
+The founder accepted only scheduled checkpoint `r1xiwtlstl6h` as the proposed
+unrestored option, with zero added expenditure. At 22:42 UTC on 20 December the
+provider still reported success for New-Core main, completion at 20:01:10.036 UTC
+and expiry on 22 December at 20:00:07.485 UTC. The live database counters
+(31 inserts, 7 updates, 0 deletes), boot time and reset marker matched the native
+baseline. Five queue consumers were paused, no Jobs schedule or admission object
+was present and no unfinished Workflow was observed. Keep the open findings
+until the protected checks and exclusive writer coordination are verified.
+Neither this acceptance nor a merge authorizes live testing.
+
+Wait for owner availability. After a successful placement, reconcile its
+`placementDigest` against the four actual deployments. Keep admission empty
+through all route and browser changes. Protect the default and immutable Pages
+addresses before publishing. Move only the existing private human Access
+application to `app.lythaus.co` with its audience and owner policy unchanged.
+Keep canonical Admin behind its existing human Access and application controls.
+Move the Admin route and direct Admin domain to the enrolled physical Worker.
+Remove the old test route. Route `app.lythaus.co/api/*` to Public. Preserve the
+coordinator route. The reviewed firewall expression removes only the canonical
+Admin host from the existing block and keeps direct API hosts fenced.
+Check both direct hosts, aliases and every service before any policy write.
+
+Use the original placement payload unchanged with one additional top-level
+`window` object. Set `action` to `OPEN_OWNER_ONLY`, include the exact numeric
+`placementRunId`, the read-back `placementDigest`, the two production deployment
+IDs in `pages` (app, control), and the unchanged staging MX record in `observed`.
+Require `publicTraffic`, `ordinaryBackground` and `ordinaryDelivery` false.
+Require `allowControlledWrites`, `allowTestMail` and `exclusiveChangeWindow` true.
+Use UTC millisecond timestamps for `authorizedAt` and `expiresAt` inside the
+reviewed interval, allowing time for verification before the start.
+
+Dispatch `new-core-owner-window.yml` on the same reviewed main with that packet.
+Render the separate production review using
+`node --experimental-strip-types scripts/ci/new-core-owner-window.mjs --comment PACKET.json RUN_ID`.
+This job cannot deploy, change routes, grant database permissions or resume queues.
+It rechecks both approvals, the primary, administrator, immutable versions,
+Pages, Access, denials and mailboxes. It writes one future-dated policy only
+under exclusive change control. The storage REST operation has no atomic
+create-only guarantee. Exclude other policy writers for the operation.
+
+If storage confirmation fails, reconcile the exact object immediately.
+Emergency stop removes only `restricted-application/current.json` from
+`lythaus-audit-archive-dev`. Verify absence and denial. Leave claims and audit
+evidence intact. An unrelated object must be investigated before removal.
+The Workers check expiry even if the policy object remains. Reconcile accepted
+transactions and delivery before further action. Do not retry a failed opening
+or assume that a denied response reversed a write.
+
 ## Recovery decision and capacity
 
 The seven-finding review and the six-finding reassessment remain separate.
@@ -63,7 +202,7 @@ founder decision also covers the review hash and the resulting dispatch ID.
 The review function has no deployment authority. Keep public recovery blocked.
 
 Native run 50636675247 restored the historical checkpoint only. The finite
-successor j7z5mg1ow3t9 expires at 2026-12-20T21:04:10.079Z. The separate
+successor j7z5mg1ow3t9 expired at 2026-12-20T21:04:10.079Z. The separate
 scheduled option r1xiwtlstl6h requires explicit acceptance in the exact protected
 decision, fresh metadata, unchanged primary markers and continuous writer
 exclusion. Its eight-hour bound ends at 2026-12-21T04:00:07.979Z. Neither
@@ -192,12 +331,47 @@ It can change unrelated policies and provisioning. Require protected review
 of the exact token, scope and consumers, validation of the replacement,
 and denial of its predecessor after the overlap before crediting rotation.
 
-The restricted handler currently admits only signed owner GET requests for
+### In-place Access secret replacement
+
+Run the narrow mode of `cloudflare-rotate-lythaus-access-credentials.yml` on
+protected main. Leave `rotate` false. The operator passes the repository
+Actions public key as `repository_seal_key` in the format `key_id:key`. The
+protected job verifies its SHA-256 pin before making changes. Stop on drift.
+Review the two Admin applications, all other app references, saved policies,
+groups, current client ID, predecessor revision 20 and the writer fence.
+The production reviewer enters `Replace Access secret RUN_ID MAIN_SHA` with
+the exact dispatch identifiers. The old credential expires immediately.
+There is no change to Access rules, SCIM, the subject key or administrator.
+
+The protected runner seals the replacement directly to GitHub's repository
+public key. Only the sealed GitHub API request is retained as a one-day
+Actions artifact. Treat the artifact as public ciphertext. No plaintext goes
+to GitHub artifacts or the operator. The local operator uses the existing
+repository admin session to run
+`node --experimental-strip-types scripts/ci/new-core-access-install.mjs --install-reviewed RUN_ID MAIN_SHA`.
+The installer matches the first-attempt review, current main, repository
+key, archive digest and original secret timestamp. It updates only the
+repository secret `CF_ACCESS_CLIENT_SECRET`. Confirm the replacement with
+the challenge in a fresh protected process. An installation check alone
+cannot verify service authentication. Check positive service access and
+predecessor invalidation separately, preserving denial on human endpoints.
+
+If rotation or installation is uncertain, hold traffic. Read token revision,
+prior expiry, run result and secret metadata before taking action. Never retry
+a completed replacement or restore an exposed credential. The restricted plan
+binds `accessRotationRunId`, `accessInstallationChallenge` and
+`accessRotationDigest` (SHA-256 of compact JSON containing the audit event
+ID, exact provider timestamp and service UUID in that order). Only that one
+successful POST to the pinned rotation resource may accompany the two groups
+of four uploads. All other provider writes still require reconciliation.
+
+### Historical read-only scope
+
+The original restricted handler admitted only signed owner GET requests for
 Admin health and moderation cases. It checks the enrolled subject and gives the
 handler only the two database bindings and identity configuration. It rejects
-all mutation, delivery, RPC and background paths. The normal application
-staging workflow **does not produce a restricted release**. Keep its output at
-zero weight. A future reviewed integration must deliver the approved version
+all mutation, delivery, RPC and background paths. Its prior uploads cannot
+serve the restricted application. Keep them at zero weight. Deployment must deliver the approved version
 set from a trusted source after assignment, prove all direct entry points deny
 bypass, preserve the enrolled Admin Worker through routing, and govern real
 transactions and outbound effects through completion. Never supply policy

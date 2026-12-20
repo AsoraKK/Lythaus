@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { compareAccess, connectionSnapshot } from './new-core-effective-access.mjs';
+import { digest,measure } from '../recovery/native-integrity.mjs';
 import { pathToFileURL } from 'node:url';
 import pg from 'pg';
 import { githubRead } from './planetscale-native-restore-evidence.mjs';
@@ -15,6 +16,23 @@ import { requireCheck as check, Refusal } from '../owner-check/provider.mjs';
 import { cloudflare, freshKeys, prepare, preflight, reconcileStaged, upload } from './new-core-candidates.mjs';
 
 const workflow='.github/workflows/new-core-private-stage.yml';
+const rehearsal=Object.freeze({
+  "branch": "xwkb9quljkzd",
+  "inventory": "82604bf0da5f2962618b547fad22a35d2b0abc8d01e331d239b0b18dbe6222cb",
+  "tables": 102,
+  "sequences": 0,
+  "migrations": "a8d7f9ec00e5788065dc68d3d705ffe1fb21a8c5e6422d34deeb0d18e4ce0880",
+  "schema": "51d184f07ba40120f8d51603cc0006d48235942f3bc6b3f0918fbfd2c79ebdfb",
+  "acl": "3d3f4dc1a2146d4cb3d17999a2ced7a50957f8c13671522385d8a840c531dcb4",
+  "counters": "f66802f668dca43fa1e7897b7028d8c8143ad89367b44dd17e52731a9700f2e5"
+});
+
+export function compareRehearsal(m) {
+  const current={branch:m.branch,inventory:m.inventorySha256,tables:m.tables,sequences:m.sequences,
+    migrations:m.facts.migrations,schema:m.facts.schema,acl:m.facts.acl,counters:digest(m.facts.counts)};
+  return {nativeRun:50636675247,observed:m.snapshotAt,markerDigest:digest(current),
+    differences:Object.keys(rehearsal).filter(key=>current[key]!==rehearsal[key]),continuousExclusionProven:false};
+}
 
 export async function authorize(env,read=path=>githubRead(env,path),gate=verifyProductionReviewGate) {
   assertOwnerMainDispatch(env);
@@ -71,7 +89,8 @@ async function baseline(env) {
     console.log(JSON.stringify({primarySample:await connectionSnapshot(db),continuousExclusionProven:false}));
     const {entries,matrixSha256,rolesMissing,missing,drift,safety}=report;
     console.log(JSON.stringify({entries,matrixSha256,rolesMissing,missing,
-      driftCount:drift.length,safetyCount:safety.length}));
+      drift:drift.map(([role,kind,object,action,direction])=>[role,kind,digest(object),action,direction]),
+      safety:safety.map(({service,kind,object,op})=>[service,kind,digest(object),op])}));
     check(!report.rolesMissing.length && !report.missing.length && !report.drift.length && !report.safety.length,
       'effective_access_drift');
     await db.query('ROLLBACK');
@@ -100,6 +119,12 @@ async function run(env,mode) {
     await database(env.ADMIN_DATABASE_URL);
     stage='credential_dependencies';
     await baseline(env);
+    stage='rehearsal_continuity';
+    const marker=await measure(env.LEDGER_DATABASE_URL,'xwkb9quljkzd','lythaus_migrations',true);
+    const probe=compareRehearsal(marker);
+    console.log(JSON.stringify({...probe,currentAcl:marker.facts.acl,beforeDecisionRead:marker.facts.beforeDecisionRead}));
+    check(probe.differences.length===1 && probe.differences[0]==='acl'
+      && marker.facts.beforeDecisionRead===rehearsal.acl,'unreconciled_drift');
     console.log('Primary, migrations, enrolled administrator and empty key dependencies verified read-only.');
     return;
   }

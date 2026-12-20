@@ -1,5 +1,5 @@
 import { isDeepStrictEqual as same } from 'node:util';
-import { createHash } from 'node:crypto';
+import { createHash,createHmac } from 'node:crypto';
 import { compare, digest, measure } from '../recovery/native-integrity.mjs';
 import { database } from '../owner-check/run.mjs';
 import { githubRead } from './planetscale-native-restore-evidence.mjs';
@@ -11,6 +11,7 @@ import { MAX_OWNER_RECOVERY_EXCEPTION_MS } from './owner-recovery-exception.mjs'
 import { reviewedPacket } from './new-core-review-evidence.mjs';
 import { reviewInline,inlineDigest } from './new-core-inline-review.mjs';
 import { accessEvidence } from './lythaus-new-core-isolation-review.mjs';
+import { rereviewOperation } from './new-core-admin-actions.mjs';
 
 const control='26cbc53f985a2d76a2d73099419a8ee1c5578350';
 const original='dcff1081799a5534cdbea9e46b462e4cad5dd3b5c60e5bae64fdeb03060037d4';
@@ -21,6 +22,7 @@ const hour=3600000;
 const stageRun=50651111480;
 const stageSha='399b2eec8327ddc0f2495d59990f8ab428c7db30';
 const owner=211295889;
+export const principalDigest='38933cd823d8cb5294608b11e346d356b8d746d044caebcc4dd13fb3d8cbed1a';
 const hash=x=>typeof x==='string' && /^[a-f0-9]{64}$/.test(x) && !/^0+$/.test(x);
 const check=(ok,code)=>{if(!ok) throw Error('owner_review_'+code);};
 function time(x) {
@@ -84,7 +86,12 @@ export function verifySuccessor(history,branch,b,marker,now,until) {
     && time(r.completed)<=time(marker.snapshotAt) && time(marker.snapshotAt)<=now
     && now<until && until<time(r.expires) && until<=time(r.started)+8*hour
     && until<=time(history.verifiedAt)+MAX_OWNER_RECOVERY_EXCEPTION_MS,'window');
-  compare(history.marker,marker,true);
+  if(history.decisionRead) {
+    check(hash(history.decisionRead.acl) && marker.facts.acl===history.decisionRead.acl
+      && history.marker.facts.acl!==marker.facts.acl
+      && marker.facts.beforeDecisionRead===history.marker.facts.acl,'unreviewed_permissions');
+    compare({...history.marker,facts:{...history.marker.facts,acl:history.decisionRead.acl}},marker,true);
+  } else compare(history.marker,marker,true);
   return {restoredId:history.restoredId,successorId:r.id,successorRestored:false,
     expiresAt:r.expires,migrationDigest:marker.facts.migrations,markerDigest:digest(marker)};
 }
@@ -137,14 +144,28 @@ function verifyUploads(writes,expected) {
     && digest(writes.map(r=>[r.id,r.action.time,r.resource.id]).sort())===expected,'fence_history');
 }
 
+export function accountForRotation(writes,rotation) {
+  const matches=writes.filter(r=>r.resource?.type==='service_tokens.rotate');
+  check(matches.length===1,'rotation_count');
+  const [row]=matches, at=Date.parse(row.action?.time);
+  check(row.raw?.method==='POST' && row.action?.type==='create' && row.action?.result==='success'
+    && typeof row.id==='string' && row.id.length>0 && typeof row.resource.id==='string'
+    && createHash('sha256').update(row.resource.id).digest('hex')===principalDigest
+    && row.raw.uri?.endsWith('/accounts/'+checkManifest().accountId+'/access/service_tokens/'+row.resource.id+'/rotate')
+    && at>=rotation.start && at<=rotation.end && hash(rotation.digest)
+    && digest([row.id,row.action.time,row.resource.id])===rotation.digest,'rotation_event');
+  return writes.filter(r=>r!==row);
+}
+
 export function verifyFenceChanges(events,stage) {
   const writes=events.filter(r=>r.raw?.method!=='GET');
   const prior='71ea216654660588411f0115643350690edd9ec6de91da32c99f4fc8297621a2';
   if(!stage) return verifyUploads(writes,prior);
+  const uploads=stage.rotation?accountForRotation(writes,stage.rotation):writes;
   const cutoff=Date.parse('2026-12-20T17:56:52.290Z');
-  check(hash(stage.digest) && stage.start>cutoff && stage.end>=stage.start && writes.length===8,'stage_time');
-  verifyUploads(writes.filter(r=>Date.parse(r.action?.time)<=cutoff),prior);
-  verifyUploads(writes.filter(r=>Date.parse(r.action?.time)>=stage.start && Date.parse(r.action?.time)<=stage.end),stage.digest);
+  check(hash(stage.digest) && stage.start>cutoff && stage.end>=stage.start && uploads.length===8,'stage_time');
+  verifyUploads(uploads.filter(r=>Date.parse(r.action?.time)<=cutoff),prior);
+  verifyUploads(uploads.filter(r=>Date.parse(r.action?.time)>=stage.start && Date.parse(r.action?.time)<=stage.end),stage.digest);
 }
 
 async function auditChanges(env,until,stage) {
@@ -172,6 +193,10 @@ export function verifyFenceSettings(rules,queues) {
   check(block?.id==='9a433ad8fbc84b9697bad88c927b552f' && block.action==='block' && block.enabled===true
     && block.last_updated==='2026-12-18T07:31:55.654578Z'
     && createHash('sha256').update(block.expression).digest('hex')==='a68d130bbc26d7ee136a2ba40c7959fe6cfa127f97c57d61cb5370cc3a8933e1','firewall');
+  verifyPausedQueues(queues);
+}
+
+export function verifyPausedQueues(queues) {
   const consumers=queues.filter(q=>q.queue_name.startsWith('lythaus-') && q.consumers.length>0);
   const actual=consumers.map(q=>[q.queue_name,q.modified_on,q.settings?.delivery_paused,q.consumers.length]).sort();
   check(same(actual,[
@@ -186,10 +211,9 @@ export function verifyFenceSettings(rules,queues) {
 export async function verifyIngressAndWorkflows(api) {
   const root='/accounts/'+checkManifest().accountId;
   const zone='/zones/7bc572c8b7cd3c00be9c655176c29382';
-  const [routes,domains,flows]=await Promise.all([
+  const [routes,domains]=await Promise.all([
     api('routes',zone+'/workers/routes'),
     api('domains',root+'/workers/domains?zone_name=lythaus.co&per_page=100'),
-    api('workflows',root+'/workflows?per_page=100'),
   ]);
   check(same(routes.map(r=>[r.pattern,r.script]).sort(),[
     ['admin.lythaus.co/api/admin/production-auth-acceptance/*',pins[3].name],
@@ -199,6 +223,12 @@ export async function verifyIngressAndWorkflows(api) {
   check(same(domains.map(d=>[d.hostname,d.service]).sort(),[
     ['admin-api.lythaus.co',pins[4].name],['api.lythaus.co',pins[0].name],
   ]),'domains');
+  await verifyInactiveWorkflows(api);
+}
+
+export async function verifyInactiveWorkflows(api) {
+  const root='/accounts/'+checkManifest().accountId;
+  const flows=await api('workflows',root+'/workflows?per_page=100');
   const names=['account-delete','account-export','appeal-lifecycle','backup-validation','retention-cleanup']
     .map(n=>'lythaus-'+n+'-dev');
   check(same(flows.map(f=>f.name).sort(),names),'workflows');
@@ -208,7 +238,7 @@ export async function verifyIngressAndWorkflows(api) {
   }
 }
 
-export async function verifyCanonicalAccess(api,ownerEmail,clientId,until,now=Date.now()) {
+export async function canonicalPrincipal(api,ownerEmail,clientId,until,now=Date.now()) {
   const root='/accounts/'+checkManifest().accountId+'/access';
   const apps=await api('canonical_apps',root+'/apps?page=1&per_page=100');
   const audiences=[];
@@ -234,16 +264,27 @@ export async function verifyCanonicalAccess(api,ownerEmail,clientId,until,now=Da
   const changed=Date.parse(token?.updated_at);
   check(token?.id===tokenId && token.enabled===true && typeof clientId==='string' && clientId.trim().length>0
     && token.client_id===clientId && typeof token.expires_at==='string' && Date.parse(token.expires_at)>until
-    && typeof token.updated_at==='string' && changed>=Date.parse('2026-12-18T00:00:00Z') && changed<=now
+    && typeof token.updated_at==='string' && changed<=now
     && now<until,'canonical_credential');
+  return {token,tokenId,audiences,apps};
+}
+
+export async function verifyCanonicalAccess(api,ownerEmail,clientId,until,now=Date.now()) {
+  const {token,tokenId,audiences}=await canonicalPrincipal(api,ownerEmail,clientId,until,now);
+  check(Date.parse(token.updated_at)>=Date.parse('2026-12-18T00:00:00Z'),'canonical_credential');
   return {audiences:audiences.join(','),serviceDigest:digest([tokenId,token.updated_at,token.expires_at])};
 }
 
-export async function reviewOnly({plan,review,files,evidence,retention,env}) {
+export function historyForPlacement(history) {
+  check(digest(history)==='92645cb3573d6dcf5f6f61cf2d5e0d307bd1e72f1e204d71a1e632845ba6e4ce','rehearsal_projection');
+  return history;
+}
+
+export async function reviewOnly({plan,review,files,evidence,retention,projection,env}) {
   assertOwnerMainDispatch(env);
   const resultReview=reviewInline(files,plan);
   check(plan.application===true && same(resultReview.review,review) && resultReview.openBlockers===0,'reassessment');
-  const history=reviewedSuccessor(originalEvidence(evidence,retention),plan);
+  const history=reviewedSuccessor(projection?historyForPlacement(projection):originalEvidence(evidence,retention),plan);
   const end=verifyReview(plan,review,env,Date.now());
   check(plan.successorId===history.replacement.id && plan.successorStartedAt===history.replacement.started
     && time(history.replacement.completed)<=time(plan.approvedAt) && end<time(history.replacement.expires)
@@ -259,13 +300,32 @@ export async function reviewOnly({plan,review,files,evidence,retention,env}) {
   check(ref.ref==='refs/heads/main' && ref.object.sha===plan.sha && env.GITHUB_WORKFLOW_SHA===plan.sha
     && env.GITHUB_WORKFLOW_REF===env.GITHUB_REPOSITORY+'/.github/workflows/production-release.yml@refs/heads/main','source');
   const gate=await verifyProductionReviewGate({env,environmentId:18972418184,requireApproval:true,
-    approvalComment:'Review restricted '+plan.releaseRunId+' '+inlineDigest(plan)});
+    approvalComment:(projection?'Place fenced ':'Review restricted ')+plan.releaseRunId+' '+inlineDigest(plan)});
   check(gate.existing_owner_review_gate_verified && gate.owner_approval_recorded,'review');
   await verified(history.run,control,'new-core-native-recovery','Approve native '+history.run+' '+history.approval);
   await verified(stageRun,stageSha,'new-core-private-stage');
   check(Number.isSafeInteger(plan.restrictedStageRunId) && plan.restrictedStageRunId>0
     && ![history.run,stageRun,plan.releaseRunId,plan.auditRunId].includes(plan.restrictedStageRunId),'restricted_run');
   const stage=await verified(plan.restrictedStageRunId,plan.sha,'new-core-private-stage');
+  const decisionId=plan.decisionReadRunId;
+  check(Number.isSafeInteger(decisionId) && decisionId>0 && hash(plan.currentAcl)
+    && plan.decisionReadPacket===rereviewOperation.packet
+    && ![history.run,stageRun,plan.releaseRunId,plan.auditRunId,plan.restrictedStageRunId,plan.accessRotationRunId].includes(decisionId),
+    'decision_authority');
+  const grant=await verified(decisionId,plan.sha,'new-core-admin-actions',rereviewOperation.statement(plan.sha,decisionId));
+  check(time(grant.created_at)>time(history.verifiedAt) && time(grant.updated_at)<=time(stage.created_at),'decision_time');
+  history.decisionRead={acl:plan.currentAcl,run:decisionId};
+  const rotationId=plan.accessRotationRunId;
+  check(Number.isSafeInteger(rotationId) && rotationId>0
+    && ![history.run,stageRun,plan.releaseRunId,plan.auditRunId,plan.restrictedStageRunId].includes(rotationId)
+    && hash(plan.accessRotationDigest),'rotation_authority');
+  const rotated=await verified(rotationId,plan.sha,'cloudflare-rotate-lythaus-access-credentials',
+    'Replace Access secret '+rotationId+' '+plan.sha);
+  const rotation={digest:plan.accessRotationDigest,start:time(rotated.created_at),end:time(rotated.updated_at)};
+  check(rotation.start>time(history.verifiedAt) && rotation.end<=time(plan.approvedAt),'rotation_age');
+  check(typeof env.CF_ACCESS_CLIENT_SECRET==='string' && env.CF_ACCESS_CLIENT_SECRET.length>=32
+    && plan.accessInstallationChallenge===createHmac('sha256',env.CF_ACCESS_CLIENT_SECRET)
+      .update('lythaus:access-install:v1:'+plan.sha+':'+rotationId).digest('hex'),'rotation_installation');
   check(time(stage.updated_at)<=time(plan.approvedAt),'restricted_age');
   const audit=await verified(plan.auditRunId,plan.sha,'planetscale-account-audit');
   check(time(audit.updated_at)>=time(history.replacement.completed) && time(audit.updated_at)<=time(plan.approvedAt),'audit_age');
@@ -293,16 +353,16 @@ export async function reviewOnly({plan,review,files,evidence,retention,env}) {
   const checkpoint=()=>readNewCoreCheckpoint(env.PLANETSCALE_API_TOKEN,plan.successorId);
   const first=await checkpoint();
   await database(env.ADMIN_DATABASE_URL);
-  const marker=await measure(env.LEDGER_DATABASE_URL,main,'lythaus_migrations');
+  const marker=await measure(env.LEDGER_DATABASE_URL,main,'lythaus_migrations',true);
   verifySuccessor(history,first.branch,first.backup,marker,Date.now(),end);
   check(same(access,await fence()) && (await read('/git/ref/heads/main')).object.sha===plan.sha,'drift');
   const {branch,backup}=await checkpoint();
   await database(env.ADMIN_DATABASE_URL);
-  const finalMarker=await measure(env.LEDGER_DATABASE_URL,main,'lythaus_migrations');
+  const finalMarker=await measure(env.LEDGER_DATABASE_URL,main,'lythaus_migrations',true);
   const auditThrough=new Date().toISOString();
-  await auditChanges(env,auditThrough,{digest:plan.stageAuditDigest,start:time(stage.created_at),end:time(stage.updated_at)});
+  await auditChanges(env,auditThrough,{digest:plan.stageAuditDigest,start:time(stage.created_at),end:time(stage.updated_at),rotation});
   const result=verifyFinalMeasurement(history,branch,backup,marker,finalMarker,Date.now(),end);
-  return {...result,predecessors,candidates,status:'REVIEW_ONLY',activationAuthorized:false,
+  return {...result,predecessors,candidates,decisionRead:history.decisionRead,status:'REVIEW_ONLY',activationAuthorized:false,
     independentRecovery:'OUTSTANDING',rotationVerified:false,fenceCheckedThrough:auditThrough};
 }
 

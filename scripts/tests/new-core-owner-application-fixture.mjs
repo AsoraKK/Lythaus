@@ -30,9 +30,10 @@ export async function runApplicationFixture({root,port,password,principal,login}
   const artifacts=JSON.parse(fs.readFileSync('node_modules/.restricted-candidates.json','utf8'));
   const getCode=name=>Buffer.from(artifacts[stagingConfigs()[names.indexOf(name)].name],'base64').toString('utf8');
   let external=0;
+  let action='account_signup';
   const outboundService=req=>{
     if(req.url.startsWith('https://api.pwnedpasswords.com/range/'))return new Response('A'.repeat(35)+':0');
-    if(req.url==='https://challenges.cloudflare.com/turnstile/v0/siteverify')return Response.json({success:true,hostname:'app.lythaus.co',action:'account_signup'});
+    if(req.url==='https://challenges.cloudflare.com/turnstile/v0/siteverify')return Response.json({success:true,hostname:'app.lythaus.co',action});
     if(req.url===jwks&&req.method==='GET'){return Response.json({keys:[jwk]});}
     external++;return new Response(null,{status:403});
   };
@@ -44,11 +45,13 @@ export async function runApplicationFixture({root,port,password,principal,login}
       DB_PRIVACY_FRESH:'postgresql://pscale_api_vh7k6gc2ep8n:'+password+'@127.0.0.1:'+port+'/postgres'},
     bindings:{...config.vars,WORKER_VERSION:{tag:sha,id:versions.admin},ACCESS_TEAM_DOMAIN:team,ACCESS_JWKS_URL:jwks,
       ACCESS_AUDIENCES:h+','+'e'.repeat(64),PII_ENCRYPTION_KEY_V1:randomBytes(32).toString('base64'),ACCESS_SUBJECT_HMAC_KEY:key,OWNER_PIN:JSON.stringify(pins)}};
-  await root.query("CREATE ROLE pscale_api_ewk14m4mlqyx LOGIN PASSWORD '"+password+"';");
   adminWorker.serviceBindings={OWNER_REPORTS:{name:'public',entrypoint:'OwnerReports'}};
   const {freshKeys}=await import('../ci/new-core-candidates.mjs');
-  const [runtimeKeys]=await freshKeys({CODEX_TEST_EMAIL:email,CODEX_TEST_SECONDARY_EMAIL:'second@example.org',DATABASE_READINESS_TOKEN:'fixture'},
+  const {restrictedSecrets}=await import('../ci/verify-scoped-worker-secret-bindings.mjs');
+  const keys=await freshKeys({CODEX_TEST_EMAIL:email,CODEX_TEST_SECONDARY_EMAIL:'second@example.org',DATABASE_READINESS_TOKEN:'fixture'},
     {name:'Lythaus Website Waitlist',domains:['admin.lythaus.co','app.lythaus.co','lythaus.co','www.lythaus.co'],sitekey:'A'.repeat(25),secret:'fixture',mode:'managed'});
+  const [runtimeKeys,adminKeys,jobsKeys,coordinatorKeys]=stagingConfigs().map((c,i)=>restrictedSecrets(c.name,keys[i]));
+  Object.assign(adminWorker.bindings,adminKeys);
   const grantSql=fs.readFileSync('database/planetscale/grants/roles.sql','utf8').match(/GRANT USAGE ON SCHEMA identity, content,[\s\S]*?GRANT EXECUTE ON FUNCTION privacy\.set_retention_rule\([^;]+;/)[0]
     .replace('lythaus_runtime, lythaus_admin, lythaus_jobs, lythaus_privacy','lythaus_runtime').replaceAll('lythaus_runtime','pscale_api_ewk14m4mlqyx');
   await root.query(grantSql);
@@ -61,12 +64,19 @@ export async function runApplicationFixture({root,port,password,principal,login}
   const jobsWorker={name:'jobs',modules:true,script:getCode('jobs'),compatibilityDate:'2026-07-27',compatibilityFlags:['nodejs_compat'],
     serviceBindings:{OWNER_AUTHORITY:{name:'admin',entrypoint:'OwnerAuthority'},EMAIL:{name:'local',entrypoint:'Mailbox'}},outboundService,
     hyperdrives:{DB_JOBS_FRESH:'postgresql://pscale_api_hmrt4jathnoj:'+password+'@127.0.0.1:'+port+'/postgres'},
-    bindings:{...stagingConfigs()[2].vars,TRANSACTIONAL_EMAIL_ENCRYPTION_KEY_V1:runtimeKeys.TRANSACTIONAL_EMAIL_ENCRYPTION_KEY_V1,WORKER_VERSION:{tag:sha,id:versions.jobs}}};
+    bindings:{...stagingConfigs()[2].vars,...jobsKeys,WORKER_VERSION:{tag:sha,id:versions.jobs}}};
   const mailbox=[];
   const sink={name:'local',modules:true,compatibilityDate:'2026-07-27',
     script:`import {WorkerEntrypoint} from 'cloudflare:workers';export class Mailbox extends WorkerEntrypoint {async send(mail){await fetch('https://fixture.invalid/',{method:'POST',body:JSON.stringify(mail)});return {messageId:crypto.randomUUID()};}}export default {fetch(){return new Response(null,{status:403});}}`,
     outboundService:async req=>{assert.equal(req.url,'https://fixture.invalid/');mailbox.push(await req.json());return new Response(null,{status:200});}};
-  const mf=new Miniflare(convertV4MiniflareOptions({workers:[publicWorker,adminWorker,jobsWorker,sink]}));
+  await root.query("CREATE ROLE pscale_api_zz9u4vjqr8j6 LOGIN PASSWORD '"+password+"';GRANT USAGE ON SCHEMA system TO pscale_api_zz9u4vjqr8j6;GRANT SELECT ON system.production_auth_acceptance_runs TO pscale_api_zz9u4vjqr8j6");
+  const coordinator={name:'coordinator',modules:true,script:getCode('coordinator'),compatibilityDate:'2026-07-27',compatibilityFlags:['nodejs_compat'],
+    serviceBindings:{OWNER_AUTHORITY:{name:'admin',entrypoint:'OwnerAuthority'}},outboundService,
+    hyperdrives:{DB_ADMIN_FRESH:'postgresql://pscale_api_zz9u4vjqr8j6:'+password+'@127.0.0.1:'+port+'/postgres'},
+    bindings:{...stagingConfigs()[3].vars,...coordinatorKeys,WORKER_VERSION:{tag:sha,id:versions.coordinator},
+      ACCESS_TEAM_DOMAIN:team,ACCESS_JWKS_URL:jwks,ACCESS_AUDIENCES:h,AUTH_ACCEPTANCE_TURNSTILE_SITE_KEY:'A'.repeat(25)}};
+  jobsWorker.hyperdrives.DB_PRIVACY_FRESH=adminWorker.hyperdrives.DB_PRIVACY_FRESH;
+  const mf=new Miniflare(convertV4MiniflareOptions({workers:[publicWorker,adminWorker,jobsWorker,coordinator,sink]}));
   try {
     await mf.ready;
     const w=await mf.getWorker('admin'),bucket=await mf.getR2Bucket('AUDIT_ARCHIVE','admin');
@@ -77,6 +87,16 @@ export async function runApplicationFixture({root,port,password,principal,login}
       return res.status;
     };
     const valid=await jwt(h);
+    const protectedWorker=await mf.getWorker('coordinator');
+    const requestSummary=(suffix,assertion,method='GET')=>protectedWorker.fetch(
+      'https://admin.lythaus.co/api/admin/production-auth-acceptance/'+suffix,
+      {method,headers:{'cf-access-jwt-assertion':assertion}});
+    assert.equal((await requestSummary('turnstile',valid)).status,200);
+    assert.equal((await requestSummary('turnstile',await jwt(pins.appAudience))).status,403);
+    assert.equal((await requestSummary('runs',valid,'POST')).status,403);
+    const absent=await requestSummary('runs/01940000-0000-7000-8000-100000000099',valid);
+    assert.equal(absent.status,404);
+    assert.equal((await absent.json()).error.code,'acceptance_run_not_found');
     const app={fetch:(url,options)=>mf.dispatchFetch(url,options)};
     const appAssertion=await jwt(pins.appAudience);
     const pass=randomBytes(27).toString('hex');
@@ -109,6 +129,7 @@ export async function runApplicationFixture({root,port,password,principal,login}
         await call(200,'feed',null,bearer);
         await call(200,'users/me/posts',null,bearer);
         await call(200,'reputation/me',null,bearer);
+        await call(200,'reputation/me/ledger',null,bearer);
         await call(200,'privacy/requests',null,bearer);
         await call(200,'notifications',null,bearer);
         await call(200,'subscription/status',null,bearer);
@@ -124,6 +145,14 @@ export async function runApplicationFixture({root,port,password,principal,login}
         await call(400,pending+'/reactions',{reactionType:'like'},bearer);
         const second='01940000-0000-7000-8000-100000000001';
         await root.query("INSERT INTO identity.users(id,status) VALUES ($1,'active')",[second]);
+        const subject=JSON.parse(Buffer.from(signed.data.accessToken.split('.')[1],'base64url').toString()).sub;
+        assert.match(subject,/^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+        const own=crypto.randomUUID(), foreign=crypto.randomUUID();
+        await root.query(`INSERT INTO trust.reputation_events(id,subject_user_id,event_type,policy_version,points_delta,impact)
+          VALUES ($1,$2,'fixture','v1',0,0),($3,$4,'fixture','v1',0,0)`,[own,subject,foreign,second]);
+        const ledger=await call(200,'reputation/me/ledger',null,bearer);
+        assert.ok(ledger.data.items.some(item=>item.id===own));
+        assert.ok(!JSON.stringify(ledger.data).includes(foreign));
         const {rows:[approved]}=await root.query(`
           INSERT INTO content.posts(id,author_id,body,declared_creation_mode,geo_scope,moderation_state,visibility,published_at)
           VALUES ($1,$2,'Local interaction fixture','human','none','allowed','public',now())
@@ -141,8 +170,24 @@ export async function runApplicationFixture({root,port,password,principal,login}
         assert.ok(refreshed.data?.accessToken && refreshed.cookie && refreshed.cookie!==signed.cookie);
         {
           const fresh={authorization:'Bearer '+refreshed.data.accessToken};
-          await call(200,'auth/logout',{}, {...transport,...fresh,cookie:refreshed.cookie});
+          action='password_reset_request';
+          await call(202,'auth/password/reset/request',{email,turnstileToken:'fixture-only'});
+          assert.equal(mailbox.length,2);
+          const reset=mailbox[1].text.match(/https:\/\/app\.lythaus\.co\/reset-password#token=([\w-]+)/)?.[1];
+          assert.ok(reset && mailbox[1].to===email);
+          const replacement=randomBytes(27).toString('hex');
+          await call(200,'auth/password/reset/complete',{token:reset,password:replacement});
+          await call(400,'auth/password/reset/complete',{token:reset,password:replacement});
           await call(401,'auth/userinfo',null,fresh);
+          await call(401,'auth/email',{mode:'login',email,password:pass},transport);
+          const again=await call(200,'auth/email',{mode:'login',email,password:replacement},transport);
+          const final={authorization:'Bearer '+again.data.accessToken};
+          await call(200,'auth/logout',{}, {...transport,...final,cookie:again.cookie});
+          await call(401,'auth/userinfo',null,final);
+          if(process.env.LYTHAUS_LOCAL_OWNER_BROWSER==='1'){
+            const {verifyOwnerBrowser}=await import('./new-core-owner-browser.mjs');
+            await verifyOwnerBrowser({app,w,appAssertion,valid,email,replacement});
+          }
         }
       }
     }
@@ -154,7 +199,8 @@ export async function runApplicationFixture({root,port,password,principal,login}
     await bucket.delete(filename);
     assert.equal(await status('health',valid),403);
     assert.equal(external,0);
-    assert.equal(mailbox.length,1);
+    assert.equal(mailbox.length,3);
+    assert.ok(mailbox.every(entry=>entry.to===email));
     assert.deepEqual(failed,[]);
   } finally {await mf.dispose();}
 }

@@ -3,7 +3,7 @@ import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'nod
 import { join, relative, sep } from 'node:path';
 import { inlineDigest } from './new-core-inline-review.mjs';
 
-const root='build/web', account='apps/marketing-site/dist', admin='apps/control-panel/dist';
+const root='build/owner-local-renderer', account='apps/marketing-site/dist', admin='apps/control-panel/dist';
 const pages=['signup','forgot-password','reset-password','resend-verification','verify-email'];
 const host='https://app.lythaus.co';
 const check=x=>{if(!x) throw Error('restricted_web_build');};
@@ -14,6 +14,8 @@ if(!fixture) check(!/^[123]x0+/.test(site));
 const main=readFileSync(join(root,'main.dart.js'),'utf8');
 check(main.includes(host+'/api') && !main.includes('api.lythaus.co'));
 const read=path=>readFileSync(path,'utf8');
+check(/"useLocalCanvasKit"\s*:\s*true/.test(read(join(root,'flutter_bootstrap.js')))
+  && readFileSync(join(root,'canvaskit','canvaskit.wasm')).length>0);
 const input=pages.map(page=>{
   const html=read(join(account,page,'index.html'));
   check(html.includes('data-api-base-url="'+host+'"') && !html.includes('api.lythaus.co')

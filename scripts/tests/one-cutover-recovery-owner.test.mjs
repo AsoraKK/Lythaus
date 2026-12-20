@@ -90,6 +90,14 @@ test('finite successor remains separate and unexplained write or permission drif
     required:false,emergency:false,protected:false,deleted_at:null};
   const check=(patch={},current=marker,end=now+60000)=>verifySuccessor(history,branch,{...backup,...patch},current,now,end);
   assert.equal(check().successorRestored,false);
+  const approved='c'.repeat(64);
+  const changed=(extra={})=>verifySuccessor({...history,decisionRead:{acl:approved}},branch,backup,
+    {...marker,facts:{...marker.facts,acl:approved,beforeDecisionRead:h,...extra}},now,now+60000);
+  assert.equal(changed().successorRestored,false);
+  assert.throws(()=>changed({acl:h}),/unreviewed_permissions/);
+  assert.throws(()=>changed({beforeDecisionRead:approved}),/unreviewed_permissions/);
+  assert.throws(()=>changed({counts:{...marker.facts.counts,upd:'8'}}),/writer_activity/);
+  assert.throws(()=>changed({schema:approved}),/schema_drift/);
   const last={...marker,snapshotAt:iso(0)};
   const final=m=>verifyFinalMeasurement(history,branch,backup,marker,m,now,now+60000);
   assert.equal(final(last).successorRestored,false);

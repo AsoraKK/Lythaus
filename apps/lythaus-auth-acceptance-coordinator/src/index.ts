@@ -7,6 +7,7 @@ import { acceptanceEmailLanding, requireEmailCompletionOrigin } from './email-la
 import { acceptanceContextToken, requireAcceptanceRejection, requirePasswordInput } from '@lythaus/contracts';
 
 interface Env extends EnvBindings {
+  ownerReadOnly?: boolean;
   WORKER_VERSION: NonNullable<EnvBindings['WORKER_VERSION']>;
   DB_ADMIN_FRESH: HyperdriveBinding;
   AUTH_ACCEPTANCE_PUBLIC_API_URL: string;
@@ -467,7 +468,7 @@ async function runSummary(request: Request, env: Env, id: string): Promise<Respo
   // No secrets or bearer tokens are returned by this summary.
   const run = await loadRun(env, id, false);
   if (new Date(run.expires_at).getTime() <= Date.now() && ['pending', 'in_progress'].includes(run.status)) {
-    await query(env.DB_ADMIN_FRESH, `UPDATE system.production_auth_acceptance_runs SET status = 'expired' WHERE id = $1`, [id]);
+    if (!env.ownerReadOnly) await query(env.DB_ADMIN_FRESH, `UPDATE system.production_auth_acceptance_runs SET status = 'expired' WHERE id = $1`, [id]);
     run.status = 'expired';
   }
   const events = await query<{ event_type: string; occurred_at: string | Date }>(env.DB_ADMIN_FRESH,

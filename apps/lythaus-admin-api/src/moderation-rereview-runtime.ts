@@ -169,10 +169,15 @@ export async function reopenModerationCase(
   if (contentUpdate.rowCount !== 1) throw new Error('moderation_case_superseded');
 
   const reviewCycleId = uuidv7();
-  await client.query(
+  const appended = await client.query(
     `INSERT INTO system.audit_events
-       (id, actor_id, action, target_type, target_id, reason_code, correlation_id, metadata, created_at)
-     VALUES ($1, $2, 'moderation.case.reopened', 'moderation_case', $3, $4, $5, $6::jsonb, clock_timestamp())`,
+       (id, actor_id, action, target_type, target_id, reason_code, correlation_id, metadata)
+     SELECT $1, $2, 'moderation.case.reopened', 'moderation_case', $3::uuid, $4, $5, $6::jsonb
+      WHERE NOT EXISTS (
+        SELECT 1 FROM system.audit_events
+         WHERE action = 'moderation.case.reopened' AND target_type = 'moderation_case'
+           AND target_id = $3::uuid AND created_at >= transaction_timestamp()
+      )`,
     [reviewCycleId, actor.userId, caseId, request.reasonCode, correlation, JSON.stringify({
       role: actor.role,
       expectedCaseState: request.expectedCaseState,
@@ -186,5 +191,6 @@ export async function reopenModerationCase(
     })],
   );
 
+  if (appended.rowCount !== 1) throw new Error('moderation_case_revision_conflict');
   return { caseId, state: 'open', moderationState: 'under_review', revision: null, reviewCycleId };
 }

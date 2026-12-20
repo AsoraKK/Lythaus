@@ -31,8 +31,9 @@ async function digest(bytes: Uint8Array) {
 }
 
 export const ownerReadLock = "SELECT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('lythaus:restricted-owner:read',0)) AS admitted";
+const waitForOwnerRead = "SELECT true AS admitted FROM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('lythaus:restricted-owner:read',0))";
 
-export async function verifyOwnerReadSession(client: DatabaseClient, role: string, admitted?: () => boolean) {
+export async function verifyOwnerReadSession(client: DatabaseClient, role: string, admitted?: () => boolean, queue = false) {
   if (admitted && !admitted()) throw Error('owner_window');
   await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
   if (admitted) {
@@ -47,7 +48,9 @@ export async function verifyOwnerReadSession(client: DatabaseClient, role: strin
       row.session_user !== role || row.transaction_read_only !== 'on' || row.branch_primary !== true) throw Error();
   if (admitted) {
     if (!admitted()) throw Error('owner_window');
-    const lock = await client.query(ownerReadLock);
+    if (queue) await client.query("SET LOCAL lock_timeout='1500ms'");
+    const lock = await client.query(queue ? waitForOwnerRead : ownerReadLock);
+    if (!admitted()) throw Error('owner_window');
     if (lock.rowCount !== 1 || lock.rows[0]?.admitted !== true) throw Error('owner_read_busy');
   }
 }

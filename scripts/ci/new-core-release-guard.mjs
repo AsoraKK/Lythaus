@@ -90,7 +90,7 @@ export function stagingConfigs(read = path => readFileSync(path, 'utf8')) {
   });
 }
 
-export function checkConfig(read = path => readFileSync(path, 'utf8')) {
+export function checkInputs(read = path => readFileSync(path, 'utf8')) {
   const files = [
     'AGENTS.md',
     'scripts/ci/new-core-verifier-env.mjs',
@@ -124,6 +124,11 @@ export function checkConfig(read = path => readFileSync(path, 'utf8')) {
     }
   }
   if (blocked.length) throw new Error('retired_or_unreadable_release_inputs ' + blocked.join(' '));
+  return checkManifest(read);
+}
+
+export function checkConfig(read = path => readFileSync(path, 'utf8')) {
+  checkInputs(read);
   if (!checkManifest(read).activationAuthorized) throw new Error('activation_not_authorized');
 }
 
