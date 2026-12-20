@@ -24,7 +24,7 @@ on:
       - 'scripts/tests/new-core-admin-waitlist.test.mjs'
       - '.github/workflows/new-core-admin-actions.yml'
       - 'apps/lythaus-admin-api/src/index.ts'
-      - 'packages/db/src/activity.ts'
+      - 'apps/lythaus-admin-api/src/admin-activity.ts'
       - 'scripts/ci/new-core-coordinator-group.mjs'
       - 'scripts/ci/new-core-coordinator-membership.mjs'
       - 'scripts/ci/new-core-coordinator-view-*.mjs'
@@ -68,6 +68,8 @@ jobs:
         run: >-
           node --test scripts/tests/new-core-service-hyperdrive-*.test.mjs
           scripts/tests/new-core-release-guard.test.mjs
+          scripts/tests/new-core-admin-ledger.test.mjs
+          scripts/tests/new-core-admin-waitlist.test.mjs
           scripts/tests/plan-new-core-service-connectors.test.mjs
           scripts/tests/new-core-unbound-source.test.mjs
           scripts/tests/new-core-coordinator-view-control.test.mjs
@@ -84,6 +86,6 @@ jobs:
             --mount "type=bind,src=$(command -v node),dst=/usr/local/bin/node,readonly" \
             --workdir /repo --env PG_STAGE2_BIN=/usr/lib/postgresql/17/bin \
             --entrypoint /usr/local/bin/node postgres@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f \
-            --experimental-strip-types --test scripts/tests/new-core-admin-ledger*.test.mjs scripts/tests/new-core-admin-waitlist.test.mjs
+            --experimental-strip-types --test scripts/tests/new-core-admin-ledger-sql.test.mjs
       - name: Compare the read-only forecast with independently installed synthetic views
         run: node --test scripts/tests/new-core-coordinator-view-forecast.pg17.mjs

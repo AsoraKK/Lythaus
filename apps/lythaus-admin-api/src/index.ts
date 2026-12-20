@@ -1,3 +1,4 @@
+import { recordUserActivityId } from './admin-activity.ts';
 import { casesSql } from './owner-cases.ts';
 import { databaseExpectationsFromEnv, databaseReadinessResponse, inspectDatabaseIdentity, query, recordUserActivity, transaction, createSupportFeedbackRuntime, handleSupportFeedbackRequest, isSupportFeedbackPath, supportAuthentication, type HyperdriveBinding } from '@lythaus/db';
 import type { EnvBindings } from '@lythaus/cloudflare-env';
@@ -636,7 +637,7 @@ async function decideModeration(request: Request, env: Env, actor: { userId: str
       [uuidv7(), caseId, moderationCase.subject_user_id, outcome, input.reasonCode, moderationCase.policy_version, actor.userId],
     );
     if (moderationCase.subject_user_id) {
-      await recordUserActivity(client, {
+      await recordUserActivityId(client, {
         id: uuidv7(),
         userId: moderationCase.subject_user_id,
         actorUserId: actor.userId,
@@ -657,7 +658,7 @@ async function decideModeration(request: Request, env: Env, actor: { userId: str
         retentionClass: 'moderation',
         metadata: { decisionType: outcome },
         createdAt: new Date().toISOString(),
-      }, 'id');
+      });
     }
     if (moderationCase.subject_user_id && outcome !== 'queue') {
       const outcomeEventId = uuidv7();
@@ -680,7 +681,7 @@ async function decideModeration(request: Request, env: Env, actor: { userId: str
           })],
       );
       if (outcome === 'allow' && (moderationCase.content_type === 'post' || moderationCase.content_type === 'comment')) {
-        await recordUserActivity(client, {
+        await recordUserActivityId(client, {
           id: uuidv7(), userId: moderationCase.subject_user_id, actorUserId: actor.userId,
           eventType: moderationCase.content_type === 'post'
             ? 'content.post_published'
@@ -697,7 +698,7 @@ async function decideModeration(request: Request, env: Env, actor: { userId: str
           appealable: false, retentionClass: 'ordinary',
           metadata: { contentType: moderationCase.parent_id ? 'reply' : moderationCase.content_type, creationMode: moderationCase.declared_creation_mode ?? 'human', moderationState: 'allowed' },
           createdAt: new Date().toISOString(),
-        }, 'id');
+        });
       }
     }
     await client.query(
@@ -851,7 +852,7 @@ async function adjudicateAppeal(request: Request, env: Env, actor: { userId: str
       ],
     );
 
-    await recordUserActivity(client, {
+    await recordUserActivityId(client, {
       id: uuidv7(),
       userId: appeal.appellant_id,
       actorUserId: actor.userId,
@@ -872,9 +873,9 @@ async function adjudicateAppeal(request: Request, env: Env, actor: { userId: str
       retentionClass: 'moderation',
       metadata: { appealState: outcomePlan.outcomeState, riskClass, outcome: input.decision },
       createdAt: new Date().toISOString(),
-    }, 'id');
+    });
     if (outcomePlan.reviewerPanelDecision) {
-      await recordUserActivity(client, {
+      await recordUserActivityId(client, {
         id: uuidv7(),
         userId: appeal.appellant_id,
         actorUserId: actor.userId,
@@ -894,7 +895,7 @@ async function adjudicateAppeal(request: Request, env: Env, actor: { userId: str
         retentionClass: 'moderation',
         metadata: { appealState: outcomePlan.outcomeState, riskClass, outcome: outcomePlan.reviewerPanelDecision },
         createdAt: new Date().toISOString(),
-      }, 'id');
+      });
     }
 
     if (outcomePlan.resolution) {
@@ -920,7 +921,7 @@ async function adjudicateAppeal(request: Request, env: Env, actor: { userId: str
          SELECT $1, a.case_id, $2, $3, $4, $5, $6 FROM moderation.appeals a WHERE a.id = $7`,
         [uuidv7(), appeal.subject_user_id, resolution.enforcementAction, input.reasonCode, evaluation.policyVersion, actor.userId, appealId],
       );
-      const finalActivity = await recordUserActivity(client, {
+      const finalActivity = await recordUserActivityId(client, {
         id: uuidv7(),
         userId: appeal.appellant_id,
         actorUserId: actor.userId,
@@ -941,7 +942,7 @@ async function adjudicateAppeal(request: Request, env: Env, actor: { userId: str
         retentionClass: 'moderation',
         metadata: { appealState: outcomePlan.outcomeState, riskClass, outcome: resolution.finalDecision },
         createdAt: new Date().toISOString(),
-      }, 'id');
+      });
       await client.query(
         `INSERT INTO moderation.appeal_outcome_effects
            (id, appeal_id, effect_type, target_type, target_id, source_event_id)

@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import pg from 'pg';
-import {recordUserActivity} from '../../packages/db/src/activity.ts';
+import {recordUserActivityId} from '../../apps/lythaus-admin-api/src/admin-activity.ts';
 import {grant as submitActions,recipient as actionsRecipient} from '../ci/new-core-admin-actions.mjs';
 import {checkSql as actionsCheck,transactionSql as actionsSql,additions} from '../ci/new-core-admin-actions-sql.mjs';
 import {checkSql as waitlistCheck,transactionSql as waitlistSql} from '../ci/new-core-admin-waitlist-sql.mjs';
@@ -59,8 +59,9 @@ test('disposable PG17 rejects drift, rolls back on failed postcondition and acce
       writeFileSync(pwfile,password,{mode:0o600,flag:'wx'});
       run('initdb',['-D',data,'-U','fixture_owner','-A','scram-sha-256','--pwfile='+pwfile,'--no-locale','--encoding=UTF8']);
       rmSync(pwfile);
+      const sockets=process.platform==='win32'?'':' -k '+tmp;
       run('pg_ctl',['-D',data,'-l',path.join(tmp,'postgres.log'),'-w','-o',
-        '-h 127.0.0.1 -p '+port+' -c cluster_name=xwkb9quljkzd','start'],{stdio:'ignore'});
+        '-h 127.0.0.1 -p '+port+sockets+' -c cluster_name=xwkb9quljkzd','start'],{stdio:'ignore'});
       started = true;
       await root.connect();
       await root.query(`CREATE ROLE postgres CREATEROLE NOINHERIT;
@@ -225,8 +226,8 @@ test('disposable PG17 rejects drift, rolls back on failed postcondition and acce
         category:'moderation',source:'admin_api',sourceEventId:decision,correlationId:audit,
         title:'Moderation',explanation:'Decision',result:'succeeded',policyVersion:'v1',
         reputationEffect:'none',appealable:true,retentionClass:'moderation',createdAt:new Date().toISOString()};
-      assert.deepEqual(await recordUserActivity(admin,activity,'id'),{id:activityId});
-      assert.deepEqual(await recordUserActivity(admin,{...activity,id:post},'id'),{id:activityId});
+      assert.deepEqual(await recordUserActivityId(admin,activity),{id:activityId});
+      assert.deepEqual(await recordUserActivityId(admin,{...activity,id:post}),{id:activityId});
       await admin.query(statement('INSERT INTO moderation.appeal_adjudications'),[adjudication,appeal,actor,'uphold','REASON','v1']);
       const upsert=statement('INSERT INTO moderation.appeal_outcomes');
       await admin.query(upsert,[appeal,'standard','uphold',null,3,3,1,2,0.67,1,'pending_adjudication','v1']);
@@ -246,10 +247,10 @@ test('disposable PG17 rejects drift, rolls back on failed postcondition and acce
       await assert.rejects(admin.query('UPDATE system.audit_events SET action=NULL'),{code:'42501'});
       await assert.rejects(admin.query('DELETE FROM system.audit_events'),{code:'42501'});
       const extra = [];
-      await recordUserActivity({query:async (sql,args)=>{
+      await recordUserActivityId({query:async (sql,args)=>{
         queries.push(sql);
         return {rows:[{id:args[0]}]};
-      }},activity,'id');
+      }},activity);
       for (const [kind,name,,,op] of additions) {
         const [schema,table,column]=name.split('.');
         const right = kind==='schema' ? 'USAGE ON SCHEMA '+name : op+'('+column+') ON '+schema+'.'+table;
