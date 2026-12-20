@@ -94,12 +94,14 @@ function budgetEnvelope(budget, resources, scopeSha256, now, end) {
     totalUpperUsd:Math.ceil(total*1e6)/1e6};
 }
 
-export async function planDestinationRecovery({get, backupId, controlSha, windowStart, budget, now = Date.now(), operator}) {
+export async function planDestinationRecovery({get, backupId, controlSha, windowStart, budget, now = Date.now(), operator, nativeOnly=false}) {
   const start = stamp(windowStart), end = start + duration;
   check(sha(controlSha) && safeId(backupId) && Number.isSafeInteger(start) && Number.isSafeInteger(now)
     && typeof operator === 'boolean', 'invalid_pins');
   const day = windowStart.slice(0,10).replaceAll('-','');
-  const names = ['clean-native-' + day + '-a','clean-r2-' + day + '-a'];
+  check(typeof nativeOnly==='boolean','scope');
+  const names = ['clean-native-' + day + '-a'];
+  if (!nativeOnly) names.push('clean-r2-' + day + '-a');
   const [db,branch,backup,branches,backups,catalog,token] = await Promise.all([
     get(dbPath), get(mainPath), get(mainPath + '/backups/' + backupId),
     inventory(get,dbPath + '/branches'), inventory(get,mainPath + '/backups'),
@@ -127,12 +129,21 @@ export async function planDestinationRecovery({get, backupId, controlSha, window
   const gibPerTarget = Math.ceil(Math.max(backup.pvc_size,backup.uncompressed_size)/gib);
   check(gibPerTarget >= 20 && gibPerTarget <= 32, 'target_outside_reviewed_storage_bounds');
   const costs = quoteTargets(catalog,gibPerTarget);
+  if (nativeOnly) {
+    check(backup.pvc_size===26*gib && gibPerTarget===26,'native_size');
+    delete costs.twoTargetHours;
+    costs.nativeTargetHours=2;
+    costs.computeAndDiskEstimatedUsd/=2;
+    costs.computeAndDiskUpperUsd=Math.ceil((costs.monthlyComputeUsd+costs.monthlyExtraDiskUsd)*2/672*1e6)/1e6;
+  }
   const targets = names.map(name=>({name,region:'eu-central',cluster:'PS_5_AWS_ARM',replicas:0,
     minimumStorageGiB:gibPerTarget, maximumStorageGiB:gibPerTarget, iops:3000,throughputMiBs:125}));
   const blocks = [];
   if (!branch.deletion_protected) blocks.push('branch_deletion_protection_off');
   if (!backup.protected) blocks.push('backup_deletion_protection_off');
-  if (now > start || end > Date.parse(backup.started_at)+24*hour || end >= stamp(backup.expires_at)) blocks.push('window_or_backup_stale');
+  if (now >= start+15*60000 && nativeOnly || !nativeOnly && now>start
+    || end > Date.parse(backup.started_at)+(nativeOnly?8:24)*hour || end >= stamp(backup.expires_at)) blocks.push('window_or_backup_stale');
+  if (nativeOnly && (branches.length!==1 || backup.restored_branches.length!==0)) blocks.push('unexpected_branch_history');
   if (branches.some(b=>names.includes(b.name)) || backup.restored_branches.some(b=>names.includes(b.name))) blocks.push('target_already_exists_or_was_restored');
   if (token.expires_at !== null && !(stamp(token.expires_at)>end)) blocks.push('credential_window_unverified');
   const tokenRows = token.service_token_accesses.length + token.service_token_grants.length + token.bulk_database_accesses.length;
@@ -149,7 +160,7 @@ export async function planDestinationRecovery({get, backupId, controlSha, window
   const scopeSha256 = hash({dbId,branchId,backupId,controlSha,windowStart,targets,costs,retention});
   const costsWithLiabilities = budgetEnvelope(budget,costs,scopeSha256,now,end);
   if (costsWithLiabilities.status !== 'WITHIN_PROPOSED_CEILING') blocks.push('all_in_spend_unbounded_or_over_ceiling');
-  return {schema:'lythaus-new-core-restore-inventory-v1', observedAt:new Date(now).toISOString(),controlSha,
+  return {schema:'lythaus-new-core-restore-inventory-v1', ...(nativeOnly?{mode:'native-only'}:{}), observedAt:new Date(now).toISOString(),controlSha,
     operator:operator?'signed-in-read-only-cli':'protected-metadata-reader', target:{organization:'lythaus',database,dbId,branch:'main',branchId,logicalDatabase:'postgres'},
     branchDeletionProtected:branch.deletion_protected, backup:{id:backupId,protected:backup.protected,
       startedAt:backup.started_at,completedAt:backup.completed_at,expiresAt:backup.expires_at,storedBytes:backup.size,uncompressedBytes:backup.uncompressed_size,volumeBytes:backup.pvc_size},
@@ -159,7 +170,7 @@ export async function planDestinationRecovery({get, backupId, controlSha, window
     blockers:blocks,operationAuthorized:false};
 }
 
-function providerReader(cli) {
+export function providerReader(cli) {
   if (cli) {
     check(process.env.GITHUB_ACTIONS !== 'true', 'local_operator_only');
     return async (path,query={}) => JSON.parse(execFileSync(cli,['api',path,'--org','lythaus','--method','GET',

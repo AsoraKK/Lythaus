@@ -42,6 +42,21 @@ function fixture() {
   return {rows,seen,args,branch,backup,plan:overrides=>planDestinationRecovery({...args,...overrides})};
 }
 
+test('one native target has its own reservation, pricing and eight-hour limit',async()=>{
+  const f=fixture(), normal=await f.plan(), native=await f.plan({nativeOnly:true});
+  assert.notEqual(normal.scopeSha256,native.scopeSha256);
+  assert.equal(native.targets.length,1);
+  assert.equal(native.resources.nativeTargetHours,2);
+  assert.equal(native.resources.computeAndDiskUpperUsd,0.021977);
+  assert.equal(native.targets[0].minimumStorageGiB,26);
+  assert.equal(native.blockers.includes('window_or_backup_stale'),false);
+  const stale=await f.plan({nativeOnly:true,windowStart:iso(now+6*3600000)});
+  assert.ok(stale.blockers.includes('window_or_backup_stale'));
+  f.backup.restored_branches.push({name:'earlier'});
+  assert.ok((await f.plan({nativeOnly:true})).blockers.includes('unexpected_branch_history'));
+  await assert.rejects(f.plan({nativeOnly:'true'}),/scope/);
+});
+
 test('selects only the new-core APIs and returns a nonauthorizing inventory', async () => {
   const f = fixture(), plan = await f.plan();
   assert.equal(f.seen.length,7);

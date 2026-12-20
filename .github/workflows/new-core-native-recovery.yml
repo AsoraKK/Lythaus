@@ -1,0 +1,138 @@
+name: Observe New-Core native recovery
+run-name: Native recovery of ${{ inputs.backup_id }} from ${{ inputs.window_start }} under ${{ inputs.packet_sha256 }}
+on:
+  workflow_dispatch:
+    inputs:
+      control_sha:
+        description: Exact protected main
+        type: string
+        required: true
+      backup_id:
+        description: Reviewed New-Core checkpoint
+        type: string
+        required: true
+      window_start:
+        description: UTC start of the two-hour reservation
+        type: string
+        required: true
+      packet_sha256:
+        description: Reviewed operator scope, checkpoint, costs and cleanup
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+  deployments: read
+
+concurrency:
+  group: lythaus-new-core-schema-only
+  cancel-in-progress: false
+
+env:
+  REQUESTED_CONTROL_SHA: ${{ inputs.control_sha }}
+  REQUESTED_SCHEMA_SHA: '050b1d1a3e973b367c28eae9617840e5d4816573'
+  REQUESTED_TARGET: lythaus/lythaus-new-core/main
+  BACKUP: ${{ inputs.backup_id }}
+  BEGIN: ${{ inputs.window_start }}
+  PACKET: ${{ inputs.packet_sha256 }}
+  NODE_DEBUG: ''
+  NODE_OPTIONS: ''
+
+jobs:
+  source:
+    if: inputs.control_sha == github.sha && github.ref == 'refs/heads/main' && github.ref_protected && github.actor_id == '211295889' && github.repository_id == '1010752912' && github.run_attempt == 1
+    name: Read primary and verify the writer fence
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 140
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22.23.4'
+      - run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --prefix scripts/recovery --ignore-scripts --no-audit --no-fund
+      - name: Read the enrolled administrator and source marker
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEDGER_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL }}
+          ADMIN_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL }}
+        run: node --experimental-strip-types scripts/ci/one-cutover-recovery-native.mjs before
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-before
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            before.json
+      - name: Wait for independent cleanup
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node --experimental-strip-types scripts/ci/one-cutover-recovery-native.mjs wait
+      - name: Recheck primary integrity and write counters
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEDGER_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL }}
+          ADMIN_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL }}
+        run: node --experimental-strip-types scripts/ci/one-cutover-recovery-native.mjs after
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-after
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            after.json
+  observer:
+    if: inputs.control_sha == github.sha && github.ref == 'refs/heads/main' && github.ref_protected && github.actor_id == '211295889' && github.repository_id == '1010752912' && github.run_attempt == 1
+    name: Independent native readback
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 140
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22.23.4'
+      - run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --prefix scripts/recovery --ignore-scripts --no-audit --no-fund
+      - name: Observe protected checkpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLANETSCALE_RESTORE_API_TOKEN: ${{ secrets.PLANETSCALE_RESTORE_API_TOKEN }}
+        run: node --experimental-strip-types scripts/ci/one-cutover-recovery-native.mjs checkpoint
+      - name: Verify child lineage and configuration
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLANETSCALE_RESTORE_API_TOKEN: ${{ secrets.PLANETSCALE_RESTORE_API_TOKEN }}
+        run: node --experimental-strip-types scripts/ci/one-cutover-recovery-native.mjs lineage
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-lineage
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            checkpoint.json
+            lineage.json
+      - name: Confirm cleanup and retention
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLANETSCALE_RESTORE_API_TOKEN: ${{ secrets.PLANETSCALE_RESTORE_API_TOKEN }}
+        run: node --experimental-strip-types scripts/ci/one-cutover-recovery-native.mjs cleanup
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-cleanup
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            cleanup.json

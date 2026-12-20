@@ -23,8 +23,11 @@ export function targetBodies(plan, now) {
   const budget=plan.budget;
   check(budget?.status==='WITHIN_PROPOSED_CEILING' && budget.ceilingUsd===10 && Number.isFinite(budget.totalUpperUsd)
     && budget.totalUpperUsd>0 && budget.totalUpperUsd<=10,'budget');
-  check(Array.isArray(plan.targets) && plan.targets.length===2,'targets');
-  return ['native','r2'].map((type,i)=>{
+  const kinds=plan.mode==='native-only'?['native']:['native','r2'];
+  check(Array.isArray(plan.targets) && plan.targets.length===kinds.length,'targets');
+  if (plan.mode==='native-only') check(size===26*2**30 && end-Date.parse(plan.backup.startedAt)<=28800000
+    && plan.resources?.nativeTargetHours===2 && plan.resources.computeAndDiskUpperUsd<=budget.totalUpperUsd,'native_limits');
+  return kinds.map((type,i)=>{
     const t=plan.targets[i], name='clean-'+type+'-'+day+'-a';
     check(t?.name===name && t.region==='eu-central' && t.cluster==='PS_5_AWS_ARM' && t.replicas===0
       && t.minimumStorageGiB===size/2**30 && t.maximumStorageGiB===t.minimumStorageGiB && t.iops===3000 && t.throughputMiBs===125,'target_shape');
@@ -37,7 +40,7 @@ export function targetBodies(plan, now) {
 // Both the provider receipt and a subsequent provider GET identify the physical child.
 // A timeout never leads to a second POST, even when the immediate GET reports no child.
 export async function createTarget(plan, kind, api, now=Date.now()) {
-  check(['native','r2'].includes(kind),'kind');
+  check(kind==='native' || (kind==='r2' && plan.mode!=='native-only'),'kind');
   const body=targetBodies(plan,now)[kind==='native'?0:1];
   check(await api.getByName(body.name)===null,'name_in_use');
   let created;
