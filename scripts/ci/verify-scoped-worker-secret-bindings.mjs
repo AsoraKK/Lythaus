@@ -27,10 +27,11 @@ const requiredByWorker = new Map([
 const managed = new Set([...Array.from(requiredByWorker.values()).flat(), 'CLOUDFLARE_API_TOKEN',
   'PLANETSCALE_API_TOKEN', 'CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN', 'GOOGLE_CLIENT_SECRET', 'OWNER_PIN']);
 
-export function verifyVersionCredentials(worker, bindings, {exactSecrets=false}={}) {
+export function verifyVersionCredentials(worker, bindings, {exactSecrets=false,ownerApplication=false}={}) {
   const requiredNames = requiredByWorker.get(worker);
   if (!requiredNames || !Array.isArray(bindings)) throw new Error('invalid_worker_credential_target');
   const remaining = new Set(requiredNames);
+  if (ownerApplication === true && worker === 'lythaus-admin-api-development') remaining.add('OWNER_PIN');
   for (const binding of bindings) {
     if (worker === 'lythaus-public-api-development' && binding.name === 'EMAIL_PROVIDER_TOKEN') {
       throw new Error('obsolete_public_mail_credential');

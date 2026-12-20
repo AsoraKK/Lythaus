@@ -18,6 +18,7 @@ import 'package:lythaus/core/security/device_integrity.dart';
 import 'package:lythaus/core/security/security_overrides.dart';
 import 'package:lythaus/core/security/security_telemetry.dart';
 import 'package:lythaus/core/error/error_codes.dart';
+import 'package:lythaus/core/network/idempotency_key.dart';
 import 'package:lythaus/core/network/pending_authenticated_operations.dart';
 import 'package:lythaus/core/network/dio_client_adapter_stub.dart'
     if (dart.library.io) 'dio_client_adapter_io.dart'
@@ -60,6 +61,12 @@ final secureDioProvider = Provider<Dio>((ref) {
 });
 
 class CanonicalApiPathInterceptor extends Interceptor {
+  CanonicalApiPathInterceptor({
+    this.ownerTesting = const bool.fromEnvironment('RESTRICTED_OWNER'),
+  });
+
+  final bool ownerTesting;
+
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
     final basePath = Uri.parse(
@@ -67,6 +74,17 @@ class CanonicalApiPathInterceptor extends Interceptor {
     ).path.replaceFirst(RegExp(r'/$'), '');
     if (basePath == '/api' && options.path.startsWith('/api/')) {
       options.path = options.path.substring(4);
+    }
+    if (ownerTesting &&
+        options.uri.origin == 'https://app.lythaus.co' &&
+        options.uri.path.startsWith('/api/') &&
+        const {'POST', 'PUT', 'PATCH', 'DELETE'}.contains(options.method)) {
+      options.headers.putIfAbsent(
+        'Idempotency-Key',
+        () => IdempotencyKey.create('owner'),
+      );
+      options.extra[IdempotencyRetryInterceptor.disableAutomaticRetryExtraKey] =
+          true;
     }
     handler.next(options);
   }

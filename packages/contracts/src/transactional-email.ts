@@ -106,6 +106,7 @@ export interface EmailDeliveryReference {
 
 export function transactionalEmailLink(input: {
   baseUrl: string | undefined;
+  restrictedOwner?: boolean;
   acceptance: boolean;
   invite?: boolean;
   parameters: Record<string, string>;
@@ -114,7 +115,9 @@ export function transactionalEmailLink(input: {
   let url: URL;
   try { url = new URL(input.baseUrl ?? ''); } catch { throw new Error('email_link_configuration_invalid'); }
   const local = input.environment === 'local' && url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname);
-  const hosts = input.acceptance ? ['admin.lythaus.co']
+  if (input.restrictedOwner && (input.acceptance || input.invite || !['/verify-email','/reset-password'].includes(url.pathname)))
+    throw new Error('email_link_configuration_invalid');
+  const hosts = input.restrictedOwner ? ['app.lythaus.co'] : input.acceptance ? ['admin.lythaus.co']
     : input.invite ? ['app.lythaus.co'] : ['lythaus.co', 'www.lythaus.co'];
   const paths = input.acceptance ? ['/api/admin/production-auth-acceptance/email']
     : input.invite ? ['/invite'] : ['/verify-email', '/reset-password', '/signup'];
@@ -130,6 +133,7 @@ export function transactionalEmailLink(input: {
 }
 
 export function renderTransactionalEmail(input: {
+  restrictedOwner?: boolean;
   purpose: TransactionalEmailPurpose;
   token: string;
   verificationBaseUrl?: string;
@@ -157,6 +161,7 @@ export function renderTransactionalEmail(input: {
   const acceptance = Boolean(input.acceptanceContext);
   const waitlistInvite = input.purpose === 'invite' && input.waitlistInvite === true;
   const url = transactionalEmailLink({
+    restrictedOwner: input.restrictedOwner,
     baseUrl: acceptance ? input.acceptanceLinkBaseUrl : baseUrl,
     acceptance,
     invite: waitlistInvite,

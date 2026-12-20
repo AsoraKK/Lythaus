@@ -1,4 +1,6 @@
 import { Client, type QueryResult, type QueryResultRow } from 'pg';
+import { checkDeadline, ownerSession, restrictedClient } from './restricted-session.ts';
+export { ownerDatabase, type OwnerWindow } from './restricted-session.ts';
 
 export type DatabaseClient = Client;
 export type DatabaseQueryStage = 'binding' | 'client' | 'connect' | 'query' | 'close';
@@ -150,6 +152,10 @@ export async function query<T extends QueryResultRow = QueryResultRow>(
 ): Promise<QueryResult<T>> {
   let stage: DatabaseQueryStage = 'binding';
   try {
+    if (ownerSession(binding)) {
+      stage = 'query';
+      return await transaction(binding, client => client.query<T>(text, values as unknown[]));
+    }
     const config = databaseClientConfig(binding);
     stage = 'client';
     const client = new Client(config);
@@ -172,7 +178,10 @@ export async function transaction<T>(
   work: (client: Client) => Promise<T>,
   verification?: typeof VERIFIED_FAILURE_CLEANUP,
 ): Promise<T> {
-  const client = new Client(databaseClientConfig(binding));
+  const restricted = ownerSession(binding);
+  if (restricted) checkDeadline(restricted.window);
+  const config = databaseClientConfig(restricted?.source ?? binding);
+  const client = new Client(restricted ? {...config, connectionTimeoutMillis: 2000} : config);
   const verifyFailureCleanup = verification === VERIFIED_FAILURE_CLEANUP;
   let connectionFailed = false;
   let beginVerified = false, commitAttempted = false, rollbackVerified = false, closeVerified = false;
@@ -188,7 +197,9 @@ export async function transaction<T>(
     if (verifyFailureCleanup && !beginVerified) {
       throw new Error('database_transaction_begin_unverified');
     }
-    const result = await work(client);
+    const guard = restricted ? await restrictedClient(client, restricted.window) : undefined;
+    const result = await work(guard?.view ?? client);
+    if (guard) await guard.beforeCommit();
     if (connectionFailed) throw new Error('database_transaction_connection_failed');
     commitAttempted = true;
     const committed = await client.query('COMMIT').catch(() => { throw new DatabaseCommitUncertainError(); });
@@ -197,6 +208,7 @@ export async function transaction<T>(
     if (!verifyFailureCleanup) return result;
     verifiedResult = result;
   } catch (error) {
+    if (restricted && commitAttempted) restricted.window.uncertain();
     if (!verifyFailureCleanup) {
       if (begun) await client.query('ROLLBACK').catch(() => undefined);
       throw error;
@@ -217,6 +229,7 @@ export async function transaction<T>(
       closeVerified = true;
     }
     catch (error) {
+      if (restricted && commitAttempted) restricted.window.uncertain();
       if (!verifyFailureCleanup) throw error;
       failed = true;
       closeVerified = false;

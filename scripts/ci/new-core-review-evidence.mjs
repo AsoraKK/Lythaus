@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { reassessment } from './new-core-inline-review.mjs';
 
 export const reviewedPacket='bb5f6705ed5bd50bdce1e862e2a6076410fbf42929b66548c506bdafee7a467c';
 const reviewedRecord='854007b576c8cc05600327497804b494e96d7cea16787d77464d1054442de849';
@@ -58,7 +59,9 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
   const [root,reviewDir]=process.argv.slice(2);
   try {
     if (root==='--release') {
-      const review=registeredReview();
+      const original=registeredReview();
+      const {review}=reassessment();
+      check(review.packetSha256===original.packetSha256 && review.humanApproval===false,'lineage');
       console.log('Restricted technical review at '+review.reviewedAt+' has '+review.openBlockers+' unresolved blocker groups.');
       check(review.openBlockers===0,'open_blockers');
     } else {

@@ -26,6 +26,9 @@ async function parseJsonResponse(response) {
 
 export async function adminRequest(path, { method = 'GET', body, query, headers: extraHeaders, isFormData = false } = {}) {
   const headers = { Accept: 'application/json', ...(extraHeaders ?? {}) };
+  if (method !== 'GET' && !new Headers(headers).has('idempotency-key')) {
+    headers['Idempotency-Key'] = crypto.randomUUID();
+  }
   const options = { method, headers, credentials: 'include', cache: 'no-store' };
   if (body !== undefined) {
     if (isFormData) {

@@ -39,7 +39,10 @@ class AuthChoiceScreen extends ConsumerStatefulWidget {
 }
 
 class _AuthChoiceScreenState extends ConsumerState<AuthChoiceScreen> {
-  static final _signupUri = Uri.parse('https://lythaus.co/signup');
+  static const _accountHost = bool.fromEnvironment('RESTRICTED_OWNER')
+      ? 'app.lythaus.co'
+      : 'lythaus.co';
+  static final _signupUri = Uri.https(_accountHost, '/signup');
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   late final AnalyticsClient _analyticsClient;
@@ -176,7 +179,7 @@ class _AuthChoiceScreenState extends ConsumerState<AuthChoiceScreen> {
   }
 
   Future<void> _openPasswordReset() async {
-    final uri = Uri.https('lythaus.co', '/forgot-password');
+    final uri = Uri.https(_accountHost, '/forgot-password');
     try {
       final opened = await _launch(uri);
       if (!opened && mounted) {
@@ -193,7 +196,7 @@ class _AuthChoiceScreenState extends ConsumerState<AuthChoiceScreen> {
   }
 
   Future<void> _openResendVerification() async {
-    final uri = Uri.https('lythaus.co', '/resend-verification');
+    final uri = Uri.https(_accountHost, '/resend-verification');
     try {
       final opened = await _launch(uri);
       if (!opened && mounted) {

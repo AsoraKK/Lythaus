@@ -9,6 +9,8 @@ import test from 'node:test';
 import pg from 'pg';
 import {recordUserActivityId} from '../../apps/lythaus-admin-api/src/admin-activity.ts';
 import {verifyOwnerReadSession} from '../../apps/lythaus-admin-api/src/owner-check.ts';
+import { restrictedClient } from '../../packages/db/src/restricted-session.ts';
+import { compareAccess } from '../ci/new-core-effective-access.mjs';
 import {grant as submitActions,recipient as actionsRecipient} from '../ci/new-core-admin-actions.mjs';
 import {checkSql as actionsCheck,transactionSql as actionsSql,additions} from '../ci/new-core-admin-actions-sql.mjs';
 import {checkSql as waitlistCheck,transactionSql as waitlistSql} from '../ci/new-core-admin-waitlist-sql.mjs';
@@ -80,6 +82,29 @@ test('disposable PG17 rejects drift, rolls back on failed postcondition and acce
       const contender=connect(login);
       try {
         await contender.connect();
+        const abort=new AbortController();
+        let enabled=true;
+        const scope={signal:abort.signal,cutoff:Date.now()+60000,role:login,current:async()=>enabled};
+        await admin.query('BEGIN');
+        const guarded=await restrictedClient(admin,scope);
+        await guarded.view.query('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');
+        await guarded.view.query('SELECT 1');
+        assert.equal((await admin.query('SHOW transaction_timeout')).rows[0].transaction_timeout,'4s');
+        await assert.rejects(guarded.view.query('COMMIT'),/owner_sql_control/);
+        await assert.rejects(guarded.beforeCommit(),/transaction_refused/);
+        await admin.query('ROLLBACK');
+        await admin.query('BEGIN');
+        const live=await restrictedClient(admin,scope);
+        await live.view.query('SELECT 1');
+        enabled=false;
+        await assert.rejects(live.beforeCommit(),/writer_fenced/);
+        await admin.query('ROLLBACK');
+        enabled=true;
+        await admin.query('BEGIN');
+        const cancelled=await restrictedClient(admin,scope);
+        abort.abort();
+        await assert.rejects(cancelled.view.query('SELECT 1'),/owner_window_closed/);
+        await admin.query('ROLLBACK');
         await admin.query('BEGIN');
         await verifyOwnerReadSession(admin,login,()=>true);
         assert.equal((await admin.query('SHOW transaction_timeout')).rows[0].transaction_timeout,'4s');
@@ -283,6 +308,12 @@ test('disposable PG17 rejects drift, rolls back on failed postcondition and acce
         await db.query('GRANT '+right+' TO '+group);
       }
       assert.deepEqual(extra,[]);
+      const report=await compareAccess(root);
+      assert.ok(report.entries>0);
+      assert.deepEqual(report.rolesMissing,['runtime','jobs','privacy','coordinator']);
+      assert.deepEqual(report.missing.filter(([name])=>name==='admin'),[]);
+      assert.deepEqual(report.safety,[]);
+      assert.deepEqual(report.drift,[]);
     } finally {
       await Promise.all([admin,db,root].map(client=>client.end().catch(()=>{})));
       if (started) run('pg_ctl',['-D',data,'-m','fast','-w','stop']);
