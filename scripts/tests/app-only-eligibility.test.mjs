@@ -158,8 +158,14 @@ test('the full-stack CI workflow preserves the browser regression and remains ou
   const cutoverPolicyStep = '      - name: Test the one-cutover policy and its evidence reader\n'
     + '        run: node --test scripts/tests/one-cutover-recovery*.test.mjs\n';
   assert.equal(current.split(cutoverPolicyStep).length - 1, 1);
-  assert.equal(blobHash(current), 'ead23e8b8c584c4afd51d0559dcf52a57cc34acc');
-  const protectedWorkflow = current.replace(cutoverPolicyStep, '');
+  assert.equal(blobHash(current), '2dfdd53196daceadb29f5313fa55488c70cd199a');
+  const start = current.indexOf('      - name: Verify signup, recovery and logout against the local API and PostgreSQL 17\n');
+  const end = current.indexOf(addition);
+  assert.ok(start > 0 && start < end);
+  assert.equal(blobHash(current.slice(start, end)), '06a7675bc2dd60a1a3a14a8acc404d0d3d6ee617');
+  const beforeJourney = current.slice(0, start) + current.slice(end);
+  assert.equal(blobHash(beforeJourney), 'ead23e8b8c584c4afd51d0559dcf52a57cc34acc');
+  const protectedWorkflow = beforeJourney.replace(cutoverPolicyStep, '');
   assert.equal(blobHash(protectedWorkflow), '156a34a9e57b959254bfb9fd7d73b271cdc882d2');
   // Reverse the 12 reviewed artifact-action upgrades and the synthetic step to
   // recover the exact archived QA workflow, including all step positions.
