@@ -52,7 +52,7 @@ the predecessor Admin service and pending route cutover. It cannot authorize
 serving, claim retirement, or change ingress.
 
 Build Flutter with the pinned SDK and locked packages using
-`flutter build web --release --no-pub --dart-define=ENVIRONMENT=production --dart-define=RESTRICTED_OWNER=true --dart-define=API_BASE_URL=https://app.lythaus.co/api --dart-define=AUTH_URL=https://app.lythaus.co/api`.
+`flutter build web --release --no-pub --no-web-resources-cdn --output build/owner-local-renderer --dart-define=ENVIRONMENT=production --dart-define=RESTRICTED_OWNER=true --dart-define=API_BASE_URL=https://app.lythaus.co/api --dart-define=AUTH_URL=https://app.lythaus.co/api`.
 Build the existing control panel and the marketing project separately. Set
 `PUBLIC_API_BASE_URL=https://app.lythaus.co` and the reviewed public
 `PUBLIC_TURNSTILE_SITE_KEY` when building account pages. In a fresh build
@@ -60,6 +60,12 @@ directory run `node scripts/ci/new-core-owner-web.mjs` from the repository root
 with that site key. The app output includes only the five account flows and
 their shared assets alongside Flutter. Leave the marketing deployment alone.
 The fixture-only `--check` output must never be published.
+To exercise the assembled release locally, repeat the disposable test with
+`LYTHAUS_LOCAL_OWNER_BROWSER=1` as well. Playwright serves only the local
+web files and intercepted Worker requests. It checks parallel dashboard
+loads, the protected overview denial, a real Flutter form submission, the
+secure session cookie and refresh after reload. It does not authenticate a
+real owner or contact a mail provider.
 
 The existing human Access application must cover the app host and same-origin
 API before opening ingress. Preserve the private host until its replacement is

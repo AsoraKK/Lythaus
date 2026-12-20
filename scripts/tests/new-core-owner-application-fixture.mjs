@@ -176,6 +176,10 @@ export async function runApplicationFixture({root,port,password,principal,login}
           const final={authorization:'Bearer '+again.data.accessToken};
           await call(200,'auth/logout',{}, {...transport,...final,cookie:again.cookie});
           await call(401,'auth/userinfo',null,final);
+          if(process.env.LYTHAUS_LOCAL_OWNER_BROWSER==='1'){
+            const {verifyOwnerBrowser}=await import('./new-core-owner-browser.mjs');
+            await verifyOwnerBrowser({app,w,appAssertion,valid,email,replacement});
+          }
         }
       }
     }
