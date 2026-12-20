@@ -42,6 +42,39 @@ projection excludes snapshot time and WAL position. A match alone cannot
 establish uninterrupted writer exclusion. Reconcile any differences before
 admission and leave activation locked.
 
+### Fenced placement
+
+Use the canonical production release mode `owner_testing_fenced` only for the
+four reviewed versions. Keep all other modes on the existing release guard.
+The record must bind `action` to `FENCED_PLACEMENT_ONLY`, the five exact
+security and CI run IDs in dispatch order as strings in `checks`, and the
+actual modules, settings, version IDs, intervals and external evidence.
+Require exclusive control of database clients and deployments for the window.
+Set `exclusiveChangeWindow` true only after confirming that control and the
+direct-client inventory. Require `openIngress`, `enableBackground` and
+`authorizeWrites` false. Do not fill gaps in proof with operator assertions.
+
+Prepare the inline payload with
+`node --experimental-strip-types scripts/ci/new-core-owner-dispatch.mjs --prepare RECEIPT_DIRECTORY REVIEW.json`.
+The input contains the plan without a release run ID and the independent
+review files as JSON. Only the pinned digest projection from the accepted
+restore is carried forward. Supply the compact output unchanged to
+`release_resume_context_json`. After dispatch, use `--comment PAYLOAD.json RUN_ID`
+on the same command to bind the production approval to this plan and run.
+No protected dispatch is valid with open findings, stale recovery evidence,
+unverified credentials or an unqualified capacity envelope.
+
+The job rebuilds the exact modules and rechecks the primary before every
+deployment. It places Jobs, coordinator, Public API and the enrolled Admin,
+in that order, with queues and schedules disabled and no admission object.
+Treat an ambiguous response as a possible completed change. Stop, reconcile
+all immutable deployment IDs, and prepare a reviewed forward correction.
+Never retry a partial run blindly or restore an old version. Do not open
+routes, change Access, publish Pages or enable owner writes in this job.
+Check the custom domain, the default Pages domains and immutable aliases
+for unauthorized access before publishing any restricted browser assets.
+The public release and separate encrypted recovery remain outstanding.
+
 For a fenced placement readback, run
 `node --experimental-strip-types scripts/ci/new-core-owner-placement.mjs PLAN.json`
 in the protected environment. It uses the provider's deployment list,
@@ -88,7 +121,7 @@ founder decision also covers the review hash and the resulting dispatch ID.
 The review function has no deployment authority. Keep public recovery blocked.
 
 Native run 50636675247 restored the historical checkpoint only. The finite
-successor j7z5mg1ow3t9 expires at 2026-12-20T21:04:10.079Z. The separate
+successor j7z5mg1ow3t9 expired at 2026-12-20T21:04:10.079Z. The separate
 scheduled option r1xiwtlstl6h requires explicit acceptance in the exact protected
 decision, fresh metadata, unchanged primary markers and continuous writer
 exclusion. Its eight-hour bound ends at 2026-12-21T04:00:07.979Z. Neither

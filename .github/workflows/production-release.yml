@@ -51,6 +51,7 @@ on:
           - owner_testing
           - owner_testing_native_recovery_exception
           - owner_testing_subject_diagnostic_exception
+          - owner_testing_fenced
       confirm_production:
         description: Confirm the four-surface production deployment
         required: true
@@ -94,6 +95,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
   preflight:
     name: Canonical release preflight
+    if: inputs.release_mode != 'owner_testing_fenced' || (github.repository_id == '1010752912' && github.actor_id == '211295889' && github.ref_protected && github.ref == 'refs/heads/main' && github.sha == inputs.release_sha && github.run_attempt == 1 && inputs.confirm_production)
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 15
@@ -122,6 +124,7 @@ jobs:
       actions: read
       checks: read
       contents: read
+      deployments: read
       pull-requests: read
     env:
       RELEASE_SHA: ${{ inputs.release_sha }}
@@ -140,7 +143,7 @@ jobs:
           ref: ${{ inputs.release_sha }}
           fetch-depth: 0
       - name: Enforce the recorded restricted technical review before owner release
-        if: startsWith(inputs.release_mode, 'owner_testing')
+        if: startsWith(inputs.release_mode, 'owner_testing') && inputs.release_mode != 'owner_testing_fenced'
         env:
           GH_TOKEN: ''
           REQUESTED_RELEASE: ${{ inputs.release_sha }}
@@ -152,6 +155,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           node scripts/ci/new-core-review-evidence.mjs --release
       - name: Reject retired production database targets
+        if: inputs.release_mode != 'owner_testing_fenced'
         run: node scripts/ci/new-core-release-guard.mjs config
       - name: Require explicit production confirmation
         run: test "${{ inputs.confirm_production }}" = true
@@ -162,7 +166,7 @@ jobs:
         run: test "$RELEASE_MODE" = force_auth_critical
       - name: Restrict owner testing to authentication deployment
         env:
-          OWNER_TESTING_DEPLOYMENT: ${{ (inputs.release_mode == 'owner_testing' || inputs.release_mode == 'owner_testing_native_recovery_exception' || inputs.release_mode == 'owner_testing_subject_diagnostic_exception') }}
+          OWNER_TESTING_DEPLOYMENT: ${{ startsWith(inputs.release_mode, 'owner_testing') }}
           OWNER_TESTING_SUBJECT_DIAGNOSTIC: ${{ inputs.release_mode == 'owner_testing_subject_diagnostic_exception' }}
           AUTHENTICITY_BETA_RELEASE_RECEIPT_PRESENT: ${{ vars.AUTHENTICITY_BETA_RELEASE_RECEIPT_SHA256 != '' }}
         run: node scripts/ci/verify-owner-testing-auth-scope.mjs
@@ -371,7 +375,38 @@ jobs:
             echo 'historical_branches_reconciled=true'
             echo 'security_checks_verified=true'
           } >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        if: inputs.release_mode == 'owner_testing_fenced'
+        with:
+          node-version: '22.23.4'
+      - name: Rebuild restricted modules from this release for byte comparison
+        if: inputs.release_mode == 'owner_testing_fenced'
+        env:
+          GH_TOKEN: ''
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node scripts/ci/new-core-candidate-build.mjs
+      - name: Require current restricted recovery, superseding review and exact approval for fenced placement
+        if: inputs.release_mode == 'owner_testing_fenced'
+        env:
+          PLACEMENT_MODE: ${{ inputs.release_mode }}
+          CONFIRM_FENCED: ${{ inputs.confirm_production }}
+          OWNER_PACKET: ${{ inputs.release_resume_context_json }}
+          REQUESTED_CONTROL_SHA: ${{ inputs.release_sha }}
+          REQUESTED_SCHEMA_SHA: '050b1d1a3e973b367c28eae9617840e5d4816573'
+          REQUESTED_TARGET: lythaus/lythaus-new-core/main
+          NODE_OPTIONS: ''
+          NODE_DEBUG: ''
+          PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ADMIN_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL }}
+          LEDGER_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL }}
+          LYTHAUS_NEW_CORE_OWNER_EMAIL: ${{ secrets.LYTHAUS_NEW_CORE_OWNER_EMAIL }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: node --experimental-strip-types scripts/ci/new-core-owner-dispatch.mjs --place
       - name: Require fresh protected native recovery and public independent recovery readiness
+        if: inputs.release_mode != 'owner_testing_fenced'
         id: recovery
         env:
           OWNER_TESTING_DEPLOYMENT: ${{ (inputs.release_mode == 'owner_testing' || inputs.release_mode == 'owner_testing_native_recovery_exception' || inputs.release_mode == 'owner_testing_subject_diagnostic_exception') }}
@@ -390,13 +425,14 @@ jobs:
         if: inputs.release_mode == 'app_only'
         run: node scripts/ci/resolve-prior-canonical-run.mjs
       - name: Upload sanitized persistent recovery readiness
-        if: always()
+        if: always() && inputs.release_mode != 'owner_testing_fenced'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: recovery-readiness-${{ inputs.release_sha }}
           path: ${{ runner.temp }}/recovery-readiness.json
           if-no-files-found: ignore
       - name: SOURCE - Resolve deterministic release class and component plan
+        if: inputs.release_mode != 'owner_testing_fenced'
         id: release_plan
         env:
           RELEASE_SHA: ${{ inputs.release_sha }}
@@ -475,6 +511,7 @@ jobs:
             exit 1
           fi
       - name: Validate release manifest contract
+        if: inputs.release_mode != 'owner_testing_fenced'
         run: node scripts/ci/build-release-manifest.mjs
         env:
           RELEASE_SHA: ${{ inputs.release_sha }}
@@ -489,8 +526,10 @@ jobs:
           INDEPENDENT_RECOVERY_STATUS: ${{ steps.recovery.outputs.independent_recovery_status }}
           RECOVERY_READINESS_STATUS: ${{ steps.recovery.outputs.recovery_readiness_status }}
       - name: Create sanitized manifest integrity digest
+        if: inputs.release_mode != 'owner_testing_fenced'
         run: sha256sum .artifacts/release/release-manifest.json > .artifacts/release/release-manifest.sha256
       - name: Upload preflight manifest
+        if: inputs.release_mode != 'owner_testing_fenced'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: canonical-release-preflight-${{ inputs.release_sha }}
@@ -659,6 +698,7 @@ jobs:
         run: node --experimental-strip-types scripts/ci/run-admin-subject-rebind-activation.mjs disable
 
   provider_evidence:
+    if: inputs.release_mode != 'owner_testing_fenced'
     name: Capture exact-SHA provider evidence
     needs: preflight
     runs-on: ubuntu-latest
@@ -903,7 +943,7 @@ jobs:
   production_smoke:
     name: Verify canonical production surfaces
     needs: [preflight, provider_evidence, marketing, web, admin, workers]
-    if: ${{ always() && inputs.release_mode != 'app_only' }}
+    if: ${{ always() && inputs.release_mode != 'app_only' && inputs.release_mode != 'owner_testing_fenced' }}
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 20
@@ -1197,7 +1237,7 @@ jobs:
   manifest:
     name: Publish canonical release manifest
     needs: [preflight, provider_evidence, marketing, web, admin, workers, production_smoke, rollback, app_only]
-    if: always()
+    if: always() && inputs.release_mode != 'owner_testing_fenced'
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 10

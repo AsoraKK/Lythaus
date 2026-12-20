@@ -260,11 +260,16 @@ export async function verifyCanonicalAccess(api,ownerEmail,clientId,until,now=Da
   return {audiences:audiences.join(','),serviceDigest:digest([tokenId,token.updated_at,token.expires_at])};
 }
 
-export async function reviewOnly({plan,review,files,evidence,retention,env}) {
+export function historyForPlacement(history) {
+  check(digest(history)==='92645cb3573d6dcf5f6f61cf2d5e0d307bd1e72f1e204d71a1e632845ba6e4ce','rehearsal_projection');
+  return history;
+}
+
+export async function reviewOnly({plan,review,files,evidence,retention,projection,env}) {
   assertOwnerMainDispatch(env);
   const resultReview=reviewInline(files,plan);
   check(plan.application===true && same(resultReview.review,review) && resultReview.openBlockers===0,'reassessment');
-  const history=reviewedSuccessor(originalEvidence(evidence,retention),plan);
+  const history=reviewedSuccessor(projection?historyForPlacement(projection):originalEvidence(evidence,retention),plan);
   const end=verifyReview(plan,review,env,Date.now());
   check(plan.successorId===history.replacement.id && plan.successorStartedAt===history.replacement.started
     && time(history.replacement.completed)<=time(plan.approvedAt) && end<time(history.replacement.expires)
@@ -280,7 +285,7 @@ export async function reviewOnly({plan,review,files,evidence,retention,env}) {
   check(ref.ref==='refs/heads/main' && ref.object.sha===plan.sha && env.GITHUB_WORKFLOW_SHA===plan.sha
     && env.GITHUB_WORKFLOW_REF===env.GITHUB_REPOSITORY+'/.github/workflows/production-release.yml@refs/heads/main','source');
   const gate=await verifyProductionReviewGate({env,environmentId:18972418184,requireApproval:true,
-    approvalComment:'Review restricted '+plan.releaseRunId+' '+inlineDigest(plan)});
+    approvalComment:(projection?'Place fenced ':'Review restricted ')+plan.releaseRunId+' '+inlineDigest(plan)});
   check(gate.existing_owner_review_gate_verified && gate.owner_approval_recorded,'review');
   await verified(history.run,control,'new-core-native-recovery','Approve native '+history.run+' '+history.approval);
   await verified(stageRun,stageSha,'new-core-private-stage');
