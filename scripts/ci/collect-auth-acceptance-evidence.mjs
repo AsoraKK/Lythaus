@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseRealEmailAcceptanceEvidence } from './real-email-acceptance-evidence.mjs';
+import { observeProviderForRun } from './observe-auth-email-lifecycle.mjs';
 
 const releaseSha = required('RELEASE_SHA');
 const workerName = required('ADR003_WORKER_NAME');
@@ -136,8 +137,9 @@ async function collect() {
     writeEvidence(evidence);
     return evidence;
   }
-  const evidence = { ...body, source: 'runtime_observation' };
-  const parsed = parseRealEmailAcceptanceEvidence(evidence, releaseSha, expectedCandidate);
+  const parsed = source === 'protected_probe'
+    ? await observeProviderForRun(body, releaseSha, acceptanceRunId, process.env, expectedCandidate)
+    : parseRealEmailAcceptanceEvidence({ ...body, source: 'runtime_observation' }, releaseSha, expectedCandidate);
   writeEvidence(parsed);
   return parsed;
 }

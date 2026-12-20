@@ -22,10 +22,10 @@ const requiredByWorker = new Map([
   ['lythaus-admin-api-development', [...common, ...ADMIN_REQUIRED]],
   ['lythaus-jobs-development', [...common, TRANSACTIONAL_EMAIL_KEY]],
   ['lythaus-auth-acceptance-coordinator-development', [...common, ACCEPTANCE_STATE_KEY,
-    'AUTH_ACCEPTANCE_EMAIL_BASE', 'AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE', 'CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN']],
+    'AUTH_ACCEPTANCE_EMAIL_BASE', 'AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE']],
 ]);
 const managed = new Set([...Array.from(requiredByWorker.values()).flat(), 'CLOUDFLARE_API_TOKEN',
-  'PLANETSCALE_API_TOKEN', 'GOOGLE_CLIENT_SECRET', 'OWNER_PIN']);
+  'PLANETSCALE_API_TOKEN', 'CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN', 'GOOGLE_CLIENT_SECRET', 'OWNER_PIN']);
 
 export function verifyVersionCredentials(worker, bindings) {
   const requiredNames = requiredByWorker.get(worker);

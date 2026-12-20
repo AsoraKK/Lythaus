@@ -103,45 +103,45 @@ test('post-upload inventory proves least-privilege worker secret boundaries by n
   assert.throws(() => verifyScopedWorkerSecretBindings({ publicNames, adminNames, jobsNames, coordinatorNames: new Set([ACCEPTANCE_STATE_KEY, 'ACCESS_SUBJECT_HMAC_KEY']) }), /acceptance coordinator must not/);
 });
 
-test('lifecycle observer credentials are coordinator-only and optional for runtime Workers', () => {
+test('the existing token stays in the protected collector and out of runtime payloads', () => {
   const base = { DATABASE_READINESS_TOKEN: 'readiness', CLOUDFLARE_ACCOUNT_ID: 'account' };
   const standard = buildScopedSecretPayloads({ base, turnstile: { TURNSTILE_SECRET_KEY: 'turnstile' }, coordinatorManaged: false });
   assert.equal(standard.publicSecrets.CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN, undefined);
   assert.equal(standard.jobsSecrets.CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN, undefined);
   assert.equal(standard.coordinatorSecrets.CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN, undefined);
   assert.throws(() => buildScopedSecretPayloads({ base: { ...base, CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN: 'observer-token' }, coordinatorManaged: false }), /must not be included in base runtime secret payload/);
-  assert.throws(() => buildScopedSecretPayloads({ base, coordinatorManaged: true, acceptanceEmailBase: 'test@example.com' }), /CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN/);
   const critical = buildScopedSecretPayloads({
     base,
     coordinatorManaged: true,
-    lifecycleReadToken: 'observer-token',
     acceptanceEmailBase: 'test@example.com',
     acceptanceSecondaryEmailBase: 'test@second.invalid',
   });
   assert.equal(critical.publicSecrets.CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN, undefined);
   assert.equal(critical.jobsSecrets.CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN, undefined);
-  assert.equal(critical.coordinatorSecrets.CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN, 'observer-token');
+  assert.equal(critical.coordinatorSecrets.CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN, undefined);
+  assert.ok(!JSON.stringify(critical).includes('CLOUDFLARE_API_TOKEN'));
   assert.equal(critical.coordinatorSecrets.AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE, 'test@second.invalid');
   assert.equal(critical.publicSecrets.AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE, undefined);
   assert.equal(critical.jobsSecrets.AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE, undefined);
-  assert.throws(()=>buildScopedSecretPayloads({base,coordinatorManaged:true,lifecycleReadToken:'fixture',acceptanceEmailBase:'test@example.invalid'}),/AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE/);
+  assert.throws(()=>buildScopedSecretPayloads({base,coordinatorManaged:true,acceptanceEmailBase:'test@example.invalid'}),/AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE/);
   const workflow = fs.readFileSync('.github/workflows/native-workers-deploy.yml', 'utf8');
   assert.match(workflow, /AUTH_ACCEPTANCE_EMAIL_BASE: \$\{\{ \(inputs\.owner_testing_deployment != true \|\| inputs\.owner_testing_subject_diagnostic == true\) && contains\(steps\.release_plan\.outputs\.changed_components_json, '\"coordinator\"'\) && secrets\.CODEX_TEST_EMAIL/);
   assert.match(workflow, /AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE: \$\{\{ \(inputs\.owner_testing_deployment != true \|\| inputs\.owner_testing_subject_diagnostic == true\) && contains\(steps\.release_plan\.outputs\.changed_components_json, '\"coordinator\"'\) && secrets\.CODEX_TEST_SECONDARY_EMAIL/);
-  assert.match(workflow, /CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN: \$\{\{ \(inputs\.owner_testing_deployment != true \|\| inputs\.owner_testing_subject_diagnostic == true\) && contains\(steps\.release_plan\.outputs\.changed_components_json, '\"coordinator\"'\) && secrets\.CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN/);
-  assert.doesNotMatch(workflow, /CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN:.*secrets\.CLOUDFLARE_API_TOKEN/);
-  assert.match(workflow, /test "\$CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN" != "\$CLOUDFLARE_API_TOKEN"/);
+  assert.doesNotMatch(workflow, /CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN/);
+  const collect = workflow.slice(workflow.indexOf('- name: PRODUCT_ACCEPTANCE - Collect generated candidate auth acceptance evidence'));
+  assert.ok(collect.indexOf('CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}') >= 0);
+  assert.doesNotMatch(fs.readFileSync('apps/lythaus-auth-acceptance-coordinator/src/index.ts', 'utf8'),
+    /CLOUDFLARE_(?:EMAIL_LIFECYCLE_READ|API)_TOKEN|api\.cloudflare\.com/);
   assert.match(workflow, /DATABASE_READINESS_TOKEN: env\.DATABASE_READINESS_TOKEN/);
   assert.doesNotMatch(workflow, /--arg \w+ "\$DATABASE_READINESS_TOKEN"/);
 });
 
 test('shared credentials, reused deployment authority and duplicate mailboxes fail before any upload', () => {
   const options = {
-    base: {}, coordinatorManaged: true, lifecycleReadToken: 'observer', deploymentToken: 'deploy',
+    base: {}, coordinatorManaged: true,
     acceptanceEmailBase: 'first@example.invalid', acceptanceSecondaryEmailBase: 'second@example.invalid',
   };
-  assert.throws(() => buildScopedSecretPayloads({ ...options, lifecycleReadToken: 'deploy' }), /separate lifecycle/);
-  assert.throws(() => buildScopedSecretPayloads({ ...options, lifecycleReadToken: ' ' }), /separate lifecycle/);
+  assert.throws(() => buildScopedSecretPayloads({ ...options, base: { CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN: 'observer' } }), /must not/);
   assert.throws(() => buildScopedSecretPayloads({ ...options, acceptanceSecondaryEmailBase: ' FIRST@example.invalid ' }), /distinct acceptance/);
   assert.throws(() => buildScopedSecretPayloads({ ...options, base: { CLOUDFLARE_API_TOKEN: 'deploy' } }), /unexpected shared/);
   assert.throws(() => buildScopedSecretPayloads({ ...options, turnstile: { PII_HMAC_KEY_V1: 'private' } }), /unexpected shared/);

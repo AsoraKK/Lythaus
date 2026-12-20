@@ -11,9 +11,9 @@ const { Miniflare, convertV4MiniflareOptions } = require('miniflare');
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const events = ['message.delivered', 'message.deferred', 'message.bounced', 'message.failed', 'message.rejected', 'message.complained'];
 const fixtures = {
-  coordinator: { file: 'apps/lythaus-auth-acceptance-coordinator/src/index.ts', symbol: 'lifecycleSubscription',
+  coordinator: { file: 'scripts/ci/observe-auth-email-lifecycle.mjs', symbol: 'lifecycleSubscription',
     origin: 'https://api.cloudflare.com', error: 'cloudflare_lifecycle_observation_unavailable',
-    env: { CLOUDFLARE_ACCOUNT_ID: '00000000000000000000000000000000', CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN: 'synthetic-api-token' },
+    env: { CLOUDFLARE_ACCOUNT_ID: 'e5b7ae46e04698f507b7e4b3d4ef1af0', CLOUDFLARE_API_TOKEN: 'synthetic-api-token' },
     expression: 'lifecycleSubscription(env)' },
   turnstile: { file: 'apps/lythaus-public-api/src/index.ts', symbol: 'verifyTurnstile',
     origin: 'https://challenges.cloudflare.com', error: 'turnstile_unavailable',
@@ -30,7 +30,7 @@ async function runtime(kind) {
     plugins: [{ name: 'private-runtime-fixture', setup(builder) {
       builder.onResolve({ filter: /^private-runtime-fixture$/ }, () => ({ path: path.join(root, fixture.file), namespace: 'private-runtime-fixture' }));
       builder.onLoad({ filter: /.*/, namespace: 'private-runtime-fixture' }, args => ({
-        contents: `${readFileSync(args.path, 'utf8')}\nexport { ${fixture.symbol} };`,
+        contents: readFileSync(args.path, 'utf8') + (kind === 'turnstile' ? `\nexport { ${fixture.symbol} };` : ''),
         loader: 'ts', resolveDir: path.dirname(args.path),
       }));
     } }],

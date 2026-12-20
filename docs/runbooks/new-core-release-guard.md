@@ -28,14 +28,21 @@ fixture and must never supply a production branch ID.
 
 ## Credential checks before owner testing
 
-The coordinator reads [queue metadata](https://developers.cloudflare.com/api/queues/methods/list/)
+For a protected metadata check while writers are fenced, run Production auth
+incident audit on the reviewed main commit with `lifecycle_only=true` and
+`send_probe=false`. Review the single production job for that commit. It
+uses the same two Cloudflare reads as acceptance, without SQL or mail. The
+result cannot certify registration, delivery or consumer readiness.
+
+The protected GitHub acceptance collector uses the existing
+`CLOUDFLARE_API_TOKEN` for [queue metadata](https://developers.cloudflare.com/api/queues/methods/list/)
 and [event subscriptions](https://developers.cloudflare.com/api/queues/subscriptions/methods/list/).
-For a managed coordinator, use a dedicated account token restricted to
-`Queues Metadata Read` on the existing Lythaus account only. Verify the
-policy and account in Cloudflare. Transfer the one-time value directly into
-the protected production environment as `CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN`.
-Keep the deployment token separate. Never include either value in a command,
-message, artifact or log. Stop if the exact permission is unavailable.
+The coordinator returns the observed mailbox, account and session results
+with status `PROVIDER_CHECK_REQUIRED`. Only the protected collector can finish
+that observation. It binds the release and run, reads the provider directly
+and verifies the complete evidence against the candidate. A missing or
+ambiguous subscription blocks the run. There is no second token to create.
+Keep Cloudflare API tokens out of all Worker versions, including the coordinator.
 
 The protected deployment resolves the actual version IDs and runs
 `node scripts/ci/new-core-release-guard.mjs resolved` before staging or

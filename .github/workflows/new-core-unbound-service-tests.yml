@@ -41,6 +41,9 @@ on:
       - 'scripts/ci/new-core-release-guard.mjs'
       - 'scripts/ci/new-core-verifier-env.mjs'
       - 'scripts/ci/prepare-scoped-worker-secrets.mjs'
+      - 'scripts/ci/observe-auth-email-lifecycle.mjs'
+      - 'scripts/ci/collect-auth-acceptance-evidence.mjs'
+      - 'scripts/tests/real-email-acceptance-evidence.test.mjs'
       - 'scripts/ci/verify-scoped-worker-secret-bindings.mjs'
       - 'scripts/tests/scoped-worker-key-lifecycle.test.mjs'
       - 'scripts/ci/prepare-subject-diagnostic-policy.mjs'
@@ -83,6 +86,8 @@ jobs:
           node --test scripts/tests/new-core-service-hyperdrive-*.test.mjs
           scripts/tests/new-core-release-guard.test.mjs
           scripts/tests/scoped-worker-key-lifecycle.test.mjs
+          scripts/tests/real-email-acceptance-evidence.test.mjs
+          scripts/tests/collect-auth-acceptance-evidence.test.mjs
           scripts/tests/prepare-subject-diagnostic-policy.test.mjs
           scripts/tests/new-core-admin-ledger.test.mjs
           scripts/tests/new-core-admin-waitlist.test.mjs

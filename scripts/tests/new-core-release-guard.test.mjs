@@ -24,7 +24,7 @@ const secretBindings = name => [
     [admin]: ['ACCESS_SUBJECT_HMAC_KEY', 'PII_ENCRYPTION_KEY_V1'],
     [jobs]: ['TRANSACTIONAL_EMAIL_ENCRYPTION_KEY_V1'],
     [coordinator]: ['AUTH_ACCEPTANCE_STATE_ENCRYPTION_KEY_V1', 'AUTH_ACCEPTANCE_EMAIL_BASE',
-      'AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE', 'CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN'],
+      'AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE'],
   })[name],
 ].map(key => ({ name: key, type: 'secret_text' }));
 const reply = (bindings, id = version) => async () => ({
@@ -136,9 +136,21 @@ test('protected acceptance and diagnostic jobs reject retired selectors and keep
     'native-worker-readiness-diagnostic', 'admin-runtime-target-pass-fail', 'production-auth-incident-audit']) {
     const file = '.github/workflows/' + name + '.yml';
     const raw = readFileSync(file, 'utf8');
-    const [job] = Object.values(YAML.parse(raw).jobs);
+    const [job, lifecycle] = Object.values(YAML.parse(raw).jobs);
     assert.equal(job.environment, 'production');
-    assert.equal(job.if, "github.ref == 'refs/heads/main' && github.ref_protected");
+    const protectedMain = "github.ref == 'refs/heads/main' && github.ref_protected";
+    if (name === 'production-auth-incident-audit') {
+      assert.equal(job.if, protectedMain + ' && !inputs.lifecycle_only');
+      assert.equal(lifecycle.if, protectedMain + ' && inputs.lifecycle_only');
+      assert.equal(lifecycle.environment, 'production');
+      assert.equal(lifecycle.steps[0].if, 'inputs.send_probe');
+      assert.equal(lifecycle.steps[0].run, 'exit 1');
+      assert.deepEqual(JSON.stringify(lifecycle).match(/secrets\.\w+/g), ['secrets.CLOUDFLARE_API_TOKEN']);
+      assert.match(lifecycle.steps.at(-1).run, /await lifecycleSubscription\(process.env\)/);
+      assert.doesNotMatch(JSON.stringify(lifecycle), /send\/|npm ci|database_url|acceptance_run_id/i);
+    } else {
+      assert.equal(job.if, protectedMain);
+    }
     assert.match(raw, /secrets\.LYTHAUS_NEW_CORE_VERIFIER_DATABASE_URL/);
     assert.throws(() => checkConfig(path => path === file ? 'secrets.PSCALE_ROLE_IDENTIFIERS' : readFileSync(path, 'utf8')),
       new RegExp(name));
@@ -267,7 +279,7 @@ test('candidate credentials are checked on the requested immutable version even 
     }
     const other = [worker, admin, jobs, coordinator].flatMap(secretBindings)
       .filter(item => !credentials.some(entry => entry.name === item.name));
-    for (const key of [...other, ...['CLOUDFLARE_API_TOKEN', 'PLANETSCALE_API_TOKEN', 'OWNER_PIN', 'GOOGLE_CLIENT_SECRET']
+    for (const key of [...other, ...['CLOUDFLARE_API_TOKEN', 'PLANETSCALE_API_TOKEN', 'CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN', 'OWNER_PIN', 'GOOGLE_CLIENT_SECRET']
       .map(key => ({ name: key, type: 'secret_text' }))]) {
       await assert.rejects(check([...credentials, key]), /invalid_worker_credential_scope/);
     }

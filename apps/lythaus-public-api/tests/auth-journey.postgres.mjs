@@ -7,6 +7,7 @@ import * as database from '@lythaus/db';
 import * as telemetry from '@lythaus/observability';
 import { encryptField, hashAuthToken, hashPassword, hmacLookup, uuidv7 } from '@lythaus/security';
 import { parseRealEmailAcceptanceEvidence } from '../../../scripts/ci/real-email-acceptance-evidence.mjs';
+import { observeProviderForRun } from '../../../scripts/ci/observe-auth-email-lifecycle.mjs';
 import { expectedDelta } from '../../../scripts/ci/new-core-coordinator-view-projection.mjs';
 import packet from '../../../database/planetscale/proposals/new-core-auth-acceptance-views.json' with { type: 'json' };
 
@@ -762,7 +763,8 @@ test('real coordinator + restricted PostgreSQL roles: offline synthetic contract
     AUTH_ACCEPTANCE_STATE_ENCRYPTION_KEY_V1:randomBytes(32).toString('base64'),DATABASE_READINESS_TOKEN:publicEnv.DATABASE_READINESS_TOKEN,
     AUTH_ACCEPTANCE_EMAIL_BASE:`fixture-${uuidv7()}@example.invalid`,AUTH_ACCEPTANCE_PUBLIC_API_URL:'https://api.lythaus.test',
     AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE:`fixture-${uuidv7()}@second.invalid`,
-    AUTH_ACCEPTANCE_ROUTE_BASE_URL:'https://admin.lythaus.co',CLOUDFLARE_ACCOUNT_ID:'synthetic',CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN:'synthetic-local-only'};
+    AUTH_ACCEPTANCE_ROUTE_BASE_URL:'https://admin.lythaus.co'};
+  const providerEnv={CLOUDFLARE_ACCOUNT_ID:'e5b7ae46e04698f507b7e4b3d4ef1af0',CLOUDFLARE_API_TOKEN:'synthetic-local-only'};
   publicEnv.AUTH_ACCEPTANCE_EMAIL_LINK_BASE_URL='https://admin.lythaus.co/api/admin/production-auth-acceptance/email';
   let events=['message.delivered','message.deferred','message.bounced','message.failed','message.rejected','message.complained'];
   const base='https://admin.lythaus.co/api/admin/production-auth-acceptance';
@@ -773,8 +775,8 @@ test('real coordinator + restricted PostgreSQL roles: offline synthetic contract
       const headers=new Headers(init.headers);headers.set('cf-connecting-ip',fixtureIp);
       return worker.fetch(new Request(url,{...init,headers}),publicEnv);
     }
-    if(String(url).includes('/accounts/synthetic/queues'))return Response.json({success:true,result:[{queue_name:'lythaus-email-lifecycle-dev',queue_id:'synthetic-queue'}]});
-    if(String(url).includes('/accounts/synthetic/event_subscriptions'))return Response.json({success:true,result:[{destination:{queue_id:'synthetic-queue'},source:{type:'email.sending',domain:'mail.lythaus.co'},enabled:true,events}]});
+    if(String(url).includes('/accounts/'+providerEnv.CLOUDFLARE_ACCOUNT_ID+'/queues'))return Response.json({success:true,result:[{queue_name:'lythaus-email-lifecycle-dev',queue_id:'synthetic-queue'}]});
+    if(String(url).includes('/accounts/'+providerEnv.CLOUDFLARE_ACCOUNT_ID+'/event_subscriptions'))return Response.json({success:true,result:[{destination:{queue_id:'synthetic-queue'},source:{type:'email.sending',domain:'mail.lythaus.co'},enabled:true,events}]});
     return previousFetch(url,init);
   };
   const call=(path,body,{service=false,method}={})=>coordinator.fetch(new Request(`${base}${path}`,{
@@ -892,17 +894,21 @@ test('real coordinator + restricted PostgreSQL roles: offline synthetic contract
     await checked(await call(`${prefix}/reset`,{turnstileToken:'password_reset_request'}),202);
     await complete(await deliver('password_reset'),changed);
     await checked(await call(`${prefix}/session-proof`,{oldPassword:password,secondaryPassword:password,newPassword:changed}),200);
-    const offlineEvidence=await checked(await coordinator.fetch(observerRequest(),coordinatorEnv),200);
+    const pending=await checked(await coordinator.fetch(observerRequest(),coordinatorEnv),200);
+    assert.equal(pending.status,'PROVIDER_CHECK_REQUIRED');
+    assert.equal(pending.lifecycleSubscription,undefined);
+    const expectedCandidate={workerName:'lythaus-public-api-development',workerVersionId:version,sourceReleaseSha:releaseSha,uploadedAt:staged,stagedAt:staged,candidateDependencies};
+    const offlineEvidence=await observeProviderForRun(pending,releaseSha,run.acceptanceRunId,providerEnv,expectedCandidate);
     assert.equal(offlineEvidence.status,'PASSED');
     assert.equal(offlineEvidence.source,'runtime_observation');
-    const expectedCandidate={workerName:'lythaus-public-api-development',workerVersionId:version,sourceReleaseSha:releaseSha,uploadedAt:staged,stagedAt:staged,candidateDependencies};
     const parsedOfflineEvidence=parseRealEmailAcceptanceEvidence(offlineEvidence,releaseSha,expectedCandidate);
     assert.equal(parsedOfflineEvidence.status,'PASSED');
     // This parser round-trip uses synthetic mailbox/provider evidence. It checks
     // schema compatibility only and is never written to a live acceptance artifact.
     events=events.filter(event=>event!=='message.complained');
-    const syntheticEvidence=await checked(await coordinator.fetch(observerRequest(),coordinatorEnv),502);
-    assert.equal(syntheticEvidence.error.code,'cloudflare_lifecycle_subscription_drift');
+    const syntheticEvidence=await checked(await coordinator.fetch(observerRequest(),coordinatorEnv),200);
+    await assert.rejects(observeProviderForRun(syntheticEvidence,releaseSha,run.acceptanceRunId,providerEnv,expectedCandidate),
+      {message:'cloudflare_lifecycle_subscription_drift'});
     await checked(await call(prefix),200);
     const serialized=JSON.stringify({offlineEvidence,syntheticEvidence});
     for(const secret of [password,changed,first.get('context'),first.get('token'),expiredLink.get('context'),expiredLink.get('token'),coordinatorEnv.AUTH_ACCEPTANCE_EMAIL_BASE])assert.ok(!serialized.includes(secret));

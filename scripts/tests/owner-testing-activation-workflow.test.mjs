@@ -54,7 +54,7 @@ test('staging keeps Admin at zero traffic and activation rechecks the exact diag
   assert.match(stage.run, /wait-for-owner-testing-admin-zero-traffic\.mjs/);
   const acceptance = workers.jobs.deploy.steps.find(step => step.name === 'PRODUCT_ACCEPTANCE - Collect generated candidate auth acceptance evidence');
   assert.match(acceptance.run, /wait-for-auth-acceptance-evidence\.mjs/);
-  assert.match(acceptance.env.CLOUDFLARE_API_TOKEN, /owner_testing_subject_diagnostic == true && secrets\.CLOUDFLARE_API_TOKEN/);
+  assert.equal(acceptance.env.CLOUDFLARE_API_TOKEN, '${{ secrets.CLOUDFLARE_API_TOKEN }}');
   assert.equal(acceptance.env.CLOUDFLARE_ACCOUNT_ID, 'e5b7ae46e04698f507b7e4b3d4ef1af0');
   assert.match(acceptance.run, /wait-for-auth-acceptance-evidence\.mjs/);
   const finalGate = activation.jobs.activate.steps.find(step => step.name === 'Revalidate final production and diagnostic runway gates after approval');

@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { captureAuthEmailQueueEvidence } from '../ci/auth-email-queue-evidence.mjs';
 
 const source = fs.readFileSync('scripts/cloudflare/audit-account.mjs', 'utf8');
@@ -46,7 +47,7 @@ test('custom-domain inventory reads the Admin mapping without mutation or unrela
     };
   `);
   for (const service of ['lythaus-admin-api-development', 'unexpected-worker']) {
-    const result = spawnSync(process.execPath, ['--import', fixture, 'scripts/cloudflare/audit-account.mjs'], {
+    const result = spawnSync(process.execPath, ['--import', pathToFileURL(fixture).href, 'scripts/cloudflare/audit-account.mjs'], {
       env: { ...process.env, CLOUDFLARE_ACCOUNT_ID: 'e5b7ae46e04698f507b7e4b3d4ef1af0', CLOUDFLARE_API_TOKEN: 'fixture-token', CLOUDFLARE_AUDIT_OUTPUT: output, DOMAIN_FIXTURE_SERVICE: service },
       encoding: 'utf8',
     });

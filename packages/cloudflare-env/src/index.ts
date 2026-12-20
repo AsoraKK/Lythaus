@@ -73,7 +73,6 @@ export interface EnvBindings {
   AUTH_ACCEPTANCE_ROUTE_BASE_URL?: string;
   AUTH_ACCEPTANCE_TURNSTILE_SITE_KEY?: string;
   CLOUDFLARE_ACCOUNT_ID?: string;
-  CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN?: string;
   EMAIL?: SendEmail;
   ACCESS_SUBJECT_HMAC_KEY?: string;
   ENVIRONMENT?: string;

@@ -103,8 +103,6 @@ export function buildScopedSecretPayloads({
   base,
   turnstile = {},
   coordinatorManaged = true,
-  lifecycleReadToken = '',
-  deploymentToken = '',
   acceptanceEmailBase = '',
   acceptanceSecondaryEmailBase = '',
   transactionalEmailKey = '',
@@ -124,10 +122,6 @@ export function buildScopedSecretPayloads({
   const jobsSecrets = { ...base };
   const coordinatorSecrets = { ...base };
   if (coordinatorManaged) {
-    if (!lifecycleReadToken) throw new Error('CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN is required');
-    if (/\s/.test(lifecycleReadToken) || lifecycleReadToken === deploymentToken) {
-      throw new Error('a separate lifecycle observer credential is required');
-    }
     if (!acceptanceEmailBase) throw new Error('AUTH_ACCEPTANCE_EMAIL_BASE is required');
     if (!acceptanceSecondaryEmailBase) throw new Error('AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE is required');
     if (acceptanceEmailBase.trim().toLowerCase() === acceptanceSecondaryEmailBase.trim().toLowerCase()) {
@@ -135,7 +129,6 @@ export function buildScopedSecretPayloads({
     }
     coordinatorSecrets.AUTH_ACCEPTANCE_EMAIL_BASE = acceptanceEmailBase;
     coordinatorSecrets.AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE = acceptanceSecondaryEmailBase;
-    coordinatorSecrets.CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN = lifecycleReadToken;
   }
   if (transactionalEmailKey) {
     publicSecrets[TRANSACTIONAL_EMAIL_KEY] = transactionalEmailKey;
@@ -171,8 +164,6 @@ async function main() {
     base,
     turnstile,
     coordinatorManaged,
-    lifecycleReadToken: coordinatorManaged ? requiredEnvironment('CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN') : '',
-    deploymentToken: coordinatorManaged ? requiredEnvironment('CLOUDFLARE_API_TOKEN') : '',
     acceptanceEmailBase: coordinatorManaged ? requiredEnvironment('AUTH_ACCEPTANCE_EMAIL_BASE') : '',
     acceptanceSecondaryEmailBase: coordinatorManaged ? requiredEnvironment('AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE') : '',
     transactionalEmailKey: lifecycle.transactionalEmail.action === 'bootstrap' ? randomBytes(32).toString('base64') : '',

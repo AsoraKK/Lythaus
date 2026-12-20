@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { observeProviderForRun } from '../ci/observe-auth-email-lifecycle.mjs';
 
 import {
   parseRealEmailAcceptanceEvidence,
@@ -340,6 +341,50 @@ test('database outbox evidence rejects raw identifiers in the aggregate result',
   const exposed = validEvidence();
   exposed.outboxSummary.rows[0].providerMessageId = 'raw-provider-id';
   assert.throws(() => parseRealEmailAcceptanceEvidence(exposed, releaseSha, candidate), /outbox_summary_row_unknown_field/);
+});
+
+test('the protected collector binds live Cloudflare reads to this run and validates the full journey', async t => {
+  const { lifecycleSubscription, ...body } = validEvidence();
+  body.status = 'PROVIDER_CHECK_REQUIRED';
+  const env = { CLOUDFLARE_ACCOUNT_ID: 'e5b7ae46e04698f507b7e4b3d4ef1af0', CLOUDFLARE_API_TOKEN: 'synthetic-deploy-token' };
+  const queue = { queue_id: 'fixture', queue_name: 'lythaus-email-lifecycle-dev' };
+  const subscription = {
+    enabled: true, source: { type: 'email.sending', domain: 'mail.lythaus.co' },
+    destination: { queue_id: queue.queue_id }, events: lifecycleSubscription.events.map(event => 'message.' + event),
+  };
+  const calls = [];
+  let subscriptions = [subscription];
+  let pages = 1;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const target = new URL(url);
+    assert.equal(target.origin, 'https://api.cloudflare.com');
+    assert.equal(init.method, 'GET');
+    assert.equal(init.redirect, 'manual');
+    assert.equal(init.headers.authorization, 'Bearer ' + env.CLOUDFLARE_API_TOKEN);
+    calls.push(target.pathname);
+    const result = target.pathname.endsWith('/queues') ? [queue] : subscriptions;
+    return Response.json({ success: true, result, result_info: { total_pages: pages, total_count: result.length } });
+  });
+  const check = (patch = {}, config = env) => observeProviderForRun(
+    { ...body, ...patch }, releaseSha, body.acceptanceRunId, config, candidate,
+  );
+  for (const patch of [{ status: 'PASSED' }, { releaseSha: 'b'.repeat(40) }, { acceptanceRunId: 'other' },
+    { candidate: { ...candidate, workerVersionId: 'other' } }, { lifecycleSubscription }]) {
+    await assert.rejects(check(patch), /observer_binding_mismatch/);
+  }
+  await assert.rejects(check({}, { ...env, CLOUDFLARE_ACCOUNT_ID: 'wrong' }), /observer_unavailable/);
+  await assert.rejects(check({}, { ...env, CLOUDFLARE_API_TOKEN: '' }), /observer_unavailable/);
+  assert.equal(calls.length, 0);
+  const verified = await check();
+  assert.equal(verified.status, 'PASSED');
+  assert.equal(JSON.stringify(verified).includes(env.CLOUDFLARE_API_TOKEN), false);
+  assert.deepEqual(calls, ['/queues', '/event_subscriptions/subscriptions']
+    .map(path => '/client/v4/accounts/' + env.CLOUDFLARE_ACCOUNT_ID + path));
+  await assert.rejects(check({ logout: undefined }), /real_email_acceptance/);
+  subscriptions = [subscription, subscription];
+  await assert.rejects(check(), /subscription_drift/);
+  pages = 2;
+  await assert.rejects(check(), /observation_unavailable/);
 });
 
 test('runtime observation rejects missing or incomplete lifecycle queue configuration', () => {
