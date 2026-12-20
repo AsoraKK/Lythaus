@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { branchQualifiedDatabaseTarget } from '../ci/planetscale-0021-target-identity.mjs';
-import { source } from './new-core-archive.mjs';
+import { source } from './new-core-source.mjs';
 
 const sourceBranch = source.branchId;
 const origin = '30458dae9a257fc30c567ae95f44975fc766233fb11fc15d2542399bbdcd3558';

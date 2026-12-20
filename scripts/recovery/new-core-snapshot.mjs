@@ -6,7 +6,7 @@ import { APPLICATION_SCHEMAS } from '../ci/product-integrity-schema-contract.mjs
 import { branchQualifiedDatabaseTarget } from '../ci/planetscale-0021-target-identity.mjs';
 import { TARGET } from '../ci/lythaus-new-core-isolation-review.mjs';
 import { verifiedOriginIssuers } from '../ci/lythaus-new-core-admin-inputs.mjs';
-import { source } from './new-core-archive.mjs';
+import { source } from './new-core-source.mjs';
 
 const maxDumpBytes = 80 * 1024 * 1024;
 const verifiedProxy = Symbol('verified PlanetScale peer');
