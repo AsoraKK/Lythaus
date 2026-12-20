@@ -1,12 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash,randomUUID } from 'node:crypto';
+import { createHash,createHmac,randomUUID } from 'node:crypto';
 import { SignJWT,createLocalJWKSet,generateKeyPair,exportJWK } from 'jose';
 import { digest } from '../recovery/native-integrity.mjs';
 import { restrictedOwnerEntry } from '../owner-check/restricted-entry.mjs';
+import { casesSql } from '../../apps/lythaus-admin-api/src/owner-cases.ts';
+import { ownerReadLock } from '../../apps/lythaus-admin-api/src/owner-check.ts';
+import { SUBJECT_DIAGNOSTIC_SQL, SUBJECT_DIAGNOSTIC_SESSION_SQL } from '../../apps/lythaus-admin-api/src/solo-recovery/subject-diagnostic.ts';
+import { registeredReview,requireReassessment } from '../ci/new-core-review-evidence.mjs';
+import { spawnSync } from 'node:child_process';
 import { checkManifest,checkConfig } from '../ci/new-core-release-guard.mjs';
 import { pins } from '../ci/new-core-candidates.mjs';
-import { verifyRun,verifySuccessor,verifyReview,originalEvidence,boundCandidates,
+import { verifyRun,verifySuccessor,verifyFinalMeasurement,verifyIngressAndWorkflows,verifyReview,originalEvidence,boundCandidates,
   verifyFenceChanges,verifyFenceSettings } from '../ci/new-core-owner-review.mjs';
 
 const now=Date.now();
@@ -16,15 +21,27 @@ const scenario={kind:'AI_TECHNICAL',humanApproval:false,reviewedAt:'2026-12-20T1
   packetSha256:'bb5f6705ed5bd50bdce1e862e2a6076410fbf42929b66548c506bdafee7a467c',openBlockers:0,findingsSha256:h,dispositionSha256:h};
 const email='owner@example.org';
 const anchor=Date.parse('2026-12-20T17:00:00.000Z');
+const versions={admin:randomUUID()};
 const plan={scope:'owner_only_new_core',sha,releaseRunId:81,auditRunId:82,ownerTestingOnly:true,
   publicTraffic:false,migrationRequired:false,independentRecovery:'OUTSTANDING',successorRestored:false,
   successorId:'abcdefghijkl',successorStartedAt:iso(-180000),successorExpiresAt:iso(120000),
   nativeDigest:'dcff1081799a5534cdbea9e46b462e4cad5dd3b5c60e5bae64fdeb03060037d4',
   retentionDigest:'d701223bf13c8b87bcf5f24a4e79ba331607a6c15c01d86dadd311d169519ca9',
   reviewDigest:digest(scenario),acceptSuccessorRisk:true,approvedAt:iso(-30000),expiresAt:iso(60000),
-  team:'test.cloudflareaccess.com',audience:h,
+  team:'test.cloudflareaccess.com',audience:h,versions,
   ownerPin:createHash('sha256').update('lythaus:owner-panel:v1:'+sha+':'+email).digest('hex')};
-const env={GITHUB_SHA:sha,GITHUB_RUN_ATTEMPT:'1',GITHUB_RUN_ID:'81',WORKER_VERSION:{id:randomUUID(),tag:sha}};
+const env={GITHUB_SHA:sha,GITHUB_RUN_ATTEMPT:'1',GITHUB_RUN_ID:'81',WORKER_VERSION:{id:versions.admin,tag:sha},
+  ACCESS_SUBJECT_HMAC_KEY:randomUUID(),DB_ADMIN_FRESH:'admin',DB_PRIVACY_FRESH:'privacy'};
+
+test('the recorded AI review remains a hold even when an input claims zero blockers',()=>{
+  const actual=registeredReview();
+  assert.equal(actual.openBlockers,7);
+  assert.equal(actual.humanApproval,false);
+  assert.throws(()=>registeredReview(Buffer.from(JSON.stringify({...actual,openBlockers:0}))),/unreviewed_record/);
+  const child=spawnSync(process.execPath,['scripts/ci/new-core-review-evidence.mjs','--release'],{encoding:'utf8'});
+  assert.equal(child.status,1);
+  assert.match(child.stderr,/review_evidence_open_blockers/);
+});
 
 test('review cannot authorize a release or reuse a migration, stale AI assessment or human placeholder',()=>{
   const r={...plan,approvedAt:new Date(anchor-60000).toISOString(),expiresAt:new Date(anchor+60000).toISOString()};
@@ -41,6 +58,9 @@ test('review cannot authorize a release or reuse a migration, stale AI assessmen
   }
   assert.throws(()=>verifyReview(r,scenario,{...env,GITHUB_RUN_ATTEMPT:'2'},anchor));
   assert.throws(()=>originalEvidence({integrityMatched:true},{}),/archived_evidence/);
+  assert.throws(()=>requireReassessment({},scenario),/evidence_bytes/);
+  assert.throws(()=>requireReassessment({native:Buffer.alloc(10882),findings:Buffer.alloc(1),
+    disposition:Buffer.alloc(1),record:Buffer.from(JSON.stringify(scenario))},scenario),/evidence_native/);
   assert.throws(()=>checkConfig(),/activation_not_authorized/);
 });
 
@@ -70,6 +90,11 @@ test('finite successor remains separate and unexplained write or permission drif
     required:false,emergency:false,protected:false,deleted_at:null};
   const check=(patch={},current=marker,end=now+60000)=>verifySuccessor(history,branch,{...backup,...patch},current,now,end);
   assert.equal(check().successorRestored,false);
+  const last={...marker,snapshotAt:iso(0)};
+  const final=m=>verifyFinalMeasurement(history,branch,backup,marker,m,now,now+60000);
+  assert.equal(final(last).successorRestored,false);
+  assert.throws(()=>final(marker),/fresh_marker/);
+  assert.throws(()=>final({...last,facts:{...last.facts,counts:{...last.facts.counts,ins:'32'}}}),/writer_activity/);
   for(const change of [{id:history.restoredId},{database_branch:{...branch,id:'different'}},{state:'running'},
     {expires_at:iso(1e11)},{protected:true},{size:126},{required:true}]) assert.throws(()=>check(change));
   assert.throws(()=>check({},marker,now+120000));
@@ -98,6 +123,29 @@ test('all six assignments require four distinct physical candidates and unchange
   assert.throws(()=>verifyFenceSettings({rules:[]},[]));
 });
 
+test('pre-transition readback admits only the fenced route, domain and idle Workflow inventory',async()=>{
+  const inventory={
+    routes:[{pattern:'admin.lythaus.co/api/admin/*',script:pins[4].name},
+      {pattern:'admin.lythaus.co/api/admin/production-auth-acceptance/*',script:pins[3].name},
+      {pattern:'admin-new-core-test.lythaus.co/*',script:pins[1].name}],
+    domains:[{hostname:'api.lythaus.co',service:pins[0].name},{hostname:'admin-api.lythaus.co',service:pins[4].name}],
+    workflows:['account-delete','account-export','appeal-lifecycle','backup-validation','retention-cleanup']
+      .map(n=>({name:'lythaus-'+n+'-dev'})),
+    instances:[{status:'complete'}],
+  };
+  const verify=change=>verifyIngressAndWorkflows(async(stage,path,body)=>{
+    assert.equal(body,undefined);
+    return change[stage]??inventory[stage];
+  });
+  await verify({});
+  for(const key of ['routes','domains','workflows']) {
+    await assert.rejects(verify({[key]:[]}));
+    await assert.rejects(verify({[key]:[...inventory[key],inventory[key][0]]}));
+  }
+  for(const status of ['running','queued','waiting','paused','waitingForPause','unknown'])
+    await assert.rejects(verify({instances:[{status}]}),/workflow_activity/);
+});
+
 test('signed owner only, no anonymous service, direct API, enrollment or background fallback',async t=>{
   const {publicKey,privateKey}=await generateKeyPair('RS256');
   const keys=createLocalJWKSet({keys:[await exportJWK(publicKey)]});
@@ -106,11 +154,46 @@ test('signed owner only, no anonymous service, direct API, enrollment or backgro
     iat:epoch,exp:epoch+300,...patch}).setProtectedHeader({alg:'RS256'}).sign(privateKey);
   const valid=await jwt(),host='https://admin.lythaus.co',path='/api/admin/moderation/cases';
   const request=(token=valid,url=host+path,headers={})=>new Request(url,{headers:{'cf-access-jwt-assertion':token,...headers}});
-  let calls=0;
-  const handler={fetch:async()=>{calls++;return new Response('owner');}};
-  const gate=(service='admin',change={})=>restrictedOwnerEntry(service,{...plan,...change},handler,keys);
+  const member={role:'administrator',active:true,revoked:false,principal_deleted:false,principal_status:'locked',
+    bootstrap_principal:true,binding_checksum:createHash('sha256').update(
+      createHmac('sha256',env.ACCESS_SUBJECT_HMAC_KEY).update('stable-subject').digest()).digest('hex')};
+  let calls=0,rolledBack=0;
+  const run=(hook=()=>{})=>async(binding,work)=>{
+    const statements=[];
+    try {
+      const data=await work({async query(sql){
+        statements.push(sql);
+        await hook(sql);
+        if (sql.startsWith('SET ')) return {};
+        if(sql===SUBJECT_DIAGNOSTIC_SESSION_SQL){
+          const role=binding==='admin'?'pscale_api_llz7lfnin3rf':'pscale_api_vh7k6gc2ep8n';
+          return {rowCount:1,rows:[{current_user:role,session_user:role,database_name:'postgres',
+            transaction_read_only:'on',branch_primary:true}]};
+        }
+        if(sql===SUBJECT_DIAGNOSTIC_SQL)return {rowCount:1,rows:[member]};
+        if(sql===ownerReadLock)return {rowCount:1,rows:[{admitted:true}]};
+        if(sql===casesSql){calls++;return {rows:[]};}
+        if(sql==='SELECT current_timestamp AS database_time')return {rows:[{}]};
+        if(sql==='SELECT 1 FROM privacy.legal_holds WHERE active LIMIT 1')return {rows:[]};
+        throw Error('unapproved_query');
+      }});
+      assert.deepEqual(statements.slice(0,3),['SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY',
+        "SET LOCAL transaction_timeout='4s'","SET LOCAL statement_timeout='3s'"]);
+      return data;
+    } catch(e) {rolledBack++;throw e;}
+  };
+  const gate=(service='admin',change={},hook)=>restrictedOwnerEntry(service,{...plan,...change},run(hook),keys);
   const owner=gate(),response=await owner.fetch(request(),env);
   assert.equal(response.status,200);
+  assert.deepEqual(await response.json(),{items:[]});
+  assert.equal((await owner.fetch(request(valid,host+'/api/admin/health'),env)).status,200);
+  assert.equal((await owner.fetch(request(),{...env,WORKER_VERSION:{tag:sha,id:randomUUID()}})).status,503);
+  assert.equal((await owner.fetch(request(),{...env,ACCESS_SUBJECT_HMAC_KEY:randomUUID()})).status,403);
+  assert.equal((await owner.fetch(request(await jwt({sub:'other-subject'})),env)).status,403);
+  for (const method of ['POST','DELETE','HEAD','PATCH','PUT'])
+    assert.equal((await owner.fetch(new Request(request(),{method}),env)).status,403);
+  for(const tail of ['?x=1','/','/decision','%2fdecision'])
+    assert.equal((await owner.fetch(request(valid,host+path+tail),env)).status,403);
   assert.equal(response.headers.get('cache-control'),'private, no-store');
   for(const claims of [{email:'different@example.org'},{common_name:'service'},{type:'service'},{aud:['wrong']},
     {iss:'https://wrong.example'},{sub:''},{exp:epoch-1},{iat:epoch-3600}])
@@ -132,14 +215,22 @@ test('signed owner only, no anonymous service, direct API, enrollment or backgro
   assert.equal(calls,1);
   t.mock.timers.enable({apis:['Date'],now});
   try {
-    const expiring=restrictedOwnerEntry('admin',plan,{fetch:async()=>{
-      calls++;
-      t.mock.timers.tick(60000);
-      return new Response('must not escape');
-    }},keys);
+    const controller=new AbortController();
+    const aborting=gate('admin',{},sql=>{if(sql===SUBJECT_DIAGNOSTIC_SQL)controller.abort();});
+    assert.equal((await aborting.fetch(new Request(request(),{signal:controller.signal}),env)).status,503);
+    assert.equal(rolledBack,1);
+    let concurrent;
+    const expiring=gate('admin',{},async sql=>{
+      if(sql===casesSql){
+        concurrent=await expiring.fetch(request(),env);
+        t.mock.timers.tick(60000);
+      }
+    });
     const blocked=await expiring.fetch(request(),env);
     assert.equal(blocked.status,503);
     assert.equal(await blocked.text(),'');
+    assert.equal(concurrent.status,503);
+    assert.equal(rolledBack,2);
     assert.equal((await owner.fetch(request(),env)).status,503);
     assert.equal(calls,2);
   } finally {t.mock.timers.reset();}

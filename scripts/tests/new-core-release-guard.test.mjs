@@ -206,16 +206,20 @@ test('only exact New-Core bindings on the requested Worker version are allowed',
   await assert.rejects(verifyVersions(worker, [version + '@100'], {}, reply([good])), /account/);
 });
 
+const enrolledName = 'lythaus-admin-api-new-core-test';
 function enrolledAdmin(bindings, change = () => {}) {
   const physical = '89391a349e454b3994bd43299c6386ed';
   const parent = '21cb95cb-2240-40c1-b454-121a89184918';
   const key = {name:'ACCESS_SUBJECT_HMAC_KEY',type:'secret_text'};
-  const current = {name:admin,id:physical,subdomain:{enabled:false,previews_enabled:false}};
+  const current = {name:enrolledName,id:physical,subdomain:{enabled:false,previews_enabled:false}};
   const anchor = {id:parent,annotations:{'workers/tag':'ca37dfd71a44017267ef385bf6b0c9595fc79adf'},bindings:[key]};
-  const candidate = {id:version,bindings:[...bindings,key,{name:'PII_ENCRYPTION_KEY_V1',type:'secret_text'}]};
+  const candidate = {id:version,bindings:[...structuredClone(bindings),...secretBindings(admin)]};
   change(current,anchor,candidate);
   return async url => {
-    if (url.includes('/workers/scripts/')) return reply([...bindings, ...secretBindings(admin)])();
+    if (url.includes('/workers/scripts/')) {
+      assert.ok(url.endsWith('/workers/scripts/'+enrolledName+'/versions/'+version));
+      return reply([...bindings, ...secretBindings(admin)])();
+    }
     const root = 'https://api.cloudflare.com/client/v4/accounts/' + env.CLOUDFLARE_ACCOUNT_ID + '/workers/workers/' + physical;
     const result = new Map([[root,current],[root+'/versions/'+parent,anchor],[root+'/versions/'+version,candidate]]).get(url);
     return {ok:true,json:async()=>({success:true,result})};
@@ -226,7 +230,8 @@ test('Admin names cannot substitute for the enrolled physical Worker and its acc
   const bindings = Object.entries(checkManifest().workers[admin]).map(([name,id])=>({name,id,type:'hyperdrive'}));
   for (const change of [
     worker=>{worker.id='c8cf659212be4915a78ec7f861e8ad81';},
-    worker=>{worker.name='lythaus-admin-api-new-core-test';},
+    worker=>{worker.name=admin;},
+    (_,anchor,candidate)=>{candidate.bindings[0].id='0'.repeat(32);},
     worker=>{worker.subdomain.previews_enabled=true;},
     (_,anchor)=>{anchor.annotations={};},
     (_,anchor)=>{anchor.bindings=[];},
@@ -305,10 +310,11 @@ test('resuming verifies candidates and every reused version before any probe', a
     if (!match) return enrolledAdmin(db(admin))(url);
     const [, name, id] = match;
     calls.push(name + '/' + id);
-    return reply([...db(name), ...secretBindings(name)], id)();
+    const logical = name === enrolledName ? admin : name;
+    return reply([...db(logical), ...secretBindings(logical)], id)();
   };
   await verifyResolvedVersions(candidate, read);
-  assert.deepEqual(calls, [worker, admin, jobs, jobs, coordinator].map((name, i) => name + '/' + (i === 3 ? second : version)));
+  assert.deepEqual(calls, [worker, enrolledName, jobs, jobs, coordinator].map((name, i) => name + '/' + (i === 3 ? second : version)));
   await assert.rejects(verifyResolvedVersions(candidate, url => url.endsWith(second)
     ? reply(db(jobs), second)() : read(url)), /missing_worker_credentials/);
   for (const raw of ['bad', '[]', JSON.stringify([second]), JSON.stringify([version, version])]) {

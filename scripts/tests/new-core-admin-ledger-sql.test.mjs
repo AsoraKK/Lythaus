@@ -8,6 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import pg from 'pg';
 import {recordUserActivityId} from '../../apps/lythaus-admin-api/src/admin-activity.ts';
+import {verifyOwnerReadSession} from '../../apps/lythaus-admin-api/src/owner-check.ts';
 import {grant as submitActions,recipient as actionsRecipient} from '../ci/new-core-admin-actions.mjs';
 import {checkSql as actionsCheck,transactionSql as actionsSql,additions} from '../ci/new-core-admin-actions-sql.mjs';
 import {checkSql as waitlistCheck,transactionSql as waitlistSql} from '../ci/new-core-admin-waitlist-sql.mjs';
@@ -76,6 +77,23 @@ test('disposable PG17 rejects drift, rolls back on failed postcondition and acce
         RESET ROLE;`);
       await db.connect();
       await admin.connect();
+      const contender=connect(login);
+      try {
+        await contender.connect();
+        await admin.query('BEGIN');
+        await verifyOwnerReadSession(admin,login,()=>true);
+        assert.equal((await admin.query('SHOW transaction_timeout')).rows[0].transaction_timeout,'4s');
+        assert.equal((await admin.query('SHOW statement_timeout')).rows[0].statement_timeout,'3s');
+        await contender.query('BEGIN');
+        await assert.rejects(verifyOwnerReadSession(contender,login,()=>true),/owner_read_busy/);
+        await contender.query('ROLLBACK');
+        await assert.rejects(admin.query('CREATE TABLE public.forbidden_fixture(id int)'),{code:'25006'});
+        await admin.query('ROLLBACK');
+        await contender.query('BEGIN');
+        await verifyOwnerReadSession(contender,login,()=>true);
+        await contender.query('ROLLBACK');
+        await assert.rejects(verifyOwnerReadSession(contender,login,()=>false),/owner_window/);
+      } finally { await contender.end(); }
       const {migrations} = loadApprovedMigrations();
       await root.query('SET search_path TO public; SET row_security=on');
       for (const row of migrations) await root.query(row.contents.toString('utf8'));

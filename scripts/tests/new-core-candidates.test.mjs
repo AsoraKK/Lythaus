@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { pins, prepare, freshKeys, upload, cloudflare, preflight, reconcileStaged, stagedSettings,
+import { pins, prepare, freshKeys, upload, cloudflare, preflight, reconcileStaged, stagedSettings, verifyRestrictedSet,
   verifyStagedParent } from '../ci/new-core-candidates.mjs';
 import { authorize, widgetRead, emptySql } from '../ci/new-core-candidate-run.mjs';
 import { expectedOrigin } from '../ci/new-core-admin-hyperdrive-inventory.mjs';
@@ -108,6 +108,43 @@ test('private staging binds physical versions to reviewed bytes and all settings
   }
 });
 
+test('restricted readback binds distinct new versions to each physical Worker and rejects egress and drift',async()=>{
+  const items=make(await freshKeys(env,widget));
+  const data=items.map(item=>({...item.payload,id:randomUUID(),urls:[],
+    annotations:{'workers/tag':sha,'workers/message':'New-Core restricted 81'},
+    bindings:item.expected.filter(b=>['version_metadata','hyperdrive','plain_text','secret_text'].includes(b.type))}));
+  const services=['public','admin','jobs','coordinator'];
+  const plan={sha,restrictedStageRunId:81,
+    versions:Object.fromEntries(data.map((v,i)=>[services[i],v.id])),
+    candidates:data.map((v,i)=>({id:v.id,workerId:pins[i].id,settings:stagedSettings(v),
+      module:createHash('sha256').update(Buffer.from(v.modules[0].content_base64,'base64')).digest('hex')}))};
+  const verify=(p=plan,items=data)=>verifyRestrictedSet(async(stage,path,body)=>{
+    const i=Number(stage.at(-1));
+    assert.equal(body,undefined);
+    assert.ok(path.endsWith('/'+pins[i].id+'/versions/'+items[i].id+'?include=modules'));
+    return items[i];
+  },p);
+  assert.deepEqual(await verify(),Object.fromEntries(data.map((v,i)=>[pins[i].id,v.id])));
+  for(const change of [
+    p=>{p.versions.admin=p.versions.jobs;},
+    p=>{p.candidates[1].workerId=pins[4].id;},
+    p=>{p.sha='f'.repeat(40);},
+    p=>{p.candidates[0].module='0'.repeat(64);},
+    p=>{p.candidates[0].settings='0'.repeat(64);},
+    p=>{p.candidates[0].id=p.versions.public='5028c4d6-1573-4581-8717-688e07266e5f';},
+  ]){
+    const p=structuredClone(plan);
+    change(p);
+    await assert.rejects(verify(p),/restricted_|prior_/);
+  }
+  for(const type of ['service','r2_bucket','send_email','queue','workflow','kv_namespace','hyperdrive']){
+    const p=structuredClone(plan),copy=structuredClone(data);
+    copy[0].bindings.push({name:'extra',type,id:'0'.repeat(32)});
+    p.candidates[0].settings=stagedSettings(copy[0]);
+    await assert.rejects(verify(p,copy),/restricted_capabilities/);
+  }
+});
+
 test('fresh material stays in its permitted scope and only the accepted Admin parent supplies identity',async()=>{
   const keys=await freshKeys(env,widget), items=make(keys);
   assert.equal(items.length,4);
@@ -120,6 +157,12 @@ test('fresh material stays in its permitted scope and only the accepted Admin pa
   assert.equal(new Set([keys[0].PII_ENCRYPTION_KEY_V1,keys[0].PII_HMAC_KEY_V1,keys[0].AUTH_PASSWORD_PEPPER_V1,
     keys[2].TRANSACTIONAL_EMAIL_ENCRYPTION_KEY_V1,keys[3].AUTH_ACCEPTANCE_STATE_ENCRYPTION_KEY_V1]).size,5);
   assert.doesNotMatch(JSON.stringify(items.map(x=>x.expected)),/OWNER_PIN|fixture-secret|fixture-ready|BEGIN PRIVATE KEY|example.net/);
+  for(const [index,name] of [[1,'PII_ENCRYPTION_KEY_V1'],[2,'TRANSACTIONAL_EMAIL_ENCRYPTION_KEY_V1'],
+    [3,'DATABASE_READINESS_TOKEN'],[0,'AUTH_PASSWORD_PEPPER_V1']]){
+    const changed=structuredClone(keys);
+    changed[index][name]=keys[0].PII_HMAC_KEY_V1;
+    assert.throws(()=>make(changed),/credential_continuity/);
+  }
   keys[2].PII_ENCRYPTION_KEY_V1='wrong';
   assert.throws(()=>make(keys));
   await assert.rejects(freshKeys({...env,CODEX_TEST_SECONDARY_EMAIL:owner},widget));

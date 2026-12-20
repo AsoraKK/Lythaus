@@ -58,6 +58,58 @@ The activation lock, recovery gates and incident rotation flag remain unchanged.
 The [restricted owner amendment](owner-only-native-recovery-proposal.md#restricted-release-amendment)
 is for code review only. Its output cannot authorize deployment or attest rotation.
 
+### Technical review hold, 20 December 2026
+
+The [received AI record](receipts/restricted-review-50636675247.json) reports
+seven open blocker groups. The canonical owner release checks the exact record
+before the existing release lock. Keep the original files intact. A new
+assessment needs its own protected review and updated evidence binding.
+An AI assessment cannot grant deployment authority or human approval.
+
+From a trusted checkout, run
+`node scripts/ci/new-core-review-evidence.mjs <incident-runbooks> <review-directory>`
+against the restricted incident directory and the three original assessment
+files. The verifier checks the native document as bytes, the separate review
+files, archived facts and retention, operator and operation digests, and all
+four ZIPs. Keep these inputs outside the repository. The receipt only records
+hashes, time and review status. A successful custody check leaves release closed.
+
+The rehearsal established historical recovery only. The untested successor
+expires at 2026-12-20T21:04:10.079Z. Stop before then. Never extend, substitute,
+repeat the restoration, dispatch a migration or reopen a writer to satisfy a
+check. Obtain a new reviewed recovery decision if the window lapses.
+
+The verifier requires fresh primary measurements around provider readback.
+It checks the deployed configuration separately from staged versions, validates
+the physical Admin parent and checks pre-transition routes, domains, consumers
+and Workflow instances. The four historical uploads remain pinned. A further
+set of four must be independently bound to a distinct reviewed staging run,
+including the exact module, settings, Worker, version and change-event digest.
+No deployment or route change is accepted in that staging interval.
+Reconcile privileged direct clients and every mutation boundary separately.
+
+The restricted handler currently admits only signed owner GET requests for
+Admin health and moderation cases. It checks the enrolled subject and gives the
+handler only the two database bindings and identity configuration. It rejects
+all mutation, delivery, RPC and background paths. The normal application
+staging workflow **does not produce a restricted release**. Keep its output at
+zero weight. A future reviewed integration must deliver the approved version
+set from a trusted source after assignment, prove all direct entry points deny
+bypass, preserve the enrolled Admin Worker through routing, and govern real
+transactions and outbound effects through completion. Never supply policy
+or version IDs from the incoming request.
+
+The proposed read envelope is one request per isolate and one transaction
+holding the shared nonblocking transaction advisory lock across participating
+readers. Contending clients can still use a connection before rejection.
+Use serial Admin and Privacy reads, a four-second transaction timeout, a
+three-second statement timeout and a five-second admission margin at every
+boundary. Keep ordinary delivery and schedules paused. This proposal does
+not supersede the held-backend gate. Before any restricted access, measure
+live contention, emergency slots, timeout recovery and route latency under the
+reviewed bound. Retain the historical capacity failures and the distinct
+progressive results. The full public recovery and performance rules still apply.
+
 The next private staging operation first verifies all four undeployed versions
 from [run 50651111480](https://github.com/AsoraKK/Lythaus/actions/runs/50651111480).
 This set supersedes the earlier versions after rotation of the readiness token.

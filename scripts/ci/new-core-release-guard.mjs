@@ -6,6 +6,8 @@ import { verifyVersionCredentials } from './verify-scoped-worker-secret-bindings
 
 const account = 'e5b7ae46e04698f507b7e4b3d4ef1af0';
 const privacy = 'b24857faaf624f139d87ffdec0ab71d8';
+const admin = 'lythaus-admin-api-development';
+export const physicalWorker = logical => logical === admin ? 'lythaus-admin-api-new-core-test' : logical;
 const approved = new Map([
   ['lythaus-public-api-development', { DB_APP_FRESH: 'ef74d89767024f0db38d0e8f2d0f4fcf' }],
   ['lythaus-admin-api-development', { DB_ADMIN_FRESH: '03fc521e96be4ec8a614745a48d09b0d', DB_PRIVACY_FRESH: privacy }],
@@ -138,7 +140,7 @@ async function readCloudflare(url, env, request) {
   throw new Error('version_read_failed');
 }
 
-async function verifyAdminLineage(worker, id, env, request) {
+async function verifyAdminLineage(worker, id, bindings, env, request) {
   const { RECORDED_WORKER_ID } = await import('./new-core-isolated-cloudflare.mjs');
   const root = 'https://api.cloudflare.com/client/v4/accounts/' + account + '/workers/workers/' + RECORDED_WORKER_ID;
   const parent = '21cb95cb-2240-40c1-b454-121a89184918';
@@ -156,7 +158,10 @@ async function verifyAdminLineage(worker, id, env, request) {
     || anchor.result.annotations?.['workers/tag'] !== 'ca37dfd71a44017267ef385bf6b0c9595fc79adf'
     || !hasSecret(anchor.result.bindings, 'ACCESS_SUBJECT_HMAC_KEY')) throw new Error('admin_enrolled_parent');
   const candidate = await readCloudflare(root + '/versions/' + id, env, request);
+  const relevant = list => list?.filter(b => ['secret_text','hyperdrive'].includes(b.type))
+    .map(({name,type,id}) => [name,type,id]).sort();
   if (candidate.success !== true || candidate.result?.id !== id || id === parent
+    || !isDeepStrictEqual(relevant(candidate.result.bindings), relevant(bindings))
     || !hasSecret(candidate.result.bindings, 'ACCESS_SUBJECT_HMAC_KEY')
     || !hasSecret(candidate.result.bindings, 'PII_ENCRYPTION_KEY_V1')) throw new Error('admin_candidate_secrets');
 }
@@ -176,7 +181,8 @@ async function verifyImmutableVersions(worker, ids, env, request) {
   if (env.CLOUDFLARE_ACCOUNT_ID !== account || !env.CLOUDFLARE_API_TOKEN) throw new Error('account_unverified');
   for (const id of ids) {
     if (typeof id !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)) throw new Error('invalid_version_spec');
-    const url = 'https://api.cloudflare.com/client/v4/accounts/' + account + '/workers/scripts/' + worker + '/versions/' + id;
+    const physical = physicalWorker(worker);
+    const url = 'https://api.cloudflare.com/client/v4/accounts/' + account + '/workers/scripts/' + physical + '/versions/' + id;
     const envelope = await readCloudflare(url, env, request);
     const bindings = envelope?.result?.resources?.bindings;
     if (envelope?.success !== true || envelope.result?.id !== id || !Array.isArray(bindings)) {
@@ -195,8 +201,8 @@ async function verifyImmutableVersions(worker, ids, env, request) {
       remaining.delete(binding.name);
     }
     if (remaining.size) throw new Error('missing_database_binding');
-    if (worker === 'lythaus-admin-api-development') await verifyAdminLineage(worker, id, env, request);
     verifyVersionCredentials(worker, bindings);
+    if (worker === admin) await verifyAdminLineage(physical, id, bindings, env, request);
   }
 }
 

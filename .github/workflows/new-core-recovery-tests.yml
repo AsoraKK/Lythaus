@@ -8,6 +8,11 @@ on:
       - 'scripts/ci/*recovery-authority.mjs'
       - 'scripts/ci/new-core-recovery-policy-witness.mjs'
       - 'scripts/ci/one-cutover-recovery-*.mjs'
+      - 'scripts/ci/new-core-owner-review.mjs'
+      - 'scripts/ci/new-core-review-evidence.mjs'
+      - 'scripts/owner-check/restricted-entry.mjs'
+      - 'apps/lythaus-admin-api/src/owner-check.ts'
+      - 'docs/runbooks/receipts/restricted-review-50636675247.json'
       - 'scripts/tests/*recovery-authority.test.mjs'
       - 'scripts/tests/one-cutover-recovery*.test.mjs'
 permissions:
