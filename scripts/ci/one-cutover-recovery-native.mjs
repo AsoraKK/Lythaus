@@ -65,6 +65,14 @@ async function until(stop,action) {
   throw Error('native_timeout');
 }
 
+export function cleanupExpiry(p,b,now) {
+  const expires=Date.parse(b.expires_at);
+  check(b.id===p.backup && b.database_branch?.id===primary && b.state==='success'
+    && b.deleted_at===null && b.protected===false && expires>p.end
+    && expires>now && expires<=now+48*60*minute+minute,'cleanup_retention');
+  return utc(expires);
+}
+
 async function observe(env,p,mode) {
   const token=env.PLANETSCALE_RESTORE_API_TOKEN,get=reader(token);
   const inspect=()=>inspectRecoveryReader({backupId:p.backup,windowEnd:utc(p.end),lookupToken:token,readAsToken:get});
@@ -94,19 +102,20 @@ async function observe(env,p,mode) {
     save(mode,{...p,...facts,observed:utc(Date.now())});
   } else {
     const child=read('lineage');
-    await until(p.end,async()=>{
+    const expiresAt=await until(p.end,async()=>{
       const result=await inspect();
       check(result.branchProtected && result.freshThroughWindow,'cleanup_primary');
       if(result.backupProtected) return false;
       const b=await snapshot();
+      const expiry=cleanupExpiry(p,b,Date.now());
       check(b.restored_branches.every(x=>x.id===child.childId && x.name===p.name && Date.parse(x.deleted_at)>=Date.parse(child.created)),'history');
       const list=await get(base.slice(0,-1)+'?per_page=100','inventory');
       check(list.next_page===null && list.data.length===1 && list.data[0].id===primary,'cleanup_inventory');
       try {await get(base+p.name,'retired');}
-      catch(e) {if(e.message==='recovery_authority_retired_http_404') return true;throw e;}
+      catch(e) {if(e.message==='recovery_authority_retired_http_404') return expiry;throw e;}
       throw Error('native_child_still_present');
     });
-    save(mode,{...p,childId:child.childId,observed:utc(Date.now())});
+    save(mode,{...p,childId:child.childId,expiresAt,observed:utc(Date.now())});
   }
 }
 

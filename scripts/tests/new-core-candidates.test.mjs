@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { pins, prepare, freshKeys, upload, cloudflare, preflight } from '../ci/new-core-candidates.mjs';
+import { pins, prepare, freshKeys, upload, cloudflare, preflight, reconcileStaged, stagedSettings,
+  verifyStagedParent } from '../ci/new-core-candidates.mjs';
 import { authorize, widgetRead, emptySql } from '../ci/new-core-candidate-run.mjs';
 import { expectedOrigin } from '../ci/new-core-admin-hyperdrive-inventory.mjs';
 import { capacityLogins } from '../ci/new-core-physical-capacity-budget.mjs';
@@ -73,6 +74,37 @@ test('owner, fence, schedules, existing physical identities and five distinct or
   await assert.rejects(preflight(mockRead,owner,{[pins[2].id]:randomUUID()}));
   for(const [stage,wrong] of [['fence',{rules:[]}],['queue',[]],['cron',{schedules:['*']}],['anchor',{}],['pool_COORDINATOR',{}]]) {
     await assert.rejects(preflight((k,p)=>k===stage?wrong:mockRead(k,p),owner));
+  }
+});
+
+test('verified staged versions can be latest without replacing the enrolled deployment',async()=>{
+  const previous=Object.fromEntries(pins.slice(0,4).map(p=>[p.id,randomUUID()]));
+  const read=(stage,path)=>{
+    const p=pins.find(pin=>path.includes(pin.id));
+    if(stage==='latest' && previous[p.id]) return [{id:previous[p.id]}];
+    return mockRead(stage,path);
+  };
+  assert.deepEqual(await preflight(read,owner,previous),access);
+  await assert.rejects(preflight(read,owner,{...previous,[pins[1].id]:pins[4].version}),/worker_drift_1/);
+  await assert.rejects(reconcileStaged(async(stage,path,body)=>{
+    assert.equal(stage,'prior_0');
+    assert.equal(body,undefined);
+    assert.ok(path.endsWith('/'+pins[0].id+'/versions/2fa0f6db-2a49-4fa4-95ad-cb2d8ef5902a?include=modules'));
+    return {id:randomUUID()};
+  }),/prior_identity_0/);
+});
+
+test('private staging binds physical versions to reviewed bytes and all settings',async()=>{
+  for (const [i,item] of make(await freshKeys(env,widget)).entries()) {
+    const v={...item.payload,id:randomUUID(),bindings:item.expected,urls:[],annotations:{
+      'workers/tag':'67fbd5a5935b431480e181a3cb8d0009c4c040af','workers/message':'New-Core staged 50612669628'}};
+    const pin={id:v.id,settings:stagedSettings(v),
+      module:createHash('sha256').update(Buffer.from(v.modules[0].content_base64,'base64')).digest('hex')};
+    verifyStagedParent(i,{...v,bindings:[...v.bindings].reverse()},pin);
+    for(const change of [{id:randomUUID()},{annotations:{}},{urls:['preview']},{modules:[]},
+      {modules:[{...v.modules[0],content_base64:'Yg=='}]},{compatibility_date:'2026-08-15'},
+      {bindings:v.bindings.slice(1)},{bindings:[...v.bindings,{name:'extra',type:'secret_text'}]}])
+      assert.throws(()=>verifyStagedParent(i,{...v,...change},pin),/prior_/);
   }
 });
 

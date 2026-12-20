@@ -51,6 +51,66 @@ const hash = bytes=>createHash('sha256').update(bytes).digest('hex');
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const uploads=new Set(pins.slice(0,4).map(p=>versions(p)+'?deploy=false'));
 
+const staged = new Map([
+  [pins[0].id, {
+    id:'2fa0f6db-2a49-4fa4-95ad-cb2d8ef5902a',
+    module:'226ca3f8f42a6d52fc3f986fc733bcef89f226040ca860752957c696dd997168',
+    settings:'7798170a083731b00ab781a2fc2a90a28cd614413dba37526c8f077d29b4c49b',
+  }],
+  [pins[1].id, {
+    id:'95ac1747-8355-48d4-9e8c-e6db3efefd64',
+    module:'ec756b1b3fd0a5d8e7d0284af923bb32b23144619930d780087299859be7eac9',
+    settings:'a42c6510c25f36804f4a9b7e93cf2c1b152e3a3ff99b34b5ce0703cbbe23770f',
+  }],
+  [pins[2].id, {
+    id:'afea7a20-3842-4bd3-bfe7-194860d9a9c1',
+    module:'8ce5d2fa5a8ff54a62f8d78019a58f9f5167c32543dd17e8052f49cf1cacafb5',
+    settings:'99533dc91acd54f5de92e6a64ca21da39949a5fe382bc1163a93aa6e8ac524eb',
+  }],
+  [pins[3].id, {
+    id:'601614bf-e4f5-499a-a73d-2168e2dabe30',
+    module:'330a8d46ebb49fd746f8d0625a774920f426bd16170aac903666b28b38150501',
+    settings:'032ebc34dc9f488a5427d4d5919ca98d8b9221d27cdb49118d0d1d039846e1f0',
+  }],
+]);
+const source='67fbd5a5935b431480e181a3cb8d0009c4c040af';
+const annotation='New-Core staged 50612669628';
+
+function canonical(value) {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (!value || typeof value!=='object') return value;
+  return Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])]));
+}
+
+export function stagedSettings({bindings,main_module,compatibility_date,compatibility_flags}) {
+  const ordered=[...bindings].sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
+  return hash(JSON.stringify(canonical({bindings:ordered,main_module,compatibility_date,compatibility_flags})));
+}
+
+export function verifyStagedParent(i,v,pin) {
+  const p=pins[i];
+  check(v.id===pin.id && same(v.urls,[]) && v.annotations?.['workers/tag']===source
+    && v.annotations?.['workers/message']===annotation,'prior_identity_'+i);
+  check(v.modules?.length===1 && v.modules[0].name===v.main_module
+    && typeof v.modules[0].content_base64==='string'
+    && hash(Buffer.from(v.modules[0].content_base64,'base64'))===pin.module,'prior_module_'+i);
+  check(Array.isArray(v.bindings) && stagedSettings(v)===pin.settings,'prior_settings_'+i);
+  const logical=i===1?pins[4].name:p.name;
+  verifyVersionCredentials(logical,v.bindings);
+  assertClean(JSON.stringify(v.bindings));
+}
+
+export async function reconcileStaged(api) {
+  const previous={};
+  for (const [i,p] of pins.slice(0,4).entries()) {
+    const pin=staged.get(p.id);
+    const v=await api('prior_'+i,versions(p)+'/'+pin.id+'?include=modules');
+    verifyStagedParent(i,v,pin);
+    previous[p.id]=v.id;
+  }
+  return previous;
+}
+
 export function cloudflare(token,request=fetch) {
   return async (stage,path,body)=>{
     check(token && path.startsWith('/') && (!body || uploads.has(path)),'provider_scope');

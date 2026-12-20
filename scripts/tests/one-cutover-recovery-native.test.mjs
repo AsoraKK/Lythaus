@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { pins,qualifyChild } from '../ci/one-cutover-recovery-native.mjs';
+import { cleanupExpiry,pins,qualifyChild } from '../ci/one-cutover-recovery-native.mjs';
 import { compare } from '../recovery/native-integrity.mjs';
 import { targetBodies,createTarget } from '../recovery/new-core-targets.mjs';
 
@@ -15,6 +15,16 @@ const child={id:'abcdef012345',name:p.name,region:{slug:'eu-central'},cluster_na
   replicas:0,has_replicas:false};
 const backup={id:p.backup,database_branch:{id:main},state:'success',protected:true,pvc_size:volume,deleted_at:null,
   started_at:iso(now-21600000),completed_at:iso(now-20000),expires_at:iso(p.end+1),restored_branches:[child]};
+
+test('unprotecting a checkpoint cannot close cleanup with an unbounded retention bill',()=>{
+  const released={...backup,protected:false};
+  assert.equal(cleanupExpiry(p,released,now),backup.expires_at);
+  for(const change of [{expires_at:'2126-12-20T14:23:43.485Z'},{expires_at:null},{expires_at:iso(p.end)},
+    {expires_at:iso(now+172860001)},{protected:true},{deleted_at:iso(now)},{state:'failed'},
+    {id:child.id},{database_branch:{id:child.id}}]) {
+    assert.throws(()=>cleanupExpiry(p,{...released,...change},now),/cleanup_retention/);
+  }
+});
 
 test('rejects expired reviews, malformed packet references and changed physical targets',()=>{
   assert.throws(()=>pins(env,p.end));
