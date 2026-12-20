@@ -139,6 +139,18 @@ jobs:
         with:
           ref: ${{ inputs.release_sha }}
           fetch-depth: 0
+      - name: Enforce the recorded restricted technical review before owner release
+        if: startsWith(inputs.release_mode, 'owner_testing')
+        env:
+          GH_TOKEN: ''
+          REQUESTED_RELEASE: ${{ inputs.release_sha }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_REF_PROTECTED" = true
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$REQUESTED_RELEASE" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node scripts/ci/new-core-review-evidence.mjs --release
       - name: Reject retired production database targets
         run: node scripts/ci/new-core-release-guard.mjs config
       - name: Require explicit production confirmation

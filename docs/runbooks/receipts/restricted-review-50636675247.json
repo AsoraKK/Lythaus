@@ -1,0 +1,9 @@
+{
+  "kind": "AI_TECHNICAL",
+  "packetSha256": "bb5f6705ed5bd50bdce1e862e2a6076410fbf42929b66548c506bdafee7a467c",
+  "humanApproval": false,
+  "reviewedAt": "2026-12-20T18:39:41.000Z",
+  "findingsSha256": "c0f09ec0b1cd5c8bd7c83080a4be2f5dfbe1123a94d2667d1fdf3583f6e8668e",
+  "dispositionSha256": "1d90494008e0ec0799b6fc2c80a83009773ed94e98d7d9d77a29f256e69bf174",
+  "openBlockers": 7
+}

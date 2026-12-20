@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual as same } from 'node:util';
 import { basename } from 'node:path';
 import { exportJWK, exportPKCS8, generateKeyPair } from 'jose';
-import { assertClean, stagingConfigs } from './new-core-release-guard.mjs';
+import { assertClean, checkManifest, stagingConfigs, physicalWorker } from './new-core-release-guard.mjs';
 import { verifyVersionCredentials } from './verify-scoped-worker-secret-bindings.mjs';
 import { checkOrigin, pools, account } from '../probes/new-core-private/control.mjs';
 import { accessEvidence } from './lythaus-new-core-isolation-review.mjs';
@@ -88,16 +88,49 @@ export function stagedSettings({bindings,main_module,compatibility_date,compatib
 }
 
 export function verifyStagedParent(i,v,pin) {
+  verifyModule(i,v,pin,source,annotation);
+}
+
+function verifyModule(i,v,pin,sha,message) {
   const p=pins[i];
-  check(v.id===pin.id && same(v.urls,[]) && v.annotations?.['workers/tag']===source
-    && v.annotations?.['workers/message']===annotation,'prior_identity_'+i);
+  check(v.id===pin.id && same(v.urls,[]) && v.annotations?.['workers/tag']===sha
+    && v.annotations?.['workers/message']===message,'prior_identity_'+i);
   check(v.modules?.length===1 && v.modules[0].name===v.main_module
     && typeof v.modules[0].content_base64==='string'
     && hash(Buffer.from(v.modules[0].content_base64,'base64'))===pin.module,'prior_module_'+i);
   check(Array.isArray(v.bindings) && stagedSettings(v)===pin.settings,'prior_settings_'+i);
   const logical=i===1?pins[4].name:p.name;
-  verifyVersionCredentials(logical,v.bindings);
+  verifyVersionCredentials(logical,v.bindings,{exactSecrets:true});
   assertClean(JSON.stringify(v.bindings));
+}
+
+export async function verifyRestrictedSet(api,plan) {
+  const services=['public','admin','jobs','coordinator'];
+  const targets=Object.entries(checkManifest().workers);
+  const ids=plan.versions;
+  check(/^[a-f0-9]{40}$/.test(plan.sha) && plan.sha!==source
+    && Number.isSafeInteger(plan.restrictedStageRunId) && plan.restrictedStageRunId>0
+    && same(Object.keys(ids).sort(),[...services].sort()) && new Set(Object.values(ids)).size===4
+    && Array.isArray(plan.candidates) && plan.candidates.length===4,'restricted_source');
+  const previous=[...pins.map(p=>p.version),...[...staged.values()].map(pin=>pin.id)];
+  const latest={};
+  for (const [i,[logical,drives]] of targets.entries()) {
+    const p=pins[i], pin=plan.candidates[i], id=ids[services[i]];
+    check(physicalWorker(logical)===p.name && pin.workerId===p.id && pin.id===id
+      && uuid.test(id) && !previous.includes(id),'restricted_target_'+i);
+    const v=await api('restricted_'+i,versions(p)+'/'+id+'?include=modules');
+    verifyModule(i,v,pin,plan.sha,'New-Core restricted '+plan.restrictedStageRunId);
+    const db=v.bindings.filter(b=>b.type==='hyperdrive').map(b=>[b.name,b.id]).sort();
+    check(new Set(v.bindings.map(b=>b.name)).size===v.bindings.length
+      && same(db,Object.entries(drives).sort())
+      && v.bindings.every(b=>['hyperdrive','secret_text','version_metadata','plain_text'].includes(b.type)
+        && !/DATABASE_URL|POSTGRES_URL|PGHOST/i.test(b.name)
+        && (!b.name.startsWith('DB_') || b.type==='hyperdrive'))
+      && same(v.bindings.filter(b=>b.type==='version_metadata').map(b=>b.name),['WORKER_VERSION']),
+      'restricted_capabilities_'+i);
+    latest[p.id]=id;
+  }
+  return latest;
 }
 
 export async function reconcileStaged(api) {
@@ -209,9 +242,17 @@ export async function freshKeys(env,widget) {
 
 export function prepare({modules,sha,runId,access,sitekey,keys}) {
   check(/^[a-f0-9]{40}$/.test(sha) && /^[1-9]\d+$/.test(runId),'build_identity');
+  const [runtime,admin,jobs,coordinator]=keys;
+  const material=[runtime.PII_ENCRYPTION_KEY_V1,runtime.PII_HMAC_KEY_V1,runtime.AUTH_PASSWORD_PEPPER_V1,
+    jobs.TRANSACTIONAL_EMAIL_ENCRYPTION_KEY_V1,coordinator.AUTH_ACCEPTANCE_STATE_ENCRYPTION_KEY_V1];
+  check(keys.length===4 && keys.every(k=>k.DATABASE_READINESS_TOKEN===runtime.DATABASE_READINESS_TOKEN)
+    && admin.PII_ENCRYPTION_KEY_V1===runtime.PII_ENCRYPTION_KEY_V1
+    && runtime.TRANSACTIONAL_EMAIL_ENCRYPTION_KEY_V1===jobs.TRANSACTIONAL_EMAIL_ENCRYPTION_KEY_V1
+    && material.every(k=>typeof k==='string' && Buffer.from(k,'base64').length===32)
+    && new Set(material.map(k=>Buffer.from(k,'base64').toString('hex'))).size===5,'credential_continuity');
   return stagingConfigs().map((c,i)=>{
     const p=pins[i];
-    check(c.name===(i===1?pins[4].name:p.name),'logical_target');
+    check(c.name===(i===1?pins[4].name:p.name) && physicalWorker(c.name)===p.name,'logical_target');
     const vars={...c.vars};
     if(i===1 || i===3) Object.assign(vars,access);
     if(i===3) vars.AUTH_ACCEPTANCE_TURNSTILE_SITE_KEY=sitekey;
@@ -230,7 +271,7 @@ export function prepare({modules,sha,runId,access,sitekey,keys}) {
       ...(c.ai?[{name:c.ai.binding,type:'ai',project:'<catalog>'}]:[]),
     ];
     const expected=bindings.map(b=>['inherit','secret_text'].includes(b.type)?{name:b.name,type:'secret_text'}:b);
-    verifyVersionCredentials(c.name,expected);
+    verifyVersionCredentials(c.name,expected,{exactSecrets:true});
     check(!JSON.stringify(expected).includes('REPLACE_WITH_') && new Set(expected.map(b=>b.name)).size===bindings.length
       && bindings.every(b=>b.type!=='secret_text' || (typeof b.text==='string' && b.text.length>0)),'candidate_input');
     assertClean(JSON.stringify(expected));

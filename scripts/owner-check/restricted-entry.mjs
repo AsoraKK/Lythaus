@@ -1,25 +1,14 @@
 import { verifiedHumanAccessIdentity, verifyHumanAccessAssertionWithKeySet } from '../../apps/lythaus-admin-api/src/solo-recovery/human-access.ts';
+import { createOwnerCheck } from '../../apps/lythaus-admin-api/src/owner-check.ts';
 
 const origin='https://admin.lythaus.co';
-const prefixes={
-  admin:'/api/admin/',
-  coordinator:'/api/admin/production-auth-acceptance/',
-  public:'/api/',
-};
+const reads=new Set(['/api/admin/moderation/cases','/api/admin/health']);
 const deny=(status=403)=>new Response(null,{status,headers:{'cache-control':'private, no-store'}});
 function time(s) {
   if (typeof s!=='string') return NaN;
   const n=Date.parse(s);
   const canonical=s.length===20?s.replace(/Z$/,'.000Z'):s;
   return Number.isFinite(n) && new Date(n).toISOString()===canonical?n:NaN;
-}
-
-function target(path) {
-  if (!path.startsWith(prefixes.public) || /[%\\]|\/\//.test(path)
-    || /^\/api\/(?:internal|admin\/(?:bootstrap|recovery|internal))(?:\/|$)/i.test(path)) return null;
-  if (path.startsWith(prefixes.coordinator)) return 'coordinator';
-  if (path.startsWith(prefixes.admin)) return 'admin';
-  return /^\/api\/admin(?:\/|$)/i.test(path)?null:'public';
 }
 
 function open(p,env,now) {
@@ -31,6 +20,7 @@ function open(p,env,now) {
     && end<=time(p.successorStartedAt)+28800000 && time(p.successorStartedAt)<=start
     && /^[a-f0-9]{40}$/.test(p.sha) && env.WORKER_VERSION?.tag===p.sha
     && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(env.WORKER_VERSION.id)
+    && env.WORKER_VERSION.id===p.versions.admin
     && /^[a-f0-9]{64}$/.test(p.audience) && /^[a-z0-9-]+\.cloudflareaccess\.com$/.test(p.team)
     && /^[a-f0-9]{64}$/.test(p.ownerPin);
 }
@@ -41,18 +31,19 @@ async function pin(sha,email) {
   return Array.from(new Uint8Array(result),v=>v.toString(16).padStart(2,'0')).join('');
 }
 
-export function restrictedOwnerEntry(service,policy,handler,keySet) {
-  const p=Object.freeze({...policy});
+export function restrictedOwnerEntry(service,policy,run,keySet) {
+  const p=Object.freeze({...policy,versions:Object.freeze({...policy.versions})});
+  let busy=false;
   const verifySignature=keySet?(jwt,config)=>verifyHumanAccessAssertionWithKeySet(jwt,config,keySet):undefined;
   const fenced=()=>{throw Error('owner_background_fenced');};
   return {
     async fetch(request,env) {
-      if (!open(p,env,Date.now())) return deny(503);
+      if (service!=='admin') return deny();
+      if (!open(p,env,Date.now()) || busy) return deny(503);
       const url=new URL(request.url),headers=request.headers;
-      if (!Object.hasOwn(prefixes,service) || url.origin!==origin || target(url.pathname)!==service
-        || service!=='public' && headers.has('authorization')
-        || !['GET','HEAD','POST','PUT','PATCH','DELETE'].includes(request.method)
-        || (headers.has('origin') || !['GET','HEAD'].includes(request.method)) && headers.get('origin')!==origin
+      if (url.origin!==origin || !reads.has(url.pathname) || url.href!==origin+url.pathname
+        || headers.has('authorization') || request.method!=='GET' || request.body!==null
+        || headers.has('origin') && headers.get('origin')!==origin
         || headers.has('sec-fetch-site') && !['same-origin','none'].includes(headers.get('sec-fetch-site'))
         || ['cf-access-client-id','cf-access-client-secret','cloudflare-workers-version-overrides',
           'x-lythaus-readiness-token','x-lythaus-acceptance-coordinator'].some(key=>headers.has(key))) return deny();
@@ -65,16 +56,24 @@ export function restrictedOwnerEntry(service,policy,handler,keySet) {
         },verifySignature);
         if (await pin(p.sha,identity.email)!==p.ownerPin) return deny();
       } catch {return deny();}
-      const allowed=()=>open(p,env,Date.now()) && identity.expiresAt>Date.now();
-      if (!allowed()) return deny();
-      const response=await handler.fetch(request,env);
-      if (!allowed()) {
-        await response.body?.cancel().catch(()=>{});
-        return deny(503);
-      }
-      const output=new Response(response.body,response);
-      output.headers.set('cache-control','private, no-store');
-      return output;
+      const cutoff=Math.min(time(p.expiresAt),identity.expiresAt);
+      const allowed=()=>!request.signal.aborted && open(p,env,Date.now()) && Date.now()+5000<cutoff;
+      if (!allowed() || busy) return deny(503);
+      busy=true;
+      try {
+        const read=createOwnerCheck(async()=>identity,run,allowed);
+        const response=await read(request,{
+          ACCESS_SUBJECT_HMAC_KEY:env.ACCESS_SUBJECT_HMAC_KEY,
+          DB_ADMIN_FRESH:env.DB_ADMIN_FRESH,DB_PRIVACY_FRESH:env.DB_PRIVACY_FRESH,
+          WORKER_VERSION:env.WORKER_VERSION,OWNER_SOURCE:p.sha,OWNER_PIN:p.ownerPin,
+          ACCESS_AUDIENCES:p.audience,ACCESS_TEAM_DOMAIN:p.team,
+        });
+        if (!allowed()) return deny(503);
+        const bytes=await response.arrayBuffer();
+        if (!allowed() || bytes.byteLength>1024*1024) return deny(503);
+        return new Response(bytes,response);
+      } catch { return deny(503); }
+      finally { busy=false; }
     },
     queue(batch) {batch.retryAll();},
     scheduled:fenced,

@@ -30,16 +30,29 @@ async function digest(bytes: Uint8Array) {
     byte => byte.toString(16).padStart(2,'0')).join('');
 }
 
-async function verifySession(client: DatabaseClient, role: string) {
+export const ownerReadLock = "SELECT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('lythaus:restricted-owner:read',0)) AS admitted";
+
+export async function verifyOwnerReadSession(client: DatabaseClient, role: string, admitted?: () => boolean) {
+  if (admitted && !admitted()) throw Error('owner_window');
   await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+  if (admitted) {
+    if (!admitted()) throw Error('owner_window');
+    await client.query("SET LOCAL transaction_timeout='4s'");
+  }
   await client.query("SET LOCAL statement_timeout='3s'");
+  if (admitted && !admitted()) throw Error('owner_window');
   const result = await client.query(SUBJECT_DIAGNOSTIC_SESSION_SQL,['xwkb9quljkzd']);
   const row = result.rows[0];
   if (result.rowCount !== 1 || row.database_name !== 'postgres' || row.current_user !== role ||
       row.session_user !== role || row.transaction_read_only !== 'on' || row.branch_primary !== true) throw Error();
+  if (admitted) {
+    if (!admitted()) throw Error('owner_window');
+    const lock = await client.query(ownerReadLock);
+    if (lock.rowCount !== 1 || lock.rows[0]?.admitted !== true) throw Error('owner_read_busy');
+  }
 }
 
-export function createOwnerCheck(verify = verifiedHumanAccessIdentity, run = transaction) {
+export function createOwnerCheck(verify = verifiedHumanAccessIdentity, run = transaction, admitted?: () => boolean) {
   return async (request: Request, env: Env) => {
     const url = new URL(request.url);
     const headers = new Headers({
@@ -50,10 +63,12 @@ export function createOwnerCheck(verify = verifiedHumanAccessIdentity, run = tra
       'x-frame-options': 'DENY',
     });
     const deny = (status: number) => new Response(null,{status,headers});
-    if (url.origin !== host || request.method !== 'GET' || request.body !== null ||
+    const origin = admitted ? 'https://admin.lythaus.co' : host;
+    if (url.origin !== origin || request.method !== 'GET' || request.body !== null ||
+        (admitted && (![health,cases].includes(url.pathname) || !admitted())) ||
         ![...assets,health,cases].includes(url.pathname) || url.search || url.hash ||
         ['authorization','cf-access-client-id','cf-access-client-secret','cloudflare-workers-version-overrides'].some(name=>request.headers.has(name)) ||
-        (request.headers.has('origin') && request.headers.get('origin') !== host)) return deny(404);
+        (request.headers.has('origin') && request.headers.get('origin') !== origin)) return deny(404);
     const version = env.WORKER_VERSION;
     if (!version?.id || !/^[0-9a-f-]{36}$/.test(version.id) || !/^[0-9a-f]{40}$/.test(version.tag) ||
         version.tag !== env.OWNER_SOURCE || !env.ACCESS_SUBJECT_HMAC_KEY ||
@@ -83,24 +98,37 @@ export function createOwnerCheck(verify = verifiedHumanAccessIdentity, run = tra
     const start = Date.now();
     try {
       const match = await digest(Uint8Array.from(atob(hmacLookup(identity.subject,env.ACCESS_SUBJECT_HMAC_KEY)),c=>c.charCodeAt(0)));
+      const ensureOpen = () => { if (admitted && !admitted()) throw Error('owner_window'); };
+      ensureOpen();
       const body = await run(env.DB_ADMIN_FRESH,async client=>{
-        await verifySession(client,'pscale_api_llz7lfnin3rf');
+        await verifyOwnerReadSession(client,'pscale_api_llz7lfnin3rf',admitted);
+        ensureOpen();
         const members = await client.query(SUBJECT_DIAGNOSTIC_SQL);
+        ensureOpen();
         const row = members.rows[0];
         if (members.rowCount !== 1 || members.rows.length !== 1 || row.binding_checksum !== match ||
             row.role !== 'administrator' || row.active !== true || row.revoked !== false ||
             row.principal_deleted !== false || row.principal_status !== 'locked' || row.bootstrap_principal !== true) return null;
-        if (url.pathname === cases) return {items:(await client.query(casesSql)).rows};
+        if (url.pathname === cases) {
+          const items = (await client.query(casesSql)).rows;
+          ensureOpen();
+          return {items};
+        }
         const stamp = await client.query('SELECT current_timestamp AS database_time');
+        ensureOpen();
         return {status:'ok',database:stamp.rows[0]};
       });
+      ensureOpen();
       if (!body) return Response.json({error:'admin_role_required'},{status:403,headers});
       if (url.pathname === health) {
         await run(env.DB_PRIVACY_FRESH,async client=>{
-          await verifySession(client,'pscale_api_vh7k6gc2ep8n');
+          await verifyOwnerReadSession(client,'pscale_api_vh7k6gc2ep8n',admitted);
+          ensureOpen();
           await client.query('SELECT 1 FROM privacy.legal_holds WHERE active LIMIT 1');
+          ensureOpen();
         });
       }
+      ensureOpen();
       if (identity.expiresAt <= Date.now()) return deny(401);
       headers.set('server-timing','db;dur='+String(Date.now()-start));
       return Response.json(body,{headers});

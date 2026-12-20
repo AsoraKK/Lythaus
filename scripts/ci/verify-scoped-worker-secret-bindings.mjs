@@ -27,7 +27,7 @@ const requiredByWorker = new Map([
 const managed = new Set([...Array.from(requiredByWorker.values()).flat(), 'CLOUDFLARE_API_TOKEN',
   'PLANETSCALE_API_TOKEN', 'CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN', 'GOOGLE_CLIENT_SECRET', 'OWNER_PIN']);
 
-export function verifyVersionCredentials(worker, bindings) {
+export function verifyVersionCredentials(worker, bindings, {exactSecrets=false}={}) {
   const requiredNames = requiredByWorker.get(worker);
   if (!requiredNames || !Array.isArray(bindings)) throw new Error('invalid_worker_credential_target');
   const remaining = new Set(requiredNames);
@@ -35,7 +35,10 @@ export function verifyVersionCredentials(worker, bindings) {
     if (worker === 'lythaus-public-api-development' && binding.name === 'EMAIL_PROVIDER_TOKEN') {
       throw new Error('obsolete_public_mail_credential');
     }
-    if (!managed.has(binding.name)) continue;
+    if (!managed.has(binding.name)) {
+      if (exactSecrets && binding.type==='secret_text') throw new Error('unexpected_worker_credential');
+      continue;
+    }
     if (binding.type !== 'secret_text' || !remaining.delete(binding.name)) throw new Error('invalid_worker_credential_scope');
   }
   if (remaining.size) throw new Error('missing_worker_credentials ' + [...remaining].join(','));
