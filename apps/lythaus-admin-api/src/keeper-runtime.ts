@@ -22,6 +22,11 @@ import { dispatchKeeperEmail } from './auth-email-dispatch-adapter.ts';
 export interface KeeperEnv extends EnvBindings {
   DB_ADMIN_FRESH: HyperdriveBinding;
   DB_PRIVACY_FRESH: HyperdriveBinding;
+  ownerReports?: {
+    activity(ids: string[]): Promise<Pick<UserRecord, 'id' | 'updated_at' | 'last_login_at' | 'current_session_count'>[]>;
+    verification(): Promise<{ verified: number; pending_verification: number }>;
+    delivery(): Promise<Record<string, unknown>>;
+  };
 }
 
 interface AdminActorLike {
@@ -135,7 +140,26 @@ function userOutput(row: UserRecord): Record<string, unknown> {
   };
 }
 
-function userQuery(page: AdminUserPageRequest): { sql: string; values: unknown[] } {
+const userActivityColumns = `u.updated_at,
+                 COALESCE((SELECT max(event.created_at) FROM identity.account_events event
+                           WHERE event.user_id = u.id AND event.event_type IN ('email_login', 'google_login')), u.created_at) AS last_login_at,
+                 (SELECT count(*) FROM identity.auth_sessions session
+                   WHERE session.user_id = u.id AND session.revoked_at IS NULL AND session.expires_at > now()) AS current_session_count,`;
+
+async function enrichActivity(env: KeeperEnv, rows: UserRecord[]) {
+  if (!env.ownerReports || !rows.length) return;
+  const metrics = await env.ownerReports.activity(rows.map(row => row.id));
+  if (metrics.length !== rows.length) throw Error('admin_metrics_changed');
+  for (const row of rows) {
+    const item = metrics.find(value => value.id === row.id);
+    if (!item) throw Error('admin_metrics_missing');
+    row.updated_at = item.updated_at;
+    row.last_login_at = item.last_login_at;
+    row.current_session_count = item.current_session_count;
+  }
+}
+
+function userQuery(page: AdminUserPageRequest, split: boolean): { sql: string; values: unknown[] } {
   const values: unknown[] = [];
   const conditions = ['1 = 1'];
   const add = (value: unknown): string => { values.push(value); return `$${values.length}`; };
@@ -152,11 +176,7 @@ function userQuery(page: AdminUserPageRequest): { sql: string; values: unknown[]
   return {
     sql: `SELECT u.id, u.display_name, h.handle, u.status, u.created_at,
                  to_char(u.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_timestamp,
-                 u.updated_at, u.deleted_at,
-                 COALESCE((SELECT max(event.created_at) FROM identity.account_events event
-                           WHERE event.user_id = u.id AND event.event_type IN ('email_login', 'google_login')), u.created_at) AS last_login_at,
-                 (SELECT count(*) FROM identity.auth_sessions session
-                   WHERE session.user_id = u.id AND session.revoked_at IS NULL AND session.expires_at > now()) AS current_session_count,
+                 u.deleted_at, ${split ? '' : userActivityColumns}
                  COALESCE(entitlement.subscription_tier, 'free') AS subscription_tier
             FROM identity.users u
             LEFT JOIN identity.handles h ON h.user_id = u.id
@@ -171,10 +191,11 @@ function userQuery(page: AdminUserPageRequest): { sql: string; values: unknown[]
 export async function listAdminUsers(request: Request, env: KeeperEnv, actor: AdminActorLike, correlation: string, runQuery: typeof query = query): Promise<Response> {
   requireKeeperAdmin(actor);
   const page = adminUserPageRequest(new URL(request.url));
-  const built = userQuery(page);
+  const built = userQuery(page, Boolean(env.ownerReports));
   const result = await runQuery<UserRecord>(env.DB_ADMIN_FRESH, built.sql, built.values);
   const hasMore = result.rows.length > page.limit;
   const rows = result.rows.slice(0, page.limit);
+  await enrichActivity(env, rows);
   const items = rows.map((row: UserRecord) => userOutput(row));
   const tail = rows.at(-1);
   await runQuery(env.DB_ADMIN_FRESH,
@@ -188,15 +209,14 @@ export async function getAdminUser(_request: Request, env: KeeperEnv, actor: Adm
   requireKeeperAdmin(actor);
   const userId = parseAdminUserId(rawUserId);
   const result = await query<UserRecord>(env.DB_ADMIN_FRESH,
-    `SELECT u.id, u.display_name, h.handle, u.status, u.created_at, u.updated_at, u.deleted_at,
-            COALESCE((SELECT max(event.created_at) FROM identity.account_events event WHERE event.user_id = u.id AND event.event_type IN ('email_login', 'google_login')), u.created_at) AS last_login_at,
-            (SELECT count(*) FROM identity.auth_sessions session WHERE session.user_id = u.id AND session.revoked_at IS NULL AND session.expires_at > now()) AS current_session_count,
+    `SELECT u.id, u.display_name, h.handle, u.status, u.created_at, u.deleted_at, ${env.ownerReports ? '' : userActivityColumns}
             COALESCE(entitlement.subscription_tier, 'free') AS subscription_tier
        FROM identity.users u
        LEFT JOIN identity.handles h ON h.user_id = u.id
        LEFT JOIN identity.user_entitlements entitlement ON entitlement.user_id = u.id
       WHERE u.id = $1`, [userId]);
   const row = result.rows[0];
+  if (row) await enrichActivity(env, [row]);
   if (!row) throw new Error('user_not_found');
   await query(env.DB_ADMIN_FRESH,
     `INSERT INTO system.audit_events (id, actor_id, action, target_type, target_id, reason_code, correlation_id)
@@ -321,13 +341,17 @@ export async function deleteAdminUser(request: Request, env: KeeperEnv, actor: A
   return json(result, { status: 202, headers: mutationHeaders(correlation) });
 }
 
+const verificationColumns = `count(*) FILTER (WHERE COALESCE(c.verified_at, e.verified_at) IS NOT NULL AND u.status <> 'deleted')::integer AS verified,
+       count(*) FILTER (WHERE COALESCE(c.verified_at, e.verified_at) IS NULL AND u.status <> 'deleted')::integer AS pending_verification,`;
+const verificationJoins = `LEFT JOIN identity.contact_emails c ON c.user_id = u.id
+     LEFT JOIN identity.email_credentials e ON e.user_id = u.id`;
+
 export async function getAdminAuthSummary(_request: Request, env: KeeperEnv, actor: AdminActorLike, correlation: string): Promise<Response> {
   requireKeeperAdmin(actor);
   const result = await query(env.DB_ADMIN_FRESH,
     `SELECT
        count(*) FILTER (WHERE u.status <> 'deleted')::integer AS total_accounts,
-       count(*) FILTER (WHERE COALESCE(c.verified_at, e.verified_at) IS NOT NULL AND u.status <> 'deleted')::integer AS verified,
-       count(*) FILTER (WHERE COALESCE(c.verified_at, e.verified_at) IS NULL AND u.status <> 'deleted')::integer AS pending_verification,
+       ${env.ownerReports ? '' : verificationColumns}
        count(*) FILTER (WHERE u.status = 'active')::integer AS active,
        count(*) FILTER (WHERE u.status = 'relink_required')::integer AS relink_required,
        count(*) FILTER (WHERE u.status = 'suspended')::integer AS suspended,
@@ -339,9 +363,14 @@ export async function getAdminAuthSummary(_request: Request, env: KeeperEnv, act
        (SELECT count(*) FROM marketing.waitlist_signups WHERE created_at >= now() - interval '24 hours')::integer AS waitlist_last_24_hours,
        (SELECT count(*) FROM marketing.waitlist_signups WHERE created_at >= now() - interval '7 days')::integer AS waitlist_last_7_days
      FROM identity.users u
-     LEFT JOIN identity.contact_emails c ON c.user_id = u.id
-     LEFT JOIN identity.email_credentials e ON e.user_id = u.id`, []);
+     ${env.ownerReports ? '' : verificationJoins}`, []);
   const row = result.rows[0] ?? {};
+  if (env.ownerReports) {
+    const summary = await env.ownerReports.verification();
+    if (Number(summary.verified) + Number(summary.pending_verification) !== Number(row.total_accounts)) throw Error('admin_metrics_changed');
+    row.verified = summary.verified;
+    row.pending_verification = summary.pending_verification;
+  }
   await query(env.DB_ADMIN_FRESH,
     `INSERT INTO system.audit_events (id, actor_id, action, target_type, reason_code, correlation_id, metadata) VALUES ($1, $2, 'identity.auth_summary_viewed', 'auth_summary', 'AUTH_SUMMARY_VIEW', $3, '{}'::jsonb)`,
     [uuidv7(), actor.userId, correlation]);
@@ -358,16 +387,15 @@ export async function getAdminAuthSummary(_request: Request, env: KeeperEnv, act
 
 export async function getAdminEmailHealth(_request: Request, env: KeeperEnv, actor: AdminActorLike, correlation: string): Promise<Response> {
   requireKeeperAdmin(actor);
-  const result = await query(env.DB_ADMIN_FRESH,
-    `SELECT count(*) FILTER (WHERE state IN ('queued', 'processing'))::integer AS queued,
+  const row = env.ownerReports ? await env.ownerReports.delivery()
+    : (await query(env.DB_ADMIN_FRESH, `SELECT count(*) FILTER (WHERE state IN ('queued', 'processing'))::integer AS queued,
             count(*) FILTER (WHERE state IN ('provider_accepted', 'delivered', 'deferred', 'bounced', 'rejected', 'failed', 'complained'))::integer AS dispatched,
             count(*) FILTER (WHERE state IN ('bounced', 'rejected', 'failed', 'complained'))::integer AS failed,
             count(*) FILTER (WHERE created_at >= now() - interval '24 hours' AND accepted_at IS NOT NULL)::integer AS accepted_last_24_hours,
             count(*) FILTER (WHERE created_at >= now() - interval '24 hours' AND state = 'delivered')::integer AS delivered_last_24_hours,
             count(*) FILTER (WHERE created_at >= now() - interval '24 hours' AND (state IN ('bounced', 'rejected', 'failed', 'complained') OR provider_error_code IS NOT NULL))::integer AS failures_last_24_hours,
             max(updated_at) AS last_event_at
-       FROM system.transactional_email_outbox`, []);
-  const row = result.rows[0] ?? {};
+       FROM system.transactional_email_outbox`, [])).rows[0] ?? {};
   const failed = Number(row.failed ?? 0);
   await query(env.DB_ADMIN_FRESH,
     `INSERT INTO system.audit_events (id, actor_id, action, target_type, reason_code, correlation_id, metadata) VALUES ($1, $2, 'identity.email_health_viewed', 'email_health', 'EMAIL_HEALTH_VIEW', $3, '{}'::jsonb)`,

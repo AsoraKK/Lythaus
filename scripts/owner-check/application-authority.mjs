@@ -55,12 +55,13 @@ export function authority(env,verify=verifiedHumanAccessIdentity,member=existing
     const object=await bucket.head(pointer);
     return object?.version===stamp && Date.now()+5000<cutoff;
   }
-  async function authorize(service,version,assertion) {
+  async function authorize(service,version,assertion,report=false) {
     const object=await bucket.get(pointer);
     check(object?.size>0 && object.size<=8192 && object.version);
     const p=await object.json();
     const end=checkWindow(p,version,service,env.WORKER_VERSION,Date.now());
-    const audience=['public','jobs'].includes(service)?p.appAudience:p.adminAudience;
+    check(!report || service==='public');
+    const audience=!report && ['public','jobs'].includes(service)?p.appAudience:p.adminAudience;
     const pins=JSON.parse(env.OWNER_PIN);
     check(p.adminAudience===env.ACCESS_AUDIENCES.split(',')[0] && p.ownerPin===pins.ownerPin
       && p.appAudience===pins.appAudience && pins.mailPins.every((pin,i)=>p.mailPins[i]===pin)

@@ -11,6 +11,27 @@ Use `node scripts/ci/new-core-candidate-build.mjs --check` for local compilation
 fixture credentials and a binding round trip. Each upload requires provider
 readback of the actual module, settings and six Hyperdrive assignments.
 
+For an offline integration run, use a clean dependency install and run
+`node --experimental-strip-types scripts/ci/new-core-candidate-build.mjs` once.
+With `PG_STAGE2_BIN` set to local PostgreSQL 17 binaries and
+`LYTHAUS_LOCAL_OWNER_TEST=1`, run
+`node --experimental-strip-types --test scripts/tests/new-core-admin-ledger-sql.test.mjs`.
+The fixture uses ephemeral identities, a loopback database and local Workerd.
+It intercepts Access signing-key lookup, password screening, Turnstile and
+outbound email. It exercises Public, Admin and Jobs, including registration,
+replay rejection, refresh, logout, retention settings, comment replay denial
+and emergency closure. A separate synthetic published post tests interactions.
+New submissions stay withheld under the existing authorship rules.
+This does not verify a detector, real mail, external credentials or live SQL.
+
+The local run found and corrected a retention row lock that required direct
+update access. Lock the active account and keep the existing security-definer
+function as the sole retention writer. Admin reports use a second check of
+the same signed human assertion, audience and epoch in the Runtime service.
+Only activity fields and aggregate verification and delivery metrics cross
+that boundary. No credential rows, session data or new grants are required.
+The administrator continues to be denied owner-role-only operations.
+
 Build Flutter with the pinned SDK and locked packages using
 `flutter build web --release --no-pub --dart-define=ENVIRONMENT=production --dart-define=RESTRICTED_OWNER=true --dart-define=API_BASE_URL=https://app.lythaus.co/api --dart-define=AUTH_URL=https://app.lythaus.co/api`.
 Build the existing control panel and the marketing project separately. Set

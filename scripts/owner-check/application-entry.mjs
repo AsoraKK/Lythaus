@@ -11,7 +11,7 @@ const services={
 const routes={
   public:{
     GET:['feed','feed/discover','feed/news','auth/userinfo','users/me','users/me/posts','users/me/comments',
-      'users/:id','users/:id/follow','activity','users/me/region','users/me/retention','reputation/me','reputation/me/ledger','rewards/me','rewards/me/monthly',
+      'users/:id','users/:id/follow','activity','users/me/activity','reputation/me','reputation/me/ledger','rewards/me','rewards/me/monthly',
       'posts/:id/owner-view','comments/:id/owner-view','custom-feeds/:id','custom-feeds/:id/items','storage/usage',
       'privacy/requests','subscription/status','notifications','notifications/preferences','notifications/unread-count','bookmarks',
       'blocks','mutes','follows','custom-feeds','posts/:id','posts/:id/comments','comments/:id','appeals','appeals/:id',
@@ -22,7 +22,7 @@ const routes={
       'flags','content/flags','privacy/requests','bookmarks','users/follow','users/block','users/mute','analytics/activity',
       'posts/:id/reactions','blocks','mutes','custom-feeds','follows','users/:id/follow','notifications/:id/read','notifications/:id/dismiss'],
     PATCH:['users/me','posts/:id','comments/:id','notifications/preferences','custom-feeds/:id'],
-    PUT:['users/me','users/me/region','notifications/preferences','analytics/activity-consent','posts/:id','comments/:id','custom-feeds/:id'],
+    PUT:['users/me','users/me/region','users/me/retention','notifications/preferences','analytics/activity-consent','posts/:id','comments/:id','custom-feeds/:id'],
     DELETE:['posts/:id','comments/:id','bookmarks/:id','blocks/:id','mutes/:id','users/:id/follow','follows/:id','posts/:id/reactions','custom-feeds/:id'],
   },
   admin:{
@@ -89,6 +89,15 @@ export function applicationEntry(service,handler,authority,roles) {
             uncertain(){uncertain=true;console.error(JSON.stringify({event:'owner_commit_uncertain',id,service,epoch:permit.epoch}));}});
         }
         const headers=new Headers(request.headers);
+        if(service==='admin') {
+          const read=async(name,ids=[])=>{
+            if(!await current()) throw Error('report_fenced');
+            const data=await env.OWNER_REPORTS.summary(name,ids,headers.get('cf-access-jwt-assertion'),permit.stamp);
+            if(!await current()) throw Error('report_fenced');
+            return data;
+          };
+          scoped.ownerReports={activity:ids=>read('activity',ids),verification:()=>read('verification'),delivery:()=>read('delivery')};
+        }
         headers.set('x-correlation-id',id);
         if (request.method!=='GET') {
           const key=headers.get('idempotency-key');

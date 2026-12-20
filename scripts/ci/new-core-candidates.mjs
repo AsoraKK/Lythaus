@@ -106,7 +106,8 @@ function verifyModule(i,v,pin,sha,message,ownerApplication=false) {
 }
 
 function capabilities(i) {
-  if (i===1) return [{name:'AUDIT_ARCHIVE',type:'r2_bucket',bucket_name:'lythaus-audit-archive-dev'}];
+  if (i===1) return [{name:'AUDIT_ARCHIVE',type:'r2_bucket',bucket_name:'lythaus-audit-archive-dev'},
+    {name:'OWNER_REPORTS',type:'service',environment:'production',service:pins[0].name,entrypoint:'OwnerReports'}];
   const list=[{name:'OWNER_AUTHORITY',type:'service',environment:'production',service:pins[1].name,entrypoint:'OwnerAuthority'}];
   if (i===0) list.push({name:'JOBS_COMPATIBILITY',type:'service',environment:'production',service:pins[2].name,entrypoint:'OwnerJobs'});
   if (i===2) list.push({name:'EMAIL',type:'send_email',allowed_sender_addresses:['no-reply@mail.lythaus.co']});

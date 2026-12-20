@@ -2772,9 +2772,14 @@ async function updateRetentionRule(request: Request, env: Env, user: Principal):
   const plan = retentionRulePlan(input);
   const sourceEventId = uuidv7();
   const changed = await transaction(env.DB_APP_FRESH, async (client) => {
+    const account = await client.query(
+      "SELECT id FROM identity.users WHERE id = $1 AND status = 'active' AND deleted_at IS NULL FOR UPDATE",
+      [user.userId],
+    );
+    if (account.rowCount !== 1) throw new Error('authentication_required');
     const current = await client.query<{ retention_days: number }>(
       `SELECT round(extract(epoch FROM retention_period) / 86400)::integer AS retention_days
-         FROM privacy.retention_rules WHERE user_id = $1 AND content_type = $2 FOR UPDATE`,
+         FROM privacy.retention_rules WHERE user_id = $1 AND content_type = $2`,
       [user.userId, plan.contentType],
     );
     if (Number(current.rows[0]?.retention_days) === plan.retentionDays) return false;

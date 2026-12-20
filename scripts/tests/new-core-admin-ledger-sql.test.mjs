@@ -25,6 +25,7 @@ const owner = 'lythaus_migrations';
 const group = 'lythaus_production_admin';
 const login = 'pscale_api_llz7lfnin3rf';
 const bin = process.env.PG_STAGE2_BIN;
+if(process.env.LYTHAUS_LOCAL_OWNER_TEST==='1') assert.ok(bin,'PG_STAGE2_BIN is required for the local Worker exercise');
 
 test('only the reviewed ledger columns can be granted', () => {
   assert.doesNotMatch(checkSql,/;|\b(?:INSERT INTO|UPDATE SET|ALTER|REVOKE|GRANT SELECT|SET ROLE)\b/i);
@@ -321,6 +322,10 @@ test('disposable PG17 rejects drift, rolls back on failed postcondition and acce
       assert.equal(sample.privileged_clients,1);
       assert.equal(sample.open_transactions,1);
       await admin.query('ROLLBACK');
+      if(process.env.LYTHAUS_LOCAL_OWNER_TEST==='1'){
+        const {runApplicationFixture}=await import('./new-core-owner-application-fixture.mjs');
+        await runApplicationFixture({root,port,password,principal,login});
+      }
     } finally {
       await Promise.all([admin,db,root].map(client=>client.end().catch(()=>{})));
       if (started) run('pg_ctl',['-D',data,'-m','fast','-w','stop']);
