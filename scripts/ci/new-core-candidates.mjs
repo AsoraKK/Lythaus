@@ -1,0 +1,205 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual as same } from 'node:util';
+import { basename } from 'node:path';
+import { exportJWK, exportPKCS8, generateKeyPair } from 'jose';
+import { assertClean, stagingConfigs } from './new-core-release-guard.mjs';
+import { verifyVersionCredentials } from './verify-scoped-worker-secret-bindings.mjs';
+import { checkOrigin, pools, account } from '../probes/new-core-private/control.mjs';
+import { accessEvidence } from './lythaus-new-core-isolation-review.mjs';
+import { Refusal, requireCheck as check } from '../owner-check/provider.mjs';
+
+export const pins = [
+  {
+    "name": "lythaus-public-api-development",
+    "id": "f939c50929804735ac7800394619058d",
+    "version": "7c1fcbea-b02a-4ea8-a34f-3e82a4605526",
+    "deploy": "7fd0b2e3-dba9-4996-8802-1f5a0d211d2c"
+  },
+  {
+    "name": "lythaus-admin-api-new-core-test",
+    "id": "89391a349e454b3994bd43299c6386ed",
+    "version": "21cb95cb-2240-40c1-b454-121a89184918",
+    "deploy": "2956be76-5905-4b38-b88d-90b7b44b31d4"
+  },
+  {
+    "name": "lythaus-jobs-development",
+    "id": "ad2eb5a5bffe42779b3eb358eb8b08c7",
+    "version": "10a22480-a262-4f30-bb62-9a9479357e98",
+    "deploy": "6f8d8de5-be55-4d58-99e4-5c81c02103a6"
+  },
+  {
+    "name": "lythaus-auth-acceptance-coordinator-development",
+    "id": "5c402d402de54f1194156f24f8a70a56",
+    "version": "53692f33-6de6-45cc-8b72-08e14c6998a6",
+    "deploy": "80d62e0b-7264-4bb8-a79a-058621f68113"
+  },
+  {
+    "name": "lythaus-admin-api-development",
+    "id": "c8cf659212be4915a78ec7f861e8ad81",
+    "version": "14f1b832-5f0e-45a3-a031-7fe775d53109",
+    "deploy": "620ceda7-a4d8-4c20-99cb-b3f58ff18e20"
+  }
+];
+const root='/accounts/'+account;
+const zone='/zones/7bc572c8b7cd3c00be9c655176c29382';
+const adminKey='ACCESS_SUBJECT_HMAC_KEY';
+const gate='9a433ad8fbc84b9697bad88c927b552f';
+const worker = p=>root+'/workers/workers/'+p.id;
+const versions = p=>worker(p)+'/versions';
+const sort = bindings=>[...bindings].sort((a,b)=>a.name.localeCompare(b.name));
+const hash = bytes=>createHash('sha256').update(bytes).digest('hex');
+const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const uploads=new Set(pins.slice(0,4).map(p=>versions(p)+'?deploy=false'));
+
+export function cloudflare(token,request=fetch) {
+  return async (stage,path,body)=>{
+    check(token && path.startsWith('/') && (!body || uploads.has(path)),'provider_scope');
+    let status;
+    try {
+      const response=await request('https://api.cloudflare.com/client/v4'+path,{
+        method:body?'POST':'GET', redirect:'error', signal:AbortSignal.timeout(35000),
+        headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify(body),
+      });
+      status=response.status;
+      const data=await response.json();
+      if (!response.ok || !data.success || !data.result) {
+        const code=data.errors?.[0]?.code;
+        throw new Refusal(stage+'_http_'+status+(Number.isSafeInteger(code)?'_code_'+code:''));
+      }
+      if (path.includes('per_page=100') && (!Array.isArray(data.result)
+        || data.result_info?.total_count!==data.result.length)) throw new Refusal(stage+'_pagination');
+      return data.result;
+    } catch (e) { throw e instanceof Refusal ? e : new Refusal(stage+'_transport'); }
+  };
+}
+
+export async function preflight(api,owner,created={}) {
+  const access='edd1c92d-bb85-4cd3-b31b-5971a7b12d13';
+  const [rules,queues,cron,apps,policies,org]=await Promise.all([
+    api('fence',zone+'/rulesets/phases/http_request_firewall_custom/entrypoint'),
+    api('queue',root+'/queues?per_page=100'),api('cron',root+'/workers/scripts/'+pins[2].name+'/schedules'),
+    api('apps',root+'/access/apps?page=1&per_page=100'),api('owner',root+'/access/apps/'+access+'/policies?page=1&per_page=100'),
+    api('issuer',root+'/access/organizations'),
+  ]);
+  const block=rules.rules.find(x=>x.id===gate);
+  check(block?.enabled && block.action==='block' && block.last_updated==='2026-12-18T07:31:55.654578Z','fence_changed');
+  check(same(cron.schedules,[]) && ['audit','email-lifecycle','feed','moderation','privacy'].every(n=>
+    queues.some(q=>q.queue_name==='lythaus-'+n+'-dev' && q.settings?.delivery_paused===true)),'async_changed');
+  const boundary=accessEvidence(apps,policies,owner);
+  check(boundary.intendedOwnerVerified && boundary.applicationId===access,'owner_policy');
+  const audiences=['admin','admin-api'].map((host,index)=>{
+    const app=apps.find(x=>x.id===['2d440b64-6cde-48d7-b3cb-132129ee036f','fa6906cc-3daf-4beb-82b5-143e708eca0d'][index]);
+    check(app?.domain===host+'.lythaus.co' && app.type==='self_hosted' && /^[a-f0-9]{64}$/.test(app.aud),'access_application');
+    return app.aud;
+  });
+  check(/^[a-z0-9-]+\.cloudflareaccess\.com$/.test(org.auth_domain) && audiences[0]!==audiences[1],'access_issuer');
+  await Promise.all(pins.map(async (p,i)=>{
+    const [w,d,v]=await Promise.all([api('worker',worker(p)),
+      api('deployment',root+'/workers/scripts/'+p.name+'/deployments'),api('latest',versions(p)+'?per_page=1&page=1')]);
+    const live=d.deployments[0];
+    check(w.id===p.id && w.name===p.name && w.subdomain?.enabled===false && w.subdomain.previews_enabled===false
+      && live?.id===p.deploy && live.versions.length===1 && live.versions[0].version_id===p.version
+      && live.versions[0].percentage===100 && v[0]?.id===(created[p.id]??p.version),'worker_drift_'+i);
+  }));
+  const anchor=await api('anchor',versions(pins[1])+'/'+pins[1].version);
+  check(anchor.id===pins[1].version && anchor.annotations?.['workers/tag']==='ca37dfd71a44017267ef385bf6b0c9595fc79adf'
+    && same(anchor.urls,[]) && same(anchor.bindings.filter(b=>b.type==='secret_text').map(b=>b.name).sort(),
+      [adminKey,'OWNER_PIN']),'enrolled_parent');
+  await Promise.all(['RUNTIME','JOBS','PRIVACY','ADMIN','COORDINATOR'].map(async role=>{
+    const h=await api('pool_'+role,root+'/hyperdrive/configs/'+pools[role]);
+    try { checkOrigin(role,h); } catch { throw new Refusal('pool_identity_'+role); }
+  }));
+  return {ACCESS_AUDIENCES:audiences.join(','),ACCESS_TEAM_DOMAIN:org.auth_domain,
+    ACCESS_JWKS_URL:'https://'+org.auth_domain+'/cdn-cgi/access/certs'};
+}
+
+export async function freshKeys(env,widget) {
+  const { signAccessToken,verifyAccessToken }=await import('../../packages/security/src/jwt.ts');
+  const { encryptField,decryptField,hmacLookup,hashPassword,verifyPassword }=await import('../../packages/security/src/index.ts');
+  const mailboxes=[env.CODEX_TEST_EMAIL,env.CODEX_TEST_SECONDARY_EMAIL];
+  check(mailboxes.every(x=>/^[^@+\s]{1,120}(?:\+[^@\s]+)?@[^@\s]+\.[^@\s]+$/.test(x)) && mailboxes[0].split('@')[1].toLowerCase()!==mailboxes[1].split('@')[1].toLowerCase(),'mailbox_scope');
+  check(widget.name==='Lythaus Website Waitlist' && widget.mode==='managed'
+    && same([...widget.domains].sort(),['admin.lythaus.co','lythaus.co','www.lythaus.co'])
+    && /^[a-zA-Z0-9_-]{20,64}$/.test(widget.sitekey) && widget.secret && env.DATABASE_READINESS_TOKEN,'external_keys');
+  const key=()=>randomBytes(32).toString('base64');
+  const field=key(), lookup=key(), mail=key(), state=key(), pepper=key();
+  const probe=key(), id=randomUUID();
+  const pair=await generateKeyPair('ES256',{extractable:true});
+  const jwks=JSON.stringify({keys:[{...await exportJWK(pair.publicKey),kid:id,use:'sig',alg:'ES256'}]});
+  const pem=await exportPKCS8(pair.privateKey);
+  const subject='019b215c-98ad-7c10-b20b-5b38d216b2ba';
+  const jwt=await signAccessToken({userId:subject,privateKeyPem:pem,keyId:id,expiresInSeconds:60});
+  const record=hashPassword(probe,pepper,{pepperVersion:'v1'});
+  check((await verifyAccessToken(jwt,jwks)).userId===subject && await verifyAccessToken(jwt,'{"keys":[]}').then(()=>false,()=>true)
+    && verifyPassword(probe,record,pepper) && !verifyPassword(probe,record,key())
+    && hmacLookup(probe,lookup)!==hmacLookup(probe,key()),'authentication_keys');
+  for (const k of [field,mail,state]) {
+    const cipher=await encryptField(probe,k,'v1');
+    check(await decryptField(cipher,k)===probe && await decryptField(cipher,key()).then(()=>false,()=>true),'field_keys');
+  }
+  const common={CLOUDFLARE_ACCOUNT_ID:account,DATABASE_READINESS_TOKEN:env.DATABASE_READINESS_TOKEN};
+  return [
+    {...common,PII_ENCRYPTION_KEY_V1:field,PII_HMAC_KEY_V1:lookup,AUTH_PASSWORD_PEPPER_V1:pepper,
+      JWT_KEY_ID:id,JWT_PUBLIC_JWKS:jwks,JWT_PRIVATE_KEY:pem,TURNSTILE_SECRET_KEY:widget.secret,TRANSACTIONAL_EMAIL_ENCRYPTION_KEY_V1:mail},
+    {...common,PII_ENCRYPTION_KEY_V1:field},
+    {...common,TRANSACTIONAL_EMAIL_ENCRYPTION_KEY_V1:mail},
+    {...common,AUTH_ACCEPTANCE_STATE_ENCRYPTION_KEY_V1:state,AUTH_ACCEPTANCE_EMAIL_BASE:mailboxes[0],AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE:mailboxes[1]},
+  ];
+}
+
+export function prepare({modules,sha,runId,access,sitekey,keys}) {
+  check(/^[a-f0-9]{40}$/.test(sha) && /^[1-9]\d+$/.test(runId),'build_identity');
+  return stagingConfigs().map((c,i)=>{
+    const p=pins[i];
+    check(c.name===(i===1?pins[4].name:p.name),'logical_target');
+    const vars={...c.vars};
+    if(i===1 || i===3) Object.assign(vars,access);
+    if(i===3) vars.AUTH_ACCEPTANCE_TURNSTILE_SITE_KEY=sitekey;
+    const bindings=[
+      ...Object.entries(vars).map(([name,text])=>({name,type:'plain_text',text})),
+      ...Object.entries(keys[i]).map(([name,text])=>({name,type:'secret_text',text})),
+      ...(i===1?[{type:'inherit',name:adminKey,version_id:p.version}]:[]),
+      ...c.hyperdrive.map(b=>({name:b.binding,type:'hyperdrive',id:b.id})),
+      {name:c.version_metadata.binding,type:'version_metadata'},
+      ...(c.services??[]).map(({binding,...s})=>({name:binding,type:'service',environment:'production',...s})),
+      ...(c.kv_namespaces??[]).map(b=>({name:b.binding,type:'kv_namespace',namespace_id:b.id})),
+      ...(c.r2_buckets??[]).map(b=>({name:b.binding,type:'r2_bucket',bucket_name:b.bucket_name})),
+      ...(c.send_email??[]).map(b=>({...b,type:'send_email'})),
+      ...(c.queues?.producers??[]).map(b=>({name:b.binding,type:'queue',queue_name:b.queue})),
+      ...(c.workflows??[]).map(b=>({name:b.binding,type:'workflow',workflow_name:b.name,class_name:b.class_name})),
+      ...(c.ai?[{name:c.ai.binding,type:'ai',project:'<catalog>'}]:[]),
+    ];
+    const expected=bindings.map(b=>['inherit','secret_text'].includes(b.type)?{name:b.name,type:'secret_text'}:b);
+    verifyVersionCredentials(c.name,expected);
+    check(!JSON.stringify(expected).includes('REPLACE_WITH_') && new Set(expected.map(b=>b.name)).size===bindings.length
+      && bindings.every(b=>b.type!=='secret_text' || (typeof b.text==='string' && b.text.length>0)),'candidate_input');
+    assertClean(JSON.stringify(expected));
+    const name=basename(c.main,'.ts')+'.js';
+    check(modules[c.name]?.length>0,'missing_module');
+    const payload={bindings,main_module:name,compatibility_date:c.compatibility_date,compatibility_flags:c.compatibility_flags,
+      annotations:{'workers/tag':sha,'workers/message':'New-Core staged '+runId},
+      modules:[{name,content_type:'application/javascript+module',content_base64:modules[c.name]}]};
+    return {p,expected,payload};
+  });
+}
+
+export async function upload(api,items,recheck,report) {
+  const created={};
+  for(const [i,{p,payload,expected}] of items.entries()){
+    await recheck(created);
+    const result=await api('upload_'+i,versions(p)+'?deploy=false',payload);
+    check(uuid.test(result.id) && result.id!==p.version,'candidate_id');
+    created[p.id]=result.id;
+    report({worker:p.name,id:result.id,status:'UPLOADED_UNVERIFIED'});
+    const read=await api('readback_'+i,versions(p)+'/'+result.id+'?include=modules');
+    check(read.id===result.id && same(read.urls,[]) && read.main_module===payload.main_module
+      && read.compatibility_date===payload.compatibility_date && same(read.compatibility_flags,payload.compatibility_flags)
+      && Object.entries(payload.annotations).every(([k,v])=>read.annotations?.[k]===v)
+      && read.modules?.length===1 && read.modules[0].name===payload.main_module
+      && read.modules[0].content_base64===payload.modules[0].content_base64,'source_readback_'+i);
+    check(same(sort(read.bindings),sort(expected)),'binding_readback_'+i);
+    report({worker:p.name,id:result.id,status:'VERIFIED_UNDEPLOYED',module:hash(Buffer.from(read.modules[0].content_base64,'base64'))});
+  }
+  await recheck(created);
+  return created;
+}

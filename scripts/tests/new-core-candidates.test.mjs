@@ -1,0 +1,135 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { pins, prepare, freshKeys, upload, cloudflare, preflight } from '../ci/new-core-candidates.mjs';
+import { authorize, widgetRead, emptySql } from '../ci/new-core-candidate-run.mjs';
+import { expectedOrigin } from '../ci/new-core-admin-hyperdrive-inventory.mjs';
+import { capacityLogins } from '../ci/new-core-physical-capacity-budget.mjs';
+import { pools } from '../probes/new-core-private/control.mjs';
+import { SCHEMA_SHA } from '../ci/lythaus-new-core-secret-preflight.mjs';
+
+const owner='owner@example.net';
+const widget={sitekey:'A'.repeat(26),name:'Lythaus Website Waitlist',mode:'managed',secret:'fixture-secret',
+  domains:['admin.lythaus.co','lythaus.co','www.lythaus.co']};
+const env={CODEX_TEST_EMAIL:owner,CODEX_TEST_SECONDARY_EMAIL:'secondary@example.org',DATABASE_READINESS_TOKEN:'fixture-ready'};
+const sha='a'.repeat(40);
+const modules=Object.fromEntries([0,4,2,3].map(i=>[pins[i].name,'ZXhwb3J0IGRlZmF1bHQge307']));
+const access={ACCESS_AUDIENCES:'a'.repeat(64)+','+'b'.repeat(64),ACCESS_TEAM_DOMAIN:'test.cloudflareaccess.com',
+  ACCESS_JWKS_URL:'https://test.cloudflareaccess.com/cdn-cgi/access/certs'};
+const make=keys=>prepare({modules,sha,runId:'42',sitekey:widget.sitekey,access,keys});
+
+test('only exact protected owner reviews authorize storage outside deployments',async()=>{
+  const path='.github/workflows/new-core-private-stage.yml', actor={id:211295889};
+  const ctx={GITHUB_ACTIONS:'true',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_REPOSITORY:'AsoraKK/Lythaus',
+    GITHUB_REPOSITORY_ID:'1010752912',GITHUB_REF:'refs/heads/main',GITHUB_REF_PROTECTED:'true',GITHUB_RUN_ATTEMPT:'1',
+    GITHUB_RUN_ID:'42',GITHUB_ACTOR:'AsoraKK',GITHUB_ACTOR_ID:'211295889',GITHUB_TRIGGERING_ACTOR:'AsoraKK',
+    REQUESTED_SCHEMA_SHA:SCHEMA_SHA,REQUESTED_TARGET:'lythaus/lythaus-new-core/main',GITHUB_SHA:sha,
+    REQUESTED_CONTROL_SHA:sha,GITHUB_WORKFLOW_SHA:sha,GITHUB_JOB:'stage',GITHUB_WORKFLOW_REF:'AsoraKK/Lythaus/'+path+'@refs/heads/main'};
+  const run={id:42,head_sha:sha,head_branch:'main',path,event:'workflow_dispatch',repository:{id:1010752912},actor,
+    triggering_actor:actor,run_attempt:1,status:'in_progress',created_at:new Date().toISOString()};
+  const read=async p=>p.startsWith('/git/')?{ref:ctx.GITHUB_REF,object:{sha}}:run;
+  const gate=async o=>({existing_owner_review_gate_verified:o.environmentId===18972418184,owner_approval_recorded:o.requireApproval});
+  await authorize(ctx,read,gate);
+  await assert.rejects(authorize(ctx,read,async()=>({})));
+  await assert.rejects(authorize({...ctx,GITHUB_RUN_ATTEMPT:'2'},read,gate));
+  run.head_sha='b'.repeat(40);
+  await assert.rejects(authorize(ctx,read,gate));
+  assert.doesNotMatch(emptySql,/\b(?:insert|update|delete|grant|alter|set|drop|truncate)\b/i);
+  assert.match(emptySql,/transaction_read_only/);
+  const workflow=readFileSync(path,'utf8');
+  assert.match(workflow,/environment: production/);
+  assert.doesNotMatch(workflow,/upload-artifact|secrets: inherit|wrangler deploy|: write/);
+});
+
+function mockRead(stage,path) {
+  const i=pins.findIndex(x=>path.includes(x.id)||path.includes('/'+x.name+'/'));
+  const p=pins[i];
+  if(stage==='fence') return {rules:[{id:'9a433ad8fbc84b9697bad88c927b552f',enabled:true,action:'block',last_updated:'2026-12-18T07:31:55.654578Z'}]};
+  if(stage==='queue') return ['audit','email-lifecycle','feed','moderation','privacy'].map(n=>({queue_name:'lythaus-'+n+'-dev',settings:{delivery_paused:true}}));
+  if(stage==='cron') return {schedules:[]};
+  if(stage==='apps') return ['admin','admin-api','admin-new-core-test'].map((h,n)=>({domain:h+'.lythaus.co',type:'self_hosted',
+    id:['2d440b64-6cde-48d7-b3cb-132129ee036f','fa6906cc-3daf-4beb-82b5-143e708eca0d','edd1c92d-bb85-4cd3-b31b-5971a7b12d13'][n],
+    aud:'abc'[n].repeat(64)}));
+  if(stage==='issuer') return {auth_domain:access.ACCESS_TEAM_DOMAIN};
+  if(stage==='owner') return [{decision:'allow',include:[{email:{email:owner}}],precedence:1},{decision:'deny',include:[{everyone:{}}],precedence:2}];
+  if(stage==='worker') return {...p,subdomain:{enabled:false,previews_enabled:false}};
+  if(stage==='deployment') return {deployments:[{id:p.deploy,versions:[{version_id:p.version,percentage:100}]}]};
+  if(stage==='latest') return [{id:p.version}];
+  if(stage==='anchor') return {id:p.version,urls:[],annotations:{'workers/tag':'ca37dfd71a44017267ef385bf6b0c9595fc79adf'},
+    bindings:['ACCESS_SUBJECT_HMAC_KEY','OWNER_PIN'].map(name=>({name,type:'secret_text'}))};
+  if(stage.startsWith('pool_')){
+    const role=stage.slice(5);
+    return {id:pools[role],origin:{...expectedOrigin,user:capacityLogins()[role.toLowerCase()]+'.xwkb9quljkzd'},
+      caching:{disabled:true},mtls:{sslmode:'verify-full',ca_certificate_id:'a8f4efa8-595d-4a9b-ac9d-2e05f3c60d96'},origin_connection_limit:5};
+  }
+  throw Error('unexpected');
+}
+
+test('owner, fence, schedules, existing physical identities and five distinct origins are mandatory',async()=>{
+  assert.deepEqual(await preflight(mockRead,owner),access);
+  await assert.rejects(preflight(mockRead,'someone@example.net'));
+  await assert.rejects(preflight(mockRead,owner,{[pins[2].id]:randomUUID()}));
+  for(const [stage,wrong] of [['fence',{rules:[]}],['queue',[]],['cron',{schedules:['*']}],['anchor',{}],['pool_COORDINATOR',{}]]) {
+    await assert.rejects(preflight((k,p)=>k===stage?wrong:mockRead(k,p),owner));
+  }
+});
+
+test('fresh material stays in its permitted scope and only the accepted Admin parent supplies identity',async()=>{
+  const keys=await freshKeys(env,widget), items=make(keys);
+  assert.equal(items.length,4);
+  assert.equal(items.flatMap(x=>x.expected.filter(b=>b.type==='hyperdrive')).length,6);
+  assert.deepEqual(items.flatMap(x=>x.payload.bindings.filter(b=>b.type==='inherit')),
+    [{name:'ACCESS_SUBJECT_HMAC_KEY',type:'inherit',version_id:pins[1].version}]);
+  assert.equal(items[1].p.id,'89391a349e454b3994bd43299c6386ed');
+  assert.equal(keys[0].PII_ENCRYPTION_KEY_V1,keys[1].PII_ENCRYPTION_KEY_V1);
+  assert.equal(keys[0].TRANSACTIONAL_EMAIL_ENCRYPTION_KEY_V1,keys[2].TRANSACTIONAL_EMAIL_ENCRYPTION_KEY_V1);
+  assert.equal(new Set([keys[0].PII_ENCRYPTION_KEY_V1,keys[0].PII_HMAC_KEY_V1,keys[0].AUTH_PASSWORD_PEPPER_V1,
+    keys[2].TRANSACTIONAL_EMAIL_ENCRYPTION_KEY_V1,keys[3].AUTH_ACCEPTANCE_STATE_ENCRYPTION_KEY_V1]).size,5);
+  assert.doesNotMatch(JSON.stringify(items.map(x=>x.expected)),/OWNER_PIN|fixture-secret|fixture-ready|BEGIN PRIVATE KEY|example.net/);
+  keys[2].PII_ENCRYPTION_KEY_V1='wrong';
+  assert.throws(()=>make(keys));
+  await assert.rejects(freshKeys({...env,CODEX_TEST_SECONDARY_EMAIL:owner},widget));
+  const get=async stage=>stage==='turnstile_inventory'?[widget]:widget;
+  assert.equal(await widgetRead(get),widget);
+  await assert.rejects(widgetRead(async()=>[widget,widget]));
+});
+
+test('read back exact source and complete settings outside deployments and stop after any drift',async()=>{
+  const items=make(await freshKeys(env,widget));
+  const fixture=async change=>{
+    const writes=[],checks=[],reports=[];
+    const api=async(stage,path,body)=>{
+      if(body){
+        const i=writes.length;
+        assert.ok(path.endsWith('/workers/workers/'+pins[i].id+'/versions?deploy=false'));
+        assert.equal(body,items[i].payload);
+        writes.push(randomUUID());
+        return {id:writes[i]};
+      }
+      const i=writes.length-1;
+      const record={...items[i].payload,id:writes[i],bindings:items[i].expected,urls:[]};
+      return change?change(record):record;
+    };
+    await upload(api,items,async seen=>checks.push(Object.keys(seen).length),r=>reports.push(r));
+    assert.deepEqual(checks,[0,1,2,3,4]);
+    assert.doesNotMatch(JSON.stringify(reports),/fixture|example.net|PRIVATE KEY/);
+  };
+  await fixture();
+  for(const change of [{bindings:[]},{modules:[]},{urls:['preview']},{id:randomUUID()}])
+    await assert.rejects(fixture(r=>({...r,...change})),/readback/);
+});
+
+test('transport allows only version POSTs and suppresses provider bodies and redirects',async()=>{
+  const api=cloudflare('fixture-token',async(url,init)=>{
+    assert.equal(init.redirect,'error');
+    assert.equal(init.method,'GET');
+    return Response.json({success:true,result:{ok:true}});
+  });
+  assert.deepEqual(await api('read','/accounts/test'),{ok:true});
+  await assert.rejects(api('send','/accounts/test/deployments',{}),/provider_scope/);
+  for(const path of ['/unknown','/versions?deploy=true','/scripts/name/secrets'])
+    await assert.rejects(api('send',path,{}),/provider_scope/);
+  const bad=cloudflare('fixture-token',async()=>Response.json({errors:[{code:1000,message:'private'}]},{status:403}));
+  await assert.rejects(bad('read','/account'),{message:'read_http_403_code_1000'});
+});
