@@ -55,6 +55,14 @@ Reconcile the latest versions and update the reviewed pins before any new
 attempt. Do not deploy an incomplete set or mix its keys with another run.
 The activation lock, recovery gates and incident rotation flag remain unchanged.
 
+The next private staging operation first verifies all four undeployed versions
+from [run 50612669628](https://github.com/AsoraKK/Lythaus/actions/runs/50612669628).
+Their physical IDs, module bytes, full settings, source and run must match.
+The deployed versions and the accepted Admin parent are checked separately.
+During upload only a verified replacement can advance the latest version for
+its own Worker. A partial or changed set stops the next attempt. These checks
+do not authorize routing, deployment or reuse of the previous release tag.
+
 For a protected metadata check while writers are fenced, run Production auth
 incident audit on the reviewed main commit with `lifecycle_only=true` and
 `send_probe=false`. Review the single production job for that commit. It

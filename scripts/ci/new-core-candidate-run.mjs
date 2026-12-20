@@ -10,7 +10,7 @@ import { account } from '../probes/new-core-private/control.mjs';
 import { target } from './new-core-admin-ledger.mjs';
 import { database } from '../owner-check/run.mjs';
 import { requireCheck as check, Refusal } from '../owner-check/provider.mjs';
-import { cloudflare, freshKeys, prepare, preflight, upload } from './new-core-candidates.mjs';
+import { cloudflare, freshKeys, prepare, preflight, reconcileStaged, upload } from './new-core-candidates.mjs';
 
 const workflow='.github/workflows/new-core-private-stage.yml';
 
@@ -97,7 +97,8 @@ async function run(env,mode) {
   check(mode==='upload','unknown_mode');
   stage='fence';
   const api=cloudflare(env.CLOUDFLARE_API_TOKEN);
-  const access=await preflight(api,env.LYTHAUS_NEW_CORE_OWNER_EMAIL);
+  const previous=await reconcileStaged(api);
+  const access=await preflight(api,env.LYTHAUS_NEW_CORE_OWNER_EMAIL,previous);
   const widget=await widgetRead(api);
   stage='application_keys';
   const keys=await freshKeys(env,widget);
@@ -106,7 +107,7 @@ async function run(env,mode) {
   stage='versions_only';
   await upload(api,items,async created=>{
     await authorize(env);
-    const next=await preflight(api,env.LYTHAUS_NEW_CORE_OWNER_EMAIL,created);
+    const next=await preflight(api,env.LYTHAUS_NEW_CORE_OWNER_EMAIL,{...previous,...created});
     check(JSON.stringify(next)===JSON.stringify(access),'access_drift');
   },row=>console.log(JSON.stringify(row)));
   console.log('Four versions stored outside deployments. No activation or live rotation attested.');
