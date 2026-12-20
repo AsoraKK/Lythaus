@@ -13,6 +13,8 @@ export function ledgerOperation({workflow,login,grantee,checkSql,transactionSql,
   const grantor='lythaus_migrations';
   const packet=createHash('sha256').update(transactionSql).digest('hex');
   function ensure(value) { if (!value) throw Error('ledger_refused'); }
+  const scope=approvalScope ?? 'GRANT SELECT (version, checksum) ON system.schema_migrations';
+  const statement=(sha,id)=>'Approve one '+scope+' TO '+grantee+' on lythaus-new-core/main xwkb9quljkzd at '+sha+' run '+id+' packet '+packet;
 
   async function review(env,read=p=>githubRead(env,p),gate=verifyProductionReviewGate) {
     assertOwnerMainDispatch(env);
@@ -20,8 +22,7 @@ export function ledgerOperation({workflow,login,grantee,checkSql,transactionSql,
     ensure(Number.isSafeInteger(id) && id>0 && (plan || env.GITHUB_JOB==='apply')
       && env.GITHUB_WORKFLOW_REF===env.GITHUB_REPOSITORY+'/'+workflow+'@refs/heads/main'
       && env.GITHUB_WORKFLOW_SHA===env.GITHUB_SHA && env.REQUESTED_PACKET===packet);
-    const scope=approvalScope ?? 'GRANT SELECT (version, checksum) ON system.schema_migrations';
-    const comment='Approve one '+scope+' TO '+grantee+' on lythaus-new-core/main xwkb9quljkzd at '+env.GITHUB_SHA+' run '+id+' packet '+packet;
+    const comment=statement(env.GITHUB_SHA,id);
     const [ref,run,approval]=await Promise.all([read('/git/ref/heads/main'),read('/actions/runs/'+id),
       gate({env,environmentId:18972418184,requireApproval:!plan,approvalComment:comment})]);
     const age=Date.now()-Date.parse(run.created_at);
@@ -104,5 +105,5 @@ export function ledgerOperation({workflow,login,grantee,checkSql,transactionSql,
       process.exitCode=1;
     }
   }
-  return Object.freeze({review,target,grant,packet,main});
+  return Object.freeze({review,target,grant,packet,main,statement});
 }

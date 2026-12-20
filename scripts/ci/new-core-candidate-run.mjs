@@ -120,8 +120,11 @@ async function run(env,mode) {
     stage='credential_dependencies';
     await baseline(env);
     stage='rehearsal_continuity';
-    const probe=compareRehearsal(await measure(env.LEDGER_DATABASE_URL,'xwkb9quljkzd','lythaus_migrations'));
-    console.log(JSON.stringify(probe));
+    const marker=await measure(env.LEDGER_DATABASE_URL,'xwkb9quljkzd','lythaus_migrations',true);
+    const probe=compareRehearsal(marker);
+    console.log(JSON.stringify({...probe,currentAcl:marker.facts.acl,beforeDecisionRead:marker.facts.beforeDecisionRead}));
+    check(probe.differences.length===1 && probe.differences[0]==='acl'
+      && marker.facts.beforeDecisionRead===rehearsal.acl,'unreconciled_drift');
     console.log('Primary, migrations, enrolled administrator and empty key dependencies verified read-only.');
     return;
   }

@@ -75,11 +75,11 @@ async function execute(env) {
   verifyCompiled(plan,JSON.parse(readFileSync('node_modules/.restricted-candidates.json')));
   const proof=await reviewOnly({...input,env});
   guard(proof.status==='REVIEW_ONLY' && proof.activationAuthorized===false && proof.candidates.length===4,'admission');
-  const history=reviewedSuccessor(projection,plan);
+  const history={...reviewedSuccessor(projection,plan),decisionRead:proof.decisionRead};
   const api=cloudflare(env.CLOUDFLARE_API_TOKEN);
   const refresh=async()=>{
     const {branch,backup}=await readNewCoreCheckpoint(env.PLANETSCALE_API_TOKEN,plan.successorId);
-    const marker=await measure(env.LEDGER_DATABASE_URL,'xwkb9quljkzd','lythaus_migrations');
+    const marker=await measure(env.LEDGER_DATABASE_URL,'xwkb9quljkzd','lythaus_migrations',true);
     verifySuccessor(history,branch,backup,marker,Date.now(),Date.parse(plan.expiresAt));
     guard((await githubRead(env,'/git/ref/heads/main')).object.sha===plan.sha,'main');
   };

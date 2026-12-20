@@ -1,7 +1,7 @@
 import { pathToFileURL } from 'node:url';
 import { ledgerOperation } from './new-core-ledger-operation.mjs';
 import { recipient as verifyWaitlist } from './new-core-admin-waitlist.mjs';
-import { additions, checkSql, effective, transactionSql } from './new-core-admin-actions-sql.mjs';
+import { additions, checkSql, effective, transactionSql, rereviewCheck, rereviewEffective, rereviewSql } from './new-core-admin-actions-sql.mjs';
 
 const operation = ledgerOperation({
   workflow: '.github/workflows/new-core-admin-actions.yml',
@@ -55,4 +55,30 @@ export async function recipient(client, after, expected) {
   } finally { await client.query('ROLLBACK'); }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await operation.main();
+export async function verifyDecisionReads(client,after,expected) {
+  await recipient(client,true,expected);
+  await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+  try {
+    const {rows}=await client.query(rereviewEffective);
+    if(rows.length!==1 || Number(rows[0].checked)!==3 || !rows[0][after?'granted':'denied']) throw Error('identity_or_acl');
+    const {rows:[safety]}=await client.query(`SELECT
+      NOT has_any_column_privilege('moderation.decisions','UPDATE,SELECT WITH GRANT OPTION')
+      AND NOT has_table_privilege('moderation.decisions','SELECT,DELETE,TRUNCATE')
+      AND NOT has_column_privilege('system.audit_events','created_at','INSERT')
+      AND NOT has_any_column_privilege('system.audit_events','UPDATE')
+      AND NOT has_table_privilege('system.audit_events','DELETE,TRUNCATE') AS bounded`);
+    if(!safety?.bounded) throw Error('expected_denial');
+    if(after) await client.query('EXPLAIN SELECT id,outcome,policy_version,decided_by FROM moderation.decisions WHERE case_id IS NULL ORDER BY created_at DESC,id DESC LIMIT 1');
+    return after?'REREVIEW_VERIFIED':'REREVIEW_DENIAL_VERIFIED';
+  } finally {await client.query('ROLLBACK');}
+}
+
+export const rereviewOperation=ledgerOperation({
+  workflow:'.github/workflows/new-core-admin-actions.yml',
+  login:'pscale_api_llz7lfnin3rf',grantee:'lythaus_production_admin',
+  approvalScope:'GRANT SELECT (outcome, policy_version, decided_by) ON moderation.decisions',
+  checkSql:rereviewCheck,transactionSql:rereviewSql,recipient:verifyDecisionReads,label:'Admin re-review',
+});
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+  await (process.env.REQUESTED_PACKET===rereviewOperation.packet?rereviewOperation:operation).main();

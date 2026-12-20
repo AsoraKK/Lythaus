@@ -44,17 +44,19 @@ export const additions = [
   ...rights.flatMap(([table, op, cols]) => cols.split(' ').map(col => ['column', table+'.'+col, owner, group, op, false])),
 ];
 const after = waitlistDelta.concat(additions);
+export const decisionReads = ['outcome','policy_version','decided_by'];
+const rereview = decisionReads.map(name=>['column','moderation.decisions.'+name,owner,group,'SELECT',false]);
 const statements = [
   ...schemas.map(name => `GRANT USAGE ON SCHEMA ${name} TO ${group};`),
   ...rights.map(([table, op, cols]) => `GRANT ${op} (${cols.replaceAll(' ', ', ')}) ON ${table} TO ${group};`),
 ];
 const matches = rows => `(SELECT count(*)=${rows.length} AND jsonb_agg(item) @> '${JSON.stringify(rows)}'::jsonb FROM extra)`;
 
-export const effective = `SELECT count(*) AS checked, bool_and(allowed IS TRUE) AS granted,
+const effectiveRights = entries => `SELECT count(*) AS checked, bool_and(allowed IS TRUE) AS granted,
   bool_and(allowed IS FALSE) AS denied FROM (
     SELECT CASE WHEN item->>0='schema' THEN has_schema_privilege(r.oid,n.oid,'USAGE')
       ELSE has_column_privilege(r.oid,c.oid,a.attnum,item->>4) END AS allowed
-    FROM jsonb_array_elements('${JSON.stringify(additions)}'::jsonb) item
+    FROM jsonb_array_elements('${JSON.stringify(entries)}'::jsonb) item
     JOIN pg_roles r ON r.rolname='pscale_api_llz7lfnin3rf'
     LEFT JOIN pg_namespace n ON n.nspname=split_part(item->>1,'.',1)
     LEFT JOIN pg_class c ON c.relnamespace=n.oid AND c.relname=split_part(item->>1,'.',2)
@@ -62,7 +64,12 @@ export const effective = `SELECT count(*) AS checked, bool_and(allowed IS TRUE) 
       AND a.attnum>0 AND NOT a.attisdropped
   ) rights`;
 
-function stateSql(readOnly) {
+export const effective = effectiveRights(additions);
+export const rereviewEffective = effectiveRights(rereview);
+
+function stateSql(readOnly,revision=false) {
+  const before = revision ? after : waitlistDelta;
+  const delta = revision ? rereview : additions;
   return `${adminLedgerScope(readOnly,true)}, bounded AS (
     SELECT candidate FROM scope
     WHERE (SELECT count(*)=${namespaces.length} FROM pg_namespace WHERE nspname IN ('${namespaces.join("','")}')
@@ -80,13 +87,14 @@ function stateSql(readOnly) {
       AND split_part(name,'.',1) IN ('${namespaces.join("','")}','social','privacy'))
   )
 SELECT coalesce((SELECT CASE
-    WHEN denied AND ${matches(waitlistDelta)} THEN 'READY'
-    WHEN granted AND ${matches(after)} THEN 'VERIFIED'
-  END FROM bounded CROSS JOIN (${effective}) privileges WHERE checked=${additions.length}), 'STOP_DRIFT') AS state`;
+    WHEN denied AND ${matches(before)} THEN 'READY'
+    WHEN granted AND ${matches(before.concat(delta))} THEN 'VERIFIED'
+  END FROM bounded CROSS JOIN (${effectiveRights(delta)}) privileges WHERE checked=${delta.length}), 'STOP_DRIFT') AS state`;
 }
 
 export const checkSql = stateSql(true);
-export const transactionSql = `BEGIN ISOLATION LEVEL REPEATABLE READ READ WRITE;
+export const rereviewCheck = stateSql(true,true);
+const transaction = (revision,commands) => `BEGIN ISOLATION LEVEL REPEATABLE READ READ WRITE;
 SET LOCAL search_path=pg_catalog;
 SET LOCAL row_security=off;
 SET LOCAL lock_timeout='3s';
@@ -101,11 +109,11 @@ BEGIN
   LOCK TABLE ${tables.join(', ')} IN SHARE ROW EXCLUSIVE MODE;
   FOR phase IN 0..1 LOOP
     SELECT state INTO STRICT observed FROM (
-${stateSql(false)}
+${stateSql(false,revision)}
     ) snapshot;
     IF phase=0 THEN
       IF observed IS DISTINCT FROM 'READY' THEN RAISE EXCEPTION 'admin_actions_precondition'; END IF;
-      ${statements.join('\n      ')}
+      ${commands.join('\n      ')}
     ELSIF observed IS DISTINCT FROM 'VERIFIED' THEN
       RAISE EXCEPTION 'admin_actions_postcondition';
     END IF;
@@ -113,3 +121,7 @@ ${stateSql(false)}
 END
 $admin_actions$;
 COMMIT;`;
+export const transactionSql = transaction(false,statements);
+export const rereviewSql = transaction(true,[
+  'GRANT SELECT ('+decisionReads.join(', ')+') ON moderation.decisions TO '+group+';',
+]);

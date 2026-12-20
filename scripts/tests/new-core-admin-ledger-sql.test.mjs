@@ -8,6 +8,10 @@ import path from 'node:path';
 import test from 'node:test';
 import pg from 'pg';
 import {recordUserActivityId} from '../../apps/lythaus-admin-api/src/admin-activity.ts';
+import {reopenModerationCase} from '../../apps/lythaus-admin-api/src/moderation-rereview-runtime.ts';
+import {beforeDecisionReadDigest,permissionDigest} from '../recovery/native-integrity.mjs';
+import {rereviewOperation,verifyDecisionReads,packet as originalActions} from '../ci/new-core-admin-actions.mjs';
+import {decisionReads,rereviewCheck,rereviewSql} from '../ci/new-core-admin-actions-sql.mjs';
 import {verifyOwnerReadSession} from '../../apps/lythaus-admin-api/src/owner-check.ts';
 import { restrictedClient } from '../../packages/db/src/restricted-session.ts';
 import { compareAccess, connectionSnapshot } from '../ci/new-core-effective-access.mjs';
@@ -265,6 +269,32 @@ test('disposable PG17 rejects drift, rolls back on failed postcondition and acce
           try { await explain(sql); } catch (error) { throw Error(sql.slice(0,100),{cause:error}); }
         }
       }
+      assert.equal(originalActions,'a3b88cc03f0a8eee928e49f650275a14f99c9f2784a25e50655c4dcbe3e7fba1');
+      assert.equal(rereviewOperation.packet,'81adb9983779cb949da820320be91643670d04656df8dff26112b43a79d184ab');
+      const originalAcl=await permissionDigest(db);
+      const revisionQuery='SELECT id,outcome,policy_version,decided_by FROM moderation.decisions ORDER BY created_at DESC,id DESC LIMIT 1';
+      assert.equal(await check(db,rereviewCheck),'READY');
+      assert.equal(await verifyDecisionReads(admin,false,approved),'REREVIEW_DENIAL_VERIFIED');
+      await assert.rejects(explain(revisionQuery),{code:'42501'});
+      await reject(rereviewSql.replace('GRANT SELECT (outcome,','GRANT SELECT (public_label, outcome,'),/admin_actions_postcondition/);
+      assert.equal(await check(db,rereviewCheck),'READY');
+      assert.equal(await rereviewOperation.grant(db,async()=>{}),'GRANT_SUBMITTED');
+      assert.equal(await check(db,rereviewCheck),'VERIFIED');
+      assert.equal(await verifyDecisionReads(admin,true,approved),'REREVIEW_VERIFIED');
+      await reject(rereviewSql,/admin_actions_precondition/);
+      assert.notEqual(await permissionDigest(db),originalAcl);
+      assert.equal(await beforeDecisionReadDigest(db),originalAcl);
+      await db.query('GRANT SELECT (public_label) ON moderation.decisions TO '+group);
+      assert.notEqual(await beforeDecisionReadDigest(db),originalAcl);
+      assert.equal(await check(db,rereviewCheck),'STOP_DRIFT');
+      await db.query('REVOKE SELECT (public_label) ON moderation.decisions FROM '+group);
+      for (const name of decisionReads) {
+        await db.query('REVOKE SELECT ('+name+') ON moderation.decisions FROM '+group);
+        await assert.rejects(explain(revisionQuery),{code:'42501'});
+        await assert.rejects(beforeDecisionReadDigest(db),/native_decision_/);
+        await db.query('GRANT SELECT ('+name+') ON moderation.decisions TO '+group);
+      }
+      await explain(revisionQuery);
       const ids = Array.from({length:10},(_,i)=>'01940000-0000-7000-8000-00000000000'+i);
       const [user,actor,caseId,post,event,appeal,activityId,decision,adjudication,audit]=ids;
       await root.query('INSERT INTO identity.users (id,display_name) VALUES ($1,$3),($2,$4)',[user,actor,'Example','Reviewer']);
@@ -306,6 +336,30 @@ test('disposable PG17 rejects drift, rolls back on failed postcondition and acce
       await assert.rejects(admin.query('SELECT final_decision FROM moderation.appeal_outcomes'),{code:'42501'});
       await assert.rejects(admin.query('UPDATE system.audit_events SET action=NULL'),{code:'42501'});
       await assert.rejects(admin.query('DELETE FROM system.audit_events'),{code:'42501'});
+      await root.query(`INSERT INTO content.posts(id,author_id,body,declared_creation_mode,geo_scope,moderation_state,visibility,moderation_source_event_id)
+        VALUES ($1,$2,'Fixture','human','none','blocked','public',$3)`,[post,user,event]);
+      const {rows:[stamp]}=await root.query(`SELECT to_char(resolved_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS ts
+        FROM moderation.cases WHERE id=$1`,[caseId]);
+      const reopen=()=>reopenModerationCase(admin,caseId,{userId:actor,role:'administrator'},audit,{
+        expectedCaseState:'resolved',expectedRevision:{resolvedAt:stamp.ts,sourceEventId:event,decisionId:decision},reasonCode:'REREVIEW_REQUEST'});
+      await admin.query('BEGIN');
+      await admin.query(`INSERT INTO system.audit_events (id,actor_id,action,target_type,target_id,correlation_id)
+        VALUES ($1,$2,'moderation.case.reopened','moderation_case',$3,$4)`,[decision,actor,caseId,audit]);
+      await assert.rejects(reopen(),/moderation_case_revision_conflict/);
+      await admin.query('ROLLBACK');
+      assert.equal((await root.query('SELECT state FROM moderation.cases WHERE id=$1',[caseId])).rows[0].state,'resolved');
+      await admin.query('BEGIN');
+      const reopened=await reopen();
+      assert.equal(reopened.state,'open');
+      await admin.query('COMMIT');
+      const {rows:[appended]}=await root.query('SELECT metadata FROM system.audit_events WHERE id=$1',[reopened.reviewCycleId]);
+      assert.equal(appended.metadata.previousDecisionActorId,actor);
+      assert.equal(appended.metadata.previousDecisionOutcome,'block');
+      assert.equal(appended.metadata.previousDecisionPolicyVersion,'v1');
+      await admin.query('BEGIN');
+      await assert.rejects(reopen(),/moderation_case_state_conflict/);
+      await admin.query('ROLLBACK');
+      await root.query('DELETE FROM content.posts WHERE id=$1',[post]);
       const extra = [];
       await recordUserActivityId({query:async (sql,args)=>{
         queries.push(sql);

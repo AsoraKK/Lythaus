@@ -6,8 +6,10 @@ export async function verifyOwnerBrowser({app,w,appAssertion,valid,email,replace
   const replies=[];
   const {chromium}=await import('playwright');
   const browser=await chromium.launch({executablePath:process.env.OWNER_TEST_CHROMIUM||undefined,args:['--host-resolver-rules=MAP * ~NOTFOUND','--disable-background-networking']});
+  const failures=[];
+  let ctx;
   try{
-    const ctx=await browser.newContext({serviceWorkers:'block',viewport:{width:430,height:860}});
+    ctx=await browser.newContext({serviceWorkers:'block',viewport:{width:430,height:860}});
     await ctx.route('**/*',async route=>{
       const request=route.request(),u=new URL(request.url());
       const isApp=u.origin==='https://app.lythaus.co',isAdmin=u.origin==='https://admin.lythaus.co';
@@ -16,11 +18,18 @@ export async function verifyOwnerBrowser({app,w,appAssertion,valid,email,replace
         const headers=await request.allHeaders();
         for(const key of Object.keys(headers))if(/^(content-length|accept-encoding|connection|host|:)/.test(key))delete headers[key];
         headers['cf-access-jwt-assertion']=isApp?appAssertion:valid;
-        const res=await (isApp?app:w).fetch(u.href,{headers,method:request.method(),body:request.postDataBuffer()??undefined});
-        replies.push([u.pathname,res.status]);
-        const outgoing=Object.fromEntries(res.headers);
-        delete outgoing['content-encoding'];delete outgoing['content-length'];
-        return route.fulfill({status:res.status,headers:outgoing,body:Buffer.from(await res.arrayBuffer())});
+        try {
+          const res=await (isApp?app:w).fetch(u.href,{headers,method:request.method(),body:request.postDataBuffer()??undefined});
+          const outgoing=Object.fromEntries(res.headers);
+          delete outgoing['content-encoding'];delete outgoing['content-length'];
+          await route.fulfill({status:res.status,headers:outgoing,body:Buffer.from(await res.arrayBuffer())});
+          replies.push([u.pathname,res.status]);
+          return;
+        } catch(error) {
+          const code=error.cause?.code;
+          failures.push([u.pathname.split('/').slice(0,4).join('/'),/^[A-Z_]{3,30}$/.test(code)?code:'browser_dispatch']);
+          return route.abort().catch(()=>{});
+        }
       }
       const base=path.resolve(isApp?'build/owner-web':'apps/control-panel/dist');
       let file=path.resolve(base,'.'+decodeURIComponent(u.pathname));
@@ -54,13 +63,23 @@ export async function verifyOwnerBrowser({app,w,appAssertion,valid,email,replace
     await enter(page.getByRole('textbox',{name:'Email',exact:true}),email);
     const pw=page.locator('input[type=password]');
     await enter(pw,replacement);
+    const loaded=path=>page.waitForResponse(r=>new URL(r.url()).pathname==='/api/'+path && r.status()===200);
+    const firstFeed=loaded('feed/discover');
     await pw.press('Enter');
     await page.getByRole('button',{name:'Menu',exact:true}).waitFor();
+    await firstFeed;
     assert.ok((await ctx.cookies('https://app.lythaus.co')).some(c=>c.name==='__Host-lythaus_refresh'&&c.httpOnly&&c.secure&&c.sameSite==='Strict'));
+    const restored=Promise.all([loaded('auth/refresh'),loaded('auth/userinfo'),loaded('feed/discover')]);
     await page.reload();
     await semantics();
     await page.getByRole('button',{name:'Menu',exact:true}).waitFor();
+    await restored;
     for(const url of ['auth/email','auth/refresh','auth/userinfo','feed/discover'])
       assert.ok(replies.some(([path,status])=>path==='/api/'+url && status===200),url);
-  }finally{await browser.close();}
+  }finally{
+    try {
+      await ctx?.unrouteAll({behavior:'wait'});
+      assert.deepEqual(failures,[]);
+    } finally {await browser.close();}
+  }
 }

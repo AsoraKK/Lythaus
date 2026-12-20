@@ -11,6 +11,7 @@ import { MAX_OWNER_RECOVERY_EXCEPTION_MS } from './owner-recovery-exception.mjs'
 import { reviewedPacket } from './new-core-review-evidence.mjs';
 import { reviewInline,inlineDigest } from './new-core-inline-review.mjs';
 import { accessEvidence } from './lythaus-new-core-isolation-review.mjs';
+import { rereviewOperation } from './new-core-admin-actions.mjs';
 
 const control='26cbc53f985a2d76a2d73099419a8ee1c5578350';
 const original='dcff1081799a5534cdbea9e46b462e4cad5dd3b5c60e5bae64fdeb03060037d4';
@@ -85,7 +86,12 @@ export function verifySuccessor(history,branch,b,marker,now,until) {
     && time(r.completed)<=time(marker.snapshotAt) && time(marker.snapshotAt)<=now
     && now<until && until<time(r.expires) && until<=time(r.started)+8*hour
     && until<=time(history.verifiedAt)+MAX_OWNER_RECOVERY_EXCEPTION_MS,'window');
-  compare(history.marker,marker,true);
+  if(history.decisionRead) {
+    check(hash(history.decisionRead.acl) && marker.facts.acl===history.decisionRead.acl
+      && history.marker.facts.acl!==marker.facts.acl
+      && marker.facts.beforeDecisionRead===history.marker.facts.acl,'unreviewed_permissions');
+    compare({...history.marker,facts:{...history.marker.facts,acl:history.decisionRead.acl}},marker,true);
+  } else compare(history.marker,marker,true);
   return {restoredId:history.restoredId,successorId:r.id,successorRestored:false,
     expiresAt:r.expires,migrationDigest:marker.facts.migrations,markerDigest:digest(marker)};
 }
@@ -292,6 +298,14 @@ export async function reviewOnly({plan,review,files,evidence,retention,projectio
   check(Number.isSafeInteger(plan.restrictedStageRunId) && plan.restrictedStageRunId>0
     && ![history.run,stageRun,plan.releaseRunId,plan.auditRunId].includes(plan.restrictedStageRunId),'restricted_run');
   const stage=await verified(plan.restrictedStageRunId,plan.sha,'new-core-private-stage');
+  const decisionId=plan.decisionReadRunId;
+  check(Number.isSafeInteger(decisionId) && decisionId>0 && hash(plan.currentAcl)
+    && plan.decisionReadPacket===rereviewOperation.packet
+    && ![history.run,stageRun,plan.releaseRunId,plan.auditRunId,plan.restrictedStageRunId,plan.accessRotationRunId].includes(decisionId),
+    'decision_authority');
+  const grant=await verified(decisionId,plan.sha,'new-core-admin-actions',rereviewOperation.statement(plan.sha,decisionId));
+  check(time(grant.created_at)>time(history.verifiedAt) && time(grant.updated_at)<=time(stage.created_at),'decision_time');
+  history.decisionRead={acl:plan.currentAcl,run:decisionId};
   const rotationId=plan.accessRotationRunId;
   check(Number.isSafeInteger(rotationId) && rotationId>0
     && ![history.run,stageRun,plan.releaseRunId,plan.auditRunId,plan.restrictedStageRunId].includes(rotationId)
@@ -330,16 +344,16 @@ export async function reviewOnly({plan,review,files,evidence,retention,projectio
   const checkpoint=()=>readNewCoreCheckpoint(env.PLANETSCALE_API_TOKEN,plan.successorId);
   const first=await checkpoint();
   await database(env.ADMIN_DATABASE_URL);
-  const marker=await measure(env.LEDGER_DATABASE_URL,main,'lythaus_migrations');
+  const marker=await measure(env.LEDGER_DATABASE_URL,main,'lythaus_migrations',true);
   verifySuccessor(history,first.branch,first.backup,marker,Date.now(),end);
   check(same(access,await fence()) && (await read('/git/ref/heads/main')).object.sha===plan.sha,'drift');
   const {branch,backup}=await checkpoint();
   await database(env.ADMIN_DATABASE_URL);
-  const finalMarker=await measure(env.LEDGER_DATABASE_URL,main,'lythaus_migrations');
+  const finalMarker=await measure(env.LEDGER_DATABASE_URL,main,'lythaus_migrations',true);
   const auditThrough=new Date().toISOString();
   await auditChanges(env,auditThrough,{digest:plan.stageAuditDigest,start:time(stage.created_at),end:time(stage.updated_at),rotation});
   const result=verifyFinalMeasurement(history,branch,backup,marker,finalMarker,Date.now(),end);
-  return {...result,predecessors,candidates,status:'REVIEW_ONLY',activationAuthorized:false,
+  return {...result,predecessors,candidates,decisionRead:history.decisionRead,status:'REVIEW_ONLY',activationAuthorized:false,
     independentRecovery:'OUTSTANDING',rotationVerified:false,fenceCheckedThrough:auditThrough};
 }
 

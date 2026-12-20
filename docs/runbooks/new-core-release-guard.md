@@ -44,6 +44,25 @@ admission and leave activation locked.
 
 ### Fenced placement
 
+On the approved disposable schema the re-review audit needed three reads on
+`moderation.decisions`. The protected Admin actions workflow selects the
+additional packet only by its exact digest
+`81adb9983779cb949da820320be91643670d04656df8dff26112b43a79d184ab`.
+It requires separate production review for SELECT of outcome, policy_version
+and decided_by only. It verifies all three denials before applying anything,
+requires the exact preceding grants and checks effective rights afterward.
+Stop on partial rights or additional privileges. The handler uses the default
+audit timestamp and refuses an out-of-order review cycle.
+
+Use the approved first-attempt run as `decisionReadRunId` and include
+`decisionReadPacket` in the release plan. Stage after that run. Bind the
+observed full `currentAcl` to the plan. In the same read-only snapshot,
+independently reproduce the original permission digest by reversing only the
+three reviewed column reads in memory, checking the exact grantor, recipient,
+grant options and effective rights. Both digests must match. Every other
+recovery comparison stays exact. A restore of an earlier checkpoint would
+need a separate reviewed replay of the permission change before use.
+
 Use the canonical production release mode `owner_testing_fenced` only for the
 four reviewed versions. Keep all other modes on the existing release guard.
 The record must bind `action` to `FENCED_PLACEMENT_ONLY`, the five exact
