@@ -2,6 +2,7 @@ import type { Client } from 'pg';
 import type { HyperdriveBinding } from './index.ts';
 
 export interface OwnerWindow {
+  readonly readOnly?: boolean;
   readonly role: string;
   readonly cutoff: number;
   readonly signal: AbortSignal;
@@ -41,6 +42,7 @@ const acquire = "SELECT pg_catalog.pg_try_advisory_xact_lock(171022, $1) AS admi
 
 export async function restrictedClient(client: Client, scope: OwnerWindow) {
   checkDeadline(scope);
+  if (scope.readOnly) await client.query('SET TRANSACTION READ ONLY');
   await client.query("SET LOCAL transaction_timeout = '4s'");
   await client.query("SET LOCAL statement_timeout = '2500ms'");
   await client.query("SET LOCAL lock_timeout = '500ms'");

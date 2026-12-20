@@ -18,8 +18,9 @@ With `PG_STAGE2_BIN` set to local PostgreSQL 17 binaries and
 `node --experimental-strip-types --test scripts/tests/new-core-admin-ledger-sql.test.mjs`.
 The fixture uses ephemeral identities, a loopback database and local Workerd.
 It intercepts Access signing-key lookup, password screening, Turnstile and
-outbound email. It exercises Public, Admin and Jobs, including registration,
-replay rejection, refresh, logout, retention settings, comment replay denial
+outbound email. It exercises Public, Admin, Jobs and the dedicated coordinator,
+including registration, replay rejection, refresh, password reset, old-session
+and old-password denial, logout, retention settings, comment replay denial
 and emergency closure. A separate synthetic published post tests interactions.
 New submissions stay withheld under the existing authorship rules.
 This does not verify a detector, real mail, external credentials or live SQL.
@@ -31,6 +32,24 @@ the same signed human assertion, audience and epoch in the Runtime service.
 Only activity fields and aggregate verification and delivery metrics cross
 that boundary. No credential rows, session data or new grants are required.
 The administrator continues to be denied owner-role-only operations.
+
+The restricted coordinator uses a read-only PostgreSQL transaction even for
+an expired run summary. It receives no mailbox addresses. Public and Admin
+receive no readiness token. The staging job compares a fresh primary marker
+with the projection of the accepted native receipt. It reports changes to data,
+sequences, grants, checksums, schema, writes, boot or statistics reset. The
+projection excludes snapshot time and WAL position. A match alone cannot
+establish uninterrupted writer exclusion. Reconcile any differences before
+admission and leave activation locked.
+
+For a fenced placement readback, run
+`node --experimental-strip-types scripts/ci/new-core-owner-placement.mjs PLAN.json`
+in the protected environment. It uses the provider's deployment list,
+physical Worker identities, both immutable version APIs and the reviewed
+module, setting and binding digests. It demands one 100% selection per
+service and the same deployment on a second read. Its receipt still reports
+the predecessor Admin service and pending route cutover. It cannot authorize
+serving, claim retirement, or change ingress.
 
 Build Flutter with the pinned SDK and locked packages using
 `flutter build web --release --no-pub --dart-define=ENVIRONMENT=production --dart-define=RESTRICTED_OWNER=true --dart-define=API_BASE_URL=https://app.lythaus.co/api --dart-define=AUTH_URL=https://app.lythaus.co/api`.
@@ -192,12 +211,47 @@ It can change unrelated policies and provisioning. Require protected review
 of the exact token, scope and consumers, validation of the replacement,
 and denial of its predecessor after the overlap before crediting rotation.
 
-The restricted handler currently admits only signed owner GET requests for
+### In-place Access secret replacement
+
+Run the narrow mode of `cloudflare-rotate-lythaus-access-credentials.yml` on
+protected main. Leave `rotate` false. The operator passes the repository
+Actions public key as `repository_seal_key` in the format `key_id:key`. The
+protected job verifies its SHA-256 pin before making changes. Stop on drift.
+Review the two Admin applications, all other app references, saved policies,
+groups, current client ID, predecessor revision 20 and the writer fence.
+The production reviewer enters `Replace Access secret RUN_ID MAIN_SHA` with
+the exact dispatch identifiers. The old credential expires immediately.
+There is no change to Access rules, SCIM, the subject key or administrator.
+
+The protected runner seals the replacement directly to GitHub's repository
+public key. Only the sealed GitHub API request is retained as a one-day
+Actions artifact. Treat the artifact as public ciphertext. No plaintext goes
+to GitHub artifacts or the operator. The local operator uses the existing
+repository admin session to run
+`node --experimental-strip-types scripts/ci/new-core-access-install.mjs --install-reviewed RUN_ID MAIN_SHA`.
+The installer matches the first-attempt review, current main, repository
+key, archive digest and original secret timestamp. It updates only the
+repository secret `CF_ACCESS_CLIENT_SECRET`. Confirm the replacement with
+the challenge in a fresh protected process. An installation check alone
+cannot verify service authentication. Check positive service access and
+predecessor invalidation separately, preserving denial on human endpoints.
+
+If rotation or installation is uncertain, hold traffic. Read token revision,
+prior expiry, run result and secret metadata before taking action. Never retry
+a completed replacement or restore an exposed credential. The restricted plan
+binds `accessRotationRunId`, `accessInstallationChallenge` and
+`accessRotationDigest` (SHA-256 of compact JSON containing the audit event
+ID, exact provider timestamp and service UUID in that order). Only that one
+successful POST to the pinned rotation resource may accompany the two groups
+of four uploads. All other provider writes still require reconciliation.
+
+### Historical read-only scope
+
+The original restricted handler admitted only signed owner GET requests for
 Admin health and moderation cases. It checks the enrolled subject and gives the
 handler only the two database bindings and identity configuration. It rejects
-all mutation, delivery, RPC and background paths. The normal application
-staging workflow **does not produce a restricted release**. Keep its output at
-zero weight. A future reviewed integration must deliver the approved version
+all mutation, delivery, RPC and background paths. Its prior uploads cannot
+serve the restricted application. Keep them at zero weight. Deployment must deliver the approved version
 set from a trusted source after assignment, prove all direct entry points deny
 bypass, preserve the enrolled Admin Worker through routing, and govern real
 transactions and outbound effects through completion. Never supply policy

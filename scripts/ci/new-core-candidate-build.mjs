@@ -38,12 +38,23 @@ if (process.argv.includes('--check')) {
   for (const [i,v] of data.entries()) {
     const wrong=i===1?v.bindings.filter(b=>b.name!=='OWNER_PIN'):[...v.bindings,{name:'OWNER_PIN',type:'secret_text'}];
     throws(()=>verifyVersionCredentials(Object.keys(mapping)[i],wrong,{exactSecrets:true,ownerApplication:true}),/credential/);
+    const disallowed=['DATABASE_READINESS_TOKEN','DATABASE_READINESS_TOKEN','PII_ENCRYPTION_KEY_V1','AUTH_ACCEPTANCE_EMAIL_BASE'][i];
+    throws(()=>verifyVersionCredentials(Object.keys(mapping)[i],[...v.bindings,{name:disallowed,type:'secret_text'}],
+      {exactSecrets:true,ownerApplication:true}),/credential/);
   }
   const versions=Object.fromEntries(restrictedServices.map((key,i)=>[key,data[i].id]));
   const candidates=data.map((v,i)=>({id:v.id,workerId:items[i].p.id,settings:stagedSettings(v),
     module:createHash('sha256').update(Buffer.from(v.modules[0].content_base64,'base64')).digest('hex')}));
   await verifyRestrictedSet(async key=>data[Number(key.at(-1))],
     {application:true,sha,ownerPin,versions,candidates,restrictedStageRunId:123});
+  const {bindingsFor}=await import('./new-core-owner-placement.mjs');
+  for(const [i,v] of data.entries()) {
+    const name=Object.keys(mapping)[i];
+    const verify=list=>bindingsFor(name,{id:v.id,resources:{bindings:list}},v.id);
+    verify(v.bindings);
+    throws(()=>verify(v.bindings.filter(b=>b.type!=='hyperdrive')),/database/);
+    throws(()=>verify([...v.bindings,{name:'PGHOST',type:'plain_text'}]),/database/);
+  }
 }
 if (!process.argv.includes('--check')) writeFileSync('node_modules/.restricted-candidates.json',bytes,{flag:'wx',mode:0o600});
 console.log('Reviewed bundle SHA256 '+createHash('sha256').update(bytes).digest('hex'));

@@ -87,6 +87,11 @@ test('disposable PG17 rejects drift, rolls back on failed postcondition and acce
         let enabled=true;
         const scope={signal:abort.signal,cutoff:Date.now()+60000,role:login,current:async()=>enabled};
         await admin.query('BEGIN');
+        const observer=await restrictedClient(admin,{...scope,readOnly:true});
+        assert.equal((await observer.view.query("SELECT current_setting('transaction_read_only') AS ro")).rows[0].ro,'on');
+        await observer.beforeCommit();
+        await admin.query('ROLLBACK');
+        await admin.query('BEGIN');
         const guarded=await restrictedClient(admin,scope);
         await guarded.view.query('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');
         await guarded.view.query('SELECT 1');
