@@ -26,6 +26,33 @@ retiring secrets. The repository test checks their dispatch-only shape.
 It cannot establish live enablement. The disposable CI cluster name is a
 fixture and must never supply a production branch ID.
 
+## Credential checks before owner testing
+
+The coordinator reads [queue metadata](https://developers.cloudflare.com/api/queues/methods/list/)
+and [event subscriptions](https://developers.cloudflare.com/api/queues/subscriptions/methods/list/).
+For a managed coordinator, use a dedicated account token restricted to
+`Queues Metadata Read` on the existing Lythaus account only. Verify the
+policy and account in Cloudflare. Transfer the one-time value directly into
+the protected production environment as `CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN`.
+Keep the deployment token separate. Never include either value in a command,
+message, artifact or log. Stop if the exact permission is unavailable.
+
+The protected deployment resolves the actual version IDs and runs
+`node scripts/ci/new-core-release-guard.mjs resolved` before staging or
+resuming acceptance. The guard checks the managed credential names, types,
+Worker scope and database bindings on each immutable version. An ordinary
+owner deployment must still defer the coordinator. Both test mailboxes
+belong only on a managed coordinator. Verify provider independence during
+mail acceptance. Remove obsolete public mail and login credentials from
+replacement versions. Preserve the enrolled Admin subject key and closed
+enrollment. Supply the same fresh field key to Public and Admin using the
+separately approved rotation procedure. No other Worker receives that key.
+
+A binding name cannot establish a token's permissions, prove secret rotation
+or prove key equality. Require scoped provider readback, application round
+trips and revocation evidence before attesting completion. Keep the source
+isolated and the credential completion variable false until then.
+
 Staging, release checks and the production account audit derive the destination
 identity from the approved 22-migration prefix and the six reviewed coordinator
 views. Keep the migration-only inventory of 103 relations separate. The

@@ -3,6 +3,9 @@ import test from 'node:test';
 import { ACCEPTANCE_STATE_KEY, BOOTSTRAP_LEDGER_COUNT_SQL, TRANSACTIONAL_EMAIL_KEY, assertBootstrapLedgerPreconditions, buildScopedSecretPayloads, classifyScopedKeyBindings } from '../ci/prepare-scoped-worker-secrets.mjs';
 import { verifyScopedWorkerSecretBindings } from '../ci/verify-scoped-worker-secret-bindings.mjs';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 
 const empty = () => new Set();
 
@@ -62,6 +65,29 @@ test('bootstrap ledger query uses only non-null aggregate-safe columns', () => {
   assert.doesNotMatch(BOOTSTRAP_LEDGER_COUNT_SQL, /count\(\*\)/);
 });
 
+test('bootstrap refuses an unpinned verifier before connecting or emitting a credential', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lythaus-scoped-'));
+  const inventory = path.join(dir, 'empty.json');
+  t.after(() => {
+    fs.unlinkSync(inventory);
+    fs.rmdirSync(dir);
+  });
+  fs.writeFileSync(inventory, '[]');
+  const target = new URL('postgresql://unapproved.invalid/postgres?sslmode=verify-full');
+  target.username = 'lythaus_verifier.xwkb9quljkzd';
+  target.password = 'synthetic-private-marker';
+  const result = spawnSync(process.execPath, ['scripts/ci/prepare-scoped-worker-secrets.mjs'], {
+    encoding: 'utf8', timeout: 8000,
+    env: { PUBLIC_SECRET_INVENTORY_FILE: inventory, JOBS_SECRET_INVENTORY_FILE: inventory,
+      COORDINATOR_SECRET_INVENTORY_FILE: inventory, PLANETSCALE_SCHEMA_READ_DATABASE_URL: target.toString() },
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /requires the pinned verifier/);
+  assert.doesNotMatch(result.stderr, /synthetic-private-marker|unapproved\.invalid|postgresql:\/\//);
+  assert.equal(result.stdout, '');
+  assert.deepEqual(fs.readdirSync(dir), ['empty.json']);
+});
+
 test('post-upload inventory proves least-privilege worker secret boundaries by name only', () => {
   const publicNames = new Set(['AUTH_PASSWORD_PEPPER_V1', 'JWT_PRIVATE_KEY', 'JWT_KEY_ID', 'JWT_PUBLIC_JWKS', 'PII_ENCRYPTION_KEY_V1', 'PII_HMAC_KEY_V1', TRANSACTIONAL_EMAIL_KEY]);
   const adminNames = new Set(['ACCESS_SUBJECT_HMAC_KEY', 'PII_ENCRYPTION_KEY_V1']);
@@ -102,7 +128,23 @@ test('lifecycle observer credentials are coordinator-only and optional for runti
   const workflow = fs.readFileSync('.github/workflows/native-workers-deploy.yml', 'utf8');
   assert.match(workflow, /AUTH_ACCEPTANCE_EMAIL_BASE: \$\{\{ \(inputs\.owner_testing_deployment != true \|\| inputs\.owner_testing_subject_diagnostic == true\) && contains\(steps\.release_plan\.outputs\.changed_components_json, '\"coordinator\"'\) && secrets\.CODEX_TEST_EMAIL/);
   assert.match(workflow, /AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE: \$\{\{ \(inputs\.owner_testing_deployment != true \|\| inputs\.owner_testing_subject_diagnostic == true\) && contains\(steps\.release_plan\.outputs\.changed_components_json, '\"coordinator\"'\) && secrets\.CODEX_TEST_SECONDARY_EMAIL/);
-  assert.match(workflow, /CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN: \$\{\{ \(inputs\.owner_testing_deployment != true \|\| inputs\.owner_testing_subject_diagnostic == true\) && contains\(steps\.release_plan\.outputs\.changed_components_json, '\"coordinator\"'\) && secrets\.CLOUDFLARE_API_TOKEN/);
+  assert.match(workflow, /CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN: \$\{\{ \(inputs\.owner_testing_deployment != true \|\| inputs\.owner_testing_subject_diagnostic == true\) && contains\(steps\.release_plan\.outputs\.changed_components_json, '\"coordinator\"'\) && secrets\.CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN/);
+  assert.doesNotMatch(workflow, /CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN:.*secrets\.CLOUDFLARE_API_TOKEN/);
+  assert.match(workflow, /test "\$CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN" != "\$CLOUDFLARE_API_TOKEN"/);
+  assert.match(workflow, /DATABASE_READINESS_TOKEN: env\.DATABASE_READINESS_TOKEN/);
+  assert.doesNotMatch(workflow, /--arg \w+ "\$DATABASE_READINESS_TOKEN"/);
+});
+
+test('shared credentials, reused deployment authority and duplicate mailboxes fail before any upload', () => {
+  const options = {
+    base: {}, coordinatorManaged: true, lifecycleReadToken: 'observer', deploymentToken: 'deploy',
+    acceptanceEmailBase: 'first@example.invalid', acceptanceSecondaryEmailBase: 'second@example.invalid',
+  };
+  assert.throws(() => buildScopedSecretPayloads({ ...options, lifecycleReadToken: 'deploy' }), /separate lifecycle/);
+  assert.throws(() => buildScopedSecretPayloads({ ...options, lifecycleReadToken: ' ' }), /separate lifecycle/);
+  assert.throws(() => buildScopedSecretPayloads({ ...options, acceptanceSecondaryEmailBase: ' FIRST@example.invalid ' }), /distinct acceptance/);
+  assert.throws(() => buildScopedSecretPayloads({ ...options, base: { CLOUDFLARE_API_TOKEN: 'deploy' } }), /unexpected shared/);
+  assert.throws(() => buildScopedSecretPayloads({ ...options, turnstile: { PII_HMAC_KEY_V1: 'private' } }), /unexpected shared/);
 });
 
 test('acceptance resume evidence requires preserved scoped keys and excludes values', () => {

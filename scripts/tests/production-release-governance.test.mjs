@@ -258,7 +258,8 @@ test('canonical release creates or resumes the Keeper-bound exact candidate', ()
   const productionWorkflow = readFileSync('.github/workflows/production-release.yml', 'utf8');
   assert.match(workersWorkflow, /acceptance_run_id/);
   assert.match(workersWorkflow, /AUTH_ACCEPTANCE_KEEPER_URL/);
-  assert.match(workersWorkflow, /CLOUDFLARE_ACCOUNT_ID: \$cloudflare_account_id/);
+  assert.match(workersWorkflow, /CLOUDFLARE_ACCOUNT_ID: env\.CLOUDFLARE_ACCOUNT_ID/);
+  assert.doesNotMatch(workersWorkflow, /--arg \w+ "\$(?:CLOUDFLARE_ACCOUNT_ID|DATABASE_READINESS_TOKEN)"/);
   assert.match(workersWorkflow, /AUTH_ACCEPTANCE_PENDING=true/);
   assert.match(workersWorkflow, /production-auth-acceptance\/observer/);
   assert.match(workersWorkflow, /Existing acceptance run lacks exact candidate dependency provenance; creating a fresh run/);
