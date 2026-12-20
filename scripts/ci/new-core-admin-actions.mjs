@@ -1,7 +1,7 @@
 import { pathToFileURL } from 'node:url';
 import { ledgerOperation } from './new-core-ledger-operation.mjs';
 import { recipient as verifyWaitlist } from './new-core-admin-waitlist.mjs';
-import { additions, checkSql, effective, transactionSql, rereviewCheck, rereviewEffective, rereviewSql } from './new-core-admin-actions-sql.mjs';
+import { additions, checkSql, effective, transactionSql, rereviewCheck, rereviewEffective, rereviewSql, ledgerReadCheck } from './new-core-admin-actions-sql.mjs';
 
 const operation = ledgerOperation({
   workflow: '.github/workflows/new-core-admin-actions.yml',
@@ -61,6 +61,8 @@ export async function verifyDecisionReads(client,after,expected) {
   try {
     const {rows}=await client.query(rereviewEffective);
     if(rows.length!==1 || Number(rows[0].checked)!==3 || !rows[0][after?'granted':'denied']) throw Error('identity_or_acl');
+    const {rows:[ledger]}=await client.query(ledgerReadCheck);
+    if(Number(ledger.cols)!==12 || ledger[after?'granted':'denied']!==true) throw Error('identity_or_acl');
     const {rows:[safety]}=await client.query(`SELECT
       NOT has_any_column_privilege('moderation.decisions','UPDATE,SELECT WITH GRANT OPTION')
       AND NOT has_table_privilege('moderation.decisions','SELECT,DELETE,TRUNCATE')
@@ -76,7 +78,7 @@ export async function verifyDecisionReads(client,after,expected) {
 export const rereviewOperation=ledgerOperation({
   workflow:'.github/workflows/new-core-admin-actions.yml',
   login:'pscale_api_llz7lfnin3rf',grantee:'lythaus_production_admin',
-  approvalScope:'GRANT SELECT (outcome, policy_version, decided_by) ON moderation.decisions',
+  approvalScope:'read packet for 12 trust.reputation_events columns TO lythaus_runtime and 3 moderation.decisions columns',
   checkSql:rereviewCheck,transactionSql:rereviewSql,recipient:verifyDecisionReads,label:'Admin re-review',
 });
 

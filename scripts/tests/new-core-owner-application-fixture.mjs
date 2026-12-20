@@ -45,7 +45,6 @@ export async function runApplicationFixture({root,port,password,principal,login}
       DB_PRIVACY_FRESH:'postgresql://pscale_api_vh7k6gc2ep8n:'+password+'@127.0.0.1:'+port+'/postgres'},
     bindings:{...config.vars,WORKER_VERSION:{tag:sha,id:versions.admin},ACCESS_TEAM_DOMAIN:team,ACCESS_JWKS_URL:jwks,
       ACCESS_AUDIENCES:h+','+'e'.repeat(64),PII_ENCRYPTION_KEY_V1:randomBytes(32).toString('base64'),ACCESS_SUBJECT_HMAC_KEY:key,OWNER_PIN:JSON.stringify(pins)}};
-  await root.query("CREATE ROLE pscale_api_ewk14m4mlqyx LOGIN PASSWORD '"+password+"';");
   adminWorker.serviceBindings={OWNER_REPORTS:{name:'public',entrypoint:'OwnerReports'}};
   const {freshKeys}=await import('../ci/new-core-candidates.mjs');
   const {restrictedSecrets}=await import('../ci/verify-scoped-worker-secret-bindings.mjs');
@@ -130,6 +129,7 @@ export async function runApplicationFixture({root,port,password,principal,login}
         await call(200,'feed',null,bearer);
         await call(200,'users/me/posts',null,bearer);
         await call(200,'reputation/me',null,bearer);
+        await call(200,'reputation/me/ledger',null,bearer);
         await call(200,'privacy/requests',null,bearer);
         await call(200,'notifications',null,bearer);
         await call(200,'subscription/status',null,bearer);
@@ -145,6 +145,14 @@ export async function runApplicationFixture({root,port,password,principal,login}
         await call(400,pending+'/reactions',{reactionType:'like'},bearer);
         const second='01940000-0000-7000-8000-100000000001';
         await root.query("INSERT INTO identity.users(id,status) VALUES ($1,'active')",[second]);
+        const subject=JSON.parse(Buffer.from(signed.data.accessToken.split('.')[1],'base64url').toString()).sub;
+        assert.match(subject,/^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+        const own=crypto.randomUUID(), foreign=crypto.randomUUID();
+        await root.query(`INSERT INTO trust.reputation_events(id,subject_user_id,event_type,policy_version,points_delta,impact)
+          VALUES ($1,$2,'fixture','v1',0,0),($3,$4,'fixture','v1',0,0)`,[own,subject,foreign,second]);
+        const ledger=await call(200,'reputation/me/ledger',null,bearer);
+        assert.ok(ledger.data.items.some(item=>item.id===own));
+        assert.ok(!JSON.stringify(ledger.data).includes(foreign));
         const {rows:[approved]}=await root.query(`
           INSERT INTO content.posts(id,author_id,body,declared_creation_mode,geo_scope,moderation_state,visibility,published_at)
           VALUES ($1,$2,'Local interaction fixture','human','none','allowed','public',now())

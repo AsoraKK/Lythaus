@@ -44,13 +44,25 @@ admission and leave activation locked.
 
 ### Fenced placement
 
-On the approved disposable schema the re-review audit needed three reads on
-`moderation.decisions`. The protected Admin actions workflow selects the
-additional packet only by its exact digest
-`81adb9983779cb949da820320be91643670d04656df8dff26112b43a79d184ab`.
-It requires separate production review for SELECT of outcome, policy_version
-and decided_by only. It verifies all three denials before applying anything,
-requires the exact preceding grants and checks effective rights afterward.
+At 22:34 UTC on 20 December the New-Core primary confirmed zero of three
+selected Admin decision reads and zero of twelve Runtime ledger reads.
+The migration digest matched all 22 files. All five logins inherited their
+expected roles. A single locked administrator and no application sessions,
+ordinary outbox rows or mail rows were observed. The two other visible
+clients were local, privileged and idle. This sample cannot prove ongoing
+writer exclusion.
+
+The protected Admin actions workflow selects the combined packet only by
+its exact digest
+`d214cee42248a3323775c402d451b1f53a277f647a971cf5f9fd5c69a76dcb90`.
+Require separate production review. The only Admin reads added on
+`moderation.decisions` are outcome, policy_version and decided_by. Runtime
+receives SELECT on the twelve columns used by the subject-filtered
+`/api/reputation/me/ledger` query on `trust.reputation_events`. This is
+column access across rows. The authenticated handler must continue to bind
+the subject from the validated session. No role gains a mutation privilege.
+Check the denials and exact preceding grants before either change and verify
+both effective permission sets afterward.
 Stop on partial rights or additional privileges. The handler uses the default
 audit timestamp and refuses an out-of-order review cycle.
 
@@ -58,7 +70,7 @@ Use the approved first-attempt run as `decisionReadRunId` and include
 `decisionReadPacket` in the release plan. Stage after that run. Bind the
 observed full `currentAcl` to the plan. In the same read-only snapshot,
 independently reproduce the original permission digest by reversing only the
-three reviewed column reads in memory, checking the exact grantor, recipient,
+fifteen reviewed column reads in memory, checking the exact grantor, recipient,
 grant options and effective rights. Both digests must match. Every other
 recovery comparison stays exact. A restore of an earlier checkpoint would
 need a separate reviewed replay of the permission change before use.

@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       packet_sha256:
-        description: Reviewed Admin actions packet SHA-256
+        description: Exact reviewed packet SHA-256 for Admin actions or combined Admin and Runtime reads
         required: true
         type: string
       target:
@@ -52,7 +52,7 @@ jobs:
         run: node scripts/ci/new-core-admin-actions.mjs plan
 
   apply:
-    name: Grant scoped Admin search, decision and appeal permissions
+    name: Apply the approved permission packet and verify both role boundaries
     needs: plan
     environment: production
     runs-on: ubuntu-latest

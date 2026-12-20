@@ -11,7 +11,7 @@ import {recordUserActivityId} from '../../apps/lythaus-admin-api/src/admin-activ
 import {reopenModerationCase} from '../../apps/lythaus-admin-api/src/moderation-rereview-runtime.ts';
 import {beforeDecisionReadDigest,permissionDigest} from '../recovery/native-integrity.mjs';
 import {rereviewOperation,verifyDecisionReads,packet as originalActions} from '../ci/new-core-admin-actions.mjs';
-import {decisionReads,rereviewCheck,rereviewSql} from '../ci/new-core-admin-actions-sql.mjs';
+import {decisionReads,ledgerReads,rereviewCheck,rereviewSql} from '../ci/new-core-admin-actions-sql.mjs';
 import {verifyOwnerReadSession} from '../../apps/lythaus-admin-api/src/owner-check.ts';
 import { restrictedClient } from '../../packages/db/src/restricted-session.ts';
 import { compareAccess, connectionSnapshot } from '../ci/new-core-effective-access.mjs';
@@ -270,31 +270,56 @@ test('disposable PG17 rejects drift, rolls back on failed postcondition and acce
         }
       }
       assert.equal(originalActions,'a3b88cc03f0a8eee928e49f650275a14f99c9f2784a25e50655c4dcbe3e7fba1');
-      assert.equal(rereviewOperation.packet,'81adb9983779cb949da820320be91643670d04656df8dff26112b43a79d184ab');
-      const originalAcl=await permissionDigest(db);
-      const revisionQuery='SELECT id,outcome,policy_version,decided_by FROM moderation.decisions ORDER BY created_at DESC,id DESC LIMIT 1';
-      assert.equal(await check(db,rereviewCheck),'READY');
-      assert.equal(await verifyDecisionReads(admin,false,approved),'REREVIEW_DENIAL_VERIFIED');
-      await assert.rejects(explain(revisionQuery),{code:'42501'});
-      await reject(rereviewSql.replace('GRANT SELECT (outcome,','GRANT SELECT (public_label, outcome,'),/admin_actions_postcondition/);
-      assert.equal(await check(db,rereviewCheck),'READY');
-      assert.equal(await rereviewOperation.grant(db,async()=>{}),'GRANT_SUBMITTED');
-      assert.equal(await check(db,rereviewCheck),'VERIFIED');
-      assert.equal(await verifyDecisionReads(admin,true,approved),'REREVIEW_VERIFIED');
-      await reject(rereviewSql,/admin_actions_precondition/);
-      assert.notEqual(await permissionDigest(db),originalAcl);
-      assert.equal(await beforeDecisionReadDigest(db),originalAcl);
-      await db.query('GRANT SELECT (public_label) ON moderation.decisions TO '+group);
-      assert.notEqual(await beforeDecisionReadDigest(db),originalAcl);
-      assert.equal(await check(db,rereviewCheck),'STOP_DRIFT');
-      await db.query('REVOKE SELECT (public_label) ON moderation.decisions FROM '+group);
-      for (const name of decisionReads) {
-        await db.query('REVOKE SELECT ('+name+') ON moderation.decisions FROM '+group);
+      assert.equal(rereviewOperation.packet,'d214cee42248a3323775c402d451b1f53a277f647a971cf5f9fd5c69a76dcb90');
+      const runtime='pscale_api_ewk14m4mlqyx';
+      await root.query(`CREATE ROLE ${runtime} LOGIN INHERIT PASSWORD '${password}';
+        SET ROLE postgres;
+        CREATE ROLE lythaus_runtime NOLOGIN NOINHERIT;
+        GRANT lythaus_runtime TO ${runtime} WITH INHERIT TRUE, SET FALSE, ADMIN FALSE;
+        RESET ROLE;`);
+      await db.query('GRANT USAGE ON SCHEMA trust TO lythaus_runtime');
+      const runtimeSession=connect(runtime);
+      const ledgerQuery='EXPLAIN SELECT '+ledgerReads.join(',')+' FROM trust.reputation_events WHERE subject_user_id IS NULL LIMIT 1';
+      await runtimeSession.connect();
+      try {
+        const originalAcl=await permissionDigest(db);
+        const revisionQuery='SELECT id,outcome,policy_version,decided_by FROM moderation.decisions ORDER BY created_at DESC,id DESC LIMIT 1';
+        assert.equal(await check(db,rereviewCheck),'READY');
+        assert.equal(await verifyDecisionReads(admin,false,approved),'REREVIEW_DENIAL_VERIFIED');
         await assert.rejects(explain(revisionQuery),{code:'42501'});
-        await assert.rejects(beforeDecisionReadDigest(db),/native_decision_/);
-        await db.query('GRANT SELECT ('+name+') ON moderation.decisions TO '+group);
-      }
-      await explain(revisionQuery);
+        await assert.rejects(runtimeSession.query(ledgerQuery),{code:'42501'});
+        await db.query('GRANT SELECT(id) ON trust.reputation_events TO lythaus_runtime');
+        await reject(rereviewSql,/admin_actions_precondition/);
+        await db.query('REVOKE SELECT(id) ON trust.reputation_events FROM lythaus_runtime');
+        await reject(rereviewSql.replace('GRANT SELECT (outcome,','GRANT SELECT (public_label, outcome,'),/admin_actions_postcondition/);
+        assert.equal(await check(db,rereviewCheck),'READY');
+        assert.equal(await rereviewOperation.grant(db,async()=>{}),'GRANT_SUBMITTED');
+        assert.equal(await check(db,rereviewCheck),'VERIFIED');
+        assert.equal(await verifyDecisionReads(admin,true,approved),'REREVIEW_VERIFIED');
+        await reject(rereviewSql,/admin_actions_precondition/);
+        assert.notEqual(await permissionDigest(db),originalAcl);
+        assert.equal(await beforeDecisionReadDigest(db),originalAcl);
+        await db.query('GRANT SELECT (public_label) ON moderation.decisions TO '+group);
+        assert.notEqual(await beforeDecisionReadDigest(db),originalAcl);
+        assert.equal(await check(db,rereviewCheck),'STOP_DRIFT');
+        await db.query('REVOKE SELECT (public_label) ON moderation.decisions FROM '+group);
+        for (const name of decisionReads) {
+          await db.query('REVOKE SELECT ('+name+') ON moderation.decisions FROM '+group);
+          await assert.rejects(explain(revisionQuery),{code:'42501'});
+          await assert.rejects(beforeDecisionReadDigest(db),/native_decision_/);
+          await db.query('GRANT SELECT ('+name+') ON moderation.decisions TO '+group);
+        }
+        await explain(revisionQuery);
+        await runtimeSession.query(ledgerQuery);
+        await assert.rejects(runtimeSession.query('EXPLAIN UPDATE trust.reputation_events SET status=NULL'),{code:'42501'});
+        await assert.rejects(runtimeSession.query('EXPLAIN DELETE FROM trust.reputation_events'),{code:'42501'});
+        for (const col of ledgerReads) {
+          await db.query('REVOKE SELECT ('+col+') ON trust.reputation_events FROM lythaus_runtime');
+          await assert.rejects(runtimeSession.query(ledgerQuery),{code:'42501'});
+          await db.query('GRANT SELECT ('+col+') ON trust.reputation_events TO lythaus_runtime');
+        }
+        assert.equal(await beforeDecisionReadDigest(db),originalAcl);
+      } finally {await runtimeSession.end();}
       const ids = Array.from({length:10},(_,i)=>'01940000-0000-7000-8000-00000000000'+i);
       const [user,actor,caseId,post,event,appeal,activityId,decision,adjudication,audit]=ids;
       await root.query('INSERT INTO identity.users (id,display_name) VALUES ($1,$3),($2,$4)',[user,actor,'Example','Reviewer']);
@@ -381,7 +406,7 @@ test('disposable PG17 rejects drift, rolls back on failed postcondition and acce
       assert.deepEqual(extra,[]);
       const report=await compareAccess(root);
       assert.ok(report.entries>0);
-      assert.deepEqual(report.rolesMissing,['runtime','jobs','privacy','coordinator']);
+      assert.deepEqual(report.rolesMissing,['jobs','privacy','coordinator']);
       assert.deepEqual(report.missing.filter(([name])=>name==='admin'),[]);
       assert.deepEqual(report.safety,[]);
       assert.deepEqual(report.drift,[]);

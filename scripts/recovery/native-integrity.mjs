@@ -93,9 +93,25 @@ export async function beforeDecisionReadDigest(client) {
   const prior=[];
   const columns=['decided_by','outcome','policy_version'];
   const changed=[],effective=[];
+  const ledger=['appeal_id','content_id','created_at','effective_at','event_type','explanation_code',
+    'id','impact','pillar','policy_version','status','subject_user_id'];
+  const listed=[],readable=[];
   for (const sql of permissions) {
     const {rows}=await client.query({text:sql,values:sql.includes('$1')?[APPLICATION_SCHEMAS]:[],rowMode:'array'});
+    const projected=[];
     for (const row of rows) {
+      if(sql===permissions[1] && row[0]==='trust' && row[1]==='reputation_events') {
+        check(row[5]==='{lythaus_runtime=r/lythaus_migrations}','ledger_acl');
+        if(!listed.length) projected.push([...row.slice(0,4),null,null]);
+        listed.push(row[4]);
+        continue;
+      }
+      if(sql===permissions.at(-1) && row[0]==='lythaus_runtime'
+          && row[1]==='trust' && row[2]==='reputation_events' && ledger.includes(row[3])) {
+        check(digest(row[5])===digest([true,false,false,false]),'ledger_effective');
+        row[5]=[false,false,false,false];
+        readable.push(row[3]);
+      }
       if (sql===permissions[1] && row[0]==='moderation' && row[1]==='decisions' && columns.includes(row[4])) {
         const acl=row[5];
         const exact=/(^\{|,)lythaus_production_admin=ar\/lythaus_migrations(?=,|\})/;
@@ -109,9 +125,11 @@ export async function beforeDecisionReadDigest(client) {
         row[5]=[false,true,false,false];
         effective.push(row[3]);
       }
+      projected.push(row);
     }
-    prior.push(digest(rows.map(digest).sort()));
+    prior.push(digest(projected.map(digest).sort()));
   }
+  check(digest(listed.sort())===digest(ledger) && digest(readable.sort())===digest(ledger),'ledger_columns');
   check(digest(changed.sort())===digest(columns) && digest(effective.sort())===digest(columns),'decision_columns');
   return digest(prior);
 }
