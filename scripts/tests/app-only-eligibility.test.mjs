@@ -158,12 +158,19 @@ test('the full-stack CI workflow preserves the browser regression and remains ou
   const cutoverPolicyStep = '      - name: Test the one-cutover policy and its evidence reader\n'
     + '        run: node --test scripts/tests/one-cutover-recovery*.test.mjs\n';
   assert.equal(current.split(cutoverPolicyStep).length - 1, 1);
-  assert.equal(blobHash(current), '2dfdd53196daceadb29f5313fa55488c70cd199a');
-  const start = current.indexOf('      - name: Verify signup, recovery and logout against the local API and PostgreSQL 17\n');
-  const end = current.indexOf(addition);
+  assert.equal(blobHash(current), '1b16766c607308e0b895c2cd47773f1eae647459');
+  const pinStart = current.indexOf('          GENERATOR_SHA256: ');
+  const pinEnd = current.indexOf('      - run: npm run openapi:gen:dart\n', pinStart);
+  assert.ok(pinStart > 0 && pinEnd > pinStart);
+  assert.equal(blobHash(current.slice(pinStart, pinEnd)), 'e5c8784c9e31dce2ea77513e7b0e5226a8e4b8dd');
+  const beforeGeneratorPin = current.slice(0, pinStart)
+    + '        run: npx openapi-generator-cli version-manager set 7.7.0\n' + current.slice(pinEnd);
+  assert.equal(blobHash(beforeGeneratorPin), '2dfdd53196daceadb29f5313fa55488c70cd199a');
+  const start = beforeGeneratorPin.indexOf('      - name: Verify signup, recovery and logout against the local API and PostgreSQL 17\n');
+  const end = beforeGeneratorPin.indexOf(addition);
   assert.ok(start > 0 && start < end);
-  assert.equal(blobHash(current.slice(start, end)), '06a7675bc2dd60a1a3a14a8acc404d0d3d6ee617');
-  const beforeJourney = current.slice(0, start) + current.slice(end);
+  assert.equal(blobHash(beforeGeneratorPin.slice(start, end)), '06a7675bc2dd60a1a3a14a8acc404d0d3d6ee617');
+  const beforeJourney = beforeGeneratorPin.slice(0, start) + beforeGeneratorPin.slice(end);
   assert.equal(blobHash(beforeJourney), 'ead23e8b8c584c4afd51d0559dcf52a57cc34acc');
   const protectedWorkflow = beforeJourney.replace(cutoverPolicyStep, '');
   assert.equal(blobHash(protectedWorkflow), '156a34a9e57b959254bfb9fd7d73b271cdc882d2');
