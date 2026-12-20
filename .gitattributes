@@ -1,6 +1,5 @@
 * text=auto
 *.sh text eol=lf
-docs/runbooks/receipts/restricted-review-50636675247.json text eol=lf
 apps/lythaus-authenticity-runtime/container/*.py text eol=lf
 apps/lythaus-authenticity-runtime/container/requirements.lock text eol=lf
 

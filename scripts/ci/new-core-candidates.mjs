@@ -100,7 +100,7 @@ function verifyModule(i,v,pin,sha,message) {
     && hash(Buffer.from(v.modules[0].content_base64,'base64'))===pin.module,'prior_module_'+i);
   check(Array.isArray(v.bindings) && stagedSettings(v)===pin.settings,'prior_settings_'+i);
   const logical=i===1?pins[4].name:p.name;
-  verifyVersionCredentials(logical,v.bindings);
+  verifyVersionCredentials(logical,v.bindings,{exactSecrets:true});
   assertClean(JSON.stringify(v.bindings));
 }
 
@@ -123,7 +123,9 @@ export async function verifyRestrictedSet(api,plan) {
     const db=v.bindings.filter(b=>b.type==='hyperdrive').map(b=>[b.name,b.id]).sort();
     check(new Set(v.bindings.map(b=>b.name)).size===v.bindings.length
       && same(db,Object.entries(drives).sort())
-      && v.bindings.every(b=>['hyperdrive','secret_text','version_metadata','plain_text'].includes(b.type))
+      && v.bindings.every(b=>['hyperdrive','secret_text','version_metadata','plain_text'].includes(b.type)
+        && !/DATABASE_URL|POSTGRES_URL|PGHOST/i.test(b.name)
+        && (!b.name.startsWith('DB_') || b.type==='hyperdrive'))
       && same(v.bindings.filter(b=>b.type==='version_metadata').map(b=>b.name),['WORKER_VERSION']),
       'restricted_capabilities_'+i);
     latest[p.id]=id;
@@ -269,7 +271,7 @@ export function prepare({modules,sha,runId,access,sitekey,keys}) {
       ...(c.ai?[{name:c.ai.binding,type:'ai',project:'<catalog>'}]:[]),
     ];
     const expected=bindings.map(b=>['inherit','secret_text'].includes(b.type)?{name:b.name,type:'secret_text'}:b);
-    verifyVersionCredentials(c.name,expected);
+    verifyVersionCredentials(c.name,expected,{exactSecrets:true});
     check(!JSON.stringify(expected).includes('REPLACE_WITH_') && new Set(expected.map(b=>b.name)).size===bindings.length
       && bindings.every(b=>b.type!=='secret_text' || (typeof b.text==='string' && b.text.length>0)),'candidate_input');
     assertClean(JSON.stringify(expected));

@@ -143,6 +143,13 @@ test('restricted readback binds distinct new versions to each physical Worker an
     p.candidates[0].settings=stagedSettings(copy[0]);
     await assert.rejects(verify(p,copy),/restricted_capabilities/);
   }
+  for(const extra of [{name:'UNREVIEWED',type:'secret_text'},{name:'DATABASE_URL',type:'plain_text'},
+    {name:'DB_EXTRA',type:'plain_text'}]){
+    const p=structuredClone(plan),copy=structuredClone(data);
+    copy[1].bindings.push(extra);
+    p.candidates[1].settings=stagedSettings(copy[1]);
+    await assert.rejects(verify(p,copy),/restricted_capabilities|unexpected_worker_credential/);
+  }
 });
 
 test('fresh material stays in its permitted scope and only the accepted Admin parent supplies identity',async()=>{
