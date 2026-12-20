@@ -10,17 +10,27 @@ export async function lifecycleSubscription(env) {
     throw new Error('cloudflare_lifecycle_observer_unavailable');
   }
   const read = async path => {
+    const stage = path.startsWith('/queues?') ? 'queues' : 'subscriptions';
+    let reason = 'cloudflare_lifecycle_observation_unavailable';
     try {
       const response = await fetch('https://api.cloudflare.com/client/v4/accounts/' + ACCOUNT + path, {
         method: 'GET', headers: { authorization: 'Bearer ' + token },
         redirect: 'manual', signal: AbortSignal.timeout(12_000),
       });
-      if (!response.ok || response.redirected) throw new Error();
+      if (!response.ok || response.redirected) {
+        if (Number.isInteger(response.status) && response.status >= 400 && response.status < 600) {
+          reason = 'cloudflare_lifecycle_' + stage + '_http_' + response.status;
+        }
+        throw new Error();
+      }
       const body = await response.json();
       if (body?.success !== true || !Array.isArray(body.result)
         || body.result_info?.total_count > body.result.length || body.result_info?.total_pages > 1) throw new Error();
       return body.result;
-    } catch { throw new Error('cloudflare_lifecycle_observation_unavailable'); }
+    } catch (error) {
+      if (error?.name === 'TimeoutError') reason = 'cloudflare_lifecycle_' + stage + '_timeout';
+      throw new Error(reason);
+    }
   };
   const queues = await read('/queues?per_page=100');
   const queue = queues.filter(item => item?.queue_name === QUEUE || item?.name === QUEUE);

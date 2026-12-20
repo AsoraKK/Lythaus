@@ -355,6 +355,7 @@ test('the protected collector binds live Cloudflare reads to this run and valida
   const calls = [];
   let subscriptions = [subscription];
   let pages = 1;
+  let denied;
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     const target = new URL(url);
     assert.equal(target.origin, 'https://api.cloudflare.com');
@@ -362,6 +363,10 @@ test('the protected collector binds live Cloudflare reads to this run and valida
     assert.equal(init.redirect, 'manual');
     assert.equal(init.headers.authorization, 'Bearer ' + env.CLOUDFLARE_API_TOKEN);
     calls.push(target.pathname);
+    if (denied && target.pathname.endsWith(denied.path)) {
+      if (denied.timeout) throw new DOMException(env.CLOUDFLARE_API_TOKEN, 'TimeoutError');
+      return new Response(env.CLOUDFLARE_API_TOKEN, { status: denied.status });
+    }
     const result = target.pathname.endsWith('/queues') ? [queue] : subscriptions;
     return Response.json({ success: true, result, result_info: { total_pages: pages, total_count: result.length } });
   });
@@ -381,6 +386,13 @@ test('the protected collector binds live Cloudflare reads to this run and valida
   assert.deepEqual(calls, ['/queues', '/event_subscriptions/subscriptions']
     .map(path => '/client/v4/accounts/' + env.CLOUDFLARE_ACCOUNT_ID + path));
   await assert.rejects(check({ logout: undefined }), /real_email_acceptance/);
+  denied = { path: '/queues', status: 401 };
+  await assert.rejects(check(), { message: 'cloudflare_lifecycle_queues_http_401' });
+  denied = { path: '/subscriptions', status: 403 };
+  await assert.rejects(check(), { message: 'cloudflare_lifecycle_subscriptions_http_403' });
+  denied = { path: '/subscriptions', timeout: true };
+  await assert.rejects(check(), { message: 'cloudflare_lifecycle_subscriptions_timeout' });
+  denied = undefined;
   subscriptions = [subscription, subscription];
   await assert.rejects(check(), /subscription_drift/);
   pages = 2;
