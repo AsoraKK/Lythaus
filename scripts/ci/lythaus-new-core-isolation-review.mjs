@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { inspectControlRouting } from './control-host-routing.mjs';
+import { coversHost, inspectControlRouting } from './control-host-routing.mjs';
 import { managedAdminUsername } from './isolated-managed-admin-role.mjs';
 import { verifyExistingGate } from './lythaus-new-core-secret-preflight.mjs';
 
@@ -20,19 +20,16 @@ const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const hash = value => crypto.createHash('sha256').update(value).digest('hex');
 const fail = code => { throw new Error(code); };
 const domains = app => [...new Set([app.domain, app.destination, ...(app.domains ?? []),
-  ...(app.self_hosted_domains ?? [])].filter(v => typeof v === 'string').map(v => v.toLowerCase()))];
-function coversTarget(value) {
-  const hostname = value.split('/')[0];
-  return hostname === TARGET.hostname || hostname.startsWith('*.') && TARGET.hostname.endsWith(hostname.slice(1));
-}
+  ...(app.self_hosted_domains ?? []), ...(app.destinations ?? []).map(d=>d?.uri)]
+  .filter(v => typeof v === 'string').map(v => v.toLowerCase()))];
 function emailSelector(value) {
   if (!value || Object.keys(value).length !== 1 || !Object.hasOwn(value, 'email')) return null;
   const email = value.email;
   return typeof email === 'string' ? email : email && Object.keys(email).length === 1 && typeof email.email === 'string' ? email.email : null;
 }
-export function accessEvidence(apps, policies, expectedOwner) {
-  const covering = apps.filter(a => domains(a).some(coversTarget));
-  const exact = covering.filter(a => domains(a).length === 1 && domains(a)[0] === TARGET.hostname && a.type === 'self_hosted');
+export function accessEvidence(apps, policies, expectedOwner, hostname=TARGET.hostname) {
+  const covering = apps.filter(a => domains(a).some(value=>coversHost(value,hostname)));
+  const exact = covering.filter(a => domains(a).length === 1 && domains(a)[0] === hostname && a.type === 'self_hosted');
   const app = exact.length === 1 ? exact[0] : null;
   const allow = policies.filter(p => (p.decision ?? p.action) === 'allow');
   const deny = policies.filter(p => ['deny', 'block'].includes(p.decision ?? p.action));

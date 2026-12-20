@@ -9,6 +9,7 @@ import { checkManifest } from './new-core-release-guard.mjs';
 import { assertOwnerMainDispatch, verifyProductionReviewGate } from './lythaus-new-core-secret-preflight.mjs';
 import { MAX_OWNER_RECOVERY_EXCEPTION_MS } from './owner-recovery-exception.mjs';
 import { reviewedPacket, requireReassessment } from './new-core-review-evidence.mjs';
+import { accessEvidence } from './lythaus-new-core-isolation-review.mjs';
 
 const control='26cbc53f985a2d76a2d73099419a8ee1c5578350';
 const original='dcff1081799a5534cdbea9e46b462e4cad5dd3b5c60e5bae64fdeb03060037d4';
@@ -188,6 +189,37 @@ export async function verifyIngressAndWorkflows(api) {
   }
 }
 
+export async function verifyCanonicalAccess(api,ownerEmail,clientId,until,now=Date.now()) {
+  const root='/accounts/'+checkManifest().accountId+'/access';
+  const apps=await api('canonical_apps',root+'/apps?page=1&per_page=100');
+  const audiences=[];
+  let tokenId;
+  for (const [host,id] of [['admin','2d440b64-6cde-48d7-b3cb-132129ee036f'],['admin-api','fa6906cc-3daf-4beb-82b5-143e708eca0d']]) {
+    const policies=await api('canonical_policies',root+'/apps/'+id+'/policies?page=1&per_page=100');
+    const service=policies.find(p=>p.decision==='non_identity');
+    const human=policies.filter(p=>p!==service);
+    const boundary=accessEvidence(apps,human,ownerEmail,host+'.lythaus.co');
+    check(boundary.intendedOwnerVerified && boundary.applicationId===id,'canonical_owner');
+    const ref=service?.include?.[0]?.service_token?.token_id;
+    check(typeof ref==='string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(ref)
+      && same(service.include,[{service_token:{token_id:ref}}]) && service.enabled!==false
+      && !(service.exclude?.length || service.require?.length)
+      && Number.isInteger(service.precedence) && human.every(p=>(p.decision??p.action)==='allow'
+        ? p.precedence<service.precedence : p.precedence>service.precedence)
+      && (!tokenId || ref===tokenId),'canonical_service');
+    tokenId=ref;
+    audiences.push(apps.find(a=>a.id===id)?.aud);
+  }
+  check(audiences.every(hash) && new Set(audiences).size===2,'canonical_audiences');
+  const token=await api('canonical_token',root+'/service_tokens/'+tokenId);
+  const changed=Date.parse(token?.updated_at);
+  check(token?.id===tokenId && token.enabled===true && typeof clientId==='string' && clientId.trim().length>0
+    && token.client_id===clientId && typeof token.expires_at==='string' && Date.parse(token.expires_at)>until
+    && typeof token.updated_at==='string' && changed>=Date.parse('2026-12-18T00:00:00Z') && changed<=now
+    && now<until,'canonical_credential');
+  return {audiences:audiences.join(','),serviceDigest:digest([tokenId,token.updated_at,token.expires_at])};
+}
+
 export async function reviewOnly({plan,review,files,evidence,retention,env}) {
   assertOwnerMainDispatch(env);
   requireReassessment(files,review);
@@ -228,6 +260,9 @@ export async function reviewOnly({plan,review,files,evidence,retention,env}) {
     const queues=await api('queues','/accounts/'+checkManifest().accountId+'/queues?per_page=100');
     verifyFenceSettings(rules,queues);
     await verifyIngressAndWorkflows(api);
+    const canonical=await verifyCanonicalAccess(api,env.LYTHAUS_NEW_CORE_OWNER_EMAIL,env.CF_ACCESS_CLIENT_ID,end);
+    check(canonical.audiences===boundary.ACCESS_AUDIENCES && canonical.serviceDigest===plan.accessServiceDigest,
+      'canonical_binding');
     return boundary;
   };
   const access=await fence();

@@ -88,6 +88,24 @@ including the exact module, settings, Worker, version and change-event digest.
 No deployment or route change is accepted in that staging interval.
 Reconcile privileged direct clients and every mutation boundary separately.
 
+The restricted review checks both canonical Access applications at each
+readback. Both must admit the same sole human as the private application
+and reference the same configured service principal, followed by default
+denial. The protected runner needs the existing `CF_ACCESS_CLIENT_ID` for
+comparison only. Bind `accessServiceDigest` to the SHA-256 of compact JSON
+`[providerTokenId, updated_at, expires_at]` from the exact provider response.
+Never log the client ID, secret or human identity. A pre-incident update,
+expired token or unknown selector blocks the review. A newer timestamp does
+not prove rotation, working credentials or revocation.
+
+The standard smoke job expects service access to the Admin API. An owner
+read must reject that credential. Preserve both checks in their separate
+scopes. Keep normal activation locked until the restricted path is integrated.
+Do not run the broad Access rotation operation for this isolated replacement.
+It can change unrelated policies and provisioning. Require protected review
+of the exact token, scope and consumers, validation of the replacement,
+and denial of its predecessor after the overlap before crediting rotation.
+
 The restricted handler currently admits only signed owner GET requests for
 Admin health and moderation cases. It checks the enrolled subject and gives the
 handler only the two database bindings and identity configuration. It rejects

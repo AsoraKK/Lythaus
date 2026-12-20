@@ -12,7 +12,7 @@ import { spawnSync } from 'node:child_process';
 import { checkManifest,checkConfig } from '../ci/new-core-release-guard.mjs';
 import { pins } from '../ci/new-core-candidates.mjs';
 import { verifyRun,verifySuccessor,verifyFinalMeasurement,verifyIngressAndWorkflows,verifyReview,originalEvidence,boundCandidates,
-  verifyFenceChanges,verifyFenceSettings } from '../ci/new-core-owner-review.mjs';
+  verifyFenceChanges,verifyFenceSettings,verifyCanonicalAccess } from '../ci/new-core-owner-review.mjs';
 
 const now=Date.now();
 const iso=offset=>new Date(now+offset).toISOString();
@@ -121,6 +121,45 @@ test('all six assignments require four distinct physical candidates and unchange
   assert.throws(()=>verifyFenceChanges([]));
   assert.throws(()=>verifyFenceChanges([{raw:{method:'DELETE'}}]));
   assert.throws(()=>verifyFenceSettings({rules:[]},[]));
+});
+
+test('canonical Access requires the same owner and one time-bounded, configured service identity',async()=>{
+  const id=randomUUID(),clientId=randomUUID();
+  const apps=['2d440b64-6cde-48d7-b3cb-132129ee036f','fa6906cc-3daf-4beb-82b5-143e708eca0d'].map((id,i)=>({
+    id,domain:(i?'admin-api':'admin')+'.lythaus.co',aud:i?'c'.repeat(64):h,type:'self_hosted',
+  }));
+  const rules=[
+    {decision:'allow',precedence:1,include:[{email:{email}}]},
+    {decision:'non_identity',precedence:2,include:[{service_token:{token_id:id}}]},
+    {decision:'deny',precedence:3,include:[{everyone:{}}]},
+  ];
+  const stamp=delta=>new Date(anchor+delta).toISOString();
+  const token={id,client_id:clientId,enabled:true,updated_at:stamp(-1000),expires_at:stamp(120000)};
+  const verify=async(overrides={})=>verifyCanonicalAccess(async(stage,path,body)=>{
+    assert.equal(body,undefined);
+    if(stage==='canonical_apps') return overrides.apps??apps;
+    if(stage==='canonical_policies') return path.includes(apps[0].id)?rules:overrides.rules??rules;
+    assert.equal(stage,'canonical_token');
+    assert.ok(path.endsWith('/service_tokens/'+id));
+    return {...token,...overrides.token};
+  },email,overrides.clientId??clientId,anchor+60000,anchor);
+  assert.deepEqual(await verify(),{audiences:apps.map(a=>a.aud).join(','),serviceDigest:digest([id,token.updated_at,token.expires_at])});
+  for(const token of [{enabled:false},{id:randomUUID()},{updated_at:'2026-08-23T20:20:44Z'},
+    {updated_at:stamp(1)},{expires_at:stamp(60000)},{expires_at:null},{updated_at:'invalid'}])
+    await assert.rejects(verify({token}),/canonical_credential/);
+  for(const clientId of ['',randomUUID()]) await assert.rejects(verify({clientId}),/canonical_credential/);
+  for(const alias of ['*.lythaus.co','admin.lythaus.co/other','admin-*.lythaus.co']){
+    await assert.rejects(verify({apps:[...apps,{destinations:[{uri:alias}]}]}),/canonical_owner/);
+  }
+  await assert.rejects(verify({apps:apps.map(a=>({...a,aud:h}))}),/canonical_audiences/);
+  const [allow,service,deny]=rules;
+  for(const changed of [[allow,deny],[allow,service,deny,{decision:'bypass'}],
+    [{...allow,include:[{email:{email:'other@example.org'}}]},service,deny],
+    [allow,{...service,include:[{service_token:{token_id:randomUUID()}}]},deny],
+    [allow,{...service,include:[...service.include,{everyone:{}}]},deny],
+    [allow,{...service,enabled:false},deny],[allow,{...service,precedence:1},deny],
+    [allow,{...service,precedence:4},deny]])
+    await assert.rejects(verify({rules:changed}),/canonical_(owner|service)/);
 });
 
 test('pre-transition readback admits only the fenced route, domain and idle Workflow inventory',async()=>{
