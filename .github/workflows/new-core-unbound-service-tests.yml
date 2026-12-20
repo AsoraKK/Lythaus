@@ -25,6 +25,10 @@ on:
       - '.github/workflows/new-core-admin-actions.yml'
       - 'apps/lythaus-admin-api/src/index.ts'
       - 'apps/lythaus-admin-api/src/admin-activity.ts'
+      - 'apps/lythaus-admin-api/src/bootstrap-wrapper.ts'
+      - 'apps/lythaus-admin-api/src/solo-recovery/**'
+      - 'scripts/ci/run-admin-subject-rebind-activation.mjs'
+      - 'scripts/tests/admin-subject-rebind-connection.test.mjs'
       - 'scripts/ci/new-core-coordinator-group.mjs'
       - 'scripts/ci/new-core-coordinator-membership.mjs'
       - 'scripts/ci/new-core-coordinator-view-*.mjs'
@@ -70,6 +74,8 @@ jobs:
           scripts/tests/new-core-release-guard.test.mjs
           scripts/tests/new-core-admin-ledger.test.mjs
           scripts/tests/new-core-admin-waitlist.test.mjs
+          scripts/tests/admin-subject-rebind-connection.test.mjs
+          apps/lythaus-admin-api/tests/bootstrap-wrapper.test.mjs
           scripts/tests/plan-new-core-service-connectors.test.mjs
           scripts/tests/new-core-unbound-source.test.mjs
           scripts/tests/new-core-coordinator-view-control.test.mjs

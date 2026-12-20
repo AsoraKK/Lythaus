@@ -2,7 +2,6 @@ import type { EnvBindings } from '@lythaus/cloudflare-env';
 import adminWorker from './index.ts';
 import { handleFirstAdminBootstrap } from './first-admin-bootstrap-handler.ts';
 import { SUBJECT_DIAGNOSTIC_PATH, handleSubjectDiagnostic } from './solo-recovery/subject-diagnostic.ts';
-import { SUBJECT_REBIND_PATH, handleSubjectRebind } from './solo-recovery/subject-rebind.ts';
 
 interface Env extends EnvBindings {
   WORKER_VERSION: NonNullable<EnvBindings['WORKER_VERSION']>;
@@ -15,7 +14,9 @@ const BOOTSTRAP_PATH = '/api/admin/bootstrap/first-administrator';
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    if (new URL(request.url).pathname === SUBJECT_REBIND_PATH) return handleSubjectRebind(request, env);
+    if (new URL(request.url).pathname === '/api/admin/recovery/subject-rebind') {
+      return new Response(null, { status: 404, headers: { 'cache-control': 'private, no-store' } });
+    }
     if (new URL(request.url).pathname === SUBJECT_DIAGNOSTIC_PATH) return handleSubjectDiagnostic(request, env);
     if (new URL(request.url).pathname === BOOTSTRAP_PATH) {
       return handleFirstAdminBootstrap(request, env);

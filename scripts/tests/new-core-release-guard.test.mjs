@@ -1,4 +1,5 @@
 import YAML from 'yaml';
+import { build } from 'esbuild';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -13,6 +14,20 @@ const good = { name: 'DB_APP_FRESH', type: 'hyperdrive', id: 'ef74d89767024f0db3
 const old = { ...good, id: '3e59f07db51345aa896333ca861d1adf' };
 const reply = (bindings, id = version) => async () => ({
   ok: true, json: async () => ({ success: true, result: { id, resources: { bindings } } }),
+});
+
+test('all four serving bundles exclude retired database and recovery targets', async () => {
+  const configs = stagingConfigs();
+  assert.equal(configs.length, 4);
+  for (const config of configs) {
+    const directory = 'apps/' + config.name.replace(/-development$/, '');
+    const result = await build({
+      entryPoints: [directory + '/' + config.main], bundle: true, write: false,
+      platform: 'node', format: 'esm', target: 'es2022', external: ['cloudflare:*'],
+    });
+    assert.ok(result.outputFiles.length > 0);
+    for (const file of result.outputFiles) assertClean(file.text);
+  }
 });
 
 test('destination identity includes only the six exact reviewed views and approved migration base', () => {

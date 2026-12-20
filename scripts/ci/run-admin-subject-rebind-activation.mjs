@@ -8,6 +8,7 @@ import {adminDatabaseConnectionConfig,branchQualifiedDatabaseTarget} from './pla
 import {DISABLED_POLICY_SHA256,requireRebindActivationContext,rebindActivationConsent,sealRebindActivationConsent,transitionRebindPolicy,
   disableRebindPolicy,withRebindPolicyTransaction} from './admin-subject-rebind-activation.mjs';
 import {verifyRebindLiveTarget} from './verify-admin-subject-rebind-live.mjs';
+import {assertClean} from './new-core-release-guard.mjs';
 import {validateRebindExecutor,assertRebindExecutorTarget,verifyRebindExecutorProvider} from './admin-subject-rebind-executor.mjs';
 import {read0021RestoreEvidenceRecord} from './planetscale-0021-restore-evidence-loader.mjs';
 import {verifyRebindRecoveryCapability} from './admin-subject-rebind-recovery.mjs';
@@ -39,6 +40,8 @@ export function requireRebindRecoveryReport(report,env,now=Date.now()) {
 export async function runRebindActivation({env=process.env,stage=process.argv[2],fetchImpl=fetch,wait=delay}={}) {
   env=selectRebindConnection(env,{stage}).env;
   requireRebindActivationContext(env);
+  const selected=branchQualifiedDatabaseTarget(env.PLANETSCALE_ADMIN_DATABASE_URL);
+  assertClean(JSON.stringify([selected.branchId,selected.originFingerprint]));
   check(['preview','execute','disable'].includes(stage),'admin_rebind_activation_stage_invalid');
   const payload=rebindGrantPayload({committedOnly:env.CI==='true'});
   const roles=JSON.parse(env.PSCALE_ROLE_IDENTIFIERS??'{}');

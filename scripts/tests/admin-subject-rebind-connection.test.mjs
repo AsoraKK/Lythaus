@@ -117,6 +117,9 @@ test('existing-mode preview, execute and cleanup preserve credential proof and r
     ADMIN_REBIND_EXECUTOR_BINDING_JSON:JSON.stringify({...executor,mode:'existing_owner_connection'})};
   for(const stage of ['preview','execute','disable']) {
     requireRebindActivationContext(selectRebindConnection({...env,PREPROVISIONED_MIGRATION_CREDENTIAL_PRESENT:'true'},{stage}).env);
+    await assert.rejects(runRebindActivation({stage,
+      env:{...env,PREPROVISIONED_MIGRATION_CREDENTIAL_PRESENT:'true'},fetchImpl:async()=>{requests++;assert.fail('unexpected request');}}),
+    /retired_database_target/);
     for(const marker of ['false',undefined])await assert.rejects(runRebindActivation({stage,
       env:{...env,PREPROVISIONED_MIGRATION_CREDENTIAL_PRESENT:marker},fetchImpl:async()=>{requests++;assert.fail('unexpected request');}}),
     /activation_requires_existing_credential/);
