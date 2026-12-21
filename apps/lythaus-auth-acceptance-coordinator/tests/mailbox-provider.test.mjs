@@ -1,7 +1,65 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { classifyMailboxMx, mailboxDomain, observeMailboxProviders } from '../src/mailbox-provider.ts';
+import { classifyMailboxMx, mailboxDomain, observeMailboxProviders, observeOwnerMailboxProviders, MailboxObservationError } from '../src/mailbox-provider.ts';
 const dns=(...hosts)=>({Status:0,Answer:hosts.map(host=>({type:15,data:`10 ${host}.`}))});
+test('only restricted owner checks admit exact Zoho MX paired with Google',async()=>{
+  const original=globalThis.fetch;
+  const a='first@one.invalid',b='second@two.invalid';
+  let primary,secondary=dns('gmail-smtp-in.l.google.com');
+  try {
+    globalThis.fetch=async url=>Response.json(url.includes('one.invalid')?primary:secondary);
+    for(const name of ['mx','smtpin']){
+      primary=dns(...['','2','3'].map(n=>name+n+'.zoho.com'));
+      assert.throws(()=>classifyMailboxMx(primary),/provider_unknown/);
+      await assert.rejects(observeMailboxProviders(a,b),/provider_unknown/);
+      for(const [l,r,x,y] of [[a,b,'zoho','google'],[b,a,'google','zoho']]){
+        const result=await observeOwnerMailboxProviders(l,r);
+        assert.deepEqual([result.initial,result.resend],[x,y]);
+      }
+    }
+    for(const bad of ['mx4.zoho.com','fake.mx.zoho.com','mx.zoho.com.invalid','mxzoho.com','smtp.google.com']){
+      primary=dns('mx.zoho.com',bad);
+      await assert.rejects(observeOwnerMailboxProviders(a,b),/provider_unknown/);
+    }
+    primary=dns('mx.zoho.com');
+    secondary=dns('smtpin2.zoho.com');
+    await assert.rejects(observeOwnerMailboxProviders(a,b),/second_mail_provider/);
+    secondary=dns('example.mail.protection.outlook.com');
+    await assert.rejects(observeOwnerMailboxProviders(a,b),/provider_unknown/);
+    primary=dns('smtp.google.com');
+    assert.equal((await observeOwnerMailboxProviders(a,b)).resend,'microsoft');
+    secondary=dns('gmail-smtp-in.l.google.com');
+    await assert.rejects(observeOwnerMailboxProviders(a,b),/second_mail_provider/);
+  } finally {globalThis.fetch=original;}
+});
+test('staging failures expose a fixed category without domains, recipients or response details',async()=>{
+  const original=globalThis.fetch;
+  const a='private@first.invalid',b='private@second.invalid';
+  const expect=(category,first=a,second=b)=>assert.rejects(()=>observeMailboxProviders(first,second),error=>{
+    assert.ok(error instanceof MailboxObservationError);
+    assert.equal(error.category,category);
+    assert.doesNotMatch(String(error)+JSON.stringify(error),/private|first\.invalid|second\.invalid|@/);
+    return true;
+  });
+  try {
+    await expect('primary_missing','');
+    await expect('secondary_invalid',a,b+' ');
+    await expect('same_domain',a,a);
+    for(const [category,reply] of [
+      ['dns_transport',()=>{throw Error('private');}],
+      ['dns_http',()=>new Response('private',{status:503})],
+      ['dns_redirect',()=>new Response(null,{status:302})],
+      ['dns_json',()=>new Response('private')],
+      ['dns_answer',()=>Response.json({Status:2})],
+      ['mx_unrecognized',()=>Response.json(dns('private.invalid'))],
+    ]) {
+      globalThis.fetch=async url=>url.includes('first.invalid')?Response.json(dns('smtp.google.com')):reply();
+      await expect('secondary_'+category);
+    }
+    globalThis.fetch=async()=>Response.json(dns('smtp.google.com'));
+    await expect('same_provider');
+  } finally {globalThis.fetch=original;}
+});
 test('Gmail inbound MX and its four alternates are one provider',()=>{
   const primary='gmail-smtp-in.l.google.com';
   const hosts=[primary,...[1,2,3,4].map(i=>'alt'+i+'.'+primary)];

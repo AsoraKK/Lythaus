@@ -11,7 +11,7 @@ import {cloudflare} from './new-core-candidates.mjs';
 import {readNewCoreCheckpoint} from './new-core-recovery-reader.mjs';
 import {measure} from '../recovery/native-integrity.mjs';
 import {database} from '../owner-check/run.mjs';
-import {observeMailboxProviders} from '../../apps/lythaus-auth-acceptance-coordinator/src/mailbox-provider.ts';
+import {observeOwnerMailboxProviders,ownerMailboxPair} from '../../apps/lythaus-auth-acceptance-coordinator/src/mailbox-provider.ts';
 import {checkWindow} from '../owner-check/application-authority.mjs';
 import {verifyOwnerEdge} from './new-core-owner-edge.mjs';
 import {TARGET} from './lythaus-new-core-isolation-review.mjs';
@@ -40,7 +40,7 @@ export function policyFor(plan,window,run,env,observed) {
   const pin=(name,value)=>hash('lythaus:'+name+':v1:'+plan.sha+':'+value.toLowerCase());
   const mailPins=[env.CODEX_TEST_EMAIL,env.CODEX_TEST_SECONDARY_EMAIL].map(s=>pin('owner-mail',s));
   const proof={sha:plan.sha,run:String(plan.restrictedStageRunId),observed:window.observed,mailPins};
-  guard(same([observed.initial,observed.resend].sort(),['google','microsoft'])
+  guard(ownerMailboxPair(observed.initial,observed.resend)
     && observed.source==='dns_mx_observation' && same({...observed,observedAt:window.observed.observedAt},window.observed)
     && hash(JSON.stringify(proof)+'\n')===plan.mailboxProofDigest
     && pin('owner-panel',env.LYTHAUS_NEW_CORE_OWNER_EMAIL)===plan.ownerPin
@@ -111,7 +111,7 @@ async function open(env) {
       && Date.parse(current.created_at)<=Date.now() && gate.owner_approval_recorded,'source');
   }
   await approved();
-  const observed=await observeMailboxProviders(env.CODEX_TEST_EMAIL,env.CODEX_TEST_SECONDARY_EMAIL);
+  const observed=await observeOwnerMailboxProviders(env.CODEX_TEST_EMAIL,env.CODEX_TEST_SECONDARY_EMAIL);
   const policy=policyFor(plan,window,run,env,observed);
   const api=cloudflare(env.CLOUDFLARE_API_TOKEN);
   const empty=async()=>same(await api('window_objects',base+'?prefix='+key+'&per_page=2'),[]);

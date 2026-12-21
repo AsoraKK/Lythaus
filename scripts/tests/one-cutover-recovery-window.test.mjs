@@ -26,6 +26,19 @@ const plan={releaseRunId:2,sha,approvedAt:stamp(now-100000),expiresAt:window.exp
   successorId:'r1xiwtlstl6h',successorStartedAt:stamp(now-3600000),successorExpiresAt:stamp(now+86400000)};
 const policy=policyFor(plan,window,5,env,{...observed,observedAt:stamp(now)});
 
+test('owner opening rechecks the exact Zoho and Gmail recipients and their ordered observation',()=>{
+  const sample={...observed,initial:'zoho',resend:'google'};
+  const current={...sample,observedAt:stamp(now)};
+  const proof=hash(JSON.stringify({sha,run:'4',observed:sample,mailPins})+'\n');
+  const pinned={...plan,mailboxProofDigest:proof},request={...window,observed:sample};
+  assert.equal(policyFor(pinned,request,5,env,current).mailboxProofDigest,proof);
+  assert.throws(()=>policyFor(plan,request,5,env,current));
+  for(const altered of [{initial:'google',resend:'zoho'},{initial:'microsoft'},{resend:'zoho'},{initial:'other'}])
+    assert.throws(()=>policyFor(pinned,request,5,env,{...current,...altered}));
+  for(const key of ['CODEX_TEST_EMAIL','CODEX_TEST_SECONDARY_EMAIL'])
+    assert.throws(()=>policyFor(pinned,request,5,{...env,[key]:'substitute@one.invalid'},current));
+});
+
 test('opening binds a fresh operation to its placement, owner and two mailbox providers',()=>{
   const comment=opening(window,plan,5,now);
   assert.match(comment,/^Open owner 5 [a-f0-9]{64}$/);

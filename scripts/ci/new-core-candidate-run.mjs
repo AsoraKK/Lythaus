@@ -135,8 +135,13 @@ async function run(env,mode) {
   const access=await preflight(api,env.LYTHAUS_NEW_CORE_OWNER_EMAIL,previous,true);
   const widget=await widgetRead(api);
   stage='mailbox_providers';
-  const {observeMailboxProviders}=await import('../../apps/lythaus-auth-acceptance-coordinator/src/mailbox-provider.ts');
-  const observed=await observeMailboxProviders(env.CODEX_TEST_EMAIL,env.CODEX_TEST_SECONDARY_EMAIL);
+  const {observeOwnerMailboxProviders,MailboxObservationError}=await import('../../apps/lythaus-auth-acceptance-coordinator/src/mailbox-provider.ts');
+  const observed=await observeOwnerMailboxProviders(env.CODEX_TEST_EMAIL,env.CODEX_TEST_SECONDARY_EMAIL).catch(error=>{
+    if(error instanceof MailboxObservationError
+      && /^(?:unsupported_pair|same_(?:domain|provider)|(?:primary|secondary)_(?:missing|invalid|dns_(?:timeout|transport|http|redirect|json|answer)|mx_unrecognized))$/.test(error.category))
+      throw new Refusal('mailbox_'+error.category);
+    throw error;
+  });
   const mailPins=[env.CODEX_TEST_EMAIL,env.CODEX_TEST_SECONDARY_EMAIL].map(address=>
     createHash('sha256').update('lythaus:owner-mail:v1:'+env.GITHUB_SHA+':'+address.toLowerCase()).digest('hex'));
   const proof={sha:env.GITHUB_SHA,run:env.GITHUB_RUN_ID,observed,mailPins};
