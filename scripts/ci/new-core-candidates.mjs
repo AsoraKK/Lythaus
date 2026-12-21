@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual as same } from 'node:util';
 import { basename } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { exportJWK, exportPKCS8, generateKeyPair } from 'jose';
 import { assertClean, checkManifest, stagingConfigs, physicalWorker } from './new-core-release-guard.mjs';
 import { restrictedSecrets, verifyVersionCredentials } from './verify-scoped-worker-secret-bindings.mjs';
@@ -324,7 +325,19 @@ export function prepare({modules,sha,runId,access,sitekey,keys,ownerPin,mailboxP
   });
 }
 
-export async function upload(api,items,recheck,report) {
+async function uploadedVersion(api,stage,path,wait) {
+  const delays=[500,1000,2000,4000,8000,12000];
+  for(let attempt=0; ; attempt++) {
+    try { return await api(stage,path); }
+    catch(error) {
+      if(!(error instanceof Refusal) || error.message!==stage+'_http_404_code_10071'
+        || attempt>=delays.length) throw error;
+      await wait(delays[attempt]);
+    }
+  }
+}
+
+export async function upload(api,items,recheck,report,wait=delay) {
   const created={};
   for(const [i,{p,payload,expected}] of items.entries()){
     await recheck(created);
@@ -332,7 +345,7 @@ export async function upload(api,items,recheck,report) {
     check(uuid.test(result.id) && result.id!==p.version,'candidate_id');
     created[p.id]=result.id;
     report({worker:p.name,id:result.id,status:'UPLOADED_UNVERIFIED'});
-    const read=await api('readback_'+i,versions(p)+'/'+result.id+'?include=modules');
+    const read=await uploadedVersion(api,'readback_'+i,versions(p)+'/'+result.id+'?include=modules',wait);
     check(read.id===result.id && same(read.urls,[]) && read.main_module===payload.main_module
       && read.compatibility_date===payload.compatibility_date && same(read.compatibility_flags,payload.compatibility_flags)
       && Object.entries(payload.annotations).every(([k,v])=>read.annotations?.[k]===v)

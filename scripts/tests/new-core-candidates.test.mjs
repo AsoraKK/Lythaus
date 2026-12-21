@@ -7,6 +7,7 @@ import { pins, prepare, freshKeys, upload, cloudflare, preflight, reconcileStage
 import { authorize, authorizeForwardStage, widgetRead, emptySql } from '../ci/new-core-candidate-run.mjs';
 import { closedParent } from '../ci/new-core-forward-stage.mjs';
 import { legacyPresent } from '../ci/new-core-owner-placement.mjs';
+import { Refusal } from '../owner-check/provider.mjs';
 import { expectedOrigin } from '../ci/new-core-admin-hyperdrive-inventory.mjs';
 import { capacityLogins } from '../ci/new-core-physical-capacity-budget.mjs';
 import { pools } from '../probes/new-core-private/control.mjs';
@@ -246,6 +247,42 @@ test('read back exact source and complete settings outside deployments and stop 
   await fixture();
   for(const change of [{bindings:[]},{modules:[]},{urls:['preview']},{id:randomUUID()}])
     await assert.rejects(fixture(r=>({...r,...change})),/readback/);
+});
+
+test('only a newly uploaded version can retry a delayed 10071 read, never a write',async()=>{
+  const [item]=make(await freshKeys(env,widget));
+  const id=randomUUID(), missing='readback_0_http_404_code_10071';
+  const exercise=async(failures,error,drift=false,postError=false)=>{
+    const waits=[],reports=[];
+    let posts=0,reads=0;
+    const api=async(stage,path,body)=>{
+      if(body) {
+        posts++;
+        if(postError) throw error;
+        return {id};
+      }
+      assert.equal(stage,'readback_0');
+      assert.ok(path.endsWith('/workers/'+item.p.id+'/versions/'+id+'?include=modules'));
+      if(++reads<=failures) throw error;
+      return {...item.payload,id,bindings:drift?[]:item.expected,urls:[]};
+    };
+    const attempt=upload(api,[item],async()=>{},row=>reports.push(row.status),async ms=>waits.push(ms));
+    if(postError || failures>6 || drift || !(error instanceof Refusal) || error.message!==missing) {
+      await assert.rejects(attempt,drift?/binding_readback_0/:e=>e===error);
+      assert.ok(!reports.includes('VERIFIED_UNDEPLOYED'));
+    } else {
+      await attempt;
+      assert.deepEqual(reports,['UPLOADED_UNVERIFIED','VERIFIED_UNDEPLOYED']);
+    }
+    assert.equal(posts,1);
+    return {waits,reads};
+  };
+  assert.deepEqual(await exercise(2,new Refusal(missing)),{waits:[500,1000],reads:3});
+  assert.deepEqual(await exercise(8,new Refusal(missing)),{waits:[500,1000,2000,4000,8000,12000],reads:7});
+  assert.deepEqual(await exercise(1,new Refusal(missing),true),{waits:[500],reads:2});
+  assert.deepEqual(await exercise(0,new Refusal(missing),false,true),{waits:[],reads:0});
+  for(const e of [new Error(missing),new Refusal('readback_0_http_403_code_10071'),new Refusal('readback_0_http_404_code_1000')])
+    assert.deepEqual(await exercise(1,e),{waits:[],reads:1});
 });
 
 test('transport allows only version POSTs and suppresses provider bodies and redirects',async()=>{
