@@ -58,7 +58,7 @@ export function allowedRoute(service,request) {
 
 export function applicationEntry(service,handler,authority,roles) {
   return {
-    async fetch(request,env) {
+    async fetch(request,env,ctx) {
       if (!allowedRoute(service,request)) return closed(403);
       const provider=authority(env);
       const version={tag:env.WORKER_VERSION?.tag,id:env.WORKER_VERSION?.id};
@@ -115,8 +115,12 @@ export function applicationEntry(service,handler,authority,roles) {
           scoped.TRANSACTIONAL_EMAIL_DISPATCH_ENABLED='true';
           scoped.TRANSACTIONAL_EMAIL_DISPATCH_QUEUE={
             async send(body) {
-              if(!await current()) throw Error('dispatch_fenced');
-              return env.JOBS_COMPATIBILITY.deliver(body,headers.get('cf-access-jwt-assertion'),permit.stamp);
+              if(typeof ctx?.waitUntil!=='function' || !await current() || Date.now()+35000>=permit.cutoff)
+                throw Error('dispatch_fenced');
+              const delivery=Promise.resolve(env.JOBS_COMPATIBILITY.deliver(body,
+                headers.get('cf-access-jwt-assertion'),permit.stamp));
+              ctx.waitUntil(delivery.catch(()=>console.error(JSON.stringify({event:'owner_dispatch_incomplete'}))));
+              return delivery;
             },
           };
         }
