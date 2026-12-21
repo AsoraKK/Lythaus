@@ -6,7 +6,7 @@ const releaseSha = 'a'.repeat(40);
 const expiry = '2026-11-08T13:00:00Z';
 const dependencies = JSON.stringify({
   public: { workerName: 'lythaus-public-api-development' },
-  admin: { workerName: 'lythaus-admin-api-development', versionId: '11111111-1111-4111-8111-111111111111', sourceSha: releaseSha, status: 'NEW_CANDIDATE', provenance: 'BUILT_FROM_RELEASE_SHA' },
+  admin: { workerName: 'lythaus-admin-api-new-core-test', versionId: '11111111-1111-4111-8111-111111111111', sourceSha: releaseSha, status: 'NEW_CANDIDATE', provenance: 'BUILT_FROM_RELEASE_SHA' },
   jobs: { workerName: 'lythaus-jobs-development' },
   coordinator: { workerName: 'lythaus-auth-acceptance-coordinator-development' },
   subjectDiagnosticExpiresAt: expiry,

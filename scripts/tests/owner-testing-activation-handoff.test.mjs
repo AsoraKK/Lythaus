@@ -18,7 +18,7 @@ const expiry = new Date(nowMs + 90 * 60_000).toISOString();
 const candidateId = (digit) => `${digit}`.repeat(8) + '-1111-4111-8111-' + `${digit}`.repeat(12);
 const dependencies = (diagnosticExpiresAt = expiry) => ({
   public: { workerName: 'lythaus-public-api-development', versionId: candidateId(1), sourceSha: 'b'.repeat(40), status: 'REUSED_PRODUCTION', provenance: 'REUSED_KNOWN_GOOD_PRODUCTION_VERSION' },
-  admin: { workerName: 'lythaus-admin-api-development', versionId: candidateId(2), sourceSha: releaseSha, status: 'NEW_CANDIDATE', provenance: 'BUILT_FROM_RELEASE_SHA' },
+  admin: { workerName: 'lythaus-admin-api-new-core-test', versionId: candidateId(2), sourceSha: releaseSha, status: 'NEW_CANDIDATE', provenance: 'BUILT_FROM_RELEASE_SHA' },
   jobs: { workerName: 'lythaus-jobs-development', versionId: candidateId(3), sourceSha: 'c'.repeat(40), status: 'REUSED_PRODUCTION', provenance: 'REUSED_KNOWN_GOOD_PRODUCTION_VERSION' },
   coordinator: { workerName: 'lythaus-auth-acceptance-coordinator-development', versionId: candidateId(4), sourceSha: releaseSha, status: 'NEW_CANDIDATE', provenance: 'BUILT_FROM_RELEASE_SHA' },
   subjectDiagnosticExpiresAt: diagnosticExpiresAt,
@@ -32,7 +32,7 @@ const snapshot = () => ({
     coordinator: { versions: [{ versionId: candidateId(8), percentage: 100 }] },
   },
   routes: {
-    adminApi: { id: 'admin-route', pattern: 'admin.lythaus.co/api/admin/*', script: 'lythaus-admin-api-development' },
+    adminApi: { id: 'admin-route', pattern: 'admin.lythaus.co/api/admin/*', script: 'lythaus-admin-api-new-core-test' },
     coordinator: { id: 'coordinator-route', pattern: 'admin.lythaus.co/api/admin/production-auth-acceptance/*', script: 'lythaus-auth-acceptance-coordinator-development' },
   },
 });
@@ -220,6 +220,6 @@ test('partial activation rollback blocks on external route drift before restorin
     attemptedComponents: ['admin'],
     candidateVersions: { admin: candidateId(2) },
     attemptedRoutes: ['adminApi'],
-    candidateRouteTargets: { adminApi: { pattern: 'admin.lythaus.co/api/admin/*', script: 'lythaus-admin-api-development' } },
+    candidateRouteTargets: { adminApi: { pattern: 'admin.lythaus.co/api/admin/*', script: 'lythaus-admin-api-new-core-test' } },
   }), /external_route_drift_adminApi/);
 });

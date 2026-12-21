@@ -204,7 +204,7 @@ test('matching Admin identity preserves sanitized observations and both exact ov
   assert.equal(observation.service, 'lythaus-admin-api-development');
   assert.equal(observation.path, '/internal/readiness/database-identity');
   for (const request of requests) {
-    assert.equal(request.headers['cloudflare-workers-version-overrides'], `lythaus-admin-api-development="${version}", lythaus-public-api-development="${publicVersion}"`);
+    assert.equal(request.headers['cloudflare-workers-version-overrides'], `lythaus-admin-api-new-core-test="${version}", lythaus-public-api-development="${publicVersion}"`);
     assert.equal(request.headers['cf-access-client-id'], credentials[1]);
     assert.equal(request.headers['cf-access-client-secret'], credentials[2]);
   }
@@ -372,7 +372,7 @@ for (const [scenario, expectedDelays] of [
     assert.equal(observations.at(-1).observed.workerVersionId, version);
     assert.equal(observations.at(-1).retry, undefined);
     for (const request of requests) {
-      assert.equal(request.headers['cloudflare-workers-version-overrides'], `lythaus-admin-api-development="${version}", lythaus-public-api-development="${publicVersion}"`);
+      assert.equal(request.headers['cloudflare-workers-version-overrides'], `lythaus-admin-api-new-core-test="${version}", lythaus-public-api-development="${publicVersion}"`);
     }
   });
 }

@@ -185,7 +185,7 @@ const pages = Object.fromEntries(Object.entries(pageComponentConfig).map(([compo
 
 const workerConfig = {
   public: { env: 'PUBLIC_API', name: 'lythaus-public-api-development' },
-  admin: { env: 'ADMIN_API', name: 'lythaus-admin-api-development' },
+  admin: { env: 'ADMIN_API', name: 'lythaus-admin-api-new-core-test' },
   jobs: { env: 'JOBS', name: 'lythaus-jobs-development' },
   coordinator: { env: 'COORDINATOR', name: 'lythaus-auth-acceptance-coordinator-development' },
 };

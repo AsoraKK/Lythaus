@@ -37,7 +37,7 @@ test('inspects the pinned deployment and the selected catalog, then only counts 
   const { calls, receipt } = await run([deployments(), catalog(), aggregate()]);
   assert.deepEqual(receipt, { status: 'sampled_health_event_observed', pinnedDeploymentCoveredWindow: true, sampledHealthEventMatched: true });
   assert.deepEqual(calls.map(c => [c.method, c.url.pathname]), [
-    ['GET', '/client/v4/accounts/e5b7ae46e04698f507b7e4b3d4ef1af0/workers/scripts/lythaus-admin-api-development/deployments'],
+    ['GET', '/client/v4/accounts/e5b7ae46e04698f507b7e4b3d4ef1af0/workers/scripts/lythaus-admin-api-new-core-test/deployments'],
     ['GET', '/client/v4/analytics/sql/introspection'], ['POST', '/client/v4/analytics/sql'],
   ]);
   assert.ok(calls.every(c => c.url.origin === 'https://api.cloudflare.com' && c.redirect === 'error'));
@@ -50,7 +50,7 @@ test('inspects the pinned deployment and the selected catalog, then only counts 
   assert.match(query, /attributes\['correlationId'\] = \$reference AND attributes\['route'\] = \$route/);
   assert.match(query, /message LIKE \$referenceFragment AND message LIKE \$routeFragment AND message LIKE \$serviceFragment/);
   assert.equal(params.reference, reference);
-  assert.equal(params.worker, 'lythaus-admin-api-development');
+  assert.equal(params.worker, 'lythaus-admin-api-new-core-test');
   assert.equal(params.route, '/api/admin/health');
   assert.equal(params.error, 'admin_role_required');
   assert.equal(params.start, '2026-11-01T11:00:00.000Z');

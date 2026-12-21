@@ -8,7 +8,7 @@ const FLOW_NAMES = ['initialVerification', 'resendVerification', 'passwordReset'
 const REQUIRED_LIFECYCLE_EVENTS = ['delivered', 'deferred', 'bounced', 'failed', 'rejected', 'complained'];
 const ACCEPTANCE_DEPENDENCY_WORKERS = {
   public: 'lythaus-public-api-development',
-  admin: 'lythaus-admin-api-development',
+  admin: 'lythaus-admin-api-new-core-test',
   jobs: 'lythaus-jobs-development',
   coordinator: 'lythaus-auth-acceptance-coordinator-development',
 };

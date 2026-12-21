@@ -1,9 +1,59 @@
 # New-Core release guard
 
-## Restricted application candidates
+## Corrective staging
 
-The prior four uploads remain historical. Build fresh versions from one protected
-commit with `new-core-private-stage.yml`. The job is limited to undeployed
+The restricted crossover is complete. [Placement](https://github.com/AsoraKK/Lythaus/actions/runs/50800971310)
+and [opening](https://github.com/AsoraKK/Lythaus/actions/runs/50804611346) are historical evidence.
+The 21 December 2026 owner interval closed at 14:20 UTC. Public activation remains blocked.
+
+1. Use an exact reviewed main commit with successful main CI. Compare
+   `infrastructure/cloudflare/new-core-forward-parent.json` with the four
+   current immutable deployments and the expired authority object. After
+   each authorized change, review the new receipt before advancing these
+   pins. Never substitute the latest upload for an active version.
+2. Dispatch `new-core-forward-stage.yml` with the full commit and
+   `stage_only=true`. The founder reviews production on attempt one with
+   `Stage code only RUN_ID FULL_SHA`. The job checks the primary, migrations,
+   credentials' effective permissions, administrator and pending effects
+   in read-only sessions. It fingerprints the current inventory without
+   requiring accounts, sessions or application data to be empty.
+3. The four builds inherit the exact deployed secret bindings on their own
+   Workers. Only the restricted owner proof is regenerated for the new
+   commit after checking the same owner, audience and both mailbox identities.
+   Reject any change to the deployed settings or database assignments.
+   A partial upload stays undeployed. Reconcile recorded version IDs and
+   review any discrepancy before another attempt.
+4. Staging has no deployment, policy write, mail or route operation. Keep
+   ingress restricted. A corrective placement still requires a separately
+   reviewed release with a current recovery point covering accepted writes,
+   a fresh matching database inventory, an explicit founder decision and
+   version-specific readback. Do not replay the one-time placement or opening
+   workflows against a populated database. A failure leaves the fence in place.
+   Rebuild compatible prior code against current bindings and keys if needed.
+
+### Retirement
+
+Use the physical Worker IDs in the reviewed parent and the registry.
+Preserve the enrolled Admin Worker even though its provider name ends in
+`new-core-test`. Reject snapshots that would route Admin to its predecessor.
+Before retiring the predecessor, recheck all service callers, routes, domains,
+previews, schedules, queues, Workflows and external probes. Preserve sanitized
+deployment and module receipts. Require explicit removal approval and re-read
+the canonical routes and all six immutable bindings immediately afterwards.
+Retire each obsolete connector only after its last required reference and
+session is gone. Treat the separate ten-slot New-Core pool independently.
+
+Apply the [post-switch recovery and retirement requirements](one-cutover-recovery-policy.md)
+to acknowledged writes and pending work. A table fingerprint alone cannot
+establish a restore. Retain required incident material in verified custody.
+Do not retry historical mail, replay stale events or infer clearance from
+empty queues. Review any new owner window separately. Public prerequisites
+remain unchanged.
+
+## Historical initial staging
+
+Initial provisioning used `new-core-private-stage.yml` on an empty destination.
+Do not run it against a populated primary. The job is limited to undeployed
 versions. Its approval cannot enable an application window. It compares effective
 permissions across all five logins with their roles and checks the reviewed
 operations. Additional dynamic SQL and feature paths still need qualification.

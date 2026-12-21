@@ -34,7 +34,8 @@ if (process.argv.includes('--check')) {
     keys,ownerPin,mailboxProofDigest:'f'.repeat(64)});
   const data=items.map(item=>({...item.payload,bindings:item.expected,id:randomUUID(),urls:[]}));
   const {verifyVersionCredentials}=await import('./verify-scoped-worker-secret-bindings.mjs');
-  const {throws}=await import('node:assert/strict');
+  const {throws,deepStrictEqual,strictEqual}=await import('node:assert/strict');
+  const {inheritVersion}=await import('./new-core-forward-stage.mjs');
   for (const [i,v] of data.entries()) {
     const wrong=i===1?v.bindings.filter(b=>b.name!=='OWNER_PIN'):[...v.bindings,{name:'OWNER_PIN',type:'secret_text'}];
     throws(()=>verifyVersionCredentials(Object.keys(mapping)[i],wrong,{exactSecrets:true,ownerApplication:true}),/credential/);
@@ -50,6 +51,16 @@ if (process.argv.includes('--check')) {
   const {bindingsFor}=await import('./new-core-owner-placement.mjs');
   for(const [i,v] of data.entries()) {
     const name=Object.keys(mapping)[i];
+    const next=inheritVersion(i,v,candidates[i],mapping[name],'b'.repeat(40),'456',{ownerPin});
+    deepStrictEqual(next.expected,v.bindings);
+    deepStrictEqual(next.payload.bindings.filter(b=>b.type==='inherit'),
+      v.bindings.filter(b=>b.type==='secret_text' && b.name!=='OWNER_PIN')
+        .map(b=>({name:b.name,type:'inherit',version_id:v.id})));
+    deepStrictEqual(next.payload.bindings.filter(b=>b.type==='secret_text').map(b=>b.name),i===1?['OWNER_PIN']:[]);
+    strictEqual(next.p.id,candidates[i].workerId);
+    throws(()=>inheritVersion(i,v,{...candidates[i],id:randomUUID()},mapping[name],sha,'456',{}));
+    throws(()=>inheritVersion(i,{...v,urls:['preview']},candidates[i],mapping[name],sha,'456',{}));
+    throws(()=>inheritVersion(i,v,candidates[i],'ZXhwb3J0IHt9',sha,'456',{}));
     const verify=list=>bindingsFor(name,{id:v.id,resources:{bindings:list}},v.id);
     verify(v.bindings);
     throws(()=>verify(v.bindings.filter(b=>b.type!=='hyperdrive')),/database/);

@@ -61,6 +61,17 @@ export async function installedBindings(api,plan) {
   return await inspectBindings(api,plan,Object.values(plan.versions),null);
 }
 
+export async function legacyPresent(api) {
+  const inventory=await api('retirement_inventory',account+'/workers/workers?per_page=100');
+  const legacy=pins[4];
+  requireProof(Array.isArray(inventory) && inventory.length<100 && pins.slice(0,4).every(p=>
+    inventory.filter(w=>w.name===p.name && w.id===p.id).length===1),'inventory');
+  const matches=inventory.filter(w=>w.name===legacy.name || w.id===legacy.id);
+  if(!matches.length) return false;
+  requireProof(matches.length===1 && matches[0].id===legacy.id && matches[0].name===legacy.name,'legacy_identity');
+  return true;
+}
+
 async function inspectBindings(api,plan,placed,boundary) {
   requireProof(plan.application===true && plan.publicTraffic===false && plan.ownerTestingOnly===true
     && same(plan.workers,workers) && Array.isArray(placed) && placed.every(uuid)
@@ -79,13 +90,16 @@ async function inspectBindings(api,plan,placed,boundary) {
     const databases=active?bindingsFor(logical,record,id):[];
     services.push({logical,physical:p.name,version,deploymentId,weight:100,active,databases});
   }
-  const legacy=pins[4];
-  await deployment(api,legacy,legacy.version,true);
+  const legacyAdminStillPresent=boundary!==null || await legacyPresent(api);
+  if(legacyAdminStillPresent) {
+    const legacy=pins[4];
+    await deployment(api,legacy,legacy.version,true);
+  }
   if (boundary) await boundary(api);
   for(const [index,row] of services.entries())
     requireProof(await deployment(api,pins[index],row.version,!row.active)===row.deploymentId,'changed');
   const count=services.reduce((n,item)=>n+item.databases.length,0);
-  return {sha:plan.sha,services,count,legacyAdminStillPresent:true,routeSwitchVerified:false,
+  return {sha:plan.sha,services,count,legacyAdminStillPresent,routeSwitchVerified:false,
     placementDigest:inlineDigest(services),activationAuthorized:false};
 }
 

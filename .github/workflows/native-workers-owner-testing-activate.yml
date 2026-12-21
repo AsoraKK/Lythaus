@@ -105,7 +105,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          npx --yes wrangler@4.123.0 versions list --name lythaus-admin-api-development --json > "$RUNNER_TEMP/admin-versions.json"
+          npx --yes wrangler@4.123.0 versions list --name lythaus-admin-api-new-core-test --json > "$RUNNER_TEMP/admin-versions.json"
           npx --yes wrangler@4.123.0 versions list --name lythaus-auth-acceptance-coordinator-development --json > "$RUNNER_TEMP/coordinator-versions.json"
           node scripts/ci/resolve-worker-version-state.mjs candidate "$RUNNER_TEMP/admin-versions.json" "$RELEASE_SHA" ADMIN "$ADMIN_WORKER_VERSION_ID"
           node scripts/ci/resolve-worker-version-state.mjs candidate "$RUNNER_TEMP/coordinator-versions.json" "$RELEASE_SHA" COORDINATOR "$COORDINATOR_WORKER_VERSION_ID"
@@ -135,7 +135,7 @@ jobs:
           work="$RUNNER_TEMP/production-cutover/before-owner-activation"
           mkdir -p "$work"
           npx --yes wrangler@4.123.0 deployments status --name lythaus-public-api-development --json > "$work/public.json"
-          npx --yes wrangler@4.123.0 deployments status --name lythaus-admin-api-development --json > "$work/admin.json"
+          npx --yes wrangler@4.123.0 deployments status --name lythaus-admin-api-new-core-test --json > "$work/admin.json"
           npx --yes wrangler@4.123.0 deployments status --name lythaus-jobs-development --json > "$work/jobs.json"
           npx --yes wrangler@4.123.0 deployments status --name lythaus-auth-acceptance-coordinator-development --json > "$work/coordinator.json"
           node scripts/ci/manage-cloudflare-worker-route.mjs snapshot "$work/admin-route.json" 'admin.lythaus.co/api/admin/*'
@@ -163,15 +163,15 @@ jobs:
             echo 'RELEASE_FAILURE_MESSAGE=accepted owner-test candidate activation failed'
           } >> "$GITHUB_ENV"
           echo 'ADMIN_WORKER_DEPLOYED=true' >> "$GITHUB_ENV"
-          node scripts/ci/new-core-release-guard.mjs lythaus-admin-api-development "${ADMIN_WORKER_VERSION_ID}@100" || exit 1
+          node scripts/ci/new-core-release-guard.mjs lythaus-admin-api-new-core-test "${ADMIN_WORKER_VERSION_ID}@100" || exit 1
           npx --yes wrangler@4.123.0 versions deploy "${ADMIN_WORKER_VERSION_ID}@100" \
-            --name lythaus-admin-api-development --yes --message "Activate exact accepted owner-test Admin candidate $RELEASE_SHA"
+            --name lythaus-admin-api-new-core-test --yes --message "Activate exact accepted owner-test Admin candidate $RELEASE_SHA"
           echo 'ADMIN_WORKER_STATUS=ACTIVATED' >> "$GITHUB_ENV"
           echo 'ADMIN_ROUTE_TRIGGER_ATTEMPTED=true' >> "$GITHUB_ENV"
-          npx --yes wrangler@4.123.0 triggers deploy --config apps/lythaus-admin-api/wrangler.jsonc --name lythaus-admin-api-development
+          npx --yes wrangler@4.123.0 triggers deploy --config apps/lythaus-admin-api/wrangler.jsonc --name lythaus-admin-api-new-core-test
           node scripts/ci/manage-cloudflare-worker-route.mjs verify \
             "$RUNNER_TEMP/production-cutover/admin-route-after.json" \
-            'admin.lythaus.co/api/admin/*' lythaus-admin-api-development
+            'admin.lythaus.co/api/admin/*' lythaus-admin-api-new-core-test
           echo 'COORDINATOR_WORKER_DEPLOYED=true' >> "$GITHUB_ENV"
           node scripts/ci/new-core-release-guard.mjs lythaus-auth-acceptance-coordinator-development "${COORDINATOR_WORKER_VERSION_ID}@100" || exit 1
           npx --yes wrangler@4.123.0 versions deploy "${COORDINATOR_WORKER_VERSION_ID}@100" \
@@ -209,7 +209,7 @@ jobs:
             exit 0
           }
           npx --yes wrangler@4.123.0 deployments status --name lythaus-public-api-development --json > "$work/public.json" || block_rollback_without_verified_live_state
-          npx --yes wrangler@4.123.0 deployments status --name lythaus-admin-api-development --json > "$work/admin.json" || block_rollback_without_verified_live_state
+          npx --yes wrangler@4.123.0 deployments status --name lythaus-admin-api-new-core-test --json > "$work/admin.json" || block_rollback_without_verified_live_state
           npx --yes wrangler@4.123.0 deployments status --name lythaus-jobs-development --json > "$work/jobs.json" || block_rollback_without_verified_live_state
           npx --yes wrangler@4.123.0 deployments status --name lythaus-auth-acceptance-coordinator-development --json > "$work/coordinator.json" || block_rollback_without_verified_live_state
           node scripts/ci/manage-cloudflare-worker-route.mjs snapshot "$work/admin-route.json" 'admin.lythaus.co/api/admin/*' || block_rollback_without_verified_live_state
@@ -233,7 +233,7 @@ jobs:
           export ROLLBACK_ATTEMPTED_ROUTES_JSON="$attempted_routes"
           ROLLBACK_CANDIDATE_VERSIONS_JSON="$(jq -cn --arg admin "$ADMIN_WORKER_VERSION_ID" --arg coordinator "$COORDINATOR_WORKER_VERSION_ID" '{admin:$admin,coordinator:$coordinator}')"
           export ROLLBACK_CANDIDATE_VERSIONS_JSON
-          export ROLLBACK_CANDIDATE_ROUTE_TARGETS_JSON='{"adminApi":{"pattern":"admin.lythaus.co/api/admin/*","script":"lythaus-admin-api-development"},"coordinator":{"pattern":"admin.lythaus.co/api/admin/production-auth-acceptance/*","script":"lythaus-auth-acceptance-coordinator-development"}}'
+          export ROLLBACK_CANDIDATE_ROUTE_TARGETS_JSON='{"adminApi":{"pattern":"admin.lythaus.co/api/admin/*","script":"lythaus-admin-api-new-core-test"},"coordinator":{"pattern":"admin.lythaus.co/api/admin/production-auth-acceptance/*","script":"lythaus-auth-acceptance-coordinator-development"}}'
           if ! node scripts/ci/assert-owner-testing-rollback-safe.mjs --expected "$ACCEPTANCE_ROLLBACK_SNAPSHOT_PATH" --current "$work/current.json"; then
             echo 'ROLLBACK_STATE=BLOCKED_EXTERNAL_DRIFT' >> "$GITHUB_ENV"
             echo 'ACTIVATION_STATE=BLOCKED' >> "$GITHUB_ENV"
@@ -257,8 +257,8 @@ jobs:
           fi
           if [[ "${ADMIN_WORKER_DEPLOYED:-false}" == true ]]; then
             admin_specs="$(jq -r '.workers.admin.versions | map(\"\(.versionId)@\(.percentage)\") | join(" ")' "$ACCEPTANCE_ROLLBACK_SNAPSHOT_PATH")"
-            node scripts/ci/new-core-release-guard.mjs lythaus-admin-api-development $admin_specs || exit 1
-            npx --yes wrangler@4.123.0 versions deploy $admin_specs --name lythaus-admin-api-development --yes --message 'Restore exact owner-test Admin baseline' || rollback_failed=1
+            node scripts/ci/new-core-release-guard.mjs lythaus-admin-api-new-core-test $admin_specs || exit 1
+            npx --yes wrangler@4.123.0 versions deploy $admin_specs --name lythaus-admin-api-new-core-test --yes --message 'Restore exact owner-test Admin baseline' || rollback_failed=1
           fi
           if [[ "$rollback_failed" == 0 ]]; then
             {

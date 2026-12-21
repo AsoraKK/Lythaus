@@ -70,7 +70,7 @@ function validEvidence() {
   const candidateSource = { ...candidate, sourceReleaseSha: releaseSha };
   const candidateDependencies = {
     public: { workerName: candidate.workerName, versionId: candidate.workerVersionId, sourceSha: releaseSha, status: 'NEW_CANDIDATE', provenance: 'BUILT_FROM_RELEASE_SHA' },
-    admin: { workerName: 'lythaus-admin-api-development', versionId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', sourceSha: releaseSha, status: 'NEW_CANDIDATE', provenance: 'BUILT_FROM_RELEASE_SHA' },
+    admin: { workerName: 'lythaus-admin-api-new-core-test', versionId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', sourceSha: releaseSha, status: 'NEW_CANDIDATE', provenance: 'BUILT_FROM_RELEASE_SHA' },
     jobs: { workerName: 'lythaus-jobs-development', versionId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', sourceSha: releaseSha, status: 'NEW_CANDIDATE', provenance: 'BUILT_FROM_RELEASE_SHA' },
     coordinator: { workerName: 'lythaus-auth-acceptance-coordinator-development', versionId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', sourceSha: releaseSha, status: 'NEW_CANDIDATE', provenance: 'BUILT_FROM_RELEASE_SHA' },
   };
@@ -243,7 +243,7 @@ test('runtime observation preserves the exact candidate and reused dependency se
   const sourceCandidate = { ...candidate, sourceReleaseSha: releaseSha };
   const candidateDependencies = {
     public: { workerName: 'lythaus-public-api-development', versionId: candidate.workerVersionId, sourceSha: releaseSha, status: 'NEW_CANDIDATE', provenance: 'BUILT_FROM_RELEASE_SHA' },
-    admin: { workerName: 'lythaus-admin-api-development', versionId: '22222222-2222-4222-8222-222222222222', sourceSha: 'b'.repeat(40), status: 'REUSED_PRODUCTION', provenance: 'REUSED_KNOWN_GOOD_PRODUCTION_VERSION' },
+    admin: { workerName: 'lythaus-admin-api-new-core-test', versionId: '22222222-2222-4222-8222-222222222222', sourceSha: 'b'.repeat(40), status: 'REUSED_PRODUCTION', provenance: 'REUSED_KNOWN_GOOD_PRODUCTION_VERSION' },
     jobs: { workerName: 'lythaus-jobs-development', versionId: '33333333-3333-4333-8333-333333333333', sourceSha: 'c'.repeat(40), status: 'REUSED_PRODUCTION', provenance: 'REUSED_KNOWN_GOOD_PRODUCTION_VERSION' },
     coordinator: { workerName: 'lythaus-auth-acceptance-coordinator-development', versionId: '44444444-4444-4444-8444-444444444444', sourceSha: 'd'.repeat(40), status: 'REUSED_PRODUCTION', provenance: 'REUSED_KNOWN_GOOD_PRODUCTION_VERSION' },
   };
@@ -265,7 +265,7 @@ test('diagnostic expiry is preserved only with a new exact Admin candidate', () 
   const sourceCandidate = { ...candidate, sourceReleaseSha: releaseSha };
   const candidateDependencies = {
     public: { workerName: 'lythaus-public-api-development', versionId: candidate.workerVersionId, sourceSha: releaseSha, status: 'NEW_CANDIDATE', provenance: 'BUILT_FROM_RELEASE_SHA' },
-    admin: { workerName: 'lythaus-admin-api-development', versionId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', sourceSha: releaseSha, status: 'NEW_CANDIDATE', provenance: 'BUILT_FROM_RELEASE_SHA' },
+    admin: { workerName: 'lythaus-admin-api-new-core-test', versionId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', sourceSha: releaseSha, status: 'NEW_CANDIDATE', provenance: 'BUILT_FROM_RELEASE_SHA' },
     jobs: { workerName: 'lythaus-jobs-development', versionId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', sourceSha: releaseSha, status: 'NEW_CANDIDATE', provenance: 'BUILT_FROM_RELEASE_SHA' },
     coordinator: { workerName: 'lythaus-auth-acceptance-coordinator-development', versionId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', sourceSha: releaseSha, status: 'NEW_CANDIDATE', provenance: 'BUILT_FROM_RELEASE_SHA' },
     subjectDiagnosticExpiresAt: '2026-08-29T13:00:00.000Z',

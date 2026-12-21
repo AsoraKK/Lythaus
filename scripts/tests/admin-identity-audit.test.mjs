@@ -28,9 +28,9 @@ function event(id, at, uri, request = null, extra = {}) {
 }
 function events() {
   return [
-    event('upload', '2026-10-27T20:30:00Z', `${base}/workers/scripts/lythaus-admin-api-development/versions`, { secret: sensitive }),
-    event('secret', '2026-10-26T12:00:00Z', `${base}/workers/scripts/lythaus-admin-api-development/secrets`, { name: 'ACCESS_SUBJECT_HMAC_KEY', text: sensitive }),
-    event('named-secret', '2026-10-25T12:00:00Z', `/accounts/${account}/workers/scripts/lythaus-admin-api-development/secrets/ACCESS_SUBJECT_HMAC_KEY`),
+    event('upload', '2026-10-27T20:30:00Z', `${base}/workers/scripts/lythaus-admin-api-new-core-test/versions`, { secret: sensitive }),
+    event('secret', '2026-10-26T12:00:00Z', `${base}/workers/scripts/lythaus-admin-api-new-core-test/secrets`, { name: 'ACCESS_SUBJECT_HMAC_KEY', text: sensitive }),
+    event('named-secret', '2026-10-25T12:00:00Z', `/accounts/${account}/workers/scripts/lythaus-admin-api-new-core-test/secrets/ACCESS_SUBJECT_HMAC_KEY`),
     event('other-worker', '2026-10-24T12:00:00Z', `${base}/workers/scripts/unrelated-worker/secrets/ACCESS_SUBJECT_HMAC_KEY`, { text: sensitive }),
     event('old-ui', '2026-08-02T12:00:00Z', `${base}/access/apps/${ui}/policies/${'3'.repeat(32)}`, allow(oldEmail)),
     event('old-api', '2026-08-01T12:00:00Z', `${base}/access/apps/${api}/policies/${'4'.repeat(32)}`, { body: JSON.stringify(allow(oldEmail)) }),

@@ -33,7 +33,7 @@ export function verifySubjectDiagnosticExpiry({
   }
   if (!dependencies || dependencies.subjectDiagnosticExpiresAt !== expiresAt
     || dependencies.admin?.status !== 'NEW_CANDIDATE'
-    || dependencies.admin?.workerName !== 'lythaus-admin-api-development'
+    || dependencies.admin?.workerName !== 'lythaus-admin-api-new-core-test'
     || dependencies.admin?.versionId !== adminWorkerVersion
     || dependencies.admin?.sourceSha !== releaseSha
     || adminWorkerSourceSha !== releaseSha) {

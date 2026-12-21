@@ -7,12 +7,13 @@ import { TARGET } from '../ci/lythaus-new-core-isolation-review.mjs';
 
 export const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export const check=(ok,code)=>{if(!ok)throw Error('native_'+code);};
-const fields=`SELECT
-  (SELECT count(*) FROM identity.users)=1
-  AND (SELECT count(*) FROM identity.admin_memberships)=1
+const administrator=`
+  (SELECT count(*) FROM identity.admin_memberships)=1
   AND EXISTS (SELECT FROM identity.admin_memberships m JOIN identity.users u ON u.id=m.user_id
     WHERE m.role='administrator' AND m.active AND m.revoked_at IS NULL AND octet_length(m.access_subject_hmac)=32
-      AND u.status='locked' AND u.deleted_at IS NULL)
+      AND u.status='locked' AND u.deleted_at IS NULL)`;
+const initial=`
+  AND (SELECT count(*) FROM identity.users)=1
   AND NOT EXISTS (SELECT FROM identity.contact_emails)
   AND NOT EXISTS (SELECT FROM identity.provider_links)
   AND NOT EXISTS (SELECT FROM identity.email_credentials)
@@ -27,7 +28,8 @@ const fields=`SELECT
   AND NOT EXISTS (SELECT FROM marketing.waitlist_signups)
   AND NOT EXISTS (SELECT FROM privacy.export_manifests)
   AND NOT EXISTS (SELECT FROM media.objects)
-  AND NOT EXISTS (SELECT FROM media.upload_sessions)
+  AND NOT EXISTS (SELECT FROM media.upload_sessions)`;
+const consistency=`
   AND NOT EXISTS (SELECT FROM pg_prepared_xacts WHERE database=current_database())
   AND NOT EXISTS (SELECT FROM pg_locks l JOIN pg_class c ON c.oid=l.relation
     JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=ANY($1)
@@ -134,11 +136,12 @@ export async function beforeDecisionReadDigest(client) {
   return digest(prior);
 }
 
-async function facts(client,decisionRead=false) {
+async function facts(client,decisionRead=false,written=false) {
   const rows=(await client.query('SELECT version,checksum FROM system.schema_migrations ORDER BY version')).rows;
   const expected=canonicalReleaseSchemaContract({committedOnly:true}).migrations;
   check(rows.length===22 && rows.length===expected.length && rows.every((r,i)=>
     r.version===expected[i].version && r.checksum===expected[i].checksum),'migrations');
+  const fields='SELECT '+administrator+(written?'':initial)+consistency;
   check((await client.query(fields,[APPLICATION_SCHEMAS])).rows[0]?.ok===true,'integrity_or_fence');
   const schema=await fingerprint(client,structure),acl=await fingerprint(client,permissions);
   const counts=(await client.query(`SELECT sum(n_tup_ins)::text AS ins,sum(n_tup_upd)::text AS upd,sum(n_tup_del)::text AS del,
@@ -149,6 +152,36 @@ async function facts(client,decisionRead=false) {
 }
 
 export async function measure(raw,branch,role,decisionRead=false) {
+  return inspectTarget(raw,branch,role,db=>facts(db,decisionRead));
+}
+
+export async function measureWrittenPrimary(raw) {
+  return inspectTarget(raw,TARGET.branch,'lythaus_migrations',async db=>{
+    const current=await facts(db,false,true);
+    const {compareAccess,connectionSnapshot}=await import('../ci/new-core-effective-access.mjs');
+    const access=await compareAccess(db);
+    check(['rolesMissing','missing','drift','safety'].every(k=>access[k].length===0),'effective_access');
+    const pressure=await connectionSnapshot(db);
+    check(pressure.clients===0 && pressure.prepared===0 && pressure.lock_waiters===0
+      && pressure.maximum-pressure.reserved>=43,'client_inventory');
+    const {rows:[effects]}=await db.query(`SELECT
+      (SELECT count(*)::int FROM identity.users) AS users,
+      (SELECT count(*)::int FROM identity.email_credentials) AS credentials,
+      (SELECT count(*)::int FROM system.outbox_events WHERE dispatched_at IS NULL) AS outstanding,
+      (SELECT count(*)::int FROM privacy.legal_holds WHERE active) AS holds,
+      (SELECT count(*)::int FROM media.objects) AS objects,
+      (SELECT count(*)::int FROM privacy.export_manifests) AS exports,
+      count(*) FILTER (WHERE state='queued')::int AS queued,
+      count(*) FILTER (WHERE state='processing' OR provider_error_category='unknown'
+        OR (state='queued' AND (attempt_count<>0 OR provider_message_id IS NOT NULL
+          OR accepted_at IS NOT NULL OR delivered_at IS NOT NULL)))::int AS ambiguous
+      FROM system.transactional_email_outbox`);
+    check(effects.ambiguous===0,'uncertain_delivery');
+    return {...current,effects,pressure,matrix:access.matrixSha256,entries:access.entries};
+  });
+}
+
+async function inspectTarget(raw,branch,role,verify) {
   const parsed=branchQualifiedDatabaseTarget(raw),password=decodeURIComponent(new URL(raw).password);
   const source=branch===TARGET.branch;
   check(parsed.originFingerprint===TARGET.origin && parsed.branchId===branch && parsed.role===role && password
@@ -162,7 +195,7 @@ export async function measure(raw,branch,role,decisionRead=false) {
   client.on('error',()=>{disconnected=true;});
   try {
     await client.connect();
-    const result=await inspectNativeSnapshot(client,{branch,role},db=>facts(db,decisionRead));
+    const result=await inspectNativeSnapshot(client,{branch,role},verify);
     check(!disconnected && result.tables===102,'tables_or_disconnect');
     return {branch,...result};
   } finally {await client.end();}

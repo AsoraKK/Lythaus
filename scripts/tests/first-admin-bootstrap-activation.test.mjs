@@ -37,7 +37,7 @@ test('bootstrap activation checks Access and untouched database state before tra
 });
 
 test('bootstrap activation has exact provenance, 100-percent verification, rollback, and sanitized evidence', () => {
-  assert.match(workflow, /versions list --name lythaus-admin-api-development --json/);
+  assert.match(workflow, /versions list --name lythaus-admin-api-new-core-test --json/);
   assert.match(workflow, /resolve-worker-version-state\.mjs candidate/);
   assert.match(workflow, /\.annotations\["workers\/tag"\] == \$sha/);
   assert.match(workflow, /Verify exact Admin candidate serves 100 percent/);

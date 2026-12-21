@@ -61,7 +61,7 @@ const FEEDBACK_COMPONENTS = Object.freeze({
 
 export const REUSED_WORKER_NAMES = Object.freeze({
   public: 'lythaus-public-api-development',
-  admin: 'lythaus-admin-api-development',
+  admin: 'lythaus-admin-api-new-core-test',
   jobs: 'lythaus-jobs-development',
   coordinator: 'lythaus-auth-acceptance-coordinator-development',
 });

@@ -35,12 +35,26 @@ export function compareRehearsal(m) {
 }
 
 export async function authorize(env,read=path=>githubRead(env,path),gate=verifyProductionReviewGate) {
+  return authorizeStage(env,read,gate,workflow);
+}
+
+export async function authorizeForwardStage(env,read=path=>githubRead(env,path),gate=verifyProductionReviewGate) {
+  const comment='Stage code only '+env.GITHUB_RUN_ID+' '+env.GITHUB_SHA;
+  await authorizeStage(env,read,gate,'.github/workflows/new-core-forward-stage.yml',comment);
+  const runs=await read('/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha='+env.GITHUB_SHA+'&per_page=1');
+  const ci=runs.workflow_runs?.[0];
+  check(ci?.head_sha===env.GITHUB_SHA && ci.path==='.github/workflows/ci.yml'
+    && ci.repository?.id===1010752912 && ci.head_branch==='main' && ci.event==='push'
+    && ci.status==='completed' && ci.conclusion==='success','protected_main_ci');
+}
+
+async function authorizeStage(env,read,gate,workflow,approvalComment) {
   assertOwnerMainDispatch(env);
   const id=Number(env.GITHUB_RUN_ID);
   check(env.GITHUB_JOB==='stage' && env.GITHUB_WORKFLOW_REF===env.GITHUB_REPOSITORY+'/'+workflow+'@refs/heads/main'
     && env.GITHUB_WORKFLOW_SHA===env.GITHUB_SHA && Number.isSafeInteger(id) && id>0,'source');
   const [main,run,approval]=await Promise.all([read('/git/ref/heads/main'),read('/actions/runs/'+id),
-    gate({env,environmentId:18972418184,requireApproval:true})]);
+    gate({env,environmentId:18972418184,requireApproval:true,...(approvalComment?{approvalComment}:{})})]);
   const age=Date.now()-Date.parse(run.created_at);
   check(main.ref==='refs/heads/main' && main.object.sha===env.GITHUB_SHA && run.id===id
     && run.head_sha===env.GITHUB_SHA && run.head_branch==='main' && run.path===workflow

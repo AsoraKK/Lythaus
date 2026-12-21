@@ -6,6 +6,9 @@ on:
     paths:
       - '.github/workflows/new-core-unbound-service-tests.yml'
       - '.github/workflows/new-core-private-stage.yml'
+      - '.github/workflows/new-core-forward-stage.yml'
+      - 'scripts/ci/new-core-forward-stage.mjs'
+      - 'infrastructure/cloudflare/new-core-forward-parent.json'
       - 'scripts/ci/new-core-candidate*.mjs'
       - 'scripts/tests/new-core-candidates.test.mjs'
       - '.github/workflows/new-core-production-service-hyperdrive.yml'

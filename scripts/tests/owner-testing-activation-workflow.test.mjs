@@ -104,7 +104,7 @@ test('validated rollback snapshot crosses the actual GitHub environment step bou
     coordinator: { versionId: versionId('4'), sourceSha: releaseSha, status: 'NEW_CANDIDATE', provenance: 'BUILT_FROM_RELEASE_SHA' },
   };
   const dependencies = Object.fromEntries(Object.entries(versions).map(([key, value]) => [key, {
-    workerName: ({ public: 'lythaus-public-api-development', admin: 'lythaus-admin-api-development', jobs: 'lythaus-jobs-development', coordinator: 'lythaus-auth-acceptance-coordinator-development' })[key],
+    workerName: ({ public: 'lythaus-public-api-development', admin: 'lythaus-admin-api-new-core-test', jobs: 'lythaus-jobs-development', coordinator: 'lythaus-auth-acceptance-coordinator-development' })[key],
     ...value,
   }]));
   dependencies.subjectDiagnosticExpiresAt = expiresAt;
@@ -112,7 +112,7 @@ test('validated rollback snapshot crosses the actual GitHub environment step bou
     schemaVersion: ACCEPTANCE_ROLLBACK_SNAPSHOT_SCHEMA,
     workers: Object.fromEntries(['public', 'admin', 'jobs', 'coordinator'].map((component, index) => [component, { versions: [{ versionId: versionId(`${index + 5}`), percentage: 100 }] }])),
     routes: {
-      adminApi: { id: 'admin-route', pattern: 'admin.lythaus.co/api/admin/*', script: 'lythaus-admin-api-development' },
+      adminApi: { id: 'admin-route', pattern: 'admin.lythaus.co/api/admin/*', script: 'lythaus-admin-api-new-core-test' },
       coordinator: { id: 'coordinator-route', pattern: 'admin.lythaus.co/api/admin/production-auth-acceptance/*', script: 'lythaus-auth-acceptance-coordinator-development' },
     },
   };

@@ -7,13 +7,20 @@ const registry = JSON.parse(fs.readFileSync(file, 'utf8'));
 const failures = [];
 const resources = Array.isArray(registry.resources) ? registry.resources : [];
 const requiredNames = [
-  'lythaus-public-api-development', 'lythaus-admin-api-development', 'lythaus-jobs-development',
+  'lythaus-public-api-development', 'lythaus-admin-api-new-core-test', 'lythaus-jobs-development',
   'lythaus-auth-acceptance-coordinator-development',
   ...['runtime', 'admin', 'jobs', 'privacy', 'auth-acceptance'].map(role => 'lythaus-new-core-production-' + role),
   'lythaus-media-quarantine-dev', 'lythaus-media-approved-dev', 'lythaus-private-exports-dev', 'lythaus-audit-archive-dev',
   'lythaus-config-dev', 'lythaus-new-core', 'main', 'development',
 ];
 const seen = new Set();
+const enrolled = resources.find(r => r.resourceName === 'lythaus-admin-api-new-core-test');
+const serving = registry.liveInventory.cloudflare.workers;
+if (enrolled?.sanitisedResourceId !== 'worker:89391a349e454b3994bd43299c6386ed'
+    || enrolled.deletionAllowed !== false || enrolled.temporary !== false
+    || !serving.includes(enrolled.resourceName) || serving.includes('lythaus-admin-api-development')) {
+  failures.push('Preserve the physical enrolled Admin Worker and exclude its predecessor.');
+}
 const retiredBrand = ['as', 'ora'].join('');
 const retiredCloudHost = ['az', 'ure', 'websites'].join('');
 const forbidden = new RegExp(`nite[- ]owl|${retiredBrand}\\.co\\.za|${retiredCloudHost}\\.net|password|secret|token`, 'i');

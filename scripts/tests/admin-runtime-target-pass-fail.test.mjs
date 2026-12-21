@@ -115,7 +115,9 @@ function syntheticDependencies({ race = false, targetFailure = false, probeFailu
   const verifierCalls = [];
   const ancestryChecks = [];
   const runWrangler = async (args) => {
-    const workerName = args[args.indexOf('--name') + 1];
+    const physical = args[args.indexOf('--name') + 1];
+    assert.notEqual(physical, 'lythaus-admin-api-development');
+    const workerName = physical === 'lythaus-admin-api-new-core-test' ? 'lythaus-admin-api-development' : physical;
     if (args[0] === 'deployments') {
       const count = (statusCounts.get(workerName) ?? 0) + 1;
       statusCounts.set(workerName, count);
