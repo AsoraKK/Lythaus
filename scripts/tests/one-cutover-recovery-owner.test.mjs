@@ -12,7 +12,7 @@ import { spawnSync } from 'node:child_process';
 import { checkManifest,checkConfig } from '../ci/new-core-release-guard.mjs';
 import { pins } from '../ci/new-core-candidates.mjs';
 import { verifyRun,verifySuccessor,verifyFinalMeasurement,verifyIngressAndWorkflows,verifyReview,originalEvidence,boundCandidates,
-  verifyFenceChanges,verifyFenceSettings,verifyCanonicalAccess } from '../ci/new-core-owner-review.mjs';
+  verifyFenceChanges,verifyFenceSettings,verifyCanonicalAccess,repairSource } from '../ci/new-core-owner-review.mjs';
 
 const now=Date.now();
 const iso=offset=>new Date(now+offset).toISOString();
@@ -22,6 +22,13 @@ const scenario={kind:'AI_TECHNICAL',humanApproval:false,reviewedAt:'2026-12-20T1
 const email='owner@example.org';
 const anchor=Date.parse('2026-12-20T17:00:00.000Z');
 const versions={admin:randomUUID()};
+test('only the exact preceding repair runs retain their original approval source',()=>{
+  const source='6001852b9c8fcf1d6ace9e0ed9e48b9e1dce2169';
+  assert.equal(repairSource('decision',50715734761,sha),source);
+  assert.equal(repairSource('access',50716769874,sha),source);
+  for(const [operation,id] of [['access',50715734761],['decision',50716769874],['access',50715739289],['stage',50716058250]])
+    assert.equal(repairSource(operation,id,sha),sha);
+});
 const plan={scope:'owner_only_new_core',sha,releaseRunId:81,auditRunId:82,ownerTestingOnly:true,
   publicTraffic:false,migrationRequired:false,independentRecovery:'OUTSTANDING',successorRestored:false,
   successorId:'abcdefghijkl',successorStartedAt:iso(-180000),successorExpiresAt:iso(120000),

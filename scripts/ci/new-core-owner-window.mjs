@@ -4,7 +4,7 @@ import {pathToFileURL} from 'node:url';
 import {isDeepStrictEqual as same} from 'node:util';
 import {inlineDigest,inlineBytes} from './new-core-inline-review.mjs';
 import {packet} from './new-core-owner-dispatch.mjs';
-import {verifyRun,reviewedSuccessor,verifySuccessor} from './new-core-owner-review.mjs';
+import {verifyRun,reviewedSuccessor,verifySuccessor,repairSource} from './new-core-owner-review.mjs';
 import {assertOwnerMainDispatch,verifyProductionReviewGate} from './lythaus-new-core-secret-preflight.mjs';
 import {githubRead} from './planetscale-native-restore-evidence.mjs';
 import {cloudflare} from './new-core-candidates.mjs';
@@ -45,7 +45,7 @@ export function policyFor(plan,window,run,env,observed) {
     && hash(JSON.stringify(proof)+'\n')===plan.mailboxProofDigest
     && pin('owner-panel',env.LYTHAUS_NEW_CORE_OWNER_EMAIL)===plan.ownerPin
     && env.CF_ACCESS_CLIENT_SECRET?.length>=32
-    && createHmac('sha256',env.CF_ACCESS_CLIENT_SECRET).update('lythaus:access-install:v1:'+plan.sha+':'+plan.accessRotationRunId)
+    && createHmac('sha256',env.CF_ACCESS_CLIENT_SECRET).update('lythaus:access-install:v1:'+repairSource('access',plan.accessRotationRunId,plan.sha)+':'+plan.accessRotationRunId)
       .digest('hex')===plan.accessInstallationChallenge,'credentials');
   const policy={scope:'owner_only_new_core',publicTraffic:false,ownerTestingOnly:true,independentRecovery:'OUTSTANDING',
     successorRestored:false,acceptSuccessorRisk:true,database:'87dbkhprjh30',branch:TARGET.branch,successorId:plan.successorId,
@@ -87,7 +87,8 @@ function authority(input,run) {
   const {plan,projection}=packet(input,window.placementRunId);
   const history=reviewedSuccessor(projection,plan);
   guard(plan.successorStartedAt===history.replacement.started && plan.successorExpiresAt===history.replacement.expires
-    && plan.successorId==='r1xiwtlstl6h' && plan.independentRecovery==='OUTSTANDING','checkpoint');
+    && history.replacement.required===true && plan.successorId===history.replacement.id
+    && plan.independentRecovery==='OUTSTANDING','checkpoint');
   return {window,plan,history,approvalComment:opening(window,plan,run,Date.now())};
 }
 

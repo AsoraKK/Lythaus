@@ -11,6 +11,7 @@ export function classifyMailboxMx(body: unknown): 'google' | 'microsoft' {
   if (!result || result.Status !== 0 || result.TC === true || !Array.isArray(result.Answer)) throw new Error('acceptance_mailbox_provider_unknown');
   const providers = result.Answer.filter(answer => answer.type === 15).map(answer => {
     const host = /^\d+\s+([a-z0-9.-]+)\.?$/i.exec(answer.data ?? '')?.[1].replace(/\.$/, '').toLowerCase();
+    if (host && /^(?:alt[1-4]\.)?gmail-smtp-in\.l\.google\.com$/.test(host)) return 'google';
     if (host === 'smtp.google.com' || host?.endsWith('.aspmx.l.google.com') || host === 'aspmx.l.google.com' || host?.endsWith('.aspmx.googlemail.com')) return 'google';
     if (host?.endsWith('.protection.outlook.com')) return 'microsoft';
     throw new Error('acceptance_mailbox_provider_unknown');

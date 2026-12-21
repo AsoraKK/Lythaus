@@ -192,6 +192,39 @@ The Workers check expiry even if the policy object remains. Reconcile accepted
 transactions and delivery before further action. Do not retry a failed opening
 or assume that a denied response reversed a write.
 
+## 21 December cutover
+
+Run 50715734761 verified the original denials, applied the combined grant
+and verified both sets of reads. Run 50716058250 checked 4,619 effective
+permission entries with no missing roles, gaps, drift or unsafe results.
+The 02:44 UTC primary sample showed no other clients, open transactions
+or prepared transactions. The updated permission digest was
+`ac0a0083411e2de56cfed47a63cc8686c8a60b992a87a0027dde427d52c306d0`.
+Reversing just the reviewed reads in memory reproduced the rehearsal digest.
+The staging run then stopped at provider classification before any upload.
+The classifier missed Gmail inbound MX hosts. Production still requires
+Google and Microsoft, with a fresh protected observation after the mailbox
+change. No delivery or continuous writer exclusion is certified by this run.
+
+Verify the exact repair receipt and the separate scoped credential run
+50716769874 against their original protected main
+`6001852b9c8fcf1d6ace9e0ed9e48b9e1dce2169`. Require their successful first
+attempts and original approval comments before use. No other operation gains
+this exception. Recheck the credential challenge against the original run
+and the actual installed secret. Keep qualification, staging, placement
+and opening bound to the corrected executable release.
+
+After the original scheduled admission limit, the only supported replacement
+is an explicitly reviewed, zero-cost scheduled New-Core main checkpoint.
+The plan must provide the exact provider metadata in `scheduledCheckpoint`,
+matching `successorId`, start and finite expiry, and `additionalCostUSD` of zero.
+Bind the decision to prior ID `r1xiwtlstl6h`, the full new checkpoint,
+zero additional cost and the authorized interval. Include that selection in
+the technical review and exact protected founder approval. Never select a
+backup automatically or change retention. This path rechecks the provider
+record and primary state, preserves the eight-hour age and 24-hour rehearsal
+limits, and grants no authority to open the application on its own.
+
 ## Recovery decision and capacity
 
 The seven-finding review and the six-finding reassessment remain separate.
