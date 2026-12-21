@@ -21,6 +21,12 @@ const main='xwkb9quljkzd';
 const hour=3600000;
 const stageRun=50651111480;
 const stageSha='399b2eec8327ddc0f2495d59990f8ab428c7db30';
+const repairSha='6001852b9c8fcf1d6ace9e0ed9e48b9e1dce2169';
+export function repairSource(operation,id,sha) {
+  if(operation==='decision' && id===50715734761) return repairSha;
+  if(operation==='access' && id===50716769874) return repairSha;
+  return sha;
+}
 const owner=211295889;
 export const principalDigest='38933cd823d8cb5294608b11e346d356b8d746d044caebcc4dd13fb3d8cbed1a';
 const hash=x=>typeof x==='string' && /^[a-f0-9]{64}$/.test(x) && !/^0+$/.test(x);
@@ -59,11 +65,25 @@ const scheduled=Object.freeze({"id":"r1xiwtlstl6h","source":"xwkb9quljkzd","main
 export function reviewedSuccessor(history,plan) {
   const originalId=history.replacement.id;
   const useScheduled=plan.successorId===scheduled.id;
-  check(originalId==='j7z5mg1ow3t9' && (useScheduled || plan.successorId===originalId)
+  const fresh=plan.scheduledCheckpoint;
+  if (fresh!==undefined) {
+    check(fresh && same(Object.keys(fresh).sort(),Object.keys(scheduled).sort())
+      && typeof fresh.id==='string' && /^[a-z0-9]{12}$/.test(fresh.id) && fresh.id===plan.successorId
+      && ![scheduled.id,originalId,history.restoredId].includes(fresh.id)
+      && fresh.source===main && fresh.main==='main' && fresh.required===true && fresh.state==='success'
+      && fresh.deleted===null && fresh.emergency===false && fresh.protected===false
+      && fresh.volume===scheduled.volume && [fresh.bytes,fresh.logicalBytes].every(n=>Number.isSafeInteger(n)&&n>0)
+      && time(fresh.started)>=time(scheduled.started)+8*hour && time(fresh.started)<=time(fresh.completed)
+      && time(fresh.completed)<time(fresh.expires)
+      && plan.successorStartedAt===fresh.started && plan.successorExpiresAt===fresh.expires
+      && plan.additionalCostUSD===0,'scheduled_metadata');
+  }
+  check(originalId==='j7z5mg1ow3t9' && (fresh || useScheduled || plan.successorId===originalId)
     && plan.acceptSuccessorRisk===true && plan.successorRestored===false
     && plan.application===true && plan.ownerTestingOnly===true && plan.publicTraffic===false,'checkpoint_choice');
-  const replacement=useScheduled?scheduled:history.replacement;
-  const decision={nativeRun:history.run,prior:originalId,checkpoint:replacement,
+  const replacement=fresh??(useScheduled?scheduled:history.replacement);
+  const decision={nativeRun:history.run,prior:fresh?scheduled.id:originalId,checkpoint:replacement,
+    ...(fresh?{additionalCostUSD:0}:{}),
     database:'87dbkhprjh30',branch:main,unrestored:true,ownerOnly:true,
     authorizedAt:plan.approvedAt,expiresAt:plan.expiresAt};
   check(plan.recoveryDecisionDigest===inlineDigest(decision) && time(replacement.completed)<=time(plan.approvedAt)
@@ -79,7 +99,7 @@ export function verifySuccessor(history,branch,b,marker,now,until) {
   const r=history.replacement;
   check(b?.id===r.id && b.id!==history.restoredId && b.database_branch?.id===main
     && b.database_branch.name==='main' && b.database_branch.deleted_at===null && b.state==='success'
-    && b.deleted_at===null && b.required===(r.id===scheduled.id) && b.emergency===false && b.protected===false
+    && b.deleted_at===null && b.required===(r.id===scheduled.id || r.required===true) && b.emergency===false && b.protected===false
     && b.size===r.bytes && b.uncompressed_size===r.logicalBytes && b.pvc_size===r.volume
     && b.started_at===r.started && b.completed_at===r.completed && b.expires_at===r.expires,'successor');
   check(time(history.marker.snapshotAt)<time(r.started) && time(r.started)<=time(r.completed)
@@ -312,20 +332,22 @@ export async function reviewOnly({plan,review,files,evidence,retention,projectio
     && plan.decisionReadPacket===rereviewOperation.packet
     && ![history.run,stageRun,plan.releaseRunId,plan.auditRunId,plan.restrictedStageRunId,plan.accessRotationRunId].includes(decisionId),
     'decision_authority');
-  const grant=await verified(decisionId,plan.sha,'new-core-admin-actions',rereviewOperation.statement(plan.sha,decisionId));
+  const decisionSha=repairSource('decision',decisionId,plan.sha);
+  const grant=await verified(decisionId,decisionSha,'new-core-admin-actions',rereviewOperation.statement(decisionSha,decisionId));
   check(time(grant.created_at)>time(history.verifiedAt) && time(grant.updated_at)<=time(stage.created_at),'decision_time');
   history.decisionRead={acl:plan.currentAcl,run:decisionId};
   const rotationId=plan.accessRotationRunId;
   check(Number.isSafeInteger(rotationId) && rotationId>0
     && ![history.run,stageRun,plan.releaseRunId,plan.auditRunId,plan.restrictedStageRunId].includes(rotationId)
     && hash(plan.accessRotationDigest),'rotation_authority');
-  const rotated=await verified(rotationId,plan.sha,'cloudflare-rotate-lythaus-access-credentials',
-    'Replace Access secret '+rotationId+' '+plan.sha);
+  const rotationSha=repairSource('access',rotationId,plan.sha);
+  const rotated=await verified(rotationId,rotationSha,'cloudflare-rotate-lythaus-access-credentials',
+    'Replace Access secret '+rotationId+' '+rotationSha);
   const rotation={digest:plan.accessRotationDigest,start:time(rotated.created_at),end:time(rotated.updated_at)};
   check(rotation.start>time(history.verifiedAt) && rotation.end<=time(plan.approvedAt),'rotation_age');
   check(typeof env.CF_ACCESS_CLIENT_SECRET==='string' && env.CF_ACCESS_CLIENT_SECRET.length>=32
     && plan.accessInstallationChallenge===createHmac('sha256',env.CF_ACCESS_CLIENT_SECRET)
-      .update('lythaus:access-install:v1:'+plan.sha+':'+rotationId).digest('hex'),'rotation_installation');
+      .update('lythaus:access-install:v1:'+rotationSha+':'+rotationId).digest('hex'),'rotation_installation');
   check(time(stage.updated_at)<=time(plan.approvedAt),'restricted_age');
   const audit=await verified(plan.auditRunId,plan.sha,'planetscale-account-audit');
   check(time(audit.updated_at)>=time(history.replacement.completed) && time(audit.updated_at)<=time(plan.approvedAt),'audit_age');

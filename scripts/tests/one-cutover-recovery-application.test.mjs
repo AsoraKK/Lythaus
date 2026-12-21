@@ -20,6 +20,20 @@ test('scheduled refresh requires an explicit scoped decision, exact interval and
     branch:'xwkb9quljkzd',unrestored:true,ownerOnly:true,authorizedAt:plan.approvedAt,expiresAt:plan.expiresAt};
   plan.recoveryDecisionDigest=inlineDigest(decision);
   assert.deepEqual(reviewedSuccessor(history,plan).replacement,checkpoint);
+  const next={...checkpoint,id:'test12345678',started:'2026-12-21T08:00:00.000Z',
+    completed:'2026-12-21T08:01:00.000Z',expires:'2026-12-23T08:00:00.000Z'};
+  const fresh={...plan,scheduledCheckpoint:next,successorId:next.id,successorStartedAt:next.started,
+    successorExpiresAt:next.expires,approvedAt:'2026-12-21T08:30:00.000Z',expiresAt:'2026-12-21T10:00:00.000Z',additionalCostUSD:0};
+  const renew=(meta=next,p={})=>reviewedSuccessor(history,{...fresh,scheduledCheckpoint:meta,
+    recoveryDecisionDigest:inlineDigest({...decision,checkpoint:meta,prior:checkpoint.id,additionalCostUSD:0,
+      authorizedAt:fresh.approvedAt,expiresAt:fresh.expiresAt}),...p});
+  assert.deepEqual(renew().replacement,next);
+  assert.throws(()=>reviewedSuccessor(history,fresh));
+  for(const patch of [{required:false},{protected:true},{deleted:'yesterday'},{emergency:true},{source:'vqa2g2xc9wsl'},
+    {id:checkpoint.id},{bytes:0},{volume:0},{state:'pending'},{completed:'2026-12-21T08:45:00.000Z'}])
+    assert.throws(()=>renew({...next,...patch}));
+  for(const patch of [{additionalCostUSD:1},{acceptSuccessorRisk:false},{successorRestored:true},{publicTraffic:true}])
+    assert.throws(()=>renew(next,patch));
   assert.equal(history.replacement.id,'j7z5mg1ow3t9');
   for(const patch of [{successorId:history.replacement.id},{successorId:'aaaaaaaaaaaa'},{publicTraffic:true},
     {acceptSuccessorRisk:false},{successorRestored:true},{recoveryDecisionDigest:inlineDigest({...decision,unrestored:false})},

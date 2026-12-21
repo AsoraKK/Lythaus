@@ -2,6 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { classifyMailboxMx, mailboxDomain, observeMailboxProviders } from '../src/mailbox-provider.ts';
 const dns=(...hosts)=>({Status:0,Answer:hosts.map(host=>({type:15,data:`10 ${host}.`}))});
+test('Gmail inbound MX and its four alternates are one provider',()=>{
+  const primary='gmail-smtp-in.l.google.com';
+  const hosts=[primary,...[1,2,3,4].map(i=>'alt'+i+'.'+primary)];
+  assert.equal(classifyMailboxMx(dns(...hosts)),'google');
+  for(const host of ['alt5.'+primary,'fake.'+primary,primary+'.invalid','bad'+primary,'example.mail.protection.outlook.com'])
+    assert.throws(()=>classifyMailboxMx(dns(...hosts,host)),/provider_unknown/);
+});
 test('provider classification is independent of recipient domain or plus alias',()=>{
   assert.equal(mailboxDomain('local+fixture@Example.invalid'),'example.invalid');
   for(const email of ['missing','local@bad..invalid','local@127.0.0.1','local@a.invalid/path'])assert.throws(()=>mailboxDomain(email));
