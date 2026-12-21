@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { uuidv7 } from '@lythaus/security';
+import { publishCommittedEmailDispatch } from '../../apps/lythaus-public-api/src/auth-email-dispatch-queue.ts';
 import { authority,checkWindow,checksum } from '../owner-check/application-authority.mjs';
 import { allowedRoute,applicationEntry } from '../owner-check/application-entry.mjs';
 import { deliverOnce } from '../owner-check/controlled-mail.mjs';
@@ -68,11 +70,11 @@ const base={enabled:true,scope:'owner_only_new_core',ownerTestingOnly:true,publi
   ownerPin:await checksum('lythaus:owner-panel:v1:'+sha+':'+email),mailboxProofDigest:h,versions,sha,ordinaryDelivery:false,
   ordinaryBackground:false,mailPins:await Promise.all([email,'other@example.org'].map(s=>checksum('lythaus:owner-mail:v1:'+sha+':'+s)))};
 
-function make() {
+function make(policy=base) {
   const reservations=new Set();
   const bucket={
     active:'a',
-    async get(){return {version:this.active,size:1024,json:async()=>base};},
+    async get(){return {version:this.active,size:1024,json:async()=>policy};},
     async head(){return {version:this.active};},
     async put(k,_,o){
       assert.deepEqual(o,{onlyIf:{etagDoesNotMatch:'*'}});
@@ -161,6 +163,44 @@ test('owner routes cover application writes and keep enrollment and arbitrary de
     ['GET','appeals/'+id+'/evidence'],['POST','appeals/'+id+'/triage']]) assert.ok(route('admin',method,'admin/'+path));
   for (const path of ['bootstrap','users','waitlist/'+id+'/invite','users/'+id+'/resend-verification','privacy/legal-holds'])
     assert.equal(route('admin','POST','admin/'+path),false);
+});
+
+test('one controlled Jobs call survives the intake timeout and still checks the original window',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const origin='https://app.lythaus.co';
+  for(const stop of [false,true]) {
+    const {provider,bucket}=make({...base,allowTestMail:true});
+    const started=Promise.withResolvers(),resume=Promise.withResolvers(),pending=[];
+    let calls=0,sends=0;
+    const entry=applicationEntry('public',{async fetch(req,env){
+      const state=await publishCommittedEmailDispatch(env,uuidv7());
+      return Response.json({state});
+    }},()=>provider,capacityLogins());
+    const env={WORKER_VERSION:version('public'),DB_APP_FRESH:{},
+      TRANSACTIONAL_EMAIL_ENCRYPTION_KEY_V1:randomBytes(32).toString('base64'),
+      JOBS_COMPATIBILITY:{async deliver(message,assertion,stamp){
+        calls++;
+        started.resolve();
+        await resume.promise;
+        const permit=await provider.authorize('jobs',version('jobs'),assertion);
+        if(stamp!==permit.stamp) throw Error('dispatch_fenced');
+        await deliverOnce(provider,permit,version('jobs'),message.outboxId,
+          {from:{email:'no-reply@mail.lythaus.co'},to:email},async()=>{sends++;return {messageId:'fixture'};});
+      }}};
+    const request=new Request(origin+'/api/auth/email',{method:'POST',
+      headers:{origin,'cf-access-jwt-assertion':'signed'},body:JSON.stringify({email})});
+    const response=entry.fetch(request,env,{waitUntil:p=>pending.push(p)});
+    await Promise.race([started.promise,response.then(()=>assert.fail('Jobs call did not start'))]);
+    t.mock.timers.tick(3000);
+    assert.deepEqual(await (await response).json(),{state:'deferred'});
+    assert.equal(pending.length,1);
+    assert.equal(sends,0);
+    if(stop) bucket.active='stopped';
+    resume.resolve();
+    await Promise.all(pending);
+    assert.equal(calls,1);
+    assert.equal(sends,stop?0:1);
+  }
 });
 
 test('scoped mail reserves one effect, rejects stale or wrong recipients and never retries an unknown send',async()=>{
