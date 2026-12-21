@@ -202,9 +202,17 @@ or prepared transactions. The updated permission digest was
 `ac0a0083411e2de56cfed47a63cc8686c8a60b992a87a0027dde427d52c306d0`.
 Reversing just the reviewed reads in memory reproduced the rehearsal digest.
 The staging run then stopped at provider classification before any upload.
-The classifier missed Gmail inbound MX hosts. Production still requires
-Google and Microsoft, with a fresh protected observation after the mailbox
-change. No delivery or continuous writer exclusion is certified by this run.
+The classifier missed Gmail inbound MX hosts. Run 50736911090 later
+verified the reviewed permissions but stopped before upload. Two Google
+mailboxes cannot establish independent delivery.
+
+Only the restricted owner stage and opening accept Google paired with
+Zoho or Microsoft. The reviewed Zoho targets are `mx`, `mx2`, `mx3`,
+`smtpin`, `smtpin2` and `smtpin3` under `zoho.com`. Confirm the independent
+MX families again at opening and require the original ordered observation
+and both pinned recipients. Reject mixed, unknown and duplicate providers.
+This does not certify delivery or continuous writer exclusion. Public
+acceptance still requires Google and Microsoft and its own delivery proof.
 
 Verify the exact repair receipt and the separate scoped credential run
 50716769874 against their original protected main
