@@ -1,0 +1,41 @@
+{
+  "sha": "d01e10179a2274c4fbef0dc5a40e51ed0fd0ffc9",
+  "restrictedStageRunId": 50744986319,
+  "expiredPolicySha256": "529e316af3e1bd104fd00ee4b48c4af567025789a5a2a9d2c3c3c997df155c2c",
+  "versions": {
+    "admin": "a02497e5-171b-4aee-89e0-8453b6ec802a",
+    "coordinator": "62945209-4b39-4cb2-99b6-65fc4914b3ba",
+    "jobs": "00c97108-91c0-4e1c-99e4-51492f99a52f",
+    "public": "f5c9229c-9d9f-43f4-afd7-f560b6d6ff76"
+  },
+  "candidates": [
+    {
+      "workerId": "f939c50929804735ac7800394619058d",
+      "id": "f5c9229c-9d9f-43f4-afd7-f560b6d6ff76",
+      "deployment": "69debe2b-305e-47e1-bd14-def6e06f4823",
+      "module": "77dc56a98f46b8df3c296b32afd48c313b7c62dcd482d9f86641bb316afaa9bf",
+      "settings": "0d3769801757c8c702d92546a09186e80d2dc2fbf01d5b39c6b394b198ec7dad"
+    },
+    {
+      "workerId": "89391a349e454b3994bd43299c6386ed",
+      "id": "a02497e5-171b-4aee-89e0-8453b6ec802a",
+      "deployment": "389d61b4-b509-4322-bc18-2098426aa099",
+      "module": "383755f74025a6d21d09ca9a6c0d0421d84dfb2ca20f0e8d1b1e3a13cb5d6c51",
+      "settings": "daecfa76a88edf8ee60077ef8e9419fe752cd9c3dc2fdc7ef453e5f348f5cfb7"
+    },
+    {
+      "workerId": "ad2eb5a5bffe42779b3eb358eb8b08c7",
+      "id": "00c97108-91c0-4e1c-99e4-51492f99a52f",
+      "deployment": "b02101c9-0818-4d39-8825-2583e13b17de",
+      "module": "cde00ff609d4983185905f091cddb0413868bde21b4d92c8aab47683a97c0141",
+      "settings": "ab429bed77c055148b15723bf3ff03b016f6f905665c42071077600523845dac"
+    },
+    {
+      "workerId": "5c402d402de54f1194156f24f8a70a56",
+      "id": "62945209-4b39-4cb2-99b6-65fc4914b3ba",
+      "deployment": "cc7e310d-f662-4cc0-b71e-1f4b7dc846eb",
+      "module": "5c5ba6ce6445ee9070b301fe7aac44b8f8281af398594acf6957deed6dcec928",
+      "settings": "163dce91fdb10e7b3eb1ea8c849901b66d352d172163fe8a65772c7b5bb72c28"
+    }
+  ]
+}

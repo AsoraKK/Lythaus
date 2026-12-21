@@ -98,6 +98,9 @@ export function checkInputs(read = path => readFileSync(path, 'utf8')) {
     'scripts/ci/verify-scoped-worker-secret-bindings.mjs',
     'scripts/ci/prepare-subject-diagnostic-policy.mjs',
     'infrastructure/cloudflare/native-hyperdrive-production.json',
+    'infrastructure/cloudflare/new-core-forward-parent.json',
+    'scripts/ci/new-core-forward-stage.mjs',
+    '.github/workflows/new-core-forward-stage.yml',
     'infrastructure/lythaus-resource-registry.json',
     'scripts/ci/verify-production-recovery-readiness.mjs',
     'scripts/ci/new-core-recovery-reader.mjs',
@@ -177,7 +180,7 @@ export async function verifyVersions(worker, specs, env = process.env, request =
     if (!match) throw new Error('invalid_version_spec');
     return match[1];
   });
-  await verifyImmutableVersions(worker, ids, env, request);
+  await verifyImmutableVersions(worker === physicalWorker(admin) ? admin : worker, ids, env, request);
 }
 
 async function verifyImmutableVersions(worker, ids, env, request) {

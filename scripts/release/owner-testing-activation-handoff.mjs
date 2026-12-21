@@ -27,7 +27,7 @@ function assertDependencies(dependencies, releaseSha, diagnosticExpiresAt, versi
   }
   const expectedWorkerNames = {
     public: 'lythaus-public-api-development',
-    admin: 'lythaus-admin-api-development',
+    admin: 'lythaus-admin-api-new-core-test',
     jobs: 'lythaus-jobs-development',
     coordinator: 'lythaus-auth-acceptance-coordinator-development',
   };

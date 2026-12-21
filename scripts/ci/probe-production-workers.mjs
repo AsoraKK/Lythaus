@@ -102,7 +102,8 @@ if (targets.some(({ probe, baseUrl }) => probe && !baseUrl)) {
 
 async function fetchJson(url, options = {}, service = requestedWorker) {
   const headers = new Headers(options.headers);
-  headers.set('Cloudflare-Workers-Version-Overrides', `${requestedWorker}="${expectedWorkerVersionId}"${requestedWorker === 'lythaus-admin-api-development' ? `, lythaus-public-api-development="${expectedPublicVersion}"` : ''}`);
+  const physical = requestedWorker === 'lythaus-admin-api-development' ? 'lythaus-admin-api-new-core-test' : requestedWorker;
+  headers.set('Cloudflare-Workers-Version-Overrides', `${physical}="${expectedWorkerVersionId}"${requestedWorker === 'lythaus-admin-api-development' ? `, lythaus-public-api-development="${expectedPublicVersion}"` : ''}`);
   if (requestedWorker === 'lythaus-admin-api-development') {
     headers.set('CF-Access-Client-Id', accessClientId);
     headers.set('CF-Access-Client-Secret', accessClientSecret);

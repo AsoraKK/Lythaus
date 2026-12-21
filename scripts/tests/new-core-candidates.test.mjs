@@ -4,7 +4,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { pins, prepare, freshKeys, upload, cloudflare, preflight, reconcileStaged, stagedSettings, verifyRestrictedSet,
   verifyStagedParent } from '../ci/new-core-candidates.mjs';
-import { authorize, widgetRead, emptySql } from '../ci/new-core-candidate-run.mjs';
+import { authorize, authorizeForwardStage, widgetRead, emptySql } from '../ci/new-core-candidate-run.mjs';
+import { closedParent } from '../ci/new-core-forward-stage.mjs';
+import { legacyPresent } from '../ci/new-core-owner-placement.mjs';
 import { expectedOrigin } from '../ci/new-core-admin-hyperdrive-inventory.mjs';
 import { capacityLogins } from '../ci/new-core-physical-capacity-budget.mjs';
 import { pools } from '../probes/new-core-private/control.mjs';
@@ -20,6 +22,33 @@ const access={ACCESS_AUDIENCES:'a'.repeat(64)+','+'b'.repeat(64),ACCESS_TEAM_DOM
   ACCESS_JWKS_URL:'https://test.cloudflareaccess.com/cdn-cgi/access/certs'};
 const make=keys=>prepare({modules,sha,runId:'42',sitekey:widget.sitekey,access,keys});
 
+test('post-switch inspection permits a removed predecessor but rejects a replacement or incomplete inventory',async()=>{
+  const serving=pins.slice(0,4);
+  assert.equal(await legacyPresent(async()=>pins),true);
+  assert.equal(await legacyPresent(async()=>serving),false);
+  await assert.rejects(legacyPresent(async()=>[]),/inventory/);
+  await assert.rejects(legacyPresent(async()=>[...serving,{...pins[4],id:pins[1].id}]),/legacy_identity/);
+  await assert.rejects(legacyPresent(async()=>[...serving,{...pins[4],name:'unexpected'}]),/legacy_identity/);
+});
+
+test('forward staging binds the expired authority and both existing mailboxes to the deployed release',()=>{
+  const hash=x=>createHash('sha256').update(x).digest('hex');
+  const ownerEnv={...env,LYTHAUS_NEW_CORE_OWNER_EMAIL:owner};
+  const versions=Object.fromEntries(['public','admin','jobs','coordinator'].map(k=>[k,randomUUID()]));
+  const policy={scope:'owner_only_new_core',ownerTestingOnly:true,publicTraffic:false,ordinaryBackground:false,
+    ordinaryDelivery:false,expiresAt:'2026-12-21T14:20:00Z',database:'87dbkhprjh30',branch:'xwkb9quljkzd',sha,
+    versions,ownerPin:hash('lythaus:owner-panel:v1:'+sha+':'+owner),
+    mailPins:[env.CODEX_TEST_EMAIL,env.CODEX_TEST_SECONDARY_EMAIL].map(v=>hash('lythaus:owner-mail:v1:'+sha+':'+v))};
+  const bytes=Buffer.from(JSON.stringify(policy)), now=Date.parse(policy.expiresAt)+1;
+  const parent={sha,versions,expiredPolicySha256:hash(bytes)};
+  assert.deepEqual(closedParent(bytes,ownerEnv,now,parent),policy);
+  assert.throws(()=>closedParent(bytes,ownerEnv,now-2,parent));
+  assert.throws(()=>closedParent(bytes,ownerEnv,now,{...parent,versions:{}}));
+  assert.throws(()=>closedParent(Buffer.concat([bytes,Buffer.from(' ')]),ownerEnv,now,parent));
+  for(const name of ['LYTHAUS_NEW_CORE_OWNER_EMAIL','CODEX_TEST_EMAIL','CODEX_TEST_SECONDARY_EMAIL'])
+    assert.throws(()=>closedParent(bytes,{...ownerEnv,[name]:'other@example.net'},now,parent));
+});
+
 test('only exact protected owner reviews authorize storage outside deployments',async()=>{
   const path='.github/workflows/new-core-private-stage.yml', actor={id:211295889};
   const repository='AsoraKK/Lythaus', [owner]=repository.split('/');
@@ -33,6 +62,22 @@ test('only exact protected owner reviews authorize storage outside deployments',
   const read=async p=>p.startsWith('/git/')?{ref:ctx.GITHUB_REF,object:{sha}}:run;
   const gate=async o=>({existing_owner_review_gate_verified:o.environmentId===18972418184,owner_approval_recorded:o.requireApproval});
   await authorize(ctx,read,gate);
+  const forwardPath='.github/workflows/new-core-forward-stage.yml';
+  const forward={...ctx,GITHUB_WORKFLOW_REF:repository+'/'+forwardPath+'@refs/heads/main'};
+  const ci={...run,path:'.github/workflows/ci.yml',event:'push',status:'completed',conclusion:'success'};
+  const forwardRead=async p=>p.startsWith('/git/')?read(p):p.includes('ci.yml/runs?')?{workflow_runs:[ci]}:{...run,path:forwardPath};
+  await assert.rejects(authorizeForwardStage(ctx,read,gate));
+  await assert.rejects(authorizeForwardStage(forward,read,gate));
+  await authorizeForwardStage(forward,forwardRead,async options=>{
+    assert.equal(options.approvalComment,'Stage code only 42 '+sha);
+    return gate(options);
+  });
+  await assert.rejects(authorizeForwardStage({...forward,GITHUB_RUN_ATTEMPT:'2'},forwardRead,gate));
+  ci.conclusion='failure';
+  await assert.rejects(authorizeForwardStage(forward,forwardRead,gate),/protected_main_ci/);
+  const forwardWorkflow=readFileSync(forwardPath,'utf8');
+  assert.match(forwardWorkflow,/environment: production/);
+  assert.doesNotMatch(forwardWorkflow,/upload-artifact|secrets: inherit|wrangler deploy|: write|DATABASE_READINESS_TOKEN/);
   await assert.rejects(authorize(ctx,read,async()=>({})));
   await assert.rejects(authorize({...ctx,GITHUB_RUN_ATTEMPT:'2'},read,gate));
   run.head_sha='b'.repeat(40);

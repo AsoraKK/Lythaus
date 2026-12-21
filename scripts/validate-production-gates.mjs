@@ -94,7 +94,7 @@ if (phase === 'final') {
       && dependencies && typeof dependencies === 'object' && !Array.isArray(dependencies)
       && Object.keys(dependencies).sort().join(',') === expectedDependencyKeys.sort().join(',')
       && dependencies?.subjectDiagnosticExpiresAt === diagnosticExpiresAt
-      && admin?.workerName === 'lythaus-admin-api-development'
+      && admin?.workerName === 'lythaus-admin-api-new-core-test'
       && admin?.versionId === (process.env.ADMIN_WORKER_VERSION_ID ?? '')
       && admin?.sourceSha === (process.env.ADMIN_WORKER_SOURCE_SHA ?? '')
       && admin?.sourceSha === process.env.RELEASE_SHA

@@ -1147,7 +1147,7 @@ jobs:
             restore_worker public PUBLIC lythaus-public-api-development || rollback_failed=1
           fi
           if component_changed admin; then
-            restore_worker admin ADMIN lythaus-admin-api-development || rollback_failed=1
+            restore_worker admin ADMIN lythaus-admin-api-new-core-test || rollback_failed=1
             restore_route "$RUNNER_TEMP/production-cutover/admin-api-route-before.json" 'admin.lythaus.co/api/admin/*' || rollback_failed=1
           fi
           if component_changed jobs; then

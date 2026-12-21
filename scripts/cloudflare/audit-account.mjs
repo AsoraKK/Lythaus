@@ -18,7 +18,7 @@ const LEGACY_BRAND = 'asora';
 const LYTHAUS_REPOSITORY = { owner: 'AsoraKK', name: 'Lythaus' };
 const LYTHAUS_WORKER_NAMES = new Set([
   'lythaus-public-api-development',
-  'lythaus-admin-api-development',
+  'lythaus-admin-api-new-core-test',
   'lythaus-jobs-development',
 ]);
 
@@ -179,7 +179,7 @@ const rawWorkers = arrayResult(responses.workers);
 const rawAccess = arrayResult(responses.access);
 const adminCustomDomain = {
   hostname: 'admin-api.lythaus.co',
-  expectedService: 'lythaus-admin-api-development',
+  expectedService: 'lythaus-admin-api-new-core-test',
   mappings: arrayResult(responses.workerDomains)
     .filter((domain) => domain.hostname === 'admin-api.lythaus.co')
     .map((domain) => ({ hostname: domain.hostname, service: domain.service ?? null, environment: domain.environment ?? null })),
@@ -445,7 +445,7 @@ for (const worker of lythausWorkers) {
   }
 }
 
-const adminWorkerName = 'lythaus-admin-api-development';
+const adminWorkerName = 'lythaus-admin-api-new-core-test';
 const adminSettings = workerSettings[adminWorkerName] ?? {
   state: { status: null, ok: false, classification: 'REQUIRED', errors: [{ code: 'NOT_IN_WORKER_LIST', message: 'Admin Worker was not present in the Lythaus Worker inventory' }] },
   bindings: [],

@@ -1,7 +1,7 @@
 {
   "schemaVersion": "lythaus-resource-registry-v1",
   "generatedAt": "2026-08-24T10:52:44Z",
-  "inventoryStatus": "Destination configuration only. Worker activation and database qualification pending. Prechange evidence is in docs/evidence/production-cutover/historical-prechange/database-inventory.json",
+  "inventoryStatus": "Restricted placement at d01e10179a2274c4fbef0dc5a40e51ed0fd0ffc9 verified in run 50800971310. Owner interval 50804611346 expired. Public release blocked. Original inventory identifiers below are historical.",
   "reviewedSha": "3b4edba9fbf789531452ecbf7b5bf188775bfbbf",
   "inventoryEvidence": "Actions runs 32718983059 (Cloudflare), 32718986116 (PlanetScale), 32718989058 (historical reconciliation), and 32718991525 (Cloudflare token control), all for the reviewed SHA",
   "liveInventory": {
@@ -9,7 +9,7 @@
       "accountId": "e5b7ae46e04698f507b7e4b3d4ef1af0",
       "zone": "lythaus.co",
       "zoneId": "7bc572c8b7cd3c00be9c655176c29382",
-      "status": "DESTINATION_PENDING",
+      "status": "RESTRICTED_PLACEMENT_FENCED",
       "inventoryRunId": 32718983059,
       "legacyNamedResources": 0,
       "pages": {
@@ -17,7 +17,7 @@
         "flutterWeb": { "name": "lythaus-web", "id": "d00dfa8e-e4e1-47e0-8387-e3bc24de3493", "domains": ["app.lythaus.co"], "productionBranch": "main", "automaticDeployments": false },
         "admin": { "name": "lythaus-control-panel", "id": "93ac4df5-86c3-4986-93ea-74650e9f35d4", "domains": ["admin.lythaus.co"], "productionBranch": "main", "automaticDeployments": false, "accessApplication": "Lythaus Admin UI" }
       },
-      "workers": ["lythaus-public-api-development", "lythaus-admin-api-development", "lythaus-jobs-development", "lythaus-auth-acceptance-coordinator-development"],
+      "workers": ["lythaus-public-api-development", "lythaus-admin-api-new-core-test", "lythaus-jobs-development", "lythaus-auth-acceptance-coordinator-development"],
       "hyperdrives": ["lythaus-new-core-production-runtime", "lythaus-new-core-production-admin", "lythaus-new-core-production-jobs", "lythaus-new-core-production-privacy", "lythaus-new-core-production-auth-acceptance"],
       "ignoredExternalResourceCount": 5,
       "providerExceptions": 2
@@ -29,7 +29,7 @@
       "branch": "main",
       "branchId": "xwkb9quljkzd",
       "logicalDatabase": "postgres",
-      "status": "QUALIFICATION_PENDING"
+      "status": "NEW_CORE_PRIMARY_POST_WRITE_RECOVERY_PENDING"
     },
     "historicalBranches": {
       "reconciliationRunId": 32718989058,
@@ -138,12 +138,12 @@
       "accountOrOrganisationId": "e5b7ae46e04698f507b7e4b3d4ef1af0",
       "resourceName": "lythaus-admin-api-new-core-test",
       "sanitisedResourceId": "worker:89391a349e454b3994bd43299c6386ed",
-      "environment": "isolated",
+      "environment": "production-promoted",
       "region": "global",
-      "purpose": "Private human administrator qualification",
-      "workerBinding": "DB_ADMIN_FRESH with DB_PRIVACY_FRESH on the reviewed read-only candidate",
+      "purpose": "Canonical enrolled Admin API",
+      "workerBinding": "DB_ADMIN_FRESH and DB_PRIVACY_FRESH on New-Core",
       "authoritativeOwner": "Lythaus security owner",
-      "currentStatus": "Existing private host. Verify active version and bindings against deployment receipts",
+      "currentStatus": "Canonical restricted Admin, preserve enrolled identity across releases",
       "expectedCostClass": "existing Worker usage",
       "temporary": false,
       "deletionAllowed": false,
@@ -152,16 +152,16 @@
     {
       "provider": "cloudflare",
       "accountOrOrganisationId": "e5b7ae46e04698f507b7e4b3d4ef1af0",
-      "resourceName": "admin-new-core-test.lythaus.co",
+      "resourceName": "app.lythaus.co",
       "sanitisedResourceId": "access:edd1c92d-bb85-4cd3-b31b-5971a7b12d13",
-      "environment": "isolated",
+      "environment": "production-promoted",
       "region": "global",
       "purpose": "Single human owner, all other identities denied",
-      "workerBinding": "lythaus-admin-api-new-core-test",
+      "workerBinding": "lythaus-public-api-development",
       "authoritativeOwner": "Lythaus security owner",
-      "currentStatus": "Existing whole-host Access policy and route dab9759ef67e45b7bafa07e25817f7f2",
+      "currentStatus": "Whole-host Access policy, ordinary public traffic blocked",
       "expectedCostClass": "existing Access usage",
-      "temporary": true,
+      "temporary": false,
       "deletionAllowed": false,
       "replacementPolicy": "Protect until reviewed retirement"
     },
@@ -185,17 +185,17 @@
       "provider": "cloudflare",
       "accountOrOrganisationId": "e5b7ae46e04698f507b7e4b3d4ef1af0",
       "resourceName": "lythaus-admin-api-development",
-      "sanitisedResourceId": "worker:name-scoped",
-      "environment": "production-promoted",
+      "sanitisedResourceId": "worker:c8cf659212be4915a78ec7f861e8ad81",
+      "environment": "isolated",
       "region": "global",
-      "purpose": "administrative API",
-      "workerBinding": "DB_ADMIN_FRESH,DB_PRIVACY_FRESH; planned AUTH_EMAIL_ENVELOPE -> existing lythaus-public-api-development/AuthEmailEnvelope (private, release-gated)",
+      "purpose": "Retirement inventory only",
+      "workerBinding": "Two retired database bindings pending removal",
       "authoritativeOwner": "Lythaus runtime",
-      "currentStatus": "active; canonical exact-SHA deployment is release-controlled",
+      "currentStatus": "Deployed without a serving route pending reviewed retirement",
       "expectedCostClass": "existing Worker usage",
-      "temporary": false,
+      "temporary": true,
       "deletionAllowed": false,
-      "replacementPolicy": "reuse in place; never create a renamed replacement"
+      "replacementPolicy": "Never route, deploy or roll back to this Worker"
     },
     {
       "provider": "cloudflare",

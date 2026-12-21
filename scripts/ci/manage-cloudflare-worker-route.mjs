@@ -19,6 +19,11 @@ export function routeForPattern(routes, pattern) {
 }
 
 export function restorePlan(beforeRoute, currentRoute) {
+  if (beforeRoute?.script === "lythaus-admin-api-development" ||
+      (beforeRoute?.pattern === "admin.lythaus.co/api/admin/*" &&
+       beforeRoute.script !== "lythaus-admin-api-new-core-test")) {
+    fail("Refusing an unqualified Admin route rollback.");
+  }
   if (!beforeRoute && !currentRoute) {
     return { method: "none" };
   }

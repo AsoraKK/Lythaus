@@ -259,7 +259,7 @@ test('owner diagnostic can record exact same-run acceptance while public readine
   const coordinatorVersion = '22222222-2222-4222-8222-222222222222';
   const dependencies = {
     public: { workerName: 'lythaus-public-api-development', versionId: '33333333-3333-4333-8333-333333333333', sourceSha: 'f'.repeat(40), status: 'REUSED_PRODUCTION', provenance: 'REUSED_KNOWN_GOOD_PRODUCTION_VERSION' },
-    admin: { workerName: 'lythaus-admin-api-development', versionId: adminVersion, sourceSha: releaseSha, status: 'NEW_CANDIDATE', provenance: 'BUILT_FROM_RELEASE_SHA' },
+    admin: { workerName: 'lythaus-admin-api-new-core-test', versionId: adminVersion, sourceSha: releaseSha, status: 'NEW_CANDIDATE', provenance: 'BUILT_FROM_RELEASE_SHA' },
     jobs: { workerName: 'lythaus-jobs-development', versionId: '44444444-4444-4444-8444-444444444444', sourceSha: 'e'.repeat(40), status: 'REUSED_PRODUCTION', provenance: 'REUSED_KNOWN_GOOD_PRODUCTION_VERSION' },
     coordinator: { workerName: 'lythaus-auth-acceptance-coordinator-development', versionId: coordinatorVersion, sourceSha: releaseSha, status: 'NEW_CANDIDATE', provenance: 'BUILT_FROM_RELEASE_SHA' },
     subjectDiagnosticExpiresAt: diagnosticExpiry,

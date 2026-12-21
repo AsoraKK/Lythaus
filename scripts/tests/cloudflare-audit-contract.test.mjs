@@ -46,7 +46,7 @@ test('custom-domain inventory reads the Admin mapping without mutation or unrela
       return new Response(JSON.stringify({ success: true, result: String(url).endsWith('/workers/domains') ? domains : [] }), { status: 200 });
     };
   `);
-  for (const service of ['lythaus-admin-api-development', 'unexpected-worker']) {
+  for (const service of ['lythaus-admin-api-new-core-test', 'unexpected-worker']) {
     const result = spawnSync(process.execPath, ['--import', pathToFileURL(fixture).href, 'scripts/cloudflare/audit-account.mjs'], {
       env: { ...process.env, CLOUDFLARE_ACCOUNT_ID: 'e5b7ae46e04698f507b7e4b3d4ef1af0', CLOUDFLARE_API_TOKEN: 'fixture-token', CLOUDFLARE_AUDIT_OUTPUT: output, DOMAIN_FIXTURE_SERVICE: service },
       encoding: 'utf8',
@@ -57,7 +57,7 @@ test('custom-domain inventory reads the Admin mapping without mutation or unrela
     assert.ok(!text.includes('unrelated.example.invalid'));
     const report = JSON.parse(text);
     assert.deepEqual(report.adminCustomDomain.mappings, [{ hostname: 'admin-api.lythaus.co', service, environment: 'production' }]);
-    assert.equal(report.adminCustomDomain.mappingVerified, service === 'lythaus-admin-api-development');
+    assert.equal(report.adminCustomDomain.mappingVerified, service === 'lythaus-admin-api-new-core-test');
     assert.equal(report.endpointState.workerDomains.ok, true);
   }
 });

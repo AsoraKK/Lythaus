@@ -4,7 +4,7 @@ import { verifyCloudflareAdminAccess } from './verify-cloudflare-admin-access.mj
 
 const ACCOUNT = 'e5b7ae46e04698f507b7e4b3d4ef1af0';
 const BASE = `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}`;
-const WORKER = 'lythaus-admin-api-development';
+const WORKER = 'lythaus-admin-api-new-core-test';
 const BOOTSTRAP = Date.parse('2026-09-05T19:23:23.548Z');
 const HISTORY_START = '2026-07-27T00:00:00.000Z';
 const LIMIT = 250;

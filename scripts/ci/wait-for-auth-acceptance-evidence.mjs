@@ -64,7 +64,7 @@ async function main() {
         if (process.env.OWNER_TESTING_SUBJECT_DIAGNOSTIC !== 'true') return;
         const candidateVersion = process.env.ADMIN_WORKER_VERSION_ID ?? '';
         const result = spawnSync('npx', ['--yes', 'wrangler@4.123.0', 'deployments', 'status',
-          '--name', 'lythaus-admin-api-development', '--json'], {
+          '--name', 'lythaus-admin-api-new-core-test', '--json'], {
           env: {
             PATH: process.env.PATH ?? '',
             HOME: process.env.HOME ?? '',

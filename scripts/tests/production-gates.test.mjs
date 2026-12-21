@@ -72,7 +72,7 @@ test('owner diagnostic accepts only same-run proof bound to exact Admin and coor
   const diagnosticExpiry = new Date(Math.floor((Date.now() + 60 * 60_000) / 1000) * 1000).toISOString();
   const dependencies = {
     public: { workerName: 'lythaus-public-api-development', versionId: '11111111-1111-4111-8111-111111111111', sourceSha: 'b'.repeat(40), status: 'REUSED_PRODUCTION', provenance: 'REUSED_KNOWN_GOOD_PRODUCTION_VERSION' },
-    admin: { workerName: 'lythaus-admin-api-development', versionId: '22222222-2222-4222-8222-222222222222', sourceSha: releaseSha, status: 'NEW_CANDIDATE', provenance: 'BUILT_FROM_RELEASE_SHA' },
+    admin: { workerName: 'lythaus-admin-api-new-core-test', versionId: '22222222-2222-4222-8222-222222222222', sourceSha: releaseSha, status: 'NEW_CANDIDATE', provenance: 'BUILT_FROM_RELEASE_SHA' },
     jobs: { workerName: 'lythaus-jobs-development', versionId: '33333333-3333-4333-8333-333333333333', sourceSha: 'c'.repeat(40), status: 'REUSED_PRODUCTION', provenance: 'REUSED_KNOWN_GOOD_PRODUCTION_VERSION' },
     coordinator: { workerName: 'lythaus-auth-acceptance-coordinator-development', versionId: '44444444-4444-4444-8444-444444444444', sourceSha: releaseSha, status: 'NEW_CANDIDATE', provenance: 'BUILT_FROM_RELEASE_SHA' },
     subjectDiagnosticExpiresAt: diagnosticExpiry,

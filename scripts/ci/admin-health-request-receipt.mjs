@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const account = 'e5b7ae46e04698f507b7e4b3d4ef1af0';
-const worker = 'lythaus-admin-api-development';
+const worker = 'lythaus-admin-api-new-core-test';
 const provider = 'https://api.cloudflare.com/client/v4';
 const dataset = 'logs.workersLogs';
 const path = '/api/admin/health';

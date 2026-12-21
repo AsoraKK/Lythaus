@@ -5,6 +5,8 @@ Lythaus is a human-first, public-interest social platform built for genuine huma
 ## Runtime
 
 Production releases must follow the [New-Core release guard](docs/runbooks/new-core-release-guard.md).
+The restricted database crossover is complete. The owner window has closed and public release remains blocked.
+Use [corrective staging](docs/runbooks/new-core-release-guard.md#corrective-staging) for code changes on the populated primary.
 Keep database traffic fenced until destination qualification and independent acceptance are complete.
 
 The canonical backend is three Cloudflare Workers backed by PlanetScale PostgreSQL through Hyperdrive:

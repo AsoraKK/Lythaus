@@ -4,6 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { physicalWorker } from './new-core-release-guard.mjs';
 import { mergeWorkerVersionMetadata } from './merge-worker-version-metadata.mjs';
 import { parseProductionDeploymentState, WORKER_VERSION_ID } from './resolve-production-version-state.mjs';
 import { verifyHyperdriveTargets } from './verify-cloudflare-hyperdrive-targets.mjs';
@@ -77,7 +78,7 @@ function defaultIsMainAncestor(sourceSha) {
 
 async function readDeployment(workerName, runWrangler, environment) {
   return parseJson(await runWrangler([
-    'deployments', 'status', '--name', workerName, '--json',
+    'deployments', 'status', '--name', physicalWorker(workerName), '--json',
   ], environment));
 }
 
@@ -85,10 +86,10 @@ async function discoverServingVersion(workerName, { runWrangler, isMainAncestor,
   const deployment = await readDeployment(workerName, runWrangler, environment);
   const serving = activeVersion(deployment);
   const listedVersions = parseJson(await runWrangler([
-    'versions', 'list', '--name', workerName, '--json',
+    'versions', 'list', '--name', physicalWorker(workerName), '--json',
   ], environment));
   const exactVersion = parseJson(await runWrangler([
-    'versions', 'view', serving.versionId, '--name', workerName, '--json',
+    'versions', 'view', serving.versionId, '--name', physicalWorker(workerName), '--json',
   ], environment));
   const actual = exactVersion?.resources?.bindings;
   if (exactVersion?.id !== serving.versionId || !Array.isArray(actual)
