@@ -112,13 +112,13 @@ test('the archived app-only lock changes only follow-redirects and the full-stac
   const current = readFileSync('package-lock.json', 'utf8');
   assert.deepEqual(JSON.parse(current).packages[path], entry);
   const currentBlob = execFileSync('git', ['hash-object', '--stdin'], { input: current, encoding: 'utf8' }).trim();
-  assert.equal(currentBlob, '314a73960f251020a67bafc1c8f9a88f9b59f959', 'exact reviewed full-stack lock');
+  assert.equal(currentBlob, 'cf5e604ef2643190f0db52304bf5059027f5bcdd', 'exact reviewed full-stack lock');
   const entries = structuredClone(REVIEWED_APP_INPUTS);
   entries['package-lock.json'][2] = currentBlob;
   assert.throws(() => assertReviewedEntries(entries), /reviewed app input changed: package-lock\.json/);
 });
 
-test('the full-stack ws and Vite fixes preserve both locks apart from audited development packages', () => {
+test('the full-stack security fixes preserve both locks apart from audited development packages', () => {
   for (const [file, originalBlob] of [
     ['package-lock.json','852d8badcd897a62d84f13c1aa96f6f25c3e016b'],
     ['apps/control-panel/package-lock.json','d9f956ff81009c92bfa0309236aefa58a9f41b39'],
@@ -140,6 +140,29 @@ test('the full-stack ws and Vite fixes preserve both locks apart from audited de
         version: '7.3.8',
         resolved: 'https://registry.npmjs.org/vite/-/vite-7.3.8.tgz',
         integrity: 'sha512-3tTi78MAKhVk9h+YZVXMQ8POmneJuE97QUPAWtJghHzhH7BAyiqQOC2KZh1DWOsu/USB2cRXhznPByaabvYXfw==',
+      });
+      const parser = expected.packages['node_modules/parse5'];
+      const entities = expected.packages['node_modules/entities'];
+      assert.deepEqual([parser.dev, parser.version, entities.dev, entities.version], [true, '7.3.0', true, '6.0.1']);
+      Object.assign(parser, {
+        version: '8.1.1',
+        resolved: 'https://registry.npmjs.org/parse5/-/parse5-8.1.1.tgz',
+        integrity: 'sha512-EcR/6WDcU7b2N3vQSxKALCk9lXGtUMQxXio008OEMBE0kavu/7JLfBEeFPzi43nMqVDSbEn3QCK+BMCc9zO//w==',
+        dependencies: {entities: '^9.0.0'},
+      });
+      Object.assign(entities, {
+        version: '9.0.0',
+        resolved: 'https://registry.npmjs.org/entities/-/entities-9.0.0.tgz',
+        integrity: 'sha512-oJFNDJg3kTPwAD1cNn2+WmUq4wFoo09npc3Ydf1D7ED4smRiWrsKnaLxykrTWgyGEcusc87P5dxlAleol9kpkg==',
+        engines: {node: '>=20.19.0'},
+      });
+    } else {
+      const axios = expected.packages['node_modules/axios'];
+      assert.deepEqual([axios.dev, axios.version], [true, '1.20.0']);
+      Object.assign(axios, {
+        version: '1.21.0',
+        resolved: 'https://registry.npmjs.org/axios/-/axios-1.21.0.tgz',
+        integrity: 'sha512-YCzXMB53Q9PZBsh7yN7wtapit4WepwcHS2fP8QhGsBxSz5YtgYobV7GGlWlAJi+RxfU77GQTQi2DSLUma42EYA==',
       });
     }
     assert.deepEqual(JSON.parse(readFileSync(file,'utf8')),expected,file);
