@@ -92,7 +92,7 @@ export function reviewedSuccessor(history,plan) {
   return {...history,replacement};
 }
 
-export function verifySuccessor(history,branch,b,marker,now,until) {
+export function verifyCheckpointIdentity(history,branch,b) {
   check(branch?.id===main && branch.name==='main' && branch.kind==='postgresql' && branch.production===true
     && branch.state==='ready' && branch.ready===true && branch.deleted_at===null
     && branch.deletion_protected===true,'primary');
@@ -102,6 +102,11 @@ export function verifySuccessor(history,branch,b,marker,now,until) {
     && b.deleted_at===null && b.required===(r.id===scheduled.id || r.required===true) && b.emergency===false && b.protected===false
     && b.size===r.bytes && b.uncompressed_size===r.logicalBytes && b.pvc_size===r.volume
     && b.started_at===r.started && b.completed_at===r.completed && b.expires_at===r.expires,'successor');
+}
+
+export function verifySuccessor(history,branch,b,marker,now,until) {
+  verifyCheckpointIdentity(history,branch,b);
+  const r=history.replacement;
   check(time(history.marker.snapshotAt)<time(r.started) && time(r.started)<=time(r.completed)
     && time(r.completed)<=time(marker.snapshotAt) && time(marker.snapshotAt)<=now
     && now<until && until<time(r.expires) && until<=time(r.started)+8*hour
@@ -156,7 +161,7 @@ export function boundCandidates(latest,workers) {
   });
 }
 
-function verifyUploads(writes,expected) {
+export function verifyUploads(writes,expected) {
   check(writes.length===4 && writes.every(r=>r.raw?.method==='POST' && r.action?.type==='create'
     && r.action.result==='success' && r.resource?.type==='workers.versions')
     && same(writes.map(r=>r.resource.id).sort(),pins.slice(0,4).map(p=>p.id).sort())
@@ -188,9 +193,9 @@ export function verifyFenceChanges(events,stage) {
   verifyUploads(uploads.filter(r=>Date.parse(r.action?.time)>=stage.start && Date.parse(r.action?.time)<=stage.end),stage.digest);
 }
 
-async function auditChanges(env,until,stage) {
+export async function auditRows(env,since,until) {
   const endpoint='https://api.cloudflare.com/client/v4/accounts/'+checkManifest().accountId+'/logs/audit';
-  const args=new URLSearchParams({since:'2026-12-20T14:15:47Z',before:until,limit:'1000'});
+  const args=new URLSearchParams({since,before:until,limit:'1000'});
   const cursors=new Set(),rows=[];
   for(;;) {
     const response=await fetch(endpoint+'?'+args,{headers:{authorization:'Bearer '+env.CLOUDFLARE_API_TOKEN},
@@ -205,7 +210,11 @@ async function auditChanges(env,until,stage) {
     cursors.add(cursor);
     args.set('cursor',cursor);
   }
-  verifyFenceChanges(rows,stage);
+  return rows;
+}
+
+async function auditChanges(env,until,stage) {
+  verifyFenceChanges(await auditRows(env,'2026-12-20T14:15:47Z',until),stage);
 }
 
 export function verifyFenceSettings(rules,queues) {
