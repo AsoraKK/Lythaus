@@ -25,6 +25,7 @@
     "vitest": "4.1.11"
   },
   "overrides": {
+    "jsdom": { "parse5": "8.1.1" },
     "postcss": "8.5.24",
     "nanoid": "3.3.18",
     "source-map-js": "1.2.2"

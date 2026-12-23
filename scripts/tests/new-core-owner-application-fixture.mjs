@@ -14,7 +14,8 @@ export async function runApplicationFixture({root,port,password,principal,login}
   const jwk={...await exportJWK(publicKey),kid:'fixture',use:'sig',alg:'RS256'};
   const email='owner@example.invalid',subject='synthetic-admin',team='owner-fixture.cloudflareaccess.com';
   const issuer='https://'+team,jwks=issuer+'/cdn-cgi/access/certs',key=randomBytes(32).toString('base64');
-  const sha='b'.repeat(40),h='a'.repeat(64),mailPins=[await checksum('lythaus:owner-mail:v1:'+'b'.repeat(40)+':'+email),'4'.repeat(64)];
+  const secondary='second@example.org',sha='b'.repeat(40),h='a'.repeat(64);
+  const mailPins=await Promise.all([email,secondary].map(address=>checksum('lythaus:owner-mail:v1:'+sha+':'+address)));
   const ownerPin=await checksum('lythaus:owner-panel:v1:'+sha+':'+email);
   const names=['public','admin','jobs','coordinator'];
   const versions=Object.fromEntries(names.map(n=>[n,crypto.randomUUID()]));
@@ -48,7 +49,7 @@ export async function runApplicationFixture({root,port,password,principal,login}
   adminWorker.serviceBindings={OWNER_REPORTS:{name:'public',entrypoint:'OwnerReports'}};
   const {freshKeys}=await import('../ci/new-core-candidates.mjs');
   const {restrictedSecrets}=await import('../ci/verify-scoped-worker-secret-bindings.mjs');
-  const keys=await freshKeys({CODEX_TEST_EMAIL:email,CODEX_TEST_SECONDARY_EMAIL:'second@example.org',DATABASE_READINESS_TOKEN:'fixture'},
+  const keys=await freshKeys({CODEX_TEST_EMAIL:email,CODEX_TEST_SECONDARY_EMAIL:secondary,DATABASE_READINESS_TOKEN:'fixture'},
     {name:'Lythaus Website Waitlist',domains:['admin.lythaus.co','app.lythaus.co','lythaus.co','www.lythaus.co'],sitekey:'A'.repeat(25),secret:'fixture',mode:'managed'});
   const [runtimeKeys,adminKeys,jobsKeys,coordinatorKeys]=stagingConfigs().map((c,i)=>restrictedSecrets(c.name,keys[i]));
   Object.assign(adminWorker.bindings,adminKeys);
@@ -196,11 +197,40 @@ export async function runApplicationFixture({root,port,password,principal,login}
     const failed=[];
     for(const url of ['health','privacy/requests','moderation/cases','users/search?q=nobody','appeals/pending-adjudication','waitlist','audit','overview','users','users/'+principal,'auth/summary','email-health'])
       if(await status(url,valid)!==(url==='overview'?403:200)) failed.push(url.split('/')[0]);
-    await bucket.delete(filename);
-    assert.equal(await status('health',valid),403);
-    assert.equal(external,0);
     assert.equal(mailbox.length,3);
     assert.ok(mailbox.every(entry=>entry.to===email));
     assert.deepEqual(failed,[]);
+    await bucket.put(filename,JSON.stringify({...base,allowTestMail:false}));
+    action='account_signup';
+    await call(202,'auth/email',{mode:'register',email:secondary,password:pass,turnstileToken:'fixture-only'});
+    assert.equal(mailbox.length,3);
+    const stale=await root.query(`SELECT id, user_id, challenge_id FROM system.transactional_email_outbox
+      WHERE purpose='verification' AND state='queued' AND attempt_count=0 AND provider_message_id IS NULL`);
+    assert.equal(stale.rowCount,1);
+    const row=stale.rows[0];
+    assert.equal((await root.query(`UPDATE identity.email_verification_tokens
+      SET created_at=now()-interval '2 hours',expires_at=now()-interval '1 hour'
+      WHERE id=$1 AND user_id=$2 AND consumed_at IS NULL`,[row.challenge_id,row.user_id])).rowCount,1);
+    await root.query("UPDATE system.transactional_email_outbox SET created_at=now()-interval '2 hours' WHERE id=$1",[row.id]);
+    await bucket.put(filename,JSON.stringify(base));
+    action='verification_resend';
+    const resend={mode:'resend_verification',email:secondary,turnstileToken:'fixture-only'};
+    await call(202,'auth/email',resend);
+    await call(202,'auth/email',resend);
+    assert.equal(mailbox.length,4);
+    assert.ok(mailbox[3].to===secondary);
+    const effects=await root.query(`SELECT state,attempt_count,id=$2 AS original,
+      delivery_envelope_ciphertext IS NULL AS cleared, provider_message_id IS NOT NULL AS accepted
+      FROM system.transactional_email_outbox WHERE user_id=$1 AND purpose='verification' ORDER BY created_at`,[row.user_id,row.id]);
+    assert.equal(effects.rowCount,2);
+    assert.deepEqual(effects.rows[0],{state:'cancelled',attempt_count:0,original:true,cleared:true,accepted:false});
+    assert.ok(!effects.rows[1].original && effects.rows[1].accepted && effects.rows[1].attempt_count===1);
+    const replacementToken=mailbox[3].text.match(/https:\/\/app\.lythaus\.co\/verify-email#token=([\w-]+)/)?.[1];
+    assert.ok(replacementToken);
+    await call(200,'auth/email/verify',{token:replacementToken,password:pass});
+    await call(400,'auth/email/verify',{token:replacementToken,password:pass});
+    await bucket.delete(filename);
+    assert.equal(await status('health',valid),403);
+    assert.equal(external,0);
   } finally {await mf.dispose();}
 }

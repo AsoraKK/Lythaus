@@ -383,7 +383,7 @@ function assertRootToolingLockOnlyHasSecurityPatches(current = JSON.parse(readFi
     if (!isDeepStrictEqual(baseline[key], packages[key])) delta[key] = packages[key] ?? null;
   }
   assert.equal(createHash('sha256').update(JSON.stringify(canonicalMetadata(delta))).digest('hex'),
-    '63028af731456cf51637f1c1bf22dd421a9d8987378408022e5afc78a45b0976',
+    '84e23731f862eda62daf3c635683d6388328bdc50f5e273746fd18a9c4cc5ea4',
     'Root tooling lock may change only for the reviewed security patches and test/toolchain packages');
 }
 function assertJestWatcherDependencies(packages) {
@@ -466,7 +466,7 @@ function assertMarketingLockOnlyHasSecurityPatch(current = JSON.parse(readFileSy
   assert.deepEqual(current.packages['../../tools/marketing/astro-cache-policy'], { name: '@lythaus/astro-cache-policy', version: '1.0.0', license: 'MIT' },
     'Astro policy lock metadata must remain exact and dependency-free');
   // Bind the entire Astro 7.4.13 graph, including optional platforms and all transitive integrity values.
-  assert.equal(metadataDigest(current), '10f5026a78cd22c14a957b75a732e1260bef5cc1341882cfb7eb1d3d6c3524d2',
+  assert.equal(metadataDigest(current), '87b5d26f62e0db369ca656d86c47f59dab7e912d34d4d81beffa4e922cd01ac7',
     'Marketing lock may change only for the exact reviewed security repairs');
 }
 const hashWorkspaces = ['packages/security', 'apps/lythaus-public-api'];
@@ -1089,6 +1089,17 @@ test('approved copy refresh preserves homepage scripts, waitlist controls and me
   assert.equal(form(read(filename)), form(git('show', `${baselineSha}:${filename}`)).replaceAll('Join the private beta', 'Join the waitlist'));
 });
 
+test('tooling security pins reject the previous Axios and SVG parser dependencies', () => {
+  const tooling = JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
+  tooling.packages['node_modules/axios'].version = '1.20.0';
+  assert.throws(() => assertRootToolingLockOnlyHasSecurityPatches(tooling), /Root tooling lock/);
+  for (const [name, version] of [['css-select', '6.0.0'], ['domutils', '3.2.2']]) {
+    const marketing = JSON.parse(readFileSync(path.join(root, 'apps/marketing-site/package-lock.json'), 'utf8'));
+    marketing.packages[`node_modules/${name}`].version = version;
+    assert.throws(() => assertMarketingLockOnlyHasSecurityPatch(marketing), /Marketing lock may change only/);
+  }
+});
+
 test('auth repair exceptions cannot alter homepage assets or waitlist routing', () => {
   assert.deepEqual([...authRepairPaths].filter(filename => filename.startsWith('apps/marketing-site/')), ['apps/marketing-site/package.json']);
   const before = git('show', `${upstreamBaselineSha}:apps/lythaus-public-api/src/index.ts`);
@@ -1203,6 +1214,7 @@ export class AuthEmailEnvelope extends WorkerEntrypoint<EnvBindings> {
       before.scripts.prepare = 'if [ "$CI" = "true" ]; then exit 0; fi; command -v husky >/dev/null 2>&1 && husky || true';
     } else {
       before.dependencies.astro = '7.4.13';
+      before.overrides.svgo = { '.': '4.1.0', 'css-select': '7.0.0' };
       assert.equal(after.dependencies['http-cache-semantics'], reviewedAstroPolicy);
       assert.equal(after.overrides['http-cache-semantics'], '$http-cache-semantics');
       assert.equal(after.overrides['source-map-js'], '1.2.2');
