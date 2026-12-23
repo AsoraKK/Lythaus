@@ -8,33 +8,56 @@ import {checkWritten,correctionPlan,correctionApproval,verifyLineage,checkChange
 
 const parent=JSON.parse(readFileSync('infrastructure/cloudflare/new-core-forward-parent.json'));
 const receipt=JSON.parse(readFileSync('infrastructure/cloudflare/new-core-forward-placement.json'));
-const sha='a'.repeat(40),start='2026-12-23T12:00:00.000Z',checks=['11','12','13','14','15'];
-const plan=correctionPlan(sha,start,checks);
+const sha='a'.repeat(40),start='2027-02-01T12:00:00.000Z',checks=['11','12','13','14','15'];
+const checkpoint={...receipt.checkpoint,id:'fixture12345',started:'2027-02-01T08:00:00.000Z',
+  completed:'2027-02-01T08:02:00.000Z',expires:'2027-02-03T08:00:00.000Z'};
+const decision={checkpoint,expiresAt:'2027-02-01T16:00:00.000Z',auditRunId:21,auditArtifactId:22,auditDigest:'c'.repeat(64)};
+const plan=correctionPlan(sha,start,checks,decision);
 
-test('one protected controller commit may place only its exact staged parent executable',()=>{
-  const files=['docs/runbooks/new-core-release-guard.md','infrastructure/cloudflare/new-core-forward-placement.json',
-    ...['corrective-placement','forward-stage','owner-dispatch','owner-review'].map(name=>'scripts/ci/new-core-'+name+'.mjs'),
+test('the renewal commit may only change the existing controller, tests and runbook',()=>{
+  const files=['docs/runbooks/new-core-release-guard.md','scripts/ci/new-core-corrective-placement.mjs',
     'scripts/tests/one-cutover-recovery-corrective.test.mjs'];
-  const lineage=sha+' '+receipt.executableSha;
+  const lineage=sha+' 93008fc33b8dc8a22d768c7ad31a7d4df5b32166';
   verifyLineage(sha,lineage,files);
+  assert.throws(()=>verifyLineage(sha,sha+' '+receipt.executableSha,files),/lineage/);
   for(const changed of [files.slice(1),[...files,'apps/server.ts'],[...files,'.github/workflows/production-release.yml']])
     assert.throws(()=>verifyLineage(sha,lineage,changed),/lineage/);
   assert.throws(()=>verifyLineage(sha,lineage+' '+parent.sha,files),/lineage/);
   assert.equal(plan.receiptDigest,inlineDigest(receipt));
-  assert.equal(plan.expiresAt,'2026-12-23T16:00:00.000Z');
+  assert.equal(plan.expiresAt,decision.expiresAt);
+  assert.equal(plan.executableSha,receipt.executableSha);
+  assert.deepEqual(plan.candidates,receipt.candidates);
   for(const flag of ['openIngress','authorizeWrites','enableBackground','publicTraffic','successorRestored']){
     assert.equal(plan[flag],false);
     assert.notEqual(releaseContext({...plan,[flag]:true}),releaseContext(plan));
   }
   assert.notEqual(releaseContext({...plan,checks:checks.toReversed()}),releaseContext(plan));
-  for(const at of ['wrong','2026-12-23T08:01:00.000Z','2026-12-23T15:58:00.000Z',plan.expiresAt])
-    assert.throws(()=>correctionPlan(sha,at,checks),/interval/);
-  assert.throws(()=>correctionPlan(sha,start,[...checks.slice(1),'12']),/checks/);
+  for(const at of ['wrong','2027-02-01T08:01:00.000Z','2027-02-01T11:29:59.999Z','2027-02-01T15:58:00.000Z',plan.expiresAt])
+    assert.throws(()=>correctionPlan(sha,at,checks,decision),/interval|checkpoint/);
+  assert.throws(()=>correctionPlan(sha,start,[...checks.slice(1),'12'],decision),/checks/);
+});
+
+test('no implicit replacement, original approval, failed backup, audit replay or extended deadline',()=>{
+  assert.throws(()=>correctionPlan(sha,start,checks),/decision/);
+  const make=patch=>correctionPlan(sha,start,checks,{...decision,...patch});
+  for(const patch of [{auditRunId:receipt.auditRunId},{auditDigest:receipt.auditDigest},
+    {auditArtifactId:receipt.auditArtifactId},{auditRunId:11},{expiresAt:'2027-02-01T16:00:00.001Z'},
+    {checkpoint:receipt.checkpoint},{latest:true},{checkpoint:null}])
+    assert.throws(()=>make(patch),/fenced_correction_/);
+  for(const change of [{id:receipt.checkpoint.id},{id:'latest'},{source:'wrong'},{main:'other'},{required:false},
+    {emergency:true},{protected:true},{state:'pending'},{deleted:start},{completed:start},{expires:decision.expiresAt},
+    {started:'2026-12-23T08:00:00.000Z'},{bytes:0},{volume:null},{restored:true}])
+    assert.throws(()=>make({checkpoint:{...checkpoint,...change}}),/checkpoint|interval/);
+  const other=make({checkpoint:{...checkpoint,id:'fixture12346'}});
+  assert.notEqual(other.recoveryDecisionDigest,plan.recoveryDecisionDigest);
+  assert.notEqual(releaseContext(other),releaseContext(plan));
+  assert.notEqual(releaseContext(make({auditArtifactId:23})),releaseContext(plan));
 });
 
 test('no release from a stale assessment, replayed run, or extra dispatch authority',()=>{
-  const raw={action:plan.action,approvedAt:start,files:{review:{humanApproval:false,openBlockers:0}}};
+  const raw={action:plan.action,approvedAt:start,decision,files:{review:{humanApproval:false,openBlockers:0}}};
   assert.throws(()=>correctionApproval(plan,raw,'17'),/inline_review_lineage/);
+  assert.throws(()=>correctionApproval(plan,{...raw,decision:{...decision,auditArtifactId:23}},'17'),/input/);
   for(const changes of [{authorizeWrites:true},{openIngress:true},{approvedAt:plan.expiresAt},{files:null,plan}])
     assert.throws(()=>correctionApproval(plan,{...raw,...changes},'17'),/input/);
   for(const id of [plan.restrictedStageRunId,plan.auditRunId,...checks])
@@ -44,7 +67,7 @@ test('no release from a stale assessment, replayed run, or extra dispatch author
 test('fresh pressure alone cannot replace full written-state or change-history evidence',()=>{
   const marker={branch:'xwkb9quljkzd',snapshotAt:start,tables:102,sequences:0,inventorySha256:'0'.repeat(64),
     facts:{pressure:receipt.capacity}};
-  assert.throws(()=>checkWritten(marker,Date.parse(start)),/written_primary/);
+  assert.throws(()=>checkWritten(marker,Date.parse(start),checkpoint),/written_primary/);
   assert.throws(()=>checkChanges([],[],0,0),/fence_history/);
   assert.throws(()=>checkChanges([{raw:{method:'POST'}}],[],0,0),/fence_history/);
 });
