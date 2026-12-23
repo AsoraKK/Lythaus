@@ -615,28 +615,40 @@ Require the native restore and its review before enabling writers. A fresh
 owner-only exception can address only independent recovery, on its bound
 SHA and runs. It cannot authorize a public release or change network access.
 
-### Closed correction on 23 December 2026
+### Fenced email correction
 
 Only the four versions in [the placement receipt](../../infrastructure/cloudflare/new-core-forward-placement.json)
 may replace the [deployed parents](../../infrastructure/cloudflare/new-core-forward-parent.json).
-Use the existing protected `owner_testing_fenced` release on a single reviewed
-controller commit following the staged source. Rebuild the modules and require
-byte equality. Keep the original executable SHA on the versions.
+The 23 December 2026 decision for `leh6abb8axpg` expired at 16:00 UTC without
+placement. Preserve its receipt. That checkpoint was never restored. The
+controller for a new decision must be a direct child of the reviewed #1309
+commit. Only this runbook, the corrective controller and its test can change.
+Use the existing protected `owner_testing_fenced` workflow. Rebuild the modules
+and require byte equality. Keep the original executable SHA on the versions.
 
-For this placement alone the historical rehearsal is older than 24 hours.
-The founder accepted scheduled checkpoint `leh6abb8axpg` with unchanged finite
-retention. It has **never been restored**. Verify the written primary against the
-pre-checkpoint snapshot, including permissions, counters, pending delivery and
-transaction pressure. Repeat before every deployment and after the last one.
-The hard cutoff is 16:00 UTC on 23 December. Stop at least two minutes before it.
-This exception cannot enable writes, open ingress, resume delivery, authorize
-retirement, substitute a backup or relax recovery requirements for opening.
+Use only a completed scheduled New-Core main checkpoint that the founder
+explicitly accepts by ID for this placement. No automatic selection or
+retention change. Record it as unrestored. The historical rehearsal is older
+than 24 hours. The exception applies only to placing these versions behind
+closed ingress. It grants no writes, delivery, opening, retirement or public
+recovery waiver. Check the written primary against the unchanged staging
+snapshot, including the administrator, grants, counters, pending deliveries
+and transaction pressure, before each deployment and after the last one.
 
-Generate `correctionPlan` with the protected main SHA, exact agreed UTC start and
-the five successful run IDs in workflow order. Submit `releaseContext(plan)` for
-independent technical review. The continuation JSON contains only `action`
-(`CORRECTIVE_FENCED_PLACEMENT`), `approvedAt` and `files` (the inline review,
-findings and disposition). Use `correctionApproval(plan, raw, runId).comment`
+After checkpoint completion run the protected PlanetScale audit on the new
+controller SHA. Set `decision.checkpoint` to the exact provider metadata in
+the placement receipt's format. Add `auditRunId`, `auditArtifactId`,
+`auditDigest` and `expiresAt` to `decision`. Use an exclusive UTC interval
+of at most 270 minutes ending before retention expiry and no later than eight
+hours from checkpoint start. Stop with at least two minutes remaining.
+
+Generate `correctionPlan(sha, approvedAt, checks, decision)` using the protected
+main SHA, agreed UTC start and five successful run IDs in workflow order.
+Submit the complete new plan and `releaseContext(plan)` for separate technical
+review after the audit and CI and by the agreed start. The continuation JSON
+contains only `action` (`CORRECTIVE_FENCED_PLACEMENT`), `approvedAt`, `decision`
+and `files` (the new inline review, findings and disposition). A changed
+decision invalidates that review. Use `correctionApproval(plan, raw, runId).comment`
 for the founder's separate production review. Confirm exclusive coordination
 for that interval. Keep the expired admission object unchanged. Stop on drift
 or uncertain response, reconcile actual versions independently and leave the
