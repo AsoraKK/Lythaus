@@ -38,7 +38,7 @@ export function verifyCompiled(plan,mapping) {
   }
 }
 
-export async function transition(plan,inspect,refresh,post,record) {
+export async function transition(plan,inspect,refresh,post,record,parents=pins) {
   const placed=[];
   const valid=()=>Date.now()>=Date.parse(plan.approvedAt) && Date.now()+120000<Date.parse(plan.expiresAt);
   guard(valid(),'time');
@@ -47,7 +47,7 @@ export async function transition(plan,inspect,refresh,post,record) {
   for (const index of [2,3,0,1]) {
     const id=plan.versions[services[index]];
     guard(plan.candidates[index].id===id && plan.candidates[index].workerId===pins[index].id
-      && last.services[index].version===pins[index].version && !last.services[index].active,'prior');
+      && last.services[index].version===parents[index].version && !last.services[index].active,'prior');
     await refresh();
     guard(valid(),'time');
     record({worker:pins[index].name,requested:id,verified:false});
@@ -68,7 +68,14 @@ async function execute(env) {
   assertOwnerMainDispatch(env);
   guard(env.GITHUB_JOB==='preflight' && env.PLACEMENT_MODE==='owner_testing_fenced'
     && env.CONFIRM_FENCED==='true' && env.RELEASE_SHA===env.GITHUB_SHA,'dispatch');
-  const input=packet(JSON.parse(env.OWNER_PACKET),env.GITHUB_RUN_ID);
+  const raw=JSON.parse(env.OWNER_PACKET);
+  const post=deploymentWriter(env);
+  const record=row=>console.log(JSON.stringify(row));
+  if(raw.action==='CORRECTIVE_FENCED_PLACEMENT') {
+    const {placeCorrection}=await import('./new-core-corrective-placement.mjs');
+    return placeCorrection({env,raw,verifyCompiled,transition,post,record});
+  }
+  const input=packet(raw,env.GITHUB_RUN_ID);
   const {plan,projection}=input;
   guard(same(plan.checks,[env.CI_RUN_ID,env.CODEQL_RUN_ID,env.DEPENDENCY_REVIEW_RUN_ID,
     env.SECRET_SCAN_RUN_ID,env.HISTORICAL_RECONCILIATION_RUN_ID]),'checks');
@@ -83,7 +90,12 @@ async function execute(env) {
     verifySuccessor(history,branch,backup,marker,Date.now(),Date.parse(plan.expiresAt));
     guard((await githubRead(env,'/git/ref/heads/main')).object.sha===plan.sha,'main');
   };
-  const post=async(path,body)=>{
+  const receipt=await transition(plan,placed=>readPlacement(api,plan,placed),refresh,post,record);
+  record({...receipt,scope:'FENCED_PLACEMENT_ONLY',planDigest:inlineDigest(plan)});
+}
+
+function deploymentWriter(env) {
+  return async(path,body)=>{
     guard(paths.includes(path),'path');
     const result=await fetch('https://api.cloudflare.com/client/v4'+path,{
       method:'POST',redirect:'error',signal:AbortSignal.timeout(20000),
@@ -93,9 +105,6 @@ async function execute(env) {
     guard(data.success===true && typeof data.result?.id==='string','id');
     return data.result.id;
   };
-  const record=row=>console.log(JSON.stringify(row));
-  const receipt=await transition(plan,placed=>readPlacement(api,plan,placed),refresh,post,record);
-  record({...receipt,scope:'FENCED_PLACEMENT_ONLY',planDigest:inlineDigest(plan)});
 }
 
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {

@@ -42,12 +42,18 @@ export function closedParent(bytes,env,now=Date.now(),expected=parent) {
   return policy;
 }
 
-async function closed(env) {
+export async function readClosedBytes(env) {
   const response=await fetch('https://api.cloudflare.com/client/v4'+policyPath,{
     headers:{authorization:'Bearer '+env.CLOUDFLARE_API_TOKEN},redirect:'error',cache:'no-store',
     signal:AbortSignal.timeout(6000)});
   check(response.ok,'authority_read');
-  return closedParent(Buffer.from(await response.arrayBuffer()),env);
+  const bytes=Buffer.from(await response.arrayBuffer());
+  check(bytes.length<=8192 && hash(bytes)===parent.expiredPolicySha256,'authority_changed');
+  return bytes;
+}
+
+async function closed(env) {
+  return closedParent(await readClosedBytes(env),env);
 }
 
 export function inheritVersion(i,v,pin,code,sha,runId,owner) {
@@ -71,7 +77,7 @@ export function inheritVersion(i,v,pin,code,sha,runId,owner) {
   return {p,payload,expected:v.bindings};
 }
 
-async function boundary(api,env,policy) {
+export async function boundary(api,env,policy,until=Date.now()+900000) {
   const [routes,domains,rules,queues,cron,apps,policies]=await Promise.all([
     api('routes',zone+'/workers/routes'),api('domains',account+'/workers/domains?zone_name=lythaus.co&per_page=100'),
     api('rules',zone+'/rulesets/phases/http_request_firewall_custom/entrypoint'),
@@ -84,11 +90,12 @@ async function boundary(api,env,policy) {
   await verifyInactiveWorkflows(api);
   const owner=env.LYTHAUS_NEW_CORE_OWNER_EMAIL;
   const access=accessEvidence(apps,policies,owner,'app.lythaus.co');
-  const admin=await verifyCanonicalAccess(api,owner,env.CF_ACCESS_CLIENT_ID,Date.now()+900000);
+  const admin=await verifyCanonicalAccess(api,owner,env.CF_ACCESS_CLIENT_ID,until);
   check(access.intendedOwnerVerified && access.applicationId===appId && apps.find(a=>a.id===appId)?.aud===policy.appAudience
     && admin.audiences.split(',')[0]===policy.adminAudience,'access_drift');
   for(const role of ['RUNTIME','JOBS','PRIVACY','ADMIN','COORDINATOR'])
     checkOrigin(role,await api('pool',account+'/hyperdrive/configs/'+pools[role]));
+  return admin.serviceDigest;
 }
 
 async function active(api,env) {

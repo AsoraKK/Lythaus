@@ -615,6 +615,33 @@ Require the native restore and its review before enabling writers. A fresh
 owner-only exception can address only independent recovery, on its bound
 SHA and runs. It cannot authorize a public release or change network access.
 
+### Closed correction on 23 December 2026
+
+Only the four versions in [the placement receipt](../../infrastructure/cloudflare/new-core-forward-placement.json)
+may replace the [deployed parents](../../infrastructure/cloudflare/new-core-forward-parent.json).
+Use the existing protected `owner_testing_fenced` release on a single reviewed
+controller commit following the staged source. Rebuild the modules and require
+byte equality. Keep the original executable SHA on the versions.
+
+For this placement alone the historical rehearsal is older than 24 hours.
+The founder accepted scheduled checkpoint `leh6abb8axpg` with unchanged finite
+retention. It has **never been restored**. Verify the written primary against the
+pre-checkpoint snapshot, including permissions, counters, pending delivery and
+transaction pressure. Repeat before every deployment and after the last one.
+The hard cutoff is 16:00 UTC on 23 December. Stop at least two minutes before it.
+This exception cannot enable writes, open ingress, resume delivery, authorize
+retirement, substitute a backup or relax recovery requirements for opening.
+
+Generate `correctionPlan` with the protected main SHA, exact agreed UTC start and
+the five successful run IDs in workflow order. Submit `releaseContext(plan)` for
+independent technical review. The continuation JSON contains only `action`
+(`CORRECTIVE_FENCED_PLACEMENT`), `approvedAt` and `files` (the inline review,
+findings and disposition). Use `correctionApproval(plan, raw, runId).comment`
+for the founder's separate production review. Confirm exclusive coordination
+for that interval. Keep the expired admission object unchanged. Stop on drift
+or uncertain response, reconcile actual versions independently and leave the
+fence in place. Never retry blindly or roll back to a retired binding.
+
 ## Rotation evidence
 
 The former subject-rebind implementation pins a retired database origin.

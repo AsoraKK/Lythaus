@@ -1,0 +1,63 @@
+{
+  "executableSha": "8e9731bf2df517de39ec58060bf4420dab8c650c",
+  "restrictedStageRunId": 51280971920,
+  "stageAuditDigest": "e5fd915c080c2b3498965a3e1f80989886aceb47302de3e21a905b9462667c3f",
+  "auditRunId": 51283449002,
+  "auditArtifactId": 17642376058,
+  "auditDigest": "dcb989121cfe9951695de414d3f435f873ac14ac1760a2888eb660f16a67bf56",
+  "snapshotAt": "2026-12-23T07:58:35.353Z",
+  "snapshotDigest": "1b42e674c37911cf401f270089b27e1f71fee04b1737f06afaf7246ba944a646",
+  "checkpoint": {
+    "id": "leh6abb8axpg",
+    "source": "xwkb9quljkzd",
+    "main": "main",
+    "started": "2026-12-23T08:00:11.194Z",
+    "completed": "2026-12-23T08:02:17.087Z",
+    "expires": "2026-12-25T08:00:10.711Z",
+    "bytes": 9330664,
+    "logicalBytes": 51772005,
+    "volume": 27917287424,
+    "state": "success",
+    "required": true,
+    "protected": false,
+    "emergency": false,
+    "deleted": null
+  },
+  "expiresAt": "2026-12-23T16:00:00.000Z",
+  "capacity": {
+    "maximum": 50,
+    "reserved": 3,
+    "clients": 0,
+    "lock_waiters": 0,
+    "prepared": 0
+  },
+  "accessServiceDigest": "1f4729555d62a4a433199ebeefce50e945ba0cf7cefd8fbf863d7d3d8fa6cd5f",
+  "challengeCommitment": "c22165fe51b1d478c00dba816c11d765f46d64bb36aee72d1964580aa148a783",
+  "mailboxProofDigest": "58bcb5daa4f24a81e255285bff46cee2d5b598ab3e19024daea926ddf07fbe4a",
+  "candidates": [
+    {
+      "workerId": "f939c50929804735ac7800394619058d",
+      "id": "005d8388-321a-4c03-9fc3-371a8463f88f",
+      "module": "520b361c93934c111f29668e2e637f613e294efbd0b06c08fa267acc1951ecbc",
+      "settings": "0d3769801757c8c702d92546a09186e80d2dc2fbf01d5b39c6b394b198ec7dad"
+    },
+    {
+      "workerId": "89391a349e454b3994bd43299c6386ed",
+      "id": "8a52d764-37ba-4acc-8608-7449f8b60f20",
+      "module": "6870d827b539066a8cd90c93220ae8ca9cab52a3b25550e07652e904daede903",
+      "settings": "daecfa76a88edf8ee60077ef8e9419fe752cd9c3dc2fdc7ef453e5f348f5cfb7"
+    },
+    {
+      "workerId": "ad2eb5a5bffe42779b3eb358eb8b08c7",
+      "id": "027fa249-74ea-4f39-9b14-d4fe1116a3d6",
+      "module": "d192379c082a130127e075b018024f0b558da0dbd0c7353dfb2571f4584fb63b",
+      "settings": "ab429bed77c055148b15723bf3ff03b016f6f905665c42071077600523845dac"
+    },
+    {
+      "workerId": "5c402d402de54f1194156f24f8a70a56",
+      "id": "60d3480a-1ed9-4980-b718-c1a9c49db26b",
+      "module": "a7de8538a2c98c87afc01ddb3412cc59826573bb55f4604ad8be11b519ecdc94",
+      "settings": "163dce91fdb10e7b3eb1ea8c849901b66d352d172163fe8a65772c7b5bb72c28"
+    }
+  ]
+}
