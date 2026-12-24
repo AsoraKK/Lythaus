@@ -150,10 +150,15 @@ async function main(env,mode) {
     await database(env.ADMIN_DATABASE_URL);
     const snapshot=await measureWrittenPrimary(env.LEDGER_DATABASE_URL);
     if(env.INVENTORY_ONLY==='true') {
-      const {compareWritten}=await import('./new-core-written-state.mjs');
-      const comparison=compareWritten(snapshot,Date.now());
-      console.log(JSON.stringify({comparison,restoreVerified:false,activationAuthorized:false}));
-      check(comparison.differences.length===0,'written_state_changed');
+      const {restartSample,restartHistory,restartDecision}=await import('./new-core-primary-restart.mjs');
+      const first=restartSample(snapshot,Date.now());
+      console.log(JSON.stringify({first,restoreVerified:false,activationAuthorized:false}));
+      const history=await restartHistory(env.PLANETSCALE_API_TOKEN);
+      console.log(JSON.stringify({history}));
+      const second=restartSample(await measureWrittenPrimary(env.LEDGER_DATABASE_URL),Date.now(),first.snapshotAt);
+      const restart=restartDecision(first,second,history,Number(env.GITHUB_RUN_ID));
+      console.log(JSON.stringify({second,restart,activationAuthorized:false}));
+      check(restart,'restart_unreconciled');
       return;
     }
     console.log(JSON.stringify({snapshot,restoreVerified:false,activationAuthorized:false}));

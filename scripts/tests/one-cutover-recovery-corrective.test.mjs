@@ -4,6 +4,8 @@ import {readFileSync} from 'node:fs';
 import {inlineDigest,releaseContext} from '../ci/new-core-inline-review.mjs';
 import {transition} from '../ci/new-core-owner-dispatch.mjs';
 import {baseline,compareWritten} from '../ci/new-core-written-state.mjs';
+import {eventCovers,matchingEvent,priorObservation,resetProjection,restartDecision,restartHistory,restartSample}
+  from '../ci/new-core-primary-restart.mjs';
 import {checkWritten,correctionPlan,correctionApproval,verifyLineage,checkChanges,verifyDeployments}
   from '../ci/new-core-corrective-placement.mjs';
 
@@ -15,12 +17,10 @@ const checkpoint={...receipt.checkpoint,id:'fixture12345',started:'2027-02-01T08
 const decision={checkpoint,expiresAt:'2027-02-01T16:00:00.000Z',auditRunId:21,auditArtifactId:22,auditDigest:'c'.repeat(64)};
 const plan=correctionPlan(sha,start,checks,decision);
 
-test('the diagnostic commit is pinned to the previous controller and exact reviewed files',()=>{
-  const files=['.github/workflows/new-core-forward-stage.yml','docs/runbooks/new-core-release-guard.md',
-    'scripts/ci/new-core-candidate-run.mjs','scripts/ci/new-core-corrective-placement.mjs',
-    'scripts/ci/new-core-forward-stage.mjs','scripts/ci/new-core-written-state.mjs','scripts/tests/new-core-candidates.test.mjs',
-    'scripts/tests/one-cutover-recovery-corrective.test.mjs'];
-  const lineage=sha+' 4b8047a099fbac5805c3902b6311cd99827e61bb';
+test('restart reconciliation is pinned to the diagnostic controller and exact reviewed files',()=>{
+  const files=['docs/runbooks/new-core-release-guard.md','scripts/ci/new-core-corrective-placement.mjs',
+    'scripts/ci/new-core-forward-stage.mjs','scripts/ci/new-core-primary-restart.mjs','scripts/tests/one-cutover-recovery-corrective.test.mjs'];
+  const lineage=sha+' 5c68e1efc597b9c185ed39abf1581d8a249b2c2a';
   verifyLineage(sha,lineage,files);
   assert.throws(()=>verifyLineage(sha,sha+' '+receipt.executableSha,files),/lineage/);
   for(const changed of [files.slice(1),[...files,'apps/server.ts'],[...files,'.github/workflows/production-release.yml']])
@@ -102,6 +102,58 @@ test('fresh pressure alone cannot replace full written-state or change-history e
   assert.throws(()=>checkWritten(marker,Date.parse(start),checkpoint),/written_primary/);
   assert.throws(()=>checkChanges([],[],0,0),/fence_history/);
   assert.throws(()=>checkChanges([{raw:{method:'POST'}}],[],0,0),/fence_history/);
+});
+
+const boot='2026-12-24T01:00:12.000Z';
+const move={id:'fixture-only',method:'restart',state:'succeeded',started_at:'2026-12-24T01:00:00Z',completed_at:'2026-12-24T01:01:00Z'};
+const maintenance={id:'other-fixture',state:'completed',scheduled_at:move.started_at,completed_at:move.completed_at,
+  branch:{id:'xwkb9quljkzd',name:'main',deleted_at:null}};
+const historyFor=(moves,events=[],next_page=null)=>restartHistory('fixture:only',async(url,opts)=>{
+  assert.equal(opts.method,'GET');
+  assert.equal(opts.redirect,'error');
+  assert.ok(url.startsWith('https://api.planetscale.com/v1/organizations/lythaus/databases/lythaus-new-core/'));
+  const data=url.endsWith('/branches/main/switchovers?per_page=100')?moves:events;
+  return {ok:true,json:async()=>({data,next_page})};
+});
+
+test('a boot must fall inside a completed primary event with no conflicting change',async()=>{
+  const history=await historyFor([move],[maintenance]);
+  const {events}=matchingEvent(history,boot);
+  assert.deepEqual(events.map(e=>e.kind),['restart','maintenance']);
+  assert.ok(!JSON.stringify(history).includes('fixture'));
+  assert.ok(!eventCovers(events[0],start));
+  const a={boot,matches:true,snapshotAt:'2026-12-24T14:00:00.000Z'},b={...a,snapshotAt:'2026-12-24T14:00:30.000Z'};
+  assert.deepEqual(restartDecision(a,b,history,42),{boot,events,runId:42});
+  for(const changed of [a,{...b,matches:false},{...b,boot:start}]) assert.equal(restartDecision(a,changed,history,42),null);
+  for(const invalid of [
+    await historyFor([]),await historyFor([move,move]),await historyFor([move],[],2),
+    await historyFor([{...move,method:'switchover'}]),await historyFor([{...move,state:'running'}]),
+    await historyFor([move],[{...maintenance,branch:{...maintenance.branch,name:'other'}}]),
+    await restartHistory('fixture:only',async()=>({ok:false,status:403})),
+    await restartHistory('fixture:only',async()=>{throw Error('private-value');})
+  ]) {
+    assert.equal(matchingEvent(invalid,boot),null);
+    assert.ok(!JSON.stringify(invalid).includes('private-value'));
+  }
+});
+
+test('a later boot or matching tables cannot silently ratify a new projection',()=>{
+  const m={...structuredClone(baseline),branch:checkpoint.source,snapshotAt:start};
+  m.facts.counts={boot:new Date(boot),ins:'0',upd:'0',del:'0',reset:null};
+  const now=Date.parse(start),sample=restartSample(m,now);
+  assert.equal(sample.digest,resetProjection(boot));
+  assert.notEqual(sample.digest,priorObservation.digest);
+  assert.equal(sample.matches,false);
+  assert.throws(()=>checkWritten(m,now,checkpoint,{boot}),/written_primary/);
+  assert.throws(()=>correctionPlan(sha,start,checks,{...decision,restart:{boot,events:[],runId:42}}),/restart_decision/);
+  for(const patch of [{ins:'1'},{upd:'1'},{del:'1'},{reset:boot},{boot:start},{ins:'private-value'}]) {
+    const changed=structuredClone(m);
+    Object.assign(changed.facts.counts,patch);
+    const report=restartSample(changed,now);
+    assert.equal(report.matches,false);
+    assert.ok(!JSON.stringify(report).includes('private-value'));
+    assert.throws(()=>checkWritten(changed,now,checkpoint,{boot}),/written_primary/);
+  }
 });
 
 test('every step pins its actual prior deployment even on the correct Worker version',async()=>{

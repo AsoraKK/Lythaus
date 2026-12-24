@@ -14,6 +14,7 @@ import {githubRead} from './planetscale-native-restore-evidence.mjs';
 import {database} from '../owner-check/run.mjs';
 import {measureWrittenPrimary} from '../recovery/native-integrity.mjs';
 import {compareWritten} from './new-core-written-state.mjs';
+import {eventCovers,matchingEvent,priorObservation,resetProjection,restartHistory,restartSample} from './new-core-primary-restart.mjs';
 
 const receipt=name=>JSON.parse(readFileSync('infrastructure/cloudflare/new-core-forward-'+name+'.json'));
 const parent=receipt('parent'),stage=receipt('placement');
@@ -23,15 +24,12 @@ const services=['public','admin','jobs','coordinator'];
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const requireFact=(ok,code)=>{if(!ok) throw Error('fenced_correction_'+code);};
 const readGit=(...args)=>execFileSync('git',args,{encoding:'utf8'}).trim();
-const previousController='4b8047a099fbac5805c3902b6311cd99827e61bb';
+const previousController='5c68e1efc597b9c185ed39abf1581d8a249b2c2a';
 const renewalFiles=[
-  '.github/workflows/new-core-forward-stage.yml',
   'docs/runbooks/new-core-release-guard.md',
-  'scripts/ci/new-core-candidate-run.mjs',
   'scripts/ci/new-core-corrective-placement.mjs',
   'scripts/ci/new-core-forward-stage.mjs',
-  'scripts/ci/new-core-written-state.mjs',
-  'scripts/tests/new-core-candidates.test.mjs',
+  'scripts/ci/new-core-primary-restart.mjs',
   'scripts/tests/one-cutover-recovery-corrective.test.mjs'
 ];
 
@@ -45,9 +43,10 @@ const positive=n=>Number.isSafeInteger(n) && n>0;
 export function correctionPlan(sha,approvedAt,checks,decision) {
   const {snapshotAt,snapshotDigest,executableSha,candidates,restrictedStageRunId,
     stageAuditDigest,accessServiceDigest,challengeCommitment,mailboxProofDigest,capacity}=stage;
-  requireFact(decision && same(Object.keys(decision).sort(),
-    ['auditArtifactId','auditDigest','auditRunId','checkpoint','expiresAt']),'decision');
-  const {checkpoint,expiresAt,auditRunId,auditDigest,auditArtifactId}=decision;
+  const keys=['auditArtifactId','auditDigest','auditRunId','checkpoint','expiresAt'];
+  if(decision?.restart) keys.push('restart');
+  requireFact(decision && same(Object.keys(decision).sort(),keys),'decision');
+  const {checkpoint,expiresAt,auditRunId,auditDigest,auditArtifactId,restart}=decision;
   requireFact(checkpoint && same(Object.keys(checkpoint).sort(),Object.keys(stage.checkpoint).sort())
     && typeof checkpoint.id==='string' && /^[a-z0-9]{12}$/.test(checkpoint.id) && checkpoint.id!==stage.checkpoint.id
     && checkpoint.source==='xwkb9quljkzd' && checkpoint.main==='main' && checkpoint.state==='success'
@@ -64,6 +63,13 @@ export function correctionPlan(sha,approvedAt,checks,decision) {
     && end<=Date.parse(checkpoint.started)+8*3600000 && end-start<=270*60000,'interval');
   requireFact(/^[a-f0-9]{40}$/.test(sha) && checks.length===5 && checks.every(id=>typeof id==='string' && /^[1-9]\d+$/.test(id))
     && new Set([...checks,String(restrictedStageRunId),String(auditRunId)]).size===7,'checks');
+  if(restart) {
+    requireFact(same(Object.keys(restart).sort(),['boot','events','runId']) && positive(restart.runId)
+      && ![...checks.map(Number),restrictedStageRunId,auditRunId,priorObservation.run].includes(restart.runId)
+      && instant(restart.boot) && resetProjection(restart.boot)===priorObservation.digest
+      && Array.isArray(restart.events) && restart.events.length>=1 && restart.events.length<=2
+      && restart.events.every(e=>eventCovers(e,restart.boot) && e.end<checkpoint.started),'restart_decision');
+  }
   return {action:'CORRECTIVE_FENCED_PLACEMENT',application:true,sha,executableSha,checks,approvedAt,expiresAt,decision,
     ownerTestingOnly:true,publicTraffic:false,openIngress:false,authorizeWrites:false,enableBackground:false,
     migrationRequired:false,successorRestored:false,independentRecovery:'OUTSTANDING',exclusiveChangeWindow:true,
@@ -71,7 +77,7 @@ export function correctionPlan(sha,approvedAt,checks,decision) {
     versions:Object.fromEntries(services.map((name,i)=>[name,candidates[i].id])),
     receiptDigest:inlineDigest(stage),routeDigest:inlineDigest({parent,workers}),
     recoveryDecisionDigest:inlineDigest({checkpoint,snapshotAt,snapshotDigest,historicalNativeRun:50636675247,
-      restored:false,approvedAt,expiresAt,placementOnly:true}),
+      restored:false,approvedAt,expiresAt,placementOnly:true,...(restart?{restart,priorObservation}:{})}),
     capacityDigest:inlineDigest({capacity,snapshotDigest,applicationTransactions:0}),
     credentialDigest:inlineDigest({rotation,challengeCommitment,mailboxProofDigest,accessServiceDigest})};
 }
@@ -86,10 +92,16 @@ export function correctionApproval(plan,raw,runId) {
   return {signed,comment:'Place fenced '+runId+' '+inlineDigest(signed)};
 }
 
-export function checkWritten(marker,now,checkpoint) {
+export function checkWritten(marker,now,checkpoint,restart) {
   requireFact(instant(checkpoint?.completed),'written_primary_checkpoint');
+  if(restart) {
+    const comparison=restartSample(marker,now,checkpoint.completed);
+    requireFact(comparison.matches && comparison.boot===restart.boot,'written_primary_'+comparison.differences.join('_'));
+    return comparison.digest;
+  }
   const {differences}=compareWritten(marker,now,checkpoint.completed);
   requireFact(differences.length===0,'written_primary_'+differences.join('_'));
+  return stage.snapshotDigest;
 }
 
 export function checkChanges(rows,placed,stageEnd,start) {
@@ -121,6 +133,10 @@ async function qualify(env,plan,raw,comment) {
     'Stage code only '+restrictedStageRunId+' '+executableSha);
   const {checkpoint,auditArtifactId}=plan.decision;
   const audit=await verified(auditRunId,plan.sha,'planetscale-account-audit');
+  const {runId}=plan.decision.restart;
+  const inspection=await verified(runId,plan.sha,'new-core-forward-stage','Inspect written state '+runId+' '+plan.sha);
+  requireFact(inspection.display_title==='Inspect written state without uploads at '+plan.sha
+    && Date.parse(inspection.updated_at)<=Date.parse(raw.files.review.reviewedAt),'restart_review');
   const artifact=await read('/actions/artifacts/'+auditArtifactId);
   requireFact(artifact.id===auditArtifactId && artifact.workflow_run?.id===auditRunId && artifact.expired===false
     && artifact.digest==='sha256:'+auditDigest && artifact.name==='planetscale-account-audit-'+plan.sha
@@ -161,7 +177,8 @@ export async function placeCorrection({env,raw,verifyCompiled,transition,post,re
   const checks=[env.CI_RUN_ID,env.CODEQL_RUN_ID,env.DEPENDENCY_REVIEW_RUN_ID,env.SECRET_SCAN_RUN_ID,
     env.HISTORICAL_RECONCILIATION_RUN_ID];
   const plan=correctionPlan(env.GITHUB_SHA,raw.approvedAt,checks,raw.decision);
-  const {checkpoint}=plan.decision;
+  const {checkpoint,restart}=plan.decision;
+  requireFact(restart && String(restart.runId)!==env.GITHUB_RUN_ID,'restart_required');
   verifyLineage(plan.sha,readGit('rev-list','--parents','-1','HEAD'),
     readGit('diff','--no-renames','--name-only',previousController,'HEAD').split('\n'));
   const {signed,comment}=correctionApproval(plan,raw,env.GITHUB_RUN_ID);
@@ -178,6 +195,8 @@ export async function placeCorrection({env,raw,verifyCompiled,transition,post,re
   const refresh=async()=>{
     const {branch,backup}=await readNewCoreCheckpoint(env.PLANETSCALE_API_TOKEN,checkpoint.id);
     verifyCheckpointIdentity({replacement:checkpoint,restoredId:'a38bt7i7cryq'},branch,backup);
+    const event=matchingEvent(await restartHistory(env.PLANETSCALE_API_TOKEN),restart.boot);
+    requireFact(event && same(event.events,restart.events),'provider_restart');
     await database(env.ADMIN_DATABASE_URL);
     const marker=await measureWrittenPrimary(env.LEDGER_DATABASE_URL);
     const policy=JSON.parse(await readClosedBytes(env));
@@ -190,8 +209,8 @@ export async function placeCorrection({env,raw,verifyCompiled,transition,post,re
     requireFact((await githubRead(env,'/git/ref/heads/main')).object.sha===plan.sha,'main');
     await verifyDeployments(api,[...observed.keys()],observed);
     await readClosedBytes(env);
-    checkWritten(marker,Date.now(),checkpoint);
-    record({snapshotAt:marker.snapshotAt,verifiedDigest:stage.snapshotDigest,checkpoint:checkpoint.id,
+    const verifiedDigest=checkWritten(marker,Date.now(),checkpoint,restart);
+    record({snapshotAt:marker.snapshotAt,verifiedDigest,checkpoint:checkpoint.id,
       successorRestored:false,placed:observed.size});
   };
   const place=async(path,body)=>{
