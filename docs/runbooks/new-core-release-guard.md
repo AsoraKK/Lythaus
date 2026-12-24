@@ -624,7 +624,8 @@ placement. Preserve its receipt. That checkpoint was never restored. The
 24 December attempt [51575735193](https://github.com/AsoraKK/Lythaus/actions/runs/51575735193)
 stopped at the first written-primary comparison before any deployment. Preserve
 the original staging receipt and all four parent versions. The diagnostic
-controller must be a direct child of #1310 with the exact reviewed path set.
+controller was merged in #1312. Its successor must have #1312 as its only
+parent with exactly the reviewed reconciliation files.
 Use the existing protected `owner_testing_fenced` workflow. Rebuild the modules
 and require byte equality. Keep the original executable SHA on the versions.
 
@@ -641,12 +642,33 @@ For a read-only comparison, dispatch `new-core-forward-stage.yml` on protected
 main with its exact `control_sha`, `stage_only=false` and `inventory_only=true`.
 Use the production comment `Inspect written state <run-id> <control-sha>`.
 This mode skips the build and upload, has no Cloudflare credentials and
-reports a timestamp, projection digest and fixed difference categories.
+reports two independent read-only samples, sanitized server and counter
+measurements, projection digests and provider event metadata.
 The reference is the sanitized projection from staging run 51280971920.
 Its canonical digest must match the unchanged placement receipt. Inspect
 any discrepancy under the fence. Never repin a changed measurement to pass.
 An inventory match grants no placement authority. A fresh protected audit,
 review of the changed context and separate founder approval still apply.
+
+[Read 51598412137](https://github.com/AsoraKK/Lythaus/actions/runs/51598412137)
+detected a changed postmaster start and insert and update counts. Treat the
+cause as unresolved until the new read establishes both the provider event
+and stable primary state. The only eligible new projection is the complete
+original projection with a later boot and zero inserts and updates. Its hash
+must also equal that failed read's observed digest. All other values, including
+deletes, reset marker, 102-table inventory, grants and effects, must match.
+Both event histories must be readable and complete. Require a completed
+New-Core main restart or maintenance interval covering the observed boot.
+No conflicting change or partial history is accepted. A provider maintenance
+window alone does not establish continuous exclusion or recovery readiness.
+
+Reconcile the event and counters with the founder before proposing placement.
+Require a scheduled checkpoint started after the event completed. Never
+substitute a checkpoint or authorize a new window automatically. Include the
+successful protected inspection's exact `restart` object in `decision.restart`
+for renewed technical and founder review. Placement verifies the run, provider
+event and current projection at their enforced boundaries. Any subsequent
+write or new boot stops the release. This exception covers fenced placement only.
 
 After checkpoint completion run the protected PlanetScale audit on the new
 controller SHA. Set `decision.checkpoint` to the exact provider metadata in
