@@ -13,6 +13,7 @@ import {checkManifest} from './new-core-release-guard.mjs';
 import {githubRead} from './planetscale-native-restore-evidence.mjs';
 import {database} from '../owner-check/run.mjs';
 import {measureWrittenPrimary} from '../recovery/native-integrity.mjs';
+import {compareWritten} from './new-core-written-state.mjs';
 
 const receipt=name=>JSON.parse(readFileSync('infrastructure/cloudflare/new-core-forward-'+name+'.json'));
 const parent=receipt('parent'),stage=receipt('placement');
@@ -22,15 +23,20 @@ const services=['public','admin','jobs','coordinator'];
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const requireFact=(ok,code)=>{if(!ok) throw Error('fenced_correction_'+code);};
 const readGit=(...args)=>execFileSync('git',args,{encoding:'utf8'}).trim();
-const firstController='93008fc33b8dc8a22d768c7ad31a7d4df5b32166';
+const previousController='4b8047a099fbac5805c3902b6311cd99827e61bb';
 const renewalFiles=[
+  '.github/workflows/new-core-forward-stage.yml',
   'docs/runbooks/new-core-release-guard.md',
+  'scripts/ci/new-core-candidate-run.mjs',
   'scripts/ci/new-core-corrective-placement.mjs',
+  'scripts/ci/new-core-forward-stage.mjs',
+  'scripts/ci/new-core-written-state.mjs',
+  'scripts/tests/new-core-candidates.test.mjs',
   'scripts/tests/one-cutover-recovery-corrective.test.mjs'
 ];
 
 export function verifyLineage(sha,parents,changes) {
-  requireFact(parents===sha+' '+firstController && same(changes.sort(),renewalFiles),'lineage');
+  requireFact(parents===sha+' '+previousController && same(changes.sort(),renewalFiles),'lineage');
 }
 
 const instant=s=>typeof s==='string' && Number.isFinite(Date.parse(s)) && new Date(s).toISOString()===s;
@@ -81,13 +87,9 @@ export function correctionApproval(plan,raw,runId) {
 }
 
 export function checkWritten(marker,now,checkpoint) {
-  const {branch,snapshotAt,inventorySha256,tables,sequences,facts}=marker;
-  const {maximum,reserved,clients,lock_waiters,prepared}=facts.pressure;
-  const pressure={maximum,reserved,clients,lock_waiters,prepared};
-  const projection=JSON.parse(JSON.stringify({inventorySha256,tables,sequences,facts:{...facts,pressure}}));
-  requireFact(branch==='xwkb9quljkzd' && Date.parse(snapshotAt)>Date.parse(checkpoint.completed)
-    && Date.parse(snapshotAt)<=now && now-Date.parse(snapshotAt)<120000 && same(pressure,stage.capacity)
-    && inlineDigest(projection)===stage.snapshotDigest,'written_primary');
+  requireFact(instant(checkpoint?.completed),'written_primary_checkpoint');
+  const {differences}=compareWritten(marker,now,checkpoint.completed);
+  requireFact(differences.length===0,'written_primary_'+differences.join('_'));
 }
 
 export function checkChanges(rows,placed,stageEnd,start) {
@@ -161,7 +163,7 @@ export async function placeCorrection({env,raw,verifyCompiled,transition,post,re
   const plan=correctionPlan(env.GITHUB_SHA,raw.approvedAt,checks,raw.decision);
   const {checkpoint}=plan.decision;
   verifyLineage(plan.sha,readGit('rev-list','--parents','-1','HEAD'),
-    readGit('diff','--no-renames','--name-only',firstController,'HEAD').split('\n'));
+    readGit('diff','--no-renames','--name-only',previousController,'HEAD').split('\n'));
   const {signed,comment}=correctionApproval(plan,raw,env.GITHUB_RUN_ID);
   verifyCompiled(plan,JSON.parse(readFileSync('node_modules/.restricted-candidates.json')));
   const staged=await qualify(env,plan,raw,comment);

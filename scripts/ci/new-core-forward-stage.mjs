@@ -149,10 +149,17 @@ async function main(env,mode) {
     await verifyProviderPrimary(destination,planetScaleServiceTokenAuthorizationHeader(env.PLANETSCALE_API_TOKEN),fetch);
     await database(env.ADMIN_DATABASE_URL);
     const snapshot=await measureWrittenPrimary(env.LEDGER_DATABASE_URL);
+    if(env.INVENTORY_ONLY==='true') {
+      const {compareWritten}=await import('./new-core-written-state.mjs');
+      const comparison=compareWritten(snapshot,Date.now());
+      console.log(JSON.stringify({comparison,restoreVerified:false,activationAuthorized:false}));
+      check(comparison.differences.length===0,'written_state_changed');
+      return;
+    }
     console.log(JSON.stringify({snapshot,restoreVerified:false,activationAuthorized:false}));
     return;
   }
-  check(mode==='stage','mode');
+  check(mode==='stage' && env.INVENTORY_ONLY==='false','mode');
   await stage(env);
 }
 

@@ -39,7 +39,8 @@ export async function authorize(env,read=path=>githubRead(env,path),gate=verifyP
 }
 
 export async function authorizeForwardStage(env,read=path=>githubRead(env,path),gate=verifyProductionReviewGate) {
-  const comment='Stage code only '+env.GITHUB_RUN_ID+' '+env.GITHUB_SHA;
+  const operation=env.INVENTORY_ONLY==='true'?'Inspect written state':'Stage code only';
+  const comment=operation+' '+env.GITHUB_RUN_ID+' '+env.GITHUB_SHA;
   await authorizeStage(env,read,gate,'.github/workflows/new-core-forward-stage.yml',comment);
   const runs=await read('/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha='+env.GITHUB_SHA+'&per_page=1');
   const ci=runs.workflow_runs?.[0];
