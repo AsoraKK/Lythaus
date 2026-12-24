@@ -1,5 +1,5 @@
 name: New-Core forward staging
-run-name: Stage restricted code without deployment or key rotation at ${{ inputs.control_sha }}
+run-name: ${{ inputs.inventory_only && 'Inspect written state without uploads' || 'Stage restricted code without deployment or key rotation' }} at ${{ inputs.control_sha }}
 
 on:
   workflow_dispatch:
@@ -13,6 +13,11 @@ on:
         type: boolean
         required: true
         default: false
+      inventory_only:
+        description: Compare the written primary with the staged baseline. Read only, no uploads.
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   actions: read
@@ -25,12 +30,13 @@ concurrency:
 
 jobs:
   stage:
-    if: inputs.stage_only && inputs.control_sha == github.sha && github.ref == 'refs/heads/main' && github.ref_protected && github.actor_id == '211295889' && github.repository_id == '1010752912' && github.run_attempt == 1
-    name: Stage code only and preserve deployed keys
+    if: inputs.stage_only != inputs.inventory_only && inputs.control_sha == github.sha && github.ref == 'refs/heads/main' && github.ref_protected && github.actor_id == '211295889' && github.repository_id == '1010752912' && github.run_attempt == 1
+    name: ${{ inputs.inventory_only && 'Inspect written primary only' || 'Stage code only and preserve deployed keys' }}
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 16
     env:
+      INVENTORY_ONLY: ${{ inputs.inventory_only }}
       REQUESTED_CONTROL_SHA: ${{ inputs.control_sha }}
       REQUESTED_SCHEMA_SHA: '050b1d1a3e973b367c28eae9617840e5d4816573'
       REQUESTED_TARGET: lythaus/lythaus-new-core/main
@@ -52,6 +58,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           node --experimental-strip-types scripts/ci/new-core-forward-stage.mjs review
       - run: node scripts/ci/new-core-candidate-build.mjs
+        if: inputs.stage_only && !inputs.inventory_only
       - name: Verify administrator and inventory acknowledged writes in a read-only snapshot
         env:
           GH_TOKEN: ${{ github.token }}
@@ -60,6 +67,7 @@ jobs:
           LEDGER_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL }}
         run: node --experimental-strip-types scripts/ci/new-core-forward-stage.mjs inventory
       - name: Upload versions outside all deployments and verify immutable source and bindings
+        if: inputs.stage_only && !inputs.inventory_only
         env:
           GH_TOKEN: ${{ github.token }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

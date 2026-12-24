@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {inlineDigest,releaseContext} from '../ci/new-core-inline-review.mjs';
 import {transition} from '../ci/new-core-owner-dispatch.mjs';
+import {baseline,compareWritten} from '../ci/new-core-written-state.mjs';
 import {checkWritten,correctionPlan,correctionApproval,verifyLineage,checkChanges,verifyDeployments}
   from '../ci/new-core-corrective-placement.mjs';
 
@@ -14,10 +15,12 @@ const checkpoint={...receipt.checkpoint,id:'fixture12345',started:'2027-02-01T08
 const decision={checkpoint,expiresAt:'2027-02-01T16:00:00.000Z',auditRunId:21,auditArtifactId:22,auditDigest:'c'.repeat(64)};
 const plan=correctionPlan(sha,start,checks,decision);
 
-test('the renewal commit may only change the existing controller, tests and runbook',()=>{
-  const files=['docs/runbooks/new-core-release-guard.md','scripts/ci/new-core-corrective-placement.mjs',
+test('the diagnostic commit is pinned to the previous controller and exact reviewed files',()=>{
+  const files=['.github/workflows/new-core-forward-stage.yml','docs/runbooks/new-core-release-guard.md',
+    'scripts/ci/new-core-candidate-run.mjs','scripts/ci/new-core-corrective-placement.mjs',
+    'scripts/ci/new-core-forward-stage.mjs','scripts/ci/new-core-written-state.mjs','scripts/tests/new-core-candidates.test.mjs',
     'scripts/tests/one-cutover-recovery-corrective.test.mjs'];
-  const lineage=sha+' 93008fc33b8dc8a22d768c7ad31a7d4df5b32166';
+  const lineage=sha+' 4b8047a099fbac5805c3902b6311cd99827e61bb';
   verifyLineage(sha,lineage,files);
   assert.throws(()=>verifyLineage(sha,sha+' '+receipt.executableSha,files),/lineage/);
   for(const changed of [files.slice(1),[...files,'apps/server.ts'],[...files,'.github/workflows/production-release.yml']])
@@ -62,6 +65,35 @@ test('no release from a stale assessment, replayed run, or extra dispatch author
     assert.throws(()=>correctionApproval(plan,{...raw,...changes},'17'),/input/);
   for(const id of [plan.restrictedStageRunId,plan.auditRunId,...checks])
     assert.throws(()=>correctionApproval(plan,raw,String(id)),/input/);
+});
+
+test('diagnosis preserves the entire original projection and only reports fixed categories',()=>{
+  assert.equal(inlineDigest(baseline),receipt.snapshotDigest);
+  const now=Date.parse(start);
+  const marker={...structuredClone(baseline),branch:checkpoint.source,snapshotAt:start};
+  marker.facts.counts.boot=new Date(marker.facts.counts.boot);
+  marker.facts.pressure.observed=new Date(now);
+  checkWritten(marker,now,checkpoint);
+  assert.deepEqual(compareWritten(marker,now),{snapshotAt:start,digest:receipt.snapshotDigest,differences:[]});
+  assert.throws(()=>checkWritten(marker,now,{}),/checkpoint/);
+  assert.throws(()=>checkWritten(marker,now,{completed:start}),/checkpoint/);
+  assert.throws(()=>checkWritten(marker,now-1,checkpoint),/clock/);
+  assert.throws(()=>checkWritten(marker,now+120000,checkpoint),/stale/);
+  checkWritten(marker,now+119999,checkpoint);
+  for(const [path,code] of [
+    ['branch','branch'],['inventorySha256','inventory'],['tables','relations'],['sequences','relations'],
+    ['facts.pressure.clients','capacity'],['facts.effects.queued','effects'],['facts.extra','digest'],
+    ...['schema','acl','migrations','matrix','entries'].map(k=>['facts.'+k,k]),
+    ...['boot','reset','ins','upd','del'].map(k=>['facts.counts.'+k,k])
+  ]) {
+    const m=structuredClone(marker);
+    const keys=path.split('.'),last=keys.pop();
+    keys.reduce((obj,k)=>obj[k],m)[last]='private-value';
+    const report=compareWritten(m,now);
+    assert.ok(report.differences.includes(code),path);
+    assert.ok(!JSON.stringify(report).includes('private-value'));
+    assert.throws(()=>checkWritten(m,now,checkpoint),new RegExp('written_primary_.*'+code));
+  }
 });
 
 test('fresh pressure alone cannot replace full written-state or change-history evidence',()=>{

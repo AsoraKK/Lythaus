@@ -621,8 +621,10 @@ Only the four versions in [the placement receipt](../../infrastructure/cloudflar
 may replace the [deployed parents](../../infrastructure/cloudflare/new-core-forward-parent.json).
 The 23 December 2026 decision for `leh6abb8axpg` expired at 16:00 UTC without
 placement. Preserve its receipt. That checkpoint was never restored. The
-controller for a new decision must be a direct child of the reviewed #1309
-commit. Only this runbook, the corrective controller and its test can change.
+24 December attempt [51575735193](https://github.com/AsoraKK/Lythaus/actions/runs/51575735193)
+stopped at the first written-primary comparison before any deployment. Preserve
+the original staging receipt and all four parent versions. The diagnostic
+controller must be a direct child of #1310 with the exact reviewed path set.
 Use the existing protected `owner_testing_fenced` workflow. Rebuild the modules
 and require byte equality. Keep the original executable SHA on the versions.
 
@@ -634,6 +636,17 @@ closed ingress. It grants no writes, delivery, opening, retirement or public
 recovery waiver. Check the written primary against the unchanged staging
 snapshot, including the administrator, grants, counters, pending deliveries
 and transaction pressure, before each deployment and after the last one.
+
+For a read-only comparison, dispatch `new-core-forward-stage.yml` on protected
+main with its exact `control_sha`, `stage_only=false` and `inventory_only=true`.
+Use the production comment `Inspect written state <run-id> <control-sha>`.
+This mode skips the build and upload, has no Cloudflare credentials and
+reports a timestamp, projection digest and fixed difference categories.
+The reference is the sanitized projection from staging run 51280971920.
+Its canonical digest must match the unchanged placement receipt. Inspect
+any discrepancy under the fence. Never repin a changed measurement to pass.
+An inventory match grants no placement authority. A fresh protected audit,
+review of the changed context and separate founder approval still apply.
 
 After checkpoint completion run the protected PlanetScale audit on the new
 controller SHA. Set `decision.checkpoint` to the exact provider metadata in
