@@ -350,7 +350,6 @@ test('protected recovery rejects uncoordinated current checkout with zero POST o
     const value = read(name, ...args);
     return name === '.github/workflows/deploy-public-waitlist.yml' ? value.replace('lythaus-production-workers', 'uncoordinated-writer') : value;
   });
-  t.mock.method(globalThis, 'fetch', f.fetchImpl);
   const originalArgv = process.argv;
   process.argv = [...originalArgv];
   process.argv[2] = 'recover';
@@ -359,7 +358,9 @@ test('protected recovery rejects uncoordinated current checkout with zero POST o
     GITHUB_RUN_ATTEMPT: '1', GITHUB_RUN_ID: '9999', RECOVER_RUN_ID: '1234',
     GITHUB_SHA: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
     CLOUDFLARE_API_TOKEN: 'synthetic', GITHUB_TOKEN: 'synthetic' };
-  await assert.rejects(main(env), /shared_worker_lock_unavailable/);
+  await assert.rejects(main(env), /retired_jobs_session/);
+  await assert.rejects(main(env, globalThis.fetch), /retired_jobs_session/);
+  await assert.rejects(main(env, f.fetchImpl), /shared_worker_lock_unavailable/);
   assert.deepEqual(f.requests.filter(request => ['POST', 'DELETE'].includes(request.method)), []);
   assert.equal(f.active.public.versions.length, 2);
   assert.equal(f.active.jobs.versions.length, 2);
@@ -582,8 +583,8 @@ test('coordinated checkout passes and uncoordinated writer regression fails clos
   const canonical = locked.replace('lythaus-production-workers', 'lythaus-canonical-production-release');
   assert.doesNotThrow(() => assertSharedWorkerLock(name => {
     if (name.endsWith('production-release.yml')) return canonical + `jobs:\n  rollback:\n    ${locked.replaceAll('\n', '\n    ')}`;
-    if (name.endsWith('jobs-session-one-shot.yml')) return canonical + `jobs:\n  diagnose:\n    ${locked.replaceAll('\n', '\n    ')}`;
-    if (name.endsWith('jobs-session-recovery.yml')) return canonical + `jobs:\n  recover:\n    ${locked.replaceAll('\n', '\n    ')}`;
+    if (name.endsWith('jobs-session-one-shot.yml.txt')) return canonical + `jobs:\n  diagnose:\n    ${locked.replaceAll('\n', '\n    ')}`;
+    if (name.endsWith('jobs-session-recovery.yml.txt')) return canonical + `jobs:\n  recover:\n    ${locked.replaceAll('\n', '\n    ')}`;
     return locked;
   }));
 });
@@ -592,7 +593,7 @@ test('writer lock coordination preserves release ordering and avoids nesting the
   const release = workflow('production-release');
   const native = workflow('native-workers-deploy');
   const waitlist = workflow('deploy-public-waitlist');
-  const diagnostic = workflow('jobs-session-one-shot');
+  const diagnostic = parse(fs.readFileSync('scripts/tests/fixtures/retired-jobs/jobs-session-one-shot.yml.txt', 'utf8'));
   assert.equal(release.concurrency.group, diagnostic.concurrency.group);
   assert.equal(release.jobs.rollback.concurrency.group, native.concurrency.group);
   assert.equal(waitlist.concurrency.group, native.concurrency.group);
@@ -602,9 +603,11 @@ test('writer lock coordination preserves release ordering and avoids nesting the
   assert.equal(release.jobs.rollback.environment, 'production');
   assert.equal(waitlist.jobs.deploy.environment, 'production');
 });
-test('protected workflow persists baseline before execution; recovery has no readiness credential or probe', () => {
-  const main = parse(fs.readFileSync('.github/workflows/jobs-session-one-shot.yml', 'utf8'));
-  const recovery = parse(fs.readFileSync('.github/workflows/jobs-session-recovery.yml', 'utf8'));
+test('retired workflows are absent and archived fixtures preserve the baseline and recovery controls', () => {
+  for (const name of ['jobs-session-one-shot','jobs-session-recovery'])
+    assert.equal(fs.existsSync('.github/workflows/'+name+'.yml'), false);
+  const main = parse(fs.readFileSync('scripts/tests/fixtures/retired-jobs/jobs-session-one-shot.yml.txt', 'utf8'));
+  const recovery = parse(fs.readFileSync('scripts/tests/fixtures/retired-jobs/jobs-session-recovery.yml.txt', 'utf8'));
   assert.equal(main.concurrency.group, 'lythaus-canonical-production-release');
   assert.equal(recovery.concurrency.group, main.concurrency.group);
   assert.equal(main.jobs.diagnose.concurrency.group, 'lythaus-production-workers');

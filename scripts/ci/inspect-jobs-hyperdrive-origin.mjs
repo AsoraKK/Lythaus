@@ -8,10 +8,11 @@ export const JOBS_HYPERDRIVE_TARGET = Object.freeze({
   binding: 'DB_JOBS_FRESH',
 });
 
-export async function inspectJobsHyperdriveOrigin({ token, fetchImpl = fetch }) {
+export async function inspectJobsHyperdriveOrigin({ token, fetchImpl }) {
   if (typeof token !== 'string' || token.trim().length === 0) {
     throw new Error('cloudflare_token_missing');
   }
+  if (typeof fetchImpl !== 'function' || fetchImpl === globalThis.fetch) throw new Error('retired_jobs_origin');
   const target = JOBS_HYPERDRIVE_TARGET;
   const url = 'https://api.cloudflare.com/client/v4/accounts/'
     + target.accountId + '/hyperdrive/configs/' + target.hyperdriveId;
@@ -53,13 +54,6 @@ export async function inspectJobsHyperdriveOrigin({ token, fetchImpl = fetch }) 
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  try {
-    const receipt = await inspectJobsHyperdriveOrigin({
-      token: process.env.CLOUDFLARE_API_TOKEN,
-    });
-    process.stdout.write(JSON.stringify(receipt, null, 2) + '\n');
-  } catch (error) {
-    process.stderr.write('Jobs Hyperdrive origin diagnostic failed: ' + error.message + '\n');
-    process.exitCode = 1;
-  }
+  process.stderr.write('Retired Jobs origin diagnostic. No request made.\n');
+  process.exitCode = 1;
 }
