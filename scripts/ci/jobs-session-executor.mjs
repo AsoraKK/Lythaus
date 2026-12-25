@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
-import { ACCOUNT, TARGETS, UUID, prepare, execute, recover, validateRecord, fail, sanitizedLifecycleFailure } from '../release/jobs-session-lifecycle.mjs';
+import { ACCOUNT, TARGETS, UUID, prepare, execute, recover, validateRecord, fail } from '../release/jobs-session-lifecycle.mjs';
 
 export const WORKFLOW = 'jobs-session-one-shot.yml';
 export const RECOVERY_WORKFLOW = 'jobs-session-recovery.yml';
@@ -60,7 +60,8 @@ export async function boundedJson(fetchImpl, url, init, { timeoutMs = 10_000, ma
   } catch { fail('request_unavailable'); }
   finally { clearTimeout(timer); controller.abort(); init.signal?.removeEventListener('abort', abort); void reader?.cancel().catch(() => undefined); }
 }
-export function createApi({ cloudflareToken, githubToken, readinessToken, runId, fetchImpl = fetch }) {
+export function createApi({ cloudflareToken, githubToken, readinessToken, runId, fetchImpl }) {
+  if (typeof fetchImpl !== 'function' || fetchImpl === globalThis.fetch) fail('retired_jobs_session');
   if (!cloudflareToken || !githubToken) fail('protected_credentials_missing');
   const cf = async (route, method = 'GET', body, missing = false) => {
     if (method === 'POST' || method === 'DELETE') assertSharedWorkerLock();
@@ -136,8 +137,8 @@ export function assertSharedWorkerLock(readFile = name => fs.readFileSync(name, 
   const canonical = value => value?.group === 'lythaus-canonical-production-release' && value?.['cancel-in-progress'] === false;
   const native = parse(readFile('.github/workflows/native-workers-deploy.yml'));
   const release = parse(readFile('.github/workflows/production-release.yml'));
-  const diagnostic = parse(readFile(`.github/workflows/${WORKFLOW}`));
-  const recovery = parse(readFile(`.github/workflows/${RECOVERY_WORKFLOW}`));
+  const diagnostic = parse(readFile(`scripts/tests/fixtures/retired-jobs/${WORKFLOW}.txt`));
+  const recovery = parse(readFile(`scripts/tests/fixtures/retired-jobs/${RECOVERY_WORKFLOW}.txt`));
   const waitlist = parse(readFile('.github/workflows/deploy-public-waitlist.yml'));
   // Parent must coordinate the existing rollback writer before this can mutate.
   // A check immediately before POST cannot provide atomic provider isolation.
@@ -178,11 +179,11 @@ function write(name, value) {
   fs.mkdirSync('.artifacts/jobs-session', { recursive: true });
   fs.writeFileSync(`.artifacts/jobs-session/${name}.json`, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 });
 }
-export async function main(env = process.env) {
+export async function main(env, fetchImpl) {
   const mode = process.argv[2];
   if (!['prepare', 'execute', 'recover'].includes(mode)) fail('action_invalid');
   const recovery = mode === 'recover';
-  const api = createApi({ cloudflareToken: env.CLOUDFLARE_API_TOKEN, githubToken: env.GITHUB_TOKEN,
+  const api = createApi({ fetchImpl, cloudflareToken: env.CLOUDFLARE_API_TOKEN, githubToken: env.GITHUB_TOKEN,
     readinessToken: env.DATABASE_READINESS_TOKEN, runId: recovery ? env.RECOVER_RUN_ID : env.GITHUB_RUN_ID });
   const run = await workflowGate(api, env, { recovery });
   if (execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() !== env.GITHUB_SHA) fail('checkout_mismatch');
@@ -227,10 +228,6 @@ export async function main(env = process.env) {
   } finally { process.removeListener('SIGINT', abort); process.removeListener('SIGTERM', abort); }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  try { console.log(JSON.stringify(await main())); }
-  catch (error) {
-    console.error(JSON.stringify({ status: 'failed', ...sanitizedLifecycleFailure(error),
-      restoration: 'restoration_unverified' }));
-    process.exitCode = 1;
-  }
+  process.stderr.write('Retired Jobs session diagnostic. No request made.\n');
+  process.exitCode = 1;
 }
