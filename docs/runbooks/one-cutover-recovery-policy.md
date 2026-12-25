@@ -11,6 +11,64 @@ before resuming. Previous application code requires fresh binding verification
 under the [release guard](new-core-release-guard.md). Treat earlier source
 rollback instructions as historical evidence only.
 
+## Proposed Old-Core retirement decision
+
+This amendment concerns removal of the isolated source only. Until accepted
+through protected review and an explicit founder decision, the existing
+post-switch recovery requirements remain in force. No merge grants evidence
+access, credential changes, provider removal or deletion authority.
+
+1. Finish the fenced correction before changing provider resources. Verify
+   all six New-Core bindings on the actual four serving versions, canonical
+   routes, administrator continuity and the closed boundary. Preserve the
+   enrollment and subject key on `lythaus-admin-api-new-core-test`.
+2. Demonstrate that neither normal operation nor failure recovery uses any
+   Old-Core resource. Verify a current finite New-Core recovery point covering
+   accepted writes against the primary inventory, ledger, grants, pending
+   effects, key availability and dependent objects. Record its restore status
+   truthfully. If removing the source would lose any required operational
+   state or recovery capability, stop. A matching inventory alone cannot
+   establish a restore.
+3. Require a separately authorized, evidence-only [aggregate inspection](retirement/hold-counts.sql)
+   of the isolated source. Verify the organization, database, branch and
+   read-only session. Pin the reviewed statement, use a catalog-only search
+   path and stop on mismatch. Keep quarantine in place for application roles. No
+   ordinary backup, restore, application connection or bulk export. Missing
+   visibility, an error or no row means **unknown**. Check privacy holds,
+   inconsistent flags, waitlist holds, dependent locations, related requests,
+   incident indicators and retention deadlines. Counts cannot decide which
+   evidence must survive. Reconcile the incident scope with a named custodian
+   and disposition authority even when all hold counts are zero. Incident
+   indicators check event labels only. Neither a zero indicator count nor an
+   unexpired retention date establishes the disposition of a record.
+4. Before releasing any dependency, preserve only required records, metadata,
+   audit trails, object versions and necessary key access in restricted
+   custody outside the deletion scope. Verify completeness, authenticated
+   readability, retention and retrieval. Document custody transfers, deadlines
+   and release authority, or an explicit finding that nothing must be kept.
+   Stop if any dependency, hold or incident decision remains unresolved.
+5. With explicit removal approval retire the former Admin Worker after
+   confirming zero callers, routes, previews, schedules, monitoring and
+   recovery references. Verify zero attachments and sessions before removing
+   each of the five obsolete pools. Reconcile direct clients, replication,
+   credentials and outstanding retries. Document the longest enabled
+   schedule and retry horizon, observe zero source reads and writes across
+   it and resolve delayed and dead-letter work. Retain historical receipts.
+   Recheck the six destination bindings and fence after each change.
+6. Require one final irreversible decision naming `lythaus/lythaus-core`
+   (`hzhe0cbn6rxi`), every branch including `main` (`vqa2g2xc9wsl`), any
+   required protection change, provider backup consequences, custody evidence
+   and billing. [Database deletion removes access to backups](https://planetscale.com/docs/postgres/backups).
+   No ordinary source backup is a substitute for verified custody.
+   Re-read identities and settings first. Stop on drift or
+   ambiguous results. Verify removal, charges and New-Core health independently.
+
+With this amendment accepted, the post-write native and independent encrypted
+restore tests remain mandatory for writer recovery and public release, but
+do not by themselves require keeping an isolated, unusable rollback source.
+This changes no opening, application acceptance, security, recovery or public
+release gate. Never use the source for fallback.
+
 ## Clean cutover proposal for review
 
 **8 December 2026 · NO-GO.** The proposed read-only assessment covers one clean traffic switch from `lythaus-core/main` (`hzhe0cbn6rxi/vqa2g2xc9wsl`) to `lythaus-new-core/main` (`87dbkhprjh30/xwkb9quljkzd/postgres`). Both restores use real new-core state. Old-core records, pending work and credentials stay on old-core with its legal hold and dependent objects. The executable proposal rejects the withdrawn import template. Protected main's existing release decision continues to govern. [Protected verifier](https://github.com/AsoraKK/Lythaus/blob/b45aba74405bf76276c7ec32fce0054ecfa6e287/scripts/ci/verify-production-recovery-readiness.mjs) · [Six-binding cutover plan](https://github.com/AsoraKK/Lythaus/blob/c005e0fafe1efd1c0ca28c68bd98062f194d3f95/docs/runbooks/new-core-clean-production-cutover.md)
