@@ -23,10 +23,10 @@ const names=Object.keys(workers);
 const project='lythaus-control-panel';
 const record=data=>console.log(JSON.stringify(data));
 
-export async function verifyAdminPrimary(env,request=fetch) {
+export async function verifyAdminPrimary(env,request=fetch,verifyAdministrator=database,measure=measureWrittenPrimary) {
   const token=env.PLANETSCALE_API_TOKEN;
   const result=await request('https://api.planetscale.com/v1/organizations/lythaus/databases/lythaus-new-core/branches/main/backups?page=1&per_page=100',{
-    headers:{Authorization:planetScaleServiceTokenAuthorizationHeader(token)},redirect:'error',signal:AbortSignal.timeout(10000)});
+    method:'GET',headers:{Authorization:planetScaleServiceTokenAuthorizationHeader(token)},redirect:'error',signal:AbortSignal.timeout(10000)});
   check(result.ok,'backup_listing');
   const listing=await result.json();
   const latest=listing.data.filter(b=>b.state==='success' && b.deleted_at===null && b.emergency===false)
@@ -38,10 +38,16 @@ export async function verifyAdminPrimary(env,request=fetch) {
     && backup.state==='success' && backup.deleted_at===null && backup.emergency===false && backup.size>0
     && started>Date.parse(target.placement.completed) && started<=completed && completed<=now && now-started<86400000
     && Number.isFinite(Date.parse(backup.expires_at)) && Date.parse(backup.expires_at)>now+1800000,'native_backup');
-  await database(env.ADMIN_DATABASE_URL);
-  const snapshot=await measureWrittenPrimary(env.LEDGER_DATABASE_URL);
-  record({branch:branch.id,backup:backup.id,completed:backup.completed_at,expires:backup.expires_at,restoreClaimed:false,
-    observed:snapshot.snapshotAt,permissions:snapshot.entries,matrix:snapshot.matrix,ambiguous:snapshot.effects.ambiguous});
+  record({verified:'native_backup_metadata',restoreClaimed:false});
+  await verifyAdministrator(env.ADMIN_DATABASE_URL);
+  record({verified:'administrator_and_ledger'});
+  const snapshot=await measure(env.LEDGER_DATABASE_URL);
+  const facts=snapshot?.facts;
+  check(snapshot?.branch===branch.id && Number.isFinite(Date.parse(snapshot.snapshotAt))
+    && Number.isSafeInteger(facts?.entries) && facts.entries>0 && /^[a-f0-9]{64}$/.test(facts.matrix)
+    && facts.effects?.ambiguous===0,'primary_snapshot');
+  return {branch:branch.id,backup:backup.id,completed:backup.completed_at,expires:backup.expires_at,restoreClaimed:false,
+    observed:snapshot.snapshotAt,permissions:facts.entries,matrix:facts.matrix,ambiguous:facts.effects.ambiguous};
 }
 
 async function edge(api,env) {
@@ -129,6 +135,7 @@ async function release(env) {
   await browsers(api,env);
   await edge(api,env);
   check(env.APPROVED_PAGES_PROJECT===project,'canonical_project');
+  record({publishing:project});
   execFileSync(process.execPath,['node_modules/wrangler/bin/wrangler.js','pages','deploy','apps/control-panel/dist',
     '--project-name',project,'--branch','main','--commit-hash',env.GITHUB_SHA,'--commit-dirty=false'],{
     timeout:180000,stdio:'pipe',env:{PATH:env.PATH,HOME:env.HOME,CI:'true',WRANGLER_SEND_METRICS:'false',
@@ -142,11 +149,11 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   try {
     await authorizeAdminRelease(env);
     check(env.APPROVED_PAGES_PROJECT===project,'canonical_project');
-    if(mode==='primary') await verifyAdminPrimary(env);
+    if(mode==='primary') record(await verifyAdminPrimary(env));
     else if(mode==='release') await release(env);
     else check(mode==='review','mode');
   } catch(error) {
-    const code=error instanceof Refusal || /^(?:restricted_readback|window|native|checkpoint)_[a-z_0-9]+$/.test(error?.message)
+    const code=error instanceof Refusal || /^(?:restricted_readback|window|native|checkpoint|recovery_snapshot)_[a-z_0-9]+$/.test(error?.message)
       ?error.message:'verification_unavailable';
     console.error('Admin release stopped '+mode+' '+code);
     process.exitCode=1;
