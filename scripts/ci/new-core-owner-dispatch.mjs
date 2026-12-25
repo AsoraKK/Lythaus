@@ -94,7 +94,7 @@ async function execute(env) {
   record({...receipt,scope:'FENCED_PLACEMENT_ONLY',planDigest:inlineDigest(plan)});
 }
 
-function deploymentWriter(env) {
+export function deploymentWriter(env) {
   return async(path,body)=>{
     guard(paths.includes(path),'path');
     const result=await fetch('https://api.cloudflare.com/client/v4'+path,{

@@ -62,20 +62,23 @@ export function applicationEntry(service,handler,authority,roles) {
       if (!allowedRoute(service,request)) return closed(403);
       const provider=authority(env);
       const version={tag:env.WORKER_VERSION?.tag,id:env.WORKER_VERSION?.id};
-      const health=service==='admin' && request.method==='GET' && new URL(request.url).pathname==='/api/admin/health';
+      const routine=service==='admin' && request.method==='GET';
       let permit;
       try {
         const assertion=request.headers.get('cf-access-jwt-assertion');
-        permit=health?await provider.authorize(service,version,assertion,false,true):await provider.authorize(service,version,assertion);
+        if(service==='admin') permit=await provider.administrator(assertion);
+        if(!routine) permit=await provider.authorize(service,version,assertion);
       } catch (error) {
-        const statuses={access_required:401,admin_role_required:403,owner_window_closed:503,admin_unavailable:503};
-        if(health && error instanceof AdminAccessFailure && Object.hasOwn(statuses,error.code))
+        const statuses={access_required:401,admin_role_required:403,admin_unavailable:503};
+        if(service==='admin' && error instanceof AdminAccessFailure && Object.hasOwn(statuses,error.code))
           return Response.json({error:error.code},{status:statuses[error.code],headers:{'cache-control':'private, no-store'}});
+        if(service==='admin' && permit && !routine)
+          return Response.json({error:'protected_operation_unavailable'},{status:503,headers:{'cache-control':'private, no-store'}});
         return closed(403);
       }
       let uncertain=false;
       const active=()=>!uncertain && !request.signal.aborted && Date.now()+5000<permit.cutoff;
-      const current=async()=>active() && await provider.current(permit.stamp,permit.cutoff)===true && active();
+      const current=async()=>active() && (routine || await provider.current(permit.stamp,permit.cutoff)===true) && active();
       const id=crypto.randomUUID();
       try {
         if (!await current()) return closed(503);
@@ -94,14 +97,15 @@ export function applicationEntry(service,handler,authority,roles) {
         scoped.TRANSACTIONAL_EMAIL_DISPATCH_ENABLED='false';
         for (const [name,role] of Object.entries(services[service][1])) {
           scoped[name]=ownerDatabase(env[name],{role:roles[role],cutoff:permit.cutoff,signal:request.signal,current,
-            readOnly:scoped.ownerReadOnly,
+            readOnly:scoped.ownerReadOnly || (routine && role==='privacy'),
+            adminRead:routine && role==='admin',
             uncertain(){uncertain=true;console.error(JSON.stringify({event:'owner_commit_uncertain',id,service,epoch:permit.epoch}));}});
         }
         const headers=new Headers(request.headers);
         if(service==='admin') {
           const read=async(name,ids=[])=>{
             if(!await current()) throw Error('report_fenced');
-            const data=await env.OWNER_REPORTS.summary(name,ids,headers.get('cf-access-jwt-assertion'),permit.stamp);
+            const data=await env.OWNER_REPORTS.summary(name,ids,headers.get('cf-access-jwt-assertion'));
             if(!await current()) throw Error('report_fenced');
             return data;
           };

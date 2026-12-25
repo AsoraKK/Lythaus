@@ -4,18 +4,16 @@ import { WorkerEntrypoint } from 'cloudflare:workers';
 import { ownerDatabase, transaction } from '@lythaus/db';
 
 export class OwnerReports extends WorkerEntrypoint {
-  async summary(name,ids,assertion,stamp) {
+  async summary(name,ids,assertion) {
     const env=this.env;
-    const version={id:env.WORKER_VERSION.id,tag:env.WORKER_VERSION.tag};
-    const permit=await env.OWNER_AUTHORITY.report(version,assertion);
-    if(!stamp || permit.stamp!==stamp || !Array.isArray(ids)) throw Error('report_denied');
+    if(!Array.isArray(ids)) throw Error('report_denied');
+    const permit=await env.OWNER_AUTHORITY.administratorReport(assertion);
     const controller=new AbortController();
-    const current=()=>env.OWNER_AUTHORITY.current(stamp,permit.cutoff);
-    const db=ownerDatabase(env.DB_APP_FRESH,{role:'pscale_api_ewk14m4mlqyx',cutoff:permit.cutoff,
+    const current=async()=>Number.isSafeInteger(permit.cutoff) && Date.now()+5000<permit.cutoff;
+    const db=ownerDatabase(env.DB_APP_FRESH,{role:'pscale_api_ewk14m4mlqyx',cutoff:permit.cutoff,readOnly:true,
       signal:controller.signal,current,uncertain:()=>controller.abort()});
     try {
       return await transaction(db,async client=>{
-        await client.query('SET TRANSACTION READ ONLY');
         if(name==='activity' && ids.length>0 && ids.length<=100 && new Set(ids).size===ids.length
           && ids.every(id=>typeof id==='string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id))) {
           return (await client.query(`SELECT u.id,u.updated_at,

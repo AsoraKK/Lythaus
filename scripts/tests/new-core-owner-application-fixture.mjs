@@ -41,7 +41,7 @@ export async function runApplicationFixture({root,port,password,principal,login}
   const config=stagingConfigs()[1];
   await root.query("CREATE ROLE pscale_api_vh7k6gc2ep8n LOGIN PASSWORD '"+password+"';GRANT USAGE ON SCHEMA privacy TO pscale_api_vh7k6gc2ep8n;GRANT SELECT ON privacy.requests TO pscale_api_vh7k6gc2ep8n");
   const adminWorker={name:'admin',modules:true,script:getCode('admin'),compatibilityDate:'2026-07-27',compatibilityFlags:['nodejs_compat'],
-    r2Buckets:['AUDIT_ARCHIVE'],outboundService,
+    routes:['admin.lythaus.co/*'],r2Buckets:['AUDIT_ARCHIVE'],outboundService,
     hyperdrives:{DB_ADMIN_FRESH:'postgresql://'+login+':'+password+'@127.0.0.1:'+port+'/postgres',
       DB_PRIVACY_FRESH:'postgresql://pscale_api_vh7k6gc2ep8n:'+password+'@127.0.0.1:'+port+'/postgres'},
     bindings:{...config.vars,WORKER_VERSION:{tag:sha,id:versions.admin},ACCESS_TEAM_DOMAIN:team,ACCESS_JWKS_URL:jwks,
@@ -192,7 +192,7 @@ export async function runApplicationFixture({root,port,password,principal,login}
         }
       }
     }
-    assert.equal(await status('health',await jwt(pins.appAudience)),403);
+    assert.equal(await status('health',await jwt(pins.appAudience)),401);
     assert.equal(await status('health',await jwt(h,'distinct')),403);
     const failed=[];
     for(const url of ['health','privacy/requests','moderation/cases','users/search?q=nobody','appeals/pending-adjudication','waitlist','audit','overview','users','users/'+principal,'auth/summary','email-health'])
@@ -230,6 +230,21 @@ export async function runApplicationFixture({root,port,password,principal,login}
     await call(200,'auth/email/verify',{token:replacementToken,password:pass});
     await call(400,'auth/email/verify',{token:replacementToken,password:pass});
     await bucket.delete(filename);
+    for(const route of ['health','moderation/cases','users','auth/summary','email-health','audit','waitlist'])
+      assert.equal(await status(route,valid),200,route);
+    await call(403,'feed/discover');
+    assert.equal((await requestSummary('turnstile',valid)).status,403);
+    if(process.env.LYTHAUS_LOCAL_ADMIN_BROWSER==='1') {
+      const {verifyOwnerBrowser}=await import('./new-core-owner-browser.mjs');
+      await verifyOwnerBrowser({w:app,valid,adminOnly:true});
+    }
+    const blocked=await mf.dispatchFetch('https://admin.lythaus.co/api/admin/account-support/lookup',
+      {method:'POST',body:'{}',headers:{'cf-access-jwt-assertion':valid,'content-type':'application/json',
+        'idempotency-key':crypto.randomUUID(),origin:'https://admin.lythaus.co'}});
+    assert.equal(blocked.status,503,(await blocked.clone().text()).slice(0,100));
+    assert.deepEqual(await blocked.json(),{error:'protected_operation_unavailable'});
+    assert.equal(mailbox.length,4);
+    await root.query('UPDATE identity.admin_memberships SET revoked_at=now() WHERE user_id=$1',[principal]);
     assert.equal(await status('health',valid),403);
     assert.equal(external,0);
   } finally {await mf.dispose();}

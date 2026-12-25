@@ -58,6 +58,15 @@ if (process.argv.includes('--check')) {
         .map(b=>({name:b.name,type:'inherit',version_id:v.id})));
     deepStrictEqual(next.payload.bindings.filter(b=>b.type==='secret_text').map(b=>b.name),i===1?['OWNER_PIN']:[]);
     strictEqual(next.p.id,candidates[i].workerId);
+    if(i<2) {
+      const inherited=inheritVersion(i,v,candidates[i],mapping[name],'b'.repeat(40),'456',null);
+      deepStrictEqual(inherited.payload.bindings.filter(b=>b.type==='inherit'),
+        v.bindings.filter(b=>b.type==='secret_text').map(b=>({name:b.name,type:'inherit',version_id:v.id})));
+      strictEqual(inherited.payload.bindings.some(b=>b.type==='secret_text'),false);
+      const code=Buffer.from(mapping[name],'base64').toString('utf8');
+      if(!code.includes('administratorReport') || (i===1 && !code.includes('admin_security_record_only')))
+        throw Error('admin_read_bundle');
+    }
     throws(()=>inheritVersion(i,v,{...candidates[i],id:randomUUID()},mapping[name],sha,'456',{}));
     throws(()=>inheritVersion(i,{...v,urls:['preview']},candidates[i],mapping[name],sha,'456',{}));
     throws(()=>inheritVersion(i,v,candidates[i],'ZXhwb3J0IHt9',sha,'456',{}));

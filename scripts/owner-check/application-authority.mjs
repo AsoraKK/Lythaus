@@ -41,11 +41,22 @@ export function checkWindow(policy,version,service,admin,now) {
   return until;
 }
 
-export async function existingMember(env,subject,allowed,run=transaction) {
+export async function existingMember(env,subject,allowed,run=transaction,routine=false) {
   const match=await checksum(Uint8Array.from(atob(hmacLookup(subject,env.ACCESS_SUBJECT_HMAC_KEY)),c=>c.charCodeAt(0)));
   check(allowed());
   return run(env.DB_ADMIN_FRESH,async client=>{
     await verifyOwnerReadSession(client,'pscale_api_llz7lfnin3rf',allowed,true);
+    if(routine) {
+      const found=await client.query(`SELECT membership.role FROM identity.admin_memberships membership
+        JOIN identity.users principal ON principal.id=membership.user_id
+        WHERE membership.access_subject_hmac=decode($1,'base64') AND membership.active
+          AND membership.revoked_at IS NULL AND principal.deleted_at IS NULL
+          AND (principal.status='active' OR (principal.status='locked' AND EXISTS (
+            SELECT 1 FROM system.audit_events event WHERE event.action='identity.first_admin_bootstrapped'
+            AND event.actor_id=membership.user_id AND event.target_type='admin_membership'
+            AND event.target_id=membership.user_id)))`,[hmacLookup(subject,env.ACCESS_SUBJECT_HMAC_KEY)]);
+      return allowed() && found.rowCount===1 && found.rows.length===1 && found.rows[0].role==='administrator';
+    }
     const result=await client.query(SUBJECT_DIAGNOSTIC_SQL);
     const r=result.rows[0];
     return allowed() && result.rowCount===1 && result.rows.length===1 && r.binding_checksum===match
@@ -61,59 +72,55 @@ export function authority(env,verify=verifiedHumanAccessIdentity,member=existing
     const object=await bucket.head(pointer);
     return object?.version===stamp && Date.now()+5000<cutoff;
   }
-  async function authorize(service,version,assertion,report=false,health=false) {
-    check(!report || service==='public');
-    const explain=health && service==='admin';
-    const pins=JSON.parse(env.OWNER_PIN);
-    const adminAudience=env.ACCESS_AUDIENCES.split(',')[0];
+  async function human(assertion,audience,freshSince,explain) {
     if (typeof assertion!=='string' || !assertion || assertion.length>=16384) {
       if(explain) throw new AdminAccessFailure('access_required');
       throw Error('owner_authority_denied');
     }
-    async function human(audience,freshSince) {
-      const request=new Request('https://admin.lythaus.co/',{headers:{'cf-access-jwt-assertion':assertion}});
-      try {
-        return await verify(request,{ACCESS_TEAM_DOMAIN:env.ACCESS_TEAM_DOMAIN,
-          ACCESS_JWKS_URL:'https://'+env.ACCESS_TEAM_DOMAIN+'/cdn-cgi/access/certs',ACCESS_AUDIENCES:audience,
-          ACCESS_RECOVERY_AUDIENCE:audience,freshSince});
-      } catch (error) {
-        if(explain && ['access_required','access_assertion_invalid','access_token_type_invalid',
-          'access_subject_missing','access_email_missing'].includes(error.message)) throw new AdminAccessFailure('access_required');
-        throw error;
-      }
-    }
-    let object,p,end;
+    const request=new Request('https://admin.lythaus.co/',{headers:{'cf-access-jwt-assertion':assertion}});
     try {
-      object=await bucket.get(pointer);
-      check(object?.size>0 && object.size<=8192 && object.version);
-      p=await object.json();
-      end=checkWindow(p,version,service,env.WORKER_VERSION,Date.now());
+      return await verify(request,{ACCESS_TEAM_DOMAIN:env.ACCESS_TEAM_DOMAIN,
+        ACCESS_JWKS_URL:'https://'+env.ACCESS_TEAM_DOMAIN+'/cdn-cgi/access/certs',ACCESS_AUDIENCES:audience,
+        ACCESS_RECOVERY_AUDIENCE:audience,freshSince});
     } catch (error) {
-      if(!explain) throw error;
-      const denied=await human(adminAudience,0);
-      check(denied.expiresAt>Date.now() && version.tag===env.WORKER_VERSION.tag
-        && await checksum('lythaus:owner-panel:v1:'+env.WORKER_VERSION.tag+':'+denied.email.toLowerCase())===pins.ownerPin);
-      throw new AdminAccessFailure(object===undefined?'admin_unavailable':'owner_window_closed');
+      if(explain && ['access_required','access_assertion_invalid','access_token_type_invalid',
+        'access_subject_missing','access_email_missing'].includes(error.message)) throw new AdminAccessFailure('access_required');
+      throw error;
     }
-    const audience=!report && ['public','jobs'].includes(service)?p.appAudience:p.adminAudience;
+  }
+  async function administrator(assertion) {
+    try {
+      const audience=env.ACCESS_AUDIENCES.split(',')[0];
+      check(sha(audience) && uuid(env.WORKER_VERSION?.id) && /^[a-f0-9]{40}$/.test(env.WORKER_VERSION.tag));
+      const identity=await human(assertion,audience,0,true);
+      const cutoff=Math.min(identity.expiresAt,Date.now()+30000);
+      const valid=()=>Number.isSafeInteger(cutoff) && Date.now()+5000<cutoff;
+      if(!valid()) throw new AdminAccessFailure('access_required');
+      const active=await member(env,identity.subject,valid,transaction,true);
+      if(!valid()) throw new AdminAccessFailure('access_required');
+      if(active!==true) throw new AdminAccessFailure('admin_role_required');
+      return {cutoff,epoch:env.WORKER_VERSION.id};
+    } catch(error) {
+      if(error instanceof AdminAccessFailure) throw error;
+      throw new AdminAccessFailure('admin_unavailable');
+    }
+  }
+  async function authorize(service,version,assertion) {
+    const pins=JSON.parse(env.OWNER_PIN);
+    const adminAudience=env.ACCESS_AUDIENCES.split(',')[0];
+    const object=await bucket.get(pointer);
+    check(object?.size>0 && object.size<=8192 && object.version);
+    const p=await object.json();
+    const end=checkWindow(p,version,service,env.WORKER_VERSION,Date.now());
+    const audience=['public','jobs'].includes(service)?p.appAudience:p.adminAudience;
     check(p.adminAudience===adminAudience && p.ownerPin===pins.ownerPin
       && p.appAudience===pins.appAudience && pins.mailPins.every((pin,i)=>p.mailPins[i]===pin)
       && pins.mailPins.length===2 && p.mailboxProofDigest===pins.mailboxProofDigest && sha(p.mailboxProofDigest));
-    const identity=await human(audience,Math.ceil(epoch(p.authorizedAt)/1000));
+    const identity=await human(assertion,audience,Math.ceil(epoch(p.authorizedAt)/1000),false);
     check(await checksum('lythaus:owner-panel:v1:'+p.sha+':'+identity.email.toLowerCase())===p.ownerPin);
     const cutoff=Math.min(end,identity.expiresAt);
     const allowed=()=>Date.now()+5000<cutoff;
-    let active,stillCurrent;
-    try {
-      active=await member(env,identity.subject,allowed);
-      stillCurrent=allowed() && await current(object.version,cutoff);
-    } catch(error) {
-      if(explain) throw new AdminAccessFailure('admin_unavailable');
-      throw error;
-    }
-    if(explain && !stillCurrent) throw new AdminAccessFailure('owner_window_closed');
-    if(explain && active===false) throw new AdminAccessFailure('admin_role_required');
-    check(active && stillCurrent);
+    check(await member(env,identity.subject,allowed) && allowed() && await current(object.version,cutoff));
     return {stamp:object.version,cutoff,mailPins:p.mailPins,epoch:p.releaseDigest,from:p.authorizedAt,
       mail:p.allowTestMail===true && sha(p.mailboxProofDigest)};
   }
@@ -124,5 +131,5 @@ export function authority(env,verify=verifiedHumanAccessIdentity,member=existing
       {onlyIf:{etagDoesNotMatch:'*'}});
     return Boolean(saved) && await current(stamp,cutoff);
   }
-  return {current,authorize,reserve};
+  return {current,authorize,administrator,reserve};
 }

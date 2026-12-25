@@ -1,5 +1,35 @@
 # New-Core release guard
 
+## Continuous administrator access
+
+Use [the control panel](https://admin.lythaus.co/) with the existing human Cloudflare Access session.
+Every approved Admin GET checks the signed canonical audience, session expiry, original subject key,
+active administrator membership, revocation and principal state on New-Core. The handler enforces its
+own role checks. An administrator does not acquire the application owner role. Session expiry requires
+a new sign-in. A closed testing policy does not. Neither the browser nor an RPC caller can supply a role.
+
+Normal reads use database read-only transactions. The only writable statements in this path are the
+rate counter and existing append-only read audits. The internal reporting service revalidates the
+administrator and reads only its existing projections. Protected POST operations still require the
+separate testing and mutation controls. Public access, ordinary deliveries, enrollment and background
+work remain closed. Remove the human Access grant or revoke membership to suspend access.
+
+For the reviewed Admin transition, use the existing forward workflow on exact protected main with
+`admin_release=true`, `stage_only=false` and `inventory_only=false`. Dispatch historical branch
+reconciliation on the same commit and require it and all four other release checks to pass. The founder
+reviews production once with `Deploy Admin RUN_ID FULL_SHA`. This authorizes publication of the
+restricted report reader, enrolled Admin Worker and canonical control panel only. No scheduled backup
+is substituted into a testing approval. Check the health of existing finite native backup coverage,
+written primary, privileges and enrolled administrator before publication. No restore is claimed.
+The application recovery exception, its 24-hour rehearsal requirement and public gates remain unchanged.
+
+Verify exact inherited secrets by binding scope and source version, immutable modules, all six bindings,
+disabled alternate URLs, canonical routes and anonymous denial before and after publication. Stop on
+drift or a partial release, retain the application fence and reconcile actual IDs before proceeding.
+Recover with a reviewed New-Core correction. Update reviewed deployment receipts for future releases.
+An owner-test opening must still match the full deployed Worker and browser set and its own approvals.
+Treat a human panel visit as acceptance only after the protected deployment has passed.
+
 ## Corrective staging
 
 The restricted crossover is complete. [Placement](https://github.com/AsoraKK/Lythaus/actions/runs/50800971310)

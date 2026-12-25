@@ -49,10 +49,23 @@ export async function authorizeForwardStage(env,read=path=>githubRead(env,path),
     && ci.status==='completed' && ci.conclusion==='success','protected_main_ci');
 }
 
-async function authorizeStage(env,read,gate,workflow,approvalComment) {
+export async function authorizeAdminRelease(env,read=path=>githubRead(env,path),gate=verifyProductionReviewGate) {
+  check(env.ADMIN_RELEASE==='true' && env.INVENTORY_ONLY==='false' && env.STAGE_ONLY==='false','admin_dispatch');
+  await authorizeStage(env,read,gate,'.github/workflows/new-core-forward-stage.yml',
+    'Deploy Admin '+env.GITHUB_RUN_ID+' '+env.GITHUB_SHA,'admin');
+  const runs=await read('/actions/runs?head_sha='+env.GITHUB_SHA+'&per_page=100');
+  for(const [flow,event] of [['ci','push'],['codeql','push'],['native-secret-scan','push'],
+    ['dependency-review','push'],['historical-branch-reconciliation','workflow_dispatch']]) {
+    const run=runs.workflow_runs.find(item=>item.path==='.github/workflows/'+flow+'.yml' && item.event===event);
+    check(run?.head_sha===env.GITHUB_SHA && run.head_branch==='main' && run.repository?.id===1010752912
+      && run.status==='completed' && run.conclusion==='success','admin_check_'+flow);
+  }
+}
+
+async function authorizeStage(env,read,gate,workflow,approvalComment,job='stage') {
   assertOwnerMainDispatch(env);
   const id=Number(env.GITHUB_RUN_ID);
-  check(env.GITHUB_JOB==='stage' && env.GITHUB_WORKFLOW_REF===env.GITHUB_REPOSITORY+'/'+workflow+'@refs/heads/main'
+  check(env.GITHUB_JOB===job && env.GITHUB_WORKFLOW_REF===env.GITHUB_REPOSITORY+'/'+workflow+'@refs/heads/main'
     && env.GITHUB_WORKFLOW_SHA===env.GITHUB_SHA && Number.isSafeInteger(id) && id>0,'source');
   const [main,run,approval]=await Promise.all([read('/git/ref/heads/main'),read('/actions/runs/'+id),
     gate({env,environmentId:18972418184,requireApproval:true,...(approvalComment?{approvalComment}:{})})]);

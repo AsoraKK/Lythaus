@@ -93,7 +93,7 @@ export function verifyStagedParent(i,v,pin) {
   verifyModule(i,v,pin,source,annotation);
 }
 
-function verifyModule(i,v,pin,sha,message,ownerApplication=false) {
+export function verifyModule(i,v,pin,sha,message,ownerApplication=false) {
   const p=pins[i];
   check(v.id===pin.id && same(v.urls,[]) && v.annotations?.['workers/tag']===sha
     && v.annotations?.['workers/message']===message,'prior_identity_'+i);

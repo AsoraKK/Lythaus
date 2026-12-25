@@ -4,9 +4,9 @@ import handler from '../../apps/lythaus-admin-api/src/index.ts';
 import { applicationEntry } from './application-entry.mjs';
 
 export class OwnerAuthority extends WorkerEntrypoint {
-  async report(version,assertion) {
-    const {stamp,cutoff}=await authority(this.env).authorize('public',version,assertion,true);
-    return {stamp,cutoff};
+  async administratorReport(assertion) {
+    const {cutoff}=await authority(this.env).administrator(assertion);
+    return {cutoff};
   }
   async authorize(service,version,assertion) {
     return authority(this.env).authorize(service,version,assertion);

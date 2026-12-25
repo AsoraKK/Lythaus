@@ -95,6 +95,19 @@ test('disposable PG17 rejects drift, rolls back on failed postcondition and acce
         assert.equal((await observer.view.query("SELECT current_setting('transaction_read_only') AS ro")).rows[0].ro,'on');
         await observer.beforeCommit();
         await admin.query('ROLLBACK');
+        for (const sql of ['UPDATE identity.users SET status=$1', 'DELETE FROM system.audit_events',
+          'INSERT INTO system.audit_events (id, action) VALUES ($1, $2)']) {
+          await admin.query('BEGIN');
+          const panel=await restrictedClient(admin,{...scope,adminRead:true});
+          await assert.rejects(panel.view.query(sql),/admin_read_only/);
+          await assert.rejects(panel.beforeCommit(),/transaction_refused/);
+          await admin.query('ROLLBACK');
+        }
+        await admin.query('BEGIN');
+        const panel=await restrictedClient(admin,{...scope,adminRead:true});
+        assert.equal((await panel.view.query("SELECT current_setting('transaction_read_only') AS ro")).rows[0].ro,'on');
+        await panel.beforeCommit();
+        await admin.query('ROLLBACK');
         await admin.query('BEGIN');
         const guarded=await restrictedClient(admin,scope);
         await guarded.view.query('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');
