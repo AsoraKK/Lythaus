@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import {
@@ -127,15 +128,18 @@ test('missing credentials make no request and CLI produces no receipt', async ()
   }), { message: 'cloudflare_token_missing' });
   assert.equal(called, false);
   const cli = spawnSync(process.execPath, [
-    new URL('../ci/inspect-jobs-hyperdrive-origin.mjs', import.meta.url).pathname,
+    fileURLToPath(new URL('../ci/inspect-jobs-hyperdrive-origin.mjs', import.meta.url)),
   ], { env: { CLOUDFLARE_API_TOKEN: '' }, encoding: 'utf8' });
   assert.equal(cli.status, 1);
   assert.equal(cli.stdout, '');
-  assert.equal(cli.stderr, 'Jobs Hyperdrive origin diagnostic failed: cloudflare_token_missing\n');
+  assert.equal(cli.stderr, 'Retired Jobs origin diagnostic. No request made.\n');
+  for (const fetchImpl of [undefined, globalThis.fetch])
+    await assert.rejects(inspectJobsHyperdriveOrigin({token:'fixture',fetchImpl}), /retired_jobs_origin/);
 });
 
-test('manual workflow keeps the existing token in its sole read step behind production protection', () => {
-  const workflow = readFileSync(new URL('../../.github/workflows/jobs-hyperdrive-origin-diagnostic.yml', import.meta.url), 'utf8');
+test('retired origin workflow is absent and the archived fixture preserves the original token boundary', () => {
+  assert.equal(existsSync(new URL('../../.github/workflows/jobs-hyperdrive-origin-diagnostic.yml', import.meta.url)), false);
+  const workflow = readFileSync(new URL('./fixtures/retired-jobs/jobs-hyperdrive-origin-diagnostic.yml.txt', import.meta.url), 'utf8').replaceAll('\r\n','\n');
   assert.match(workflow, /^on:\n  workflow_dispatch:/m);
   assert.doesNotMatch(workflow, /\b(pull_request|push|schedule):/);
   assert.match(workflow, /^permissions:\n  contents: read$/m);

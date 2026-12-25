@@ -1,4 +1,10 @@
-# Protected one-shot Jobs SQL session diagnostic
+# Retired Jobs SQL session diagnostic
+
+Historical evidence only. The former Jobs connector belongs to the isolated
+database. Its origin diagnostic, one-shot deployment and recovery workflow
+are offline test fixtures. Neither CLI can make provider requests. Never
+restore these workflows or their predecessor versions to recover New-Core.
+Use the [New-Core release guard](new-core-release-guard.md) for corrective releases.
 
 Draft implementation and synthetic validation only. Nothing in this lane enables,
 probes, deploys or changes the database. The diagnostic remains absent/off in both
