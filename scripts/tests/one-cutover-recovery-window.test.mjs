@@ -4,6 +4,8 @@ import {createHash,createHmac,randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {parse} from 'yaml';
 import {opening,policyFor,publish} from '../ci/new-core-owner-window.mjs';
+import {correctedPlan,correctedTarget,correctedPacket,correctedAudit} from '../ci/new-core-corrected-window.mjs';
+import {inlineDigest,releaseContext} from '../ci/new-core-inline-review.mjs';
 import {anonymousDenied,browserHosts,ownerRoutes} from '../ci/new-core-owner-edge.mjs';
 import {pins} from '../ci/new-core-candidates.mjs';
 import {checkWindow} from '../owner-check/application-authority.mjs';
@@ -25,6 +27,95 @@ const plan={releaseRunId:2,sha,approvedAt:stamp(now-100000),expiresAt:window.exp
   mailboxProofDigest:hash(JSON.stringify({sha,run:'4',observed,mailPins})+'\n'),
   successorId:'r1xiwtlstl6h',successorStartedAt:stamp(now-3600000),successorExpiresAt:stamp(now+86400000)};
 const policy=policyFor(plan,window,5,env,{...observed,observedAt:stamp(now)});
+
+const target=correctedTarget();
+const later=Date.parse('2026-12-25T10:00:00.000Z');
+const next={...window,placementRunId:target.placement.run,placementDigest:target.placementDigest,
+  pages:target.pages,observed:target.observed,authorizedAt:stamp(later+90000),expiresAt:stamp(later+240000)};
+const decision={sha,approvedAt:stamp(later-1000),auditRunId:10,auditArtifactId:11,auditDigest:hash('audit'),
+  scheduledCheckpoint:{id:'sample123456',started:stamp(later-3600000),completed:stamp(later-3000000),expires:stamp(later+86400000)},
+  recoveryDecisionDigest:hash('recovery'),acceptSuccessorRisk:true};
+
+test('corrective opening binds the exact deployment, browser builds, executable and reviewed source separately',()=>{
+  const selected=correctedPlan(decision,next);
+  assert.equal(selected.placementDigest,'f11cc10920d289389acfe24956b7f40dde59e9629845d5be0d3242fb97252cef');
+  assert.equal(new Set([selected.sha,selected.pagesSha,selected.executableSha,selected.placement.sha]).size,4);
+  assert.equal(selected.versions.admin,'8a52d764-37ba-4acc-8608-7449f8b60f20');
+  assert.equal(selected.candidates[1].workerId,pins[1].id);
+  assert.equal(Object.values(selected.workers).flatMap(Object.keys).length,6);
+  for(const change of [{placementRunId:1},{placementDigest:hash('parent')},{pages:next.pages.toReversed()},
+    {observed:{...target.observed,resend:'zoho'}}])
+    assert.throws(()=>correctedPlan(decision,{...next,...change}),/corrected_target/);
+  assert.throws(()=>correctedPlan({...decision,auditRunId:target.placement.run},next),/corrected_target/);
+  assert.throws(()=>correctedPlan({...decision,scheduledCheckpoint:{started:stamp(now)}},next),/corrected_target/);
+  assert.notEqual(releaseContext(selected),releaseContext(correctedPlan(decision,{...next,authorizedAt:stamp(later+95000)})));
+  assert.throws(()=>correctedPacket({decision,window:next,projection:{verifiedAt:stamp(later)},files:{review:{}}},12),/rehearsal_projection/);
+  assert.throws(()=>opening({...next,publicTraffic:true},selected,12,later));
+});
+
+test('the installed challenge is recomputed and only the live executable can consume the resulting policy',()=>{
+  const selected=correctedPlan(decision,next);
+  const tag=selected.executableSha;
+  const mailPins=[env.CODEX_TEST_EMAIL,env.CODEX_TEST_SECONDARY_EMAIL].map(s=>hash('lythaus:owner-mail:v1:'+tag+':'+s));
+  const proof={sha:tag,run:String(selected.restrictedStageRunId),observed:target.observed,mailPins};
+  const runtime={...selected,sha:tag,ownerPin:hash('lythaus:owner-panel:v1:'+tag+':'+env.LYTHAUS_NEW_CORE_OWNER_EMAIL),
+    audience:plan.audience,appAudience:plan.appAudience,mailboxProofDigest:hash(JSON.stringify(proof)+'\n')};
+  const commitment=hash(createHmac('sha256',env.CF_ACCESS_CLIENT_SECRET)
+    .update('lythaus:access-install:v1:6001852b9c8fcf1d6ace9e0ed9e48b9e1dce2169:50716769874').digest('hex'));
+  const build=key=>policyFor(runtime,next,12,{...env,CF_ACCESS_CLIENT_SECRET:key},target.observed,commitment,selected);
+  const active=build(env.CF_ACCESS_CLIENT_SECRET);
+  assert.equal('Open owner 12 '+active.releaseDigest,opening(next,selected,12,later));
+  assert.throws(()=>build(randomUUID()),/credentials/);
+  assert.throws(()=>policyFor(runtime,next,12,env,target.observed,hash('wrong'),selected),/credentials/);
+  const admin={id:active.versions.admin,tag};
+  for(const [key,id] of Object.entries(active.versions)) {
+    assert.equal(checkWindow(active,{id,tag},key,admin,later+90000),later+240000);
+    for(const wrong of [selected.sha,selected.pagesSha,selected.placement.sha])
+      assert.throws(()=>checkWindow(active,{id,tag:wrong},key,admin,later+90000));
+  }
+});
+
+test('a changed prior policy prevents replacement and a failed write never removes a foreign policy',async()=>{
+  const expired=Buffer.from('expired'),conflict=Buffer.from('other');
+  let value=expired;
+  const writes=[];
+  const object=async(method,body)=>{
+    if(method==='GET') return value;
+    writes.push(method);
+    value=body;
+  };
+  const run=(verify,write=object)=>publish(policy,verify,async()=>!value,write,()=>now,async()=>expired.equals(value));
+  await assert.rejects(run(async()=>{value=conflict;}),/precondition/);
+  await assert.rejects(run(async()=>{}),/occupied/);
+  assert.deepEqual(writes,[]);
+  value=expired;
+  await assert.rejects(run(async()=>{},async method=>method==='GET'?conflict:undefined),/uncertain/);
+  assert.deepEqual(writes,[]);
+  const receipt=await run(async()=>{});
+  assert.equal(receipt.policyDigest,inlineDigest(policy));
+  assert.deepEqual(writes,['PUT']);
+});
+
+test('opening requires a first-attempt production audit after checkpoint completion on the new controller',async()=>{
+  const selected=correctedPlan(decision,next);
+  const actor={id:211295889};
+  const audit={id:10,head_sha:sha,head_branch:'main',repository:{id:1010752912},actor,triggering_actor:actor,
+    path:'.github/workflows/planetscale-account-audit.yml',event:'workflow_dispatch',run_attempt:1,
+    status:'completed',conclusion:'success',created_at:stamp(later-90000),updated_at:stamp(later-50000)};
+  const artifact={id:11,expired:false,workflow_run:{id:10},digest:'sha256:'+decision.auditDigest,name:'planetscale-account-audit-'+sha};
+  const approvals=[{user:actor,environments:[{id:18972418184,name:'production'}],state:'approved'}];
+  const read=async path=>({'/actions/runs/10':audit,'/actions/runs/10/approvals':approvals,'/actions/artifacts/11':artifact})[path];
+  const verify=()=>correctedAudit(read,selected,stamp(later-10000),{updated_at:target.placement.completed});
+  await verify();
+  await assert.rejects(correctedAudit(read,selected,stamp(later-10000),{updated_at:stamp(later-86400000)}));
+  for(const [object,key,value] of [[artifact,'expired',true],[artifact,'digest','sha256:'+hash('unrelated')],
+    [audit,'run_attempt',2],[audit,'head_sha',target.executableSha],[audit,'created_at',stamp(later-7200000)]]) {
+    const previous=object[key];
+    object[key]=value;
+    await assert.rejects(verify());
+    object[key]=previous;
+  }
+});
 
 test('owner opening rechecks the exact Zoho and Gmail recipients and their ordered observation',()=>{
   const sample={...observed,initial:'zoho',resend:'google'};

@@ -689,6 +689,46 @@ for that interval. Keep the expired admission object unchanged. Stop on drift
 or uncertain response, reconcile actual versions independently and leave the
 fence in place. Never retry blindly or roll back to a retired binding.
 
+### Owner mail acceptance after the completed correction
+
+[Production run 51686605707](https://github.com/AsoraKK/Lythaus/actions/runs/51686605707)
+completed the four corrective placements. Its approval ended with placement.
+Keep all six New-Core assignments and the closed public boundary. Do not
+dispatch another placement to test delivery.
+
+**Opening remains blocked.** The only pinned rehearsal projection is from
+20 December. It cannot satisfy the [24-hour owner recovery rule](owner-only-native-recovery-proposal.md)
+for the written database. A scheduled backup or a new timestamp cannot
+renew it. Require fresh, verified recovery evidence covering the written
+state and a reviewed pin, or a separately reviewed owner-only policy change.
+This compatibility change grants neither. Do not dispatch while this hold
+remains. Independent recovery and public release keep their separate gates.
+
+After the hold clears, use the existing protected owner window workflow.
+Use `correctedTarget()` for the pinned versions, Pages, deployment digest
+and original ordered mailbox observation. Use `correctedPlan(decision,window)`
+on reviewed main to bind the current audit, exact accepted unrestored
+checkpoint, capacity scope, timing and recovery decision. Submit that context
+for a separate opening review. The packet contains `decision`, `window`,
+`projection` and `files`. Never reuse the placement assessment. Use the
+existing `--comment` mode with the new first-attempt run ID for the founder.
+Keep exclusive coordination throughout. The approved source of the Workers
+differs from both Pages and the controller. Check every identity separately.
+Only the exact expired policy may be replaced. The preflight rechecks its
+bytes immediately before writing. This requires exclusive access to the
+object throughout the interval. On uncertain write or readback, keep ingress
+closed and reconcile the object before any other action.
+
+Confirm one queued unattempted intent and no ambiguous deliveries. Never
+replay that old intent. Within the authorized interval request verification
+once for the existing test account. The resend transaction supersedes the
+old challenge, cancels pending mail and records a fresh outbox reference.
+Verify the signed Jobs claim, provider acceptance, mailbox receipt and
+one successful verification. Reject the old link and a second use. Check
+outbox and provider state before any retry. Do not log addresses or tokens.
+Confirm refencing and reconcile transactions and delivery at closure.
+Ordinary queues, schedules and public traffic stay disabled throughout.
+
 ## Rotation evidence
 
 The former subject-rebind implementation pins a retired database origin.

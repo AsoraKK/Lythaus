@@ -47,7 +47,7 @@ export async function anonymousDenied(url,team,requireLogin,request=fetch) {
     && location.pathname.startsWith('/cdn-cgi/access/login/'),'login');
 }
 
-export async function verifyOwnerEdge(api,plan,window,env) {
+export async function verifyOwnerEdge(api,plan,window,env,pagesSha=plan.sha) {
   const [routes,domains,rules,queues,cron,apps,policies,org]=await Promise.all([
     api('routes',zone+'/workers/routes'),api('domains',root+'/workers/domains?zone_name=lythaus.co&per_page=100'),
     api('rules',zone+'/rulesets/phases/http_request_firewall_custom/entrypoint'),
@@ -69,7 +69,7 @@ export async function verifyOwnerEdge(api,plan,window,env) {
   guard(active.count===6 && active.placementDigest===window.placementDigest,'bindings');
   for(const [index,[name]] of projects.entries()) {
     const project=await api('pages',root+'/pages/projects/'+name);
-    const hosts=browserHosts(index,project,window.pages[index],plan.sha);
+    const hosts=browserHosts(index,project,window.pages[index],pagesSha);
     const path=index===0?'/api/feed/discover':'/api/admin/health';
     await Promise.all(hosts.flatMap((origin,i)=>['/','/index.html',path].map(part=>
       anonymousDenied(origin+part,plan.team,i===0))));
