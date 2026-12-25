@@ -42,7 +42,10 @@ export async function adminRequest(path, { method = 'GET', body, query, headers:
   const response = await fetch(url, options);
   const payload = await parseJsonResponse(response);
   if (!response.ok) {
-    const error = new Error(payload?.error?.message ?? payload?.message ?? response.statusText ?? 'Request failed');
+    const message = payload?.error === 'protected_operation_unavailable'
+      ? 'This protected action is temporarily unavailable. You can continue reviewing records.'
+      : payload?.error?.message ?? payload?.message ?? response.statusText ?? 'Request failed';
+    const error = new Error(message);
     error.status = response.status;
     error.payload = payload;
     if (path === 'health' && method === 'GET' && window.location.origin === isolatedAdminOrigin &&

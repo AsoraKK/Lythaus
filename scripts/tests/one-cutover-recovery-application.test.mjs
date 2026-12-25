@@ -96,7 +96,7 @@ function make(policy=base) {
   return {bucket,env,provider};
 }
 
-test('only the signed, pinned Admin can distinguish a closed window from a membership denial',async()=>{
+test('Admin reads require a current human session and membership, independently of testing and releases',async()=>{
   const {privateKey,publicKey}=await generateKeyPair('RS256');
   const now=Math.floor(Date.now()/1000);
   const token=(overrides={})=>new SignJWT({email,sub:'enrolled',type:'app',aud:h,iss:'https://'+team,
@@ -107,13 +107,19 @@ test('only the signed, pinned Admin can distinguish a closed window from a membe
   const {env,bucket}=make();
   env.DB_ADMIN_FRESH={};
   env.DB_PRIVACY_FRESH={};
-  let lookups=0,served=0,policy=base,member=true;
-  const get=async()=>({version:'a',size:1024,json:async()=>policy});
+  let lookups=0,served=0,policy=base,member=true,reads=0;
+  const get=async()=>{reads++;return {version:'a',size:1024,json:async()=>policy};};
   bucket.get=get;
-  const entry=applicationEntry('admin',{fetch:async()=>{served++;return Response.json({status:'ok'});}},
-    e=>authority(e,verify,async(_,subject)=>{
+  const entry=applicationEntry('admin',{fetch:async(_,scope)=>{
+    assert.equal(ownerSession(scope.DB_ADMIN_FRESH).window.adminRead,true);
+    assert.equal(ownerSession(scope.DB_PRIVACY_FRESH).window.readOnly,true);
+    assert.equal(scope.TRANSACTIONAL_EMAIL_DISPATCH_ENABLED,'false');
+    served++;
+    return Response.json({status:'ok'});
+  }},e=>authority(e,verify,async(_,subject,allowed,run,routine)=>{
       lookups++;
-      assert.equal(subject,'enrolled');
+      assert.equal(routine,true);
+      if(subject!=='enrolled') return false;
       if(member instanceof Error) throw member;
       return member;
     }),capacityLogins());
@@ -129,37 +135,49 @@ test('only the signed, pinned Admin can distinguish a closed window from a membe
   for(const patch of [{expiresAt:t(-5000)},{authorizedAt:t(30000)},{enabled:false},
     {versions:{...versions,admin:randomUUID()}},{sha:'e'.repeat(40),ownerPin:'d'.repeat(64)}]) {
     policy={...base,...patch};
-    await request(signed,503,'owner_window_closed');
+    await request(signed,200);
     await request(null,401,'access_required');
     await request('invalid',401,'access_required');
-    await request(signed,403,null,'moderation/cases');
+    await request(signed,200,null,'moderation/cases');
   }
-  await request(await token({email:'someone@example.org'}),403);
+  assert.equal(reads,0);
+  assert.equal(lookups,10);
+  await request(await token({sub:'different',email:'someone@example.org'}),403,'admin_role_required');
   await request(await token({aud:base.appAudience}),401,'access_required');
   await request(await token({exp:now-1}),401,'access_required');
+  await request(await token({exp:now+3}),401,'access_required');
+  await request(await token({aud:[h,base.appAudience]}),401,'access_required');
   await request(await token({common_name:'service'}),401,'access_required');
   await request(signed,403,null,'health',{'cloudflare-workers-version-overrides':'forbidden'});
   bucket.get=async()=>null;
-  await request(signed,503,'owner_window_closed');
+  await request(signed,200);
   bucket.get=async()=>{throw Error('storage failure');};
-  await request(signed,503,'admin_unavailable');
+  await request(signed,200);
+  env.WORKER_VERSION={id:randomUUID(),tag:'d'.repeat(40)};
+  delete env.OWNER_PIN;
+  await request(signed,200);
   bucket.get=get;
   policy=base;
   await request(null,401,'access_required');
-  await request(await token({iat:now-100}),401,'access_required');
-  assert.equal(lookups,0);
+  await request(await token({iat:now-100}),200);
+  assert.equal(lookups,15);
   member=false;
   await request(signed,403,'admin_role_required');
   member=Error('private database error');
   await request(signed,503,'admin_unavailable');
   member=true;
   bucket.active='changed';
-  await request(signed,503,'owner_window_closed');
-  assert.equal(served,0);
+  await request(signed,200);
+  assert.equal(served,15);
   bucket.active='a';
   await request(signed,200);
-  assert.equal(lookups,4);
-  assert.equal(served,1);
+  assert.equal(lookups,19);
+  assert.equal(served,16);
+  const denied=await entry.fetch(new Request('https://admin.lythaus.co/api/admin/moderation/cases/'+randomUUID()+'/decision',
+    {method:'POST',headers:{'cf-access-jwt-assertion':signed,origin:'https://admin.lythaus.co','idempotency-key':randomUUID()}}),env);
+  assert.equal(denied.status,503);
+  assert.deepEqual(await denied.json(),{error:'protected_operation_unavailable'});
+  assert.equal(served,16);
 });
 
 test('a replaced bucket pointer cannot change staged mail or identity scope',async()=>{

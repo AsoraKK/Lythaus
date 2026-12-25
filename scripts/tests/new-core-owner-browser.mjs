@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import fs from 'node:fs';
 
-export async function verifyOwnerBrowser({app,w,appAssertion,valid,email,replacement}) {
+export async function verifyOwnerBrowser({app,w,appAssertion,valid,email,replacement,adminOnly=false}) {
   const replies=[];
   const {chromium}=await import('playwright');
   const browser=await chromium.launch({executablePath:process.env.OWNER_TEST_CHROMIUM||undefined,args:['--host-resolver-rules=MAP * ~NOTFOUND','--disable-background-networking']});
@@ -13,6 +13,7 @@ export async function verifyOwnerBrowser({app,w,appAssertion,valid,email,replace
     await ctx.route('**/*',async route=>{
       const request=route.request(),u=new URL(request.url());
       const isApp=u.origin==='https://app.lythaus.co',isAdmin=u.origin==='https://admin.lythaus.co';
+      if(adminOnly && isApp) return route.abort();
       if(!isApp&&!isAdmin)return route.abort();
       if(u.pathname.startsWith('/api/')){
         const headers=await request.allHeaders();
@@ -48,6 +49,11 @@ export async function verifyOwnerBrowser({app,w,appAssertion,valid,email,replace
     }));
     assert.ok(await panel.locator('nav a, nav button').count()>=8);
     assert.equal(await panel.locator('main').count(),1);
+    if(adminOnly) {
+      await panel.goto('https://admin.lythaus.co/flags');
+      await panel.getByRole('heading',{name:'Moderation cases',exact:true}).waitFor();
+      return;
+    }
     const page=await ctx.newPage();
     page.setDefaultTimeout(19000);
     await page.goto('https://app.lythaus.co/');

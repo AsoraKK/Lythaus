@@ -67,7 +67,7 @@ export function inheritVersion(i,v,pin,code,sha,runId,owner) {
   const bindings=v.bindings.map(b=>{
     if (b.type!=='secret_text') return b;
     check(same(b,{type:'secret_text',name:b.name}),'secret_shape');
-    if (i===1 && b.name==='OWNER_PIN') return {...b,text:JSON.stringify(owner)};
+    if (i===1 && b.name==='OWNER_PIN' && owner!==null) return {...b,text:JSON.stringify(owner)};
     return {type:'inherit',name:b.name,version_id:v.id};
   });
   const {main_module,compatibility_date,compatibility_flags}=v;

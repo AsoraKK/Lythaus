@@ -154,7 +154,7 @@ describe('Overview', () => {
   it('withholds operational values after a backward clock change during requests', async () => {
     let resolveAudit;
     adminRequest.mockImplementation((path, options) => path === 'audit' ? new Promise(resolve => { resolveAudit = resolve; }) : Promise.resolve(sources(path, options)));
-    show();
+    show(); await act(async () => {});
     await act(async () => { vi.setSystemTime(new Date(Date.parse(now) - 1000)); resolveAudit({ items: [] }); });
     expect(operational('Verified accounts')).toBe('Unavailable');
   });
@@ -181,12 +181,29 @@ describe('Overview', () => {
     let resolveToday;
     adminRequest.mockImplementation((path, options) => path === 'overview' && options.query.period === 'today'
       ? new Promise(resolve => { resolveToday = resolve; }) : Promise.resolve(path === 'overview' ? community(options.query.period, { metrics: { posts: metric(8), uniqueContributors: metric(5) } }) : sources(path, options)));
-    show(); fireEvent.change(screen.getByLabelText('Reporting period (UTC)'), { target: { value: 'mtd' } });
+    show();
+    await waitFor(() => expect(resolveToday).toBeTypeOf('function'));
+    fireEvent.change(screen.getByLabelText('Reporting period (UTC)'), { target: { value: 'mtd' } });
     await waitFor(() => expect(value('Posts')).toBe('8'));
     expect(value('Known active lower bound')).toBe('At least 5');
     await act(async () => { resolveToday(community()); });
     expect(value('Posts')).toBe('8');
     expect(value('Known active lower bound')).toBe('At least 5');
+  });
+
+  it('keeps dashboard requests within the three shared transaction slots', async () => {
+    let running = 0;
+    let peak = 0;
+    adminRequest.mockImplementation(async (path, options) => {
+      peak = Math.max(peak, ++running);
+      await Promise.resolve();
+      running--;
+      return sources(path, options);
+    });
+    show();
+    await waitFor(() => expect(value('Posts')).toBe('2'));
+    expect(adminRequest).toHaveBeenCalledTimes(7);
+    expect(peak).toBe(3);
   });
 
   it('shows owner denial without fabricating community totals', async () => {

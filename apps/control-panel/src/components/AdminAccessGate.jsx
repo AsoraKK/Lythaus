@@ -54,11 +54,11 @@ function AdminAccessGate({ children }) {
     <main className="main">
       <section className="page">
         <div className="notice error" role="alert">
-          {state === 'closed' && 'The owner testing window is closed. The control panel will be available when the next window opens. You don’t need another sign-in code now.'}
+          {state === 'closed' && 'The owner testing window is closed. This service is temporarily restricted. You don’t need another sign-in code.'}
           {state === 'signin' && 'Your sign-in could not be verified. Sign in through Cloudflare Access and try again.'}
-          {state === 'denied' && 'The control panel is unavailable to this session. Access may be restricted or the testing window may be closed.'}
+          {state === 'denied' && 'The control panel is unavailable to this session. Check your administrator access.'}
           {state === 'nonmember' && 'This account has no active administrator membership.'}
-          {state === 'unavailable' && 'The Admin service could not verify access. Contact the Lythaus operator.'}
+          {state === 'unavailable' && 'The Admin service could not verify access. Try again after maintenance or contact the Lythaus operator.'}
           {diagnostic && <p>Request stage <code>{diagnostic.stage}</code>. Failure category <code>{diagnostic.category}</code>.</p>}
           {diagnostic?.build && <p>Worker version <code>{diagnostic.build.versionId}</code>. Source commit <code>{diagnostic.build.sourceSha}</code>.</p>}
           {reference && <p>Request reference <code>{reference}</code></p>}

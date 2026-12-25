@@ -3,6 +3,7 @@ import type { HyperdriveBinding } from './index.ts';
 
 export interface OwnerWindow {
   readonly readOnly?: boolean;
+  readonly adminRead?: boolean;
   readonly role: string;
   readonly cutoff: number;
   readonly signal: AbortSignal;
@@ -40,6 +41,9 @@ const identity = `SELECT current_database() = 'postgres' AND NOT pg_catalog.pg_i
   AND pg_catalog.clock_timestamp() < pg_catalog.to_timestamp(($2::bigint - 5000) / 1000.0) AS permitted`;
 const acquire = "SELECT pg_catalog.pg_try_advisory_xact_lock(171022, $1) AS admitted";
 
+const rateLimit = "INSERT INTO system.rate_limit_windows (scope, subject_hash, window_started_at, request_count, expires_at) VALUES ('admin-api', $1, $2, 1, $2::timestamptz + interval '2 minutes') ON CONFLICT (scope, subject_hash, window_started_at) DO UPDATE SET request_count = system.rate_limit_windows.request_count + 1 WHERE system.rate_limit_windows.request_count < 120 RETURNING request_count";
+const auditRead = /^INSERT INTO system\.audit_events \(id, actor_id, action, target_type, (?:target_id, )?reason_code, correlation_id(?:, metadata)?\) VALUES \(\$1, \$2, '(?:marketing\.waitlist_viewed|identity\.(?:users_viewed|user_viewed|auth_summary_viewed|email_health_viewed))', '[a-z_.]+', (?:(?:NULL|\$3), )?'[A-Z_]+', \$[34](?:, (?:\$4|'\{\}')::jsonb)?\)$/;
+
 export async function restrictedClient(client: Client, scope: OwnerWindow) {
   checkDeadline(scope);
   if (scope.readOnly) await client.query('SET TRANSACTION READ ONLY');
@@ -48,6 +52,7 @@ export async function restrictedClient(client: Client, scope: OwnerWindow) {
   await client.query("SET LOCAL lock_timeout = '500ms'");
   await refresh(scope);
   let admission: Promise<void> | undefined;
+  let securityRecord = false;
   let failed = false;
   async function admit() {
     checkDeadline(scope);
@@ -66,6 +71,15 @@ export async function restrictedClient(client: Client, scope: OwnerWindow) {
         const text = sql.trim();
         const isolation = /^SET TRANSACTION (?:ISOLATION LEVEL (?:REPEATABLE READ|SERIALIZABLE)(?:, READ ONLY)?|READ ONLY)$/i;
         if (!admission && isolation.test(text)) return await client.query(text);
+        if (scope.adminRead) {
+          if (securityRecord) throw Error('admin_security_record_only');
+          if (!admission) {
+            const statement = text.replace(/\s+/g, ' ');
+            securityRecord = statement === rateLimit || auditRead.test(statement);
+            if (!securityRecord) await client.query('SET TRANSACTION READ ONLY');
+          }
+          if (!securityRecord && !/^(?:select|with)\b/i.test(text)) throw Error('admin_read_only');
+        }
         if (!/^(?:select|with|insert|update|delete)\b/i.test(text)
           && !/^(?:SAVEPOINT|ROLLBACK TO SAVEPOINT|RELEASE SAVEPOINT) [a-z_]+$/i.test(text)
           && !/^SET LOCAL statement_timeout = '1500ms'$/i.test(text)) throw Error('owner_sql_control');

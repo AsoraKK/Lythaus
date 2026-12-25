@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { pins, prepare, freshKeys, upload, cloudflare, preflight, reconcileStaged, stagedSettings, verifyRestrictedSet,
   verifyStagedParent } from '../ci/new-core-candidates.mjs';
-import { authorize, authorizeForwardStage, widgetRead, emptySql } from '../ci/new-core-candidate-run.mjs';
+import { authorize, authorizeAdminRelease, authorizeForwardStage, widgetRead, emptySql } from '../ci/new-core-candidate-run.mjs';
 import { closedParent } from '../ci/new-core-forward-stage.mjs';
 import { legacyPresent } from '../ci/new-core-owner-placement.mjs';
 import { Refusal } from '../owner-check/provider.mjs';
@@ -81,7 +81,23 @@ test('only exact protected owner reviews authorize storage outside deployments',
   await assert.rejects(authorizeForwardStage({...forward,GITHUB_RUN_ATTEMPT:'2'},forwardRead,gate));
   ci.conclusion='failure';
   await assert.rejects(authorizeForwardStage(forward,forwardRead,gate),/protected_main_ci/);
-  const forwardWorkflow=readFileSync(forwardPath,'utf8');
+  const [forwardWorkflow,adminWorkflow]=readFileSync(forwardPath,'utf8').split(/\n  admin:\r?\n/);
+  assert.match(forwardWorkflow,/!inputs\.admin_release/);
+  assert.match(adminWorkflow,/inputs\.admin_release && !inputs\.stage_only && !inputs\.inventory_only/);
+  assert.match(adminWorkflow,/environment: production/);
+  assert.match(adminWorkflow,/new-core-admin-release\.mjs primary[\s\S]+new-core-admin-release\.mjs release/);
+  assert.doesNotMatch(adminWorkflow,/secrets: inherit|: write|CODEX_TEST|ACCESS_SUBJECT_HMAC_KEY/);
+  const admin={...forward,GITHUB_JOB:'admin',ADMIN_RELEASE:'true',STAGE_ONLY:'false',INVENTORY_ONLY:'false'};
+  const jobs=['ci','codeql','dependency-review','native-secret-scan','historical-branch-reconciliation']
+    .map((name,i)=>({...ci,conclusion:'success',event:i===4?'workflow_dispatch':'push',path:'.github/workflows/'+name+'.yml'}));
+  const adminRead=async path=>path.includes('?head_sha=')?{workflow_runs:jobs}:forwardRead(path);
+  const consent=approve('Deploy Admin 42 '+sha);
+  await authorizeAdminRelease(admin,adminRead,consent);
+  await assert.rejects(authorizeAdminRelease(admin,adminRead,approve('Stage code only 42 '+sha)));
+  for(const patch of [{STAGE_ONLY:'true'},{INVENTORY_ONLY:'true'},{GITHUB_RUN_ATTEMPT:'2'},{GITHUB_JOB:'stage'}])
+    await assert.rejects(authorizeAdminRelease({...admin,...patch},adminRead,consent));
+  jobs[1].head_sha='b'.repeat(40)===sha?'c'.repeat(40):'b'.repeat(40);
+  await assert.rejects(authorizeAdminRelease(admin,adminRead,consent),/admin_check_codeql/);
   assert.match(forwardWorkflow,/inputs\.stage_only != inputs\.inventory_only && inputs\.control_sha == github\.sha/);
   assert.match(forwardWorkflow,/INVENTORY_ONLY: \$\{\{ inputs\.inventory_only \}\}/);
   const steps=forwardWorkflow.split(/\n      - /);

@@ -61,7 +61,12 @@ function Dashboard() {
     setLoading(true); setSnapshot(null); setOperationsExpired(true); setError(''); setCommunityError('');
     const fetchedAt = Date.now();
     const paths = ['health', 'auth/summary', 'email-health', 'moderation/cases', 'appeals/pending-adjudication', 'audit', 'overview'];
-    const results = await Promise.allSettled(paths.map(path => path === 'overview' ? adminRequest(path, { query: { period } }) : adminRequest(path)));
+    const results = [];
+    for (let offset = 0; offset < paths.length; offset += 3) {
+      if (token !== version.current) return;
+      const batch = paths.slice(offset, offset + 3);
+      results.push(...await Promise.allSettled(batch.map(path => path === 'overview' ? adminRequest(path, { query: { period } }) : adminRequest(path))));
+    }
     if (token !== version.current) return;
     const data = index => results[index].status === 'fulfilled' ? results[index].value : null;
     if (results.some(result => result.status === 'rejected' && result.reason?.status === 401)
