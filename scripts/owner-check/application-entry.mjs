@@ -1,5 +1,5 @@
 import { ownerDatabase } from '@lythaus/db';
-import { checksum } from './application-authority.mjs';
+import { AdminAccessFailure,checksum } from './application-authority.mjs';
 
 const uuid='[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}';
 const services={
@@ -62,10 +62,17 @@ export function applicationEntry(service,handler,authority,roles) {
       if (!allowedRoute(service,request)) return closed(403);
       const provider=authority(env);
       const version={tag:env.WORKER_VERSION?.tag,id:env.WORKER_VERSION?.id};
+      const health=service==='admin' && request.method==='GET' && new URL(request.url).pathname==='/api/admin/health';
       let permit;
       try {
-        permit=await provider.authorize(service,version,request.headers.get('cf-access-jwt-assertion'));
-      } catch { return closed(403); }
+        const assertion=request.headers.get('cf-access-jwt-assertion');
+        permit=health?await provider.authorize(service,version,assertion,false,true):await provider.authorize(service,version,assertion);
+      } catch (error) {
+        const statuses={access_required:401,admin_role_required:403,owner_window_closed:503,admin_unavailable:503};
+        if(health && error instanceof AdminAccessFailure && Object.hasOwn(statuses,error.code))
+          return Response.json({error:error.code},{status:statuses[error.code],headers:{'cache-control':'private, no-store'}});
+        return closed(403);
+      }
       let uncertain=false;
       const active=()=>!uncertain && !request.signal.aborted && Date.now()+5000<permit.cutoff;
       const current=async()=>active() && await provider.current(permit.stamp,permit.cutoff)===true && active();
