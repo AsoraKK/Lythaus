@@ -13,6 +13,12 @@ const pointer='restricted-application/current.json';
 const sha=x=>typeof x==='string' && /^[a-f0-9]{64}$/.test(x) && !/^0+$/.test(x);
 const uuid=x=>typeof x==='string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(x);
 const check=value=>{if(!value) throw Error('owner_authority_denied');};
+export class AdminAccessFailure extends Error {
+  constructor(code) {
+    super('owner_authority_denied');
+    this.code=code;
+  }
+}
 const epoch=x=>typeof x==='string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(x)
   && new Date(x).toISOString()===x ? Date.parse(x):NaN;
 
@@ -55,26 +61,59 @@ export function authority(env,verify=verifiedHumanAccessIdentity,member=existing
     const object=await bucket.head(pointer);
     return object?.version===stamp && Date.now()+5000<cutoff;
   }
-  async function authorize(service,version,assertion,report=false) {
-    const object=await bucket.get(pointer);
-    check(object?.size>0 && object.size<=8192 && object.version);
-    const p=await object.json();
-    const end=checkWindow(p,version,service,env.WORKER_VERSION,Date.now());
+  async function authorize(service,version,assertion,report=false,health=false) {
     check(!report || service==='public');
-    const audience=!report && ['public','jobs'].includes(service)?p.appAudience:p.adminAudience;
+    const explain=health && service==='admin';
     const pins=JSON.parse(env.OWNER_PIN);
-    check(p.adminAudience===env.ACCESS_AUDIENCES.split(',')[0] && p.ownerPin===pins.ownerPin
+    const adminAudience=env.ACCESS_AUDIENCES.split(',')[0];
+    if (typeof assertion!=='string' || !assertion || assertion.length>=16384) {
+      if(explain) throw new AdminAccessFailure('access_required');
+      throw Error('owner_authority_denied');
+    }
+    async function human(audience,freshSince) {
+      const request=new Request('https://admin.lythaus.co/',{headers:{'cf-access-jwt-assertion':assertion}});
+      try {
+        return await verify(request,{ACCESS_TEAM_DOMAIN:env.ACCESS_TEAM_DOMAIN,
+          ACCESS_JWKS_URL:'https://'+env.ACCESS_TEAM_DOMAIN+'/cdn-cgi/access/certs',ACCESS_AUDIENCES:audience,
+          ACCESS_RECOVERY_AUDIENCE:audience,freshSince});
+      } catch (error) {
+        if(explain && ['access_required','access_assertion_invalid','access_token_type_invalid',
+          'access_subject_missing','access_email_missing'].includes(error.message)) throw new AdminAccessFailure('access_required');
+        throw error;
+      }
+    }
+    let object,p,end;
+    try {
+      object=await bucket.get(pointer);
+      check(object?.size>0 && object.size<=8192 && object.version);
+      p=await object.json();
+      end=checkWindow(p,version,service,env.WORKER_VERSION,Date.now());
+    } catch (error) {
+      if(!explain) throw error;
+      const denied=await human(adminAudience,0);
+      check(denied.expiresAt>Date.now() && version.tag===env.WORKER_VERSION.tag
+        && await checksum('lythaus:owner-panel:v1:'+env.WORKER_VERSION.tag+':'+denied.email.toLowerCase())===pins.ownerPin);
+      throw new AdminAccessFailure(object===undefined?'admin_unavailable':'owner_window_closed');
+    }
+    const audience=!report && ['public','jobs'].includes(service)?p.appAudience:p.adminAudience;
+    check(p.adminAudience===adminAudience && p.ownerPin===pins.ownerPin
       && p.appAudience===pins.appAudience && pins.mailPins.every((pin,i)=>p.mailPins[i]===pin)
-      && pins.mailPins.length===2 && p.mailboxProofDigest===pins.mailboxProofDigest && sha(p.mailboxProofDigest)
-      && typeof assertion==='string' && assertion.length>0 && assertion.length<16384);
-    const request=new Request('https://admin.lythaus.co/',{headers:{'cf-access-jwt-assertion':assertion}});
-    const identity=await verify(request,{ACCESS_TEAM_DOMAIN:env.ACCESS_TEAM_DOMAIN,
-      ACCESS_JWKS_URL:'https://'+env.ACCESS_TEAM_DOMAIN+'/cdn-cgi/access/certs',ACCESS_AUDIENCES:audience,
-      ACCESS_RECOVERY_AUDIENCE:audience,freshSince:Math.ceil(epoch(p.authorizedAt)/1000)});
+      && pins.mailPins.length===2 && p.mailboxProofDigest===pins.mailboxProofDigest && sha(p.mailboxProofDigest));
+    const identity=await human(audience,Math.ceil(epoch(p.authorizedAt)/1000));
     check(await checksum('lythaus:owner-panel:v1:'+p.sha+':'+identity.email.toLowerCase())===p.ownerPin);
     const cutoff=Math.min(end,identity.expiresAt);
     const allowed=()=>Date.now()+5000<cutoff;
-    check(await member(env,identity.subject,allowed) && await current(object.version,cutoff));
+    let active,stillCurrent;
+    try {
+      active=await member(env,identity.subject,allowed);
+      stillCurrent=allowed() && await current(object.version,cutoff);
+    } catch(error) {
+      if(explain) throw new AdminAccessFailure('admin_unavailable');
+      throw error;
+    }
+    if(explain && !stillCurrent) throw new AdminAccessFailure('owner_window_closed');
+    if(explain && active===false) throw new AdminAccessFailure('admin_role_required');
+    check(active && stillCurrent);
     return {stamp:object.version,cutoff,mailPins:p.mailPins,epoch:p.releaseDigest,from:p.authorizedAt,
       mail:p.allowTestMail===true && sha(p.mailboxProofDigest)};
   }

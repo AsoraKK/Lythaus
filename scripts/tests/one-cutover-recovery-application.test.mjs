@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomBytes, randomUUID } from 'node:crypto';
+import {generateKeyPair, SignJWT} from 'jose';
+import {verifiedHumanAccessIdentity, verifyHumanAccessAssertionWithKeySet} from '../../apps/lythaus-admin-api/src/solo-recovery/human-access.ts';
 import { uuidv7 } from '@lythaus/security';
 import { publishCommittedEmailDispatch } from '../../apps/lythaus-public-api/src/auth-email-dispatch-queue.ts';
 import { authority,checkWindow,checksum } from '../owner-check/application-authority.mjs';
@@ -93,6 +95,72 @@ function make(policy=base) {
   },async(_,sub,allowed)=>sub==='enrolled'&&allowed());
   return {bucket,env,provider};
 }
+
+test('only the signed, pinned Admin can distinguish a closed window from a membership denial',async()=>{
+  const {privateKey,publicKey}=await generateKeyPair('RS256');
+  const now=Math.floor(Date.now()/1000);
+  const token=(overrides={})=>new SignJWT({email,sub:'enrolled',type:'app',aud:h,iss:'https://'+team,
+    iat:now-1,exp:now+300,...overrides}).setProtectedHeader({alg:'RS256'}).sign(privateKey);
+  const signed=await token();
+  const verify=(request,config)=>verifiedHumanAccessIdentity(request,config,(value,options)=>
+    verifyHumanAccessAssertionWithKeySet(value,options,async()=>publicKey));
+  const {env,bucket}=make();
+  env.DB_ADMIN_FRESH={};
+  env.DB_PRIVACY_FRESH={};
+  let lookups=0,served=0,policy=base,member=true;
+  const get=async()=>({version:'a',size:1024,json:async()=>policy});
+  bucket.get=get;
+  const entry=applicationEntry('admin',{fetch:async()=>{served++;return Response.json({status:'ok'});}},
+    e=>authority(e,verify,async(_,subject)=>{
+      lookups++;
+      assert.equal(subject,'enrolled');
+      if(member instanceof Error) throw member;
+      return member;
+    }),capacityLogins());
+  async function request(value,status,reason,path='health',headers={}) {
+    const response=await entry.fetch(new Request('https://admin.lythaus.co/api/admin/'+path,
+      {headers:{...(value?{'cf-access-jwt-assertion':value}:{}),...headers}}),env);
+    assert.equal(response.status,status);
+    assert.equal(response.headers.get('cache-control'),'private, no-store');
+    if(status===200) assert.deepEqual(await response.json(),{status:'ok'});
+    else if(reason) assert.deepEqual(await response.json(),{error:reason});
+    else assert.equal(await response.text(),'');
+  }
+  for(const patch of [{expiresAt:t(-5000)},{authorizedAt:t(30000)},{enabled:false},
+    {versions:{...versions,admin:randomUUID()}},{sha:'e'.repeat(40),ownerPin:'d'.repeat(64)}]) {
+    policy={...base,...patch};
+    await request(signed,503,'owner_window_closed');
+    await request(null,401,'access_required');
+    await request('invalid',401,'access_required');
+    await request(signed,403,null,'moderation/cases');
+  }
+  await request(await token({email:'someone@example.org'}),403);
+  await request(await token({aud:base.appAudience}),401,'access_required');
+  await request(await token({exp:now-1}),401,'access_required');
+  await request(await token({common_name:'service'}),401,'access_required');
+  await request(signed,403,null,'health',{'cloudflare-workers-version-overrides':'forbidden'});
+  bucket.get=async()=>null;
+  await request(signed,503,'owner_window_closed');
+  bucket.get=async()=>{throw Error('storage failure');};
+  await request(signed,503,'admin_unavailable');
+  bucket.get=get;
+  policy=base;
+  await request(null,401,'access_required');
+  await request(await token({iat:now-100}),401,'access_required');
+  assert.equal(lookups,0);
+  member=false;
+  await request(signed,403,'admin_role_required');
+  member=Error('private database error');
+  await request(signed,503,'admin_unavailable');
+  member=true;
+  bucket.active='changed';
+  await request(signed,503,'owner_window_closed');
+  assert.equal(served,0);
+  bucket.active='a';
+  await request(signed,200);
+  assert.equal(lookups,4);
+  assert.equal(served,1);
+});
 
 test('a replaced bucket pointer cannot change staged mail or identity scope',async()=>{
   for(const patch of [{appAudience:'d'.repeat(64)},{ownerPin:'e'.repeat(64)},{mailPins:[h,base.mailPins[1]]},

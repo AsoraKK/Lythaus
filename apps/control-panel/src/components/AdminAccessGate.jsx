@@ -24,9 +24,13 @@ function AdminAccessGate({ children }) {
       })
       .catch((error) => {
         if (!active) return;
-        if (error?.status === 403 && error.payload?.error === 'admin_role_required') {
+        if (error?.status === 503 && error.payload?.error === 'owner_window_closed') {
+          setState('closed');
+        } else if (error?.status === 403 && error.payload?.error === 'admin_role_required') {
           setState('nonmember');
-        } else if (error?.status === 401 || error?.status === 403) {
+        } else if (error?.status === 401) {
+          setState('signin');
+        } else if (error?.status === 403) {
           setState('denied');
         } else {
           const id = error?.payload?.correlationId;
@@ -50,7 +54,9 @@ function AdminAccessGate({ children }) {
     <main className="main">
       <section className="page">
         <div className="notice error" role="alert">
-          {state === 'denied' && 'Administrator access is required to use the Lythaus control panel. Sign in through the configured Cloudflare Access application and try again.'}
+          {state === 'closed' && 'The owner testing window is closed. The control panel will be available when the next window opens. You don’t need another sign-in code now.'}
+          {state === 'signin' && 'Your sign-in could not be verified. Sign in through Cloudflare Access and try again.'}
+          {state === 'denied' && 'The control panel is unavailable to this session. Access may be restricted or the testing window may be closed.'}
           {state === 'nonmember' && 'This account has no active administrator membership.'}
           {state === 'unavailable' && 'The Admin service could not verify access. Contact the Lythaus operator.'}
           {diagnostic && <p>Request stage <code>{diagnostic.stage}</code>. Failure category <code>{diagnostic.category}</code>.</p>}

@@ -16,6 +16,8 @@ it('opens the panel after a successful Admin health response', async () => {
 
 it.each([
   [{ status: 401 }, /sign in through/i],
+  [{ status: 403 }, /unavailable to this session/i],
+  [{ status: 503, payload: { error: 'owner_window_closed' } }, /owner testing window is closed/i],
   [{ status: 403, payload: { error: 'admin_role_required' } }, /no active administrator membership/i],
   [{ status: 500, payload: { error: 'admin_request_failed' } }, /service could not verify access/i],
   [new TypeError('network'), /service could not verify access/i],
