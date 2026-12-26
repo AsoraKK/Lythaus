@@ -1,0 +1,79 @@
+<svg class="wordmark-scene" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 166" aria-hidden="true" focusable="false">
+  <defs>
+    <image id="wordmark-material" href="brand/lythaus-v1/lythaus-wordmark-white.5ba0451347e2.svg" x="0" y="0" width="1000" height="166" preserveAspectRatio="xMidYMid meet" />
+    <mask id="wordmark-contours" maskUnits="userSpaceOnUse" x="0" y="0" width="1000" height="166" style="mask-type: alpha"><use href="#wordmark-material" /></mask>
+    <clipPath id="wordmark-space"><rect x="-600" y="-500" width="2300" height="1150" /></clipPath>
+    <linearGradient id="wordmark-exposure-edge">
+      <stop stop-color="var(--ds-text)" />
+      <stop offset=".5" stop-color="var(--ds-text)" stop-opacity=".5" />
+      <stop offset="1" stop-color="var(--ds-text)" stop-opacity="0" />
+    </linearGradient>
+    <linearGradient id="wordmark-reflection">
+      <stop stop-color="var(--ds-accent)" stop-opacity="0" />
+      <stop offset=".38" stop-color="var(--ds-accent)" stop-opacity=".45" />
+      <stop offset=".68" stop-color="var(--ds-accent)" />
+      <stop offset=".84" stop-color="var(--ds-text)" />
+      <stop offset=".90" stop-color="var(--ds-accent)" stop-opacity=".86" />
+      <stop offset="1" stop-color="var(--ds-accent)" stop-opacity="0" />
+    </linearGradient>
+    <radialGradient id="wordmark-bloom">
+      <stop stop-color="var(--ds-text)" stop-opacity=".96" />
+      <stop offset=".09" stop-color="var(--ds-accent)" stop-opacity=".72" />
+      <stop offset=".34" stop-color="var(--ds-accent)" stop-opacity=".28" />
+      <stop offset="1" stop-color="var(--ds-accent)" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="wordmark-atmosphere">
+      <stop stop-color="var(--ds-accent)" stop-opacity=".32" />
+      <stop offset=".53" stop-color="var(--ds-accent)" stop-opacity=".14" />
+      <stop offset="1" stop-color="var(--ds-accent)" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="wordmark-core">
+      <stop stop-color="var(--ds-text)" />
+      <stop offset=".16" stop-color="var(--ds-text)" stop-opacity=".9" />
+      <stop offset=".45" stop-color="var(--ds-accent)" stop-opacity=".4" />
+      <stop offset="1" stop-color="var(--ds-accent)" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="wordmark-projection" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="var(--ds-accent)" stop-opacity="0" />
+      <stop offset=".4" stop-color="var(--ds-accent)" stop-opacity=".15" />
+      <stop offset=".5" stop-color="var(--ds-text)" stop-opacity=".32" />
+      <stop offset=".6" stop-color="var(--ds-accent)" stop-opacity=".15" />
+      <stop offset="1" stop-color="var(--ds-accent)" stop-opacity="0" />
+    </linearGradient>
+    <mask id="wordmark-exposure" maskUnits="userSpaceOnUse" x="0" y="0" width="1000" height="166" style="mask-type: alpha">
+      <g data-light-position="">
+        <g transform="translate(0 80) skewX(-12)">
+          <rect x="-1300" y="-110" width="1260" height="220" fill="var(--ds-text)" />
+          <rect x="-40" y="-110" width="48" height="220" fill="url(#wordmark-exposure-edge)" />
+        </g>
+      </g>
+    </mask>
+  </defs>
+  <g clip-path="url(#wordmark-space)">
+    <rect class="wordmark-dark" width="1000" height="166" mask="url(#wordmark-contours)" />
+    <g class="wordmark-reveal" mask="url(#wordmark-exposure)">
+      <rect class="wordmark-settled" width="1000" height="166" mask="url(#wordmark-contours)" />
+    </g>
+    <g class="wordmark-optics" visibility="hidden">
+      <g data-light-energy="">
+        <path data-light-projection="" d="M0 0 Q.55 -8 1 -64 V64 Q.55 8 0 0Z" fill="url(#wordmark-projection)" />
+        <g data-light-position="" data-light-beam="">
+          <ellipse cx="-18" cy="80" rx="205" ry="180" fill="url(#wordmark-atmosphere)" />
+          <ellipse class="wordmark-bloom" cx="0" cy="80" rx="88" ry="164" fill="url(#wordmark-bloom)" transform="rotate(12 0 80)" />
+          <ellipse cx="0" cy="80" rx="106" ry="2.2" fill="url(#wordmark-core)" />
+          <ellipse cx="0" cy="80" rx="5" ry="6" fill="var(--ds-text)" />
+        </g>
+        <g mask="url(#wordmark-contours)">
+          <g data-light-position="">
+            <rect x="-168" y="-80" width="200" height="166" transform="translate(0 80) skewX(-12)" fill="url(#wordmark-reflection)" />
+          </g>
+        </g>
+      </g>
+      <g data-light-core="" data-light-source="">
+        <ellipse cx="500" cy="80" rx="40" ry="24" fill="url(#wordmark-bloom)" />
+        <ellipse cx="500" cy="80" rx="42" ry="1.5" fill="url(#wordmark-core)" />
+        <ellipse class="wordmark-core" cx="500" cy="80" rx="3" ry="3" fill="var(--ds-text)" />
+      </g>
+    </g>
+  </g>
+</svg>

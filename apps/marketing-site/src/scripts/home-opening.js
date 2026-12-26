@@ -50,56 +50,7 @@
       try {
         const scene = document.querySelector('.wordmark-scene');
         if (!scene) return resolve();
-        const style = getComputedStyle(scene);
-        const parameter = (name) => Number.parseFloat(style.getPropertyValue(name));
-        const delay = parameter('--reveal-delay');
-        const duration = parameter('--reveal-duration');
-        const intensity = parameter('--light-intensity');
-        const settleDuration = parameter('--settle-duration');
-        const afterlight = scene.querySelector('.wordmark-afterlight');
-        const settlingDistance = 1140 * settleDuration / duration;
-        afterlight.setAttribute('rx', String(settlingDistance / 2));
-        afterlight.setAttribute('cx', String(-settlingDistance / 2));
-        const finishAt = delay + duration + settleDuration;
-        const animate = (element, frames, timing) => {
-          if (!element) throw new Error('Missing opening element');
-          const animation = element.animate(frames, { fill: 'both', ...timing });
-          animations.push(animation);
-          return animation;
-        };
-
-        // The beam turns around a fixed central source; one coordinate drives its footprint.
-        const passage = Array.from({ length: 61 }, (_, index) => {
-          const progress = index / 60;
-          const projected = (Math.tan((progress - 0.5) * 1.1) / Math.tan(0.55) + 1) / 2;
-          return { offset: progress, x: -70 + 1140 * projected };
-        });
-        const positions = passage.map(({ offset, x }) => ({ offset, transform: `translateX(${x}px)` }));
-        scene.querySelectorAll('[data-light-position]').forEach((element) => {
-          animate(element, positions, { duration, delay });
-        });
-        animate(scene.querySelector('[data-light-projection]'), passage.map(({ offset, x }) => ({
-          offset, transform: `translate(500px, 80px) scaleX(${x - 500})`,
-        })), { duration, delay });
-        animate(scene.querySelector('[data-light-energy]'), [
-          { offset: 0, opacity: 0 },
-          { offset: 0.08, opacity: 0.34 * intensity },
-          { offset: 0.26, opacity: 0.7 * intensity },
-          { offset: 0.43, opacity: intensity },
-          { offset: 0.56, opacity: intensity },
-          { offset: 0.7, opacity: 0.62 * intensity },
-          { offset: 0.88, opacity: 0.26 * intensity },
-          { offset: 1, opacity: 0 },
-        ], { duration: duration + settleDuration, delay, easing: 'linear' });
-        animate(scene.querySelector('[data-light-core]'), [
-          { offset: 0, opacity: 0 },
-          { offset: 0.05, opacity: 1 },
-          { offset: 0.9, opacity: 1 },
-          { offset: 1, opacity: 0 },
-        ], { duration, delay, easing: 'linear' });
-
-        const timelineStart = performance.now();
-        animations.forEach((animation) => { animation.startTime = timelineStart; });
+        const finishAt = window.playLythausWordmark(scene, animations);
         root.dataset.opening = 'playing';
         window.clearTimeout(watchdog);
         watchdog = window.setTimeout(resolve, finishAt + 300);
