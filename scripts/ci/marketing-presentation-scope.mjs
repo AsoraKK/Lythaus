@@ -59,7 +59,44 @@ export function classifyStaticToolchainChanges(changes, readHash) {
     repositoryChangeCount: changes.length, qualification: STATIC_TOOLCHAIN_RELEASE };
 }
 
+// This release keeps the live account journey. Only the seven public files
+// listed below are taken from the candidate build. Keep the old hashed CSS
+// for clients still using a cached homepage.
+export const LIGHTHOUSE_RELEASE = Object.freeze({
+  baseSha: '152ac6f1d5d0d8176a30c156740079636c0e6e56',
+  baselineDeploymentId: '09498bfe-fbbe-4d13-920d-2c789e85d961',
+  baselineArtifactSha256: STATIC_TOOLCHAIN_RELEASE.artifactSha256,
+  inputsSha256: '8e2ddd6be2dbbf8d8b991a9edd3ee902015f72a1eb10a43553a40f01abc35358',
+  buildSha256: '156de37db15a7f4db63464851311f67b16cf50ae9d8a233ed77235d111e948cd',
+  artifactSha256: 'e5530dff5ad4087c72f36a07d49f1ec659306b15e7ad1a85b362b4bdd3ba19ae',
+  fileCount: 65,
+  files: Object.freeze(['index.html', 'about/index.html', 'pricing/index.html', 'features/index.html',
+    'art/eddystone.svg', 'art/stormy-petrel.svg', '_astro/index.B6K0oU0y.css']),
+});
+
+export function classifyLighthouseChanges(changes, readBlob) {
+  const inputs = changes.filter(({ name }) => !name.startsWith('apps/marketing-site/tests/')
+    && /^(?:apps\/marketing-site\/|web\/wordmark-|design\/|assets\/(?:brand|fonts)\/|tools\/marketing\/|packages\/contracts\/src\/|\.env(?:\.|$)|\.npmrc$)/u.test(name));
+  // Bind both revisions, names, modes and change types in Git's diff order.
+  const inventory = inputs.map(({ name, status, oldMode, newMode }) => {
+    if (!['M', 'A'].includes(status) || newMode !== '100644' || oldMode !== (status === 'A' ? '000000' : '100644'))
+      throw new Error('marketing_lighthouse_input_unapproved');
+    return [name, status, oldMode, newMode, status === 'A' ? null : hash(readBlob('base', name)), hash(readBlob('candidate', name))];
+  });
+  if (hash(JSON.stringify(inventory)) !== LIGHTHOUSE_RELEASE.inputsSha256)
+    throw new Error('marketing_lighthouse_inputs_changed');
+  return { status: 'LIGHTHOUSE_PRESENTATION_ONLY', recovery: 'NOT_APPLICABLE', changes: inputs.map(row => row.name),
+    repositoryChangeCount: changes.length, qualification: LIGHTHOUSE_RELEASE };
+}
+
 export function verifyMarketingArtifact(scope, before, inventory) {
+  if (before.commitSha === LIGHTHOUSE_RELEASE.baseSha || scope.status === 'LIGHTHOUSE_PRESENTATION_ONLY') {
+    if (scope.status !== 'LIGHTHOUSE_PRESENTATION_ONLY' || before.commitSha !== LIGHTHOUSE_RELEASE.baseSha
+      || before.deploymentId !== LIGHTHOUSE_RELEASE.baselineDeploymentId
+      || inventory.sha256 !== LIGHTHOUSE_RELEASE.artifactSha256 || inventory.fileCount !== LIGHTHOUSE_RELEASE.fileCount)
+      throw new Error('marketing_qualified_artifact_mismatch');
+    return;
+  }
   if (scope.status === 'PRESENTATION_ONLY' && before.commitSha !== STATIC_TOOLCHAIN_RELEASE.baseSha) return;
   if (scope.status !== 'STATIC_TOOLCHAIN_ONLY' || before.commitSha !== STATIC_TOOLCHAIN_RELEASE.baseSha
     || before.deploymentId !== STATIC_TOOLCHAIN_RELEASE.baselineDeploymentId
@@ -116,7 +153,9 @@ export function verifyPresentationScope(baseSha, candidateSha) {
   catch { throw new Error('marketing_deployed_commit_not_ancestor'); }
   const changes = parseRawChanges(git('diff', '--no-ext-diff', '--no-renames', '--no-abbrev', '--raw', '-z', baseSha, candidateSha, '--'));
   const readBlob = (side, name) => git('show', `${side === 'base' ? baseSha : candidateSha}:${name}`);
-  const classified = baseSha === STATIC_TOOLCHAIN_RELEASE.baseSha
+  const classified = baseSha === LIGHTHOUSE_RELEASE.baseSha
+    ? classifyLighthouseChanges(changes, readBlob)
+    : baseSha === STATIC_TOOLCHAIN_RELEASE.baseSha
     ? classifyStaticToolchainChanges(changes, (side, name) => hash(readBlob(side, name)))
     : classifyPresentationChanges(changes, readBlob);
   return { schemaVersion: 1, baseSha, candidateSha, ...classified };

@@ -5,9 +5,9 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { classifyPresentationChanges, classifyStaticToolchainChanges, parseRawChanges, STATIC_TOOLCHAIN_RELEASE,
+import { classifyLighthouseChanges, LIGHTHOUSE_RELEASE, classifyPresentationChanges, classifyStaticToolchainChanges, parseRawChanges, STATIC_TOOLCHAIN_RELEASE,
   verifyMarketingArtifact, verifyPresentationScope } from '../ci/marketing-presentation-scope.mjs';
-import { artifactDigest, assertCandidateBound, assertCleanBuildInputs, assertSnapshotUnchanged, canonicalMarketingProject,
+import { artifactDigest, assembleLighthousePresentation, assertCandidateBound, assertCleanBuildInputs, assertSnapshotUnchanged, canonicalMarketingProject,
   readPublicSurfaces, rollbackMarketing, verifyRestoredPublicSurfaces, verifyServedSignupBundle } from '../ci/marketing-presentation-deployment.mjs';
 import { verifyMarketingReleaseEvidence } from '../ci/marketing-presentation-evidence.mjs';
 
@@ -54,6 +54,29 @@ test('the Astro release binds the exact serving deployment and all output bytes'
     [scope, { ...current, commitSha: candidate }, inventory], [scope, current, { ...inventory, fileCount: 61 }],
     [scope, current, { ...inventory, sha256: expected.baselineArtifactSha256 }],
   ]) assert.throws(() => verifyMarketingArtifact(releaseScope, deployment, files), /marketing_qualified_artifact_mismatch/);
+});
+
+test('the Lighthouse presentation keeps the deployed signup journey and rejects the unassembled build', t => {
+  const expected = LIGHTHOUSE_RELEASE, scope = { status: 'LIGHTHOUSE_PRESENTATION_ONLY' };
+  const current = { commitSha: expected.baseSha, deploymentId: expected.baselineDeploymentId };
+  const inventory = { sha256: expected.artifactSha256, fileCount: expected.fileCount };
+  verifyMarketingArtifact(scope, current, inventory);
+  assert.deepEqual(expected.files, ['index.html', 'about/index.html', 'pricing/index.html', 'features/index.html',
+    'art/eddystone.svg', 'art/stormy-petrel.svg', '_astro/index.B6K0oU0y.css']);
+  for (const [kind, deployment, files] of [
+    [{ status: 'PRESENTATION_ONLY' }, current, inventory], [scope, { ...current, deploymentId: newId }, inventory],
+    [scope, { ...current, commitSha: candidate }, inventory], [scope, current, { ...inventory, fileCount: 64 }],
+    [scope, current, { ...inventory, sha256: expected.buildSha256 }],
+  ]) assert.throws(() => verifyMarketingArtifact(kind, deployment, files), /marketing_qualified_artifact_mismatch/);
+  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'marketing-unverified-'));
+  t.after(() => fs.rmSync(fixture, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(fixture, 'index.html'), 'unreviewed');
+  const output = path.join(fixture, 'output');
+  assert.throws(() => assembleLighthousePresentation(fixture, fixture, output), /marketing_lighthouse_build_mismatch/);
+  assert.equal(fs.existsSync(output), false);
+  const row = { name: 'web/wordmark-light.js', status: 'A', oldMode: '000000', newMode: '100644' };
+  assert.throws(() => classifyLighthouseChanges([row], () => 'other'), /marketing_lighthouse_inputs_changed/);
+  assert.throws(() => classifyLighthouseChanges([{ ...row, newMode: '120000' }], () => ''), /marketing_lighthouse_input_unapproved/);
 });
 
 test('actual deployed-to-main comparison admits only the reviewed presentation bytes', () => {

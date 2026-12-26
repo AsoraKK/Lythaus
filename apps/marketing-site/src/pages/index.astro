@@ -10,7 +10,7 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY ?? '';
 ---
 <BaseLayout
   title="For the living internet"
-  description="Human ideas. Conversations worth having. Lythaus is building a social platform for original perspectives, thoughtful discussion and meaningful contributions."
+  description="Lythaus is building a home for independent journalism, original creativity and conversations worth trusting. Join the waitlist."
   canonicalPath="/"
   absoluteTitle={true}
   homePage={true}
@@ -18,94 +18,153 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY ?? '';
   <section class="pitch-intro" id="top" aria-labelledby="pitch-wordmark">
     <div class="pitch-intro-inner">
       <OpeningWordmark />
-      <p class="pitch-intro-statement">Human ideas. Conversations worth having.</p>
+      <p class="pitch-intro-statement">A sanctuary for human intelligence.</p>
       <div class="pitch-intro-support">
         <div class="pitch-lede">
-          <p>For the living internet.</p>
-          <p>We’re building a social platform where people share original perspectives, discover thoughtful discussion, and earn recognition through meaningful contributions.</p>
+          <p>Independent journalism. Original creativity.</p>
+          <p>Conversations worth trusting.</p>
         </div>
         <a class="button primary" href="#waitlist">Join the waitlist</a>
       </div>
     </div>
   </section>
 
-  <section class="pitch-section pitch-platform" id="platform" aria-labelledby="platform-title">
-    <span id="problem"></span><span id="public-interest"></span>
-    <div class="pitch-platform-grid">
-      <div>
-        <h2 id="platform-title">Share your perspective.</h2>
-        <p class="pitch-lede">Your experience can give someone else a new way to see things.</p>
+  <div class="reading">
+    <section class="pitch-section pitch-platform" id="platform" aria-labelledby="platform-title">
+      <span id="problem"></span><span id="public-interest"></span>
+      <div class="pitch-platform-grid">
+        <figure class="lighthouse-plate">
+          <img src="/art/eddystone.svg" width="500" height="675" loading="lazy" decoding="async" alt="An engraved view of the Eddystone Lighthouse above breaking waves." />
+          <figcaption>Eddystone Lighthouse. <a href="https://commons.wikimedia.org/?curid=198954208"><cite>The Penny Magazine</cite>, 1832</a>.</figcaption>
+        </figure>
+        <div class="pitch-story-copy">
+          <h2 id="platform-title">A light to navigate by.</h2>
+          <p class="pitch-lede">We’re building Lythaus for people who want to know who made something, where it came from and why it matters.</p>
+          <p>Think of a reporter covering the harbour where she grew up. Her neighbours know the tides. A marine biologist can explain what’s changing. An artist might be the first to see it.</p>
+          <p>We want independent journalists to publish original work that others can cite, with sources readers can follow back to the evidence.</p>
+          <h3>The Fellowship</h3>
+          <p>We’re creating a way for professionals to earn recognition from peers in their own discipline. Fellows will be chosen through peer review, independently of subscriptions and rewards.</p>
+          <a class="reading-link" href="/about">Read about our mission</a>
+        </div>
       </div>
-      <div class="pitch-story-copy">
-        <p>Bring your experience, research, creative work and useful questions. Make room for thoughtful discussion, good sourcing and good-faith disagreement.</p>
-        <p>Lythaus is being built for people who want to contribute something of their own and learn from what others share.</p>
-      </div>
-    </div>
-  </section>
+    </section>
 
-  <section class="pitch-section pitch-discovery" id="discovery" aria-labelledby="discovery-title">
-    <div class="pitch-discovery-grid">
-      <div>
-        <h2 id="discovery-title">Find conversations worth joining.</h2>
-        <p class="pitch-lede">Different ways to explore, with choices you can understand.</p>
-        <p>We’re building around these feed choices. Availability will depend on the rollout.</p>
+    <section class="pitch-section pitch-discovery" id="discovery" aria-labelledby="discovery-title">
+      <div class="pitch-discovery-grid">
+        <div class="pitch-story-copy">
+          <h2 id="discovery-title">Find conversations worth joining.</h2>
+          <p class="pitch-lede">Three ways to read, each with a different purpose.</p>
+          <ul class="pitch-clean-list" aria-label="Planned feeds">
+            <li><strong>Discovery</strong> starts with your subjects, languages, regions, formats and exclusions. Among similar matches, earned reputation shapes the mix.</li>
+            <li><strong>Following</strong> shows posts from people you follow, newest first.</li>
+            <li><strong>Custom feeds</strong> follow your own rules.</li>
+          </ul>
+          <h3>Two ways to respond</h3>
+          <p>You might admire a photograph and feel sad about what it shows. Give the work a thumbs up or down. Choose a feeling separately to say how the story affected you.</p>
+          <a class="reading-link" href="/features">Explore planned features</a>
+        </div>
+        <article class="post-example" aria-labelledby="example-title">
+          <div class="post-heading">
+            <span>Illustrative post</span>
+            <span>Natural history</span>
+          </div>
+          <h3 id="example-title">A flash of yellow above the waves</h3>
+          <figure>
+            <img src="/art/stormy-petrel.svg" width="960" height="627" loading="lazy" decoding="async" alt="Two storm petrels above a swell, their yellow webbed feet visible against the water." />
+            <figcaption><cite>Stormy Petrel</cite>, Robert Havell after John James Audubon, 1835. <a href="https://commons.wikimedia.org/?curid=81558381">National Gallery of Art</a>.</figcaption>
+          </figure>
+          <div class="post-controls">
+            <fieldset>
+              <legend>Rate the work</legend>
+              <div class="post-options">
+                {['Like', 'Dislike'].map(choice => (
+                  <label>
+                    <input type="radio" class="sr-only" name="sample-rating" value={choice} />
+                    <span>
+                      <svg class:list={['thumb', { down: choice === 'Dislike' }]} viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">
+                        <path d="M3 10h4v11H3zM7 10l5-8c2 0 3 1 3 3l-1 4h5a2 2 0 0 1 2 2.5l-2 8a2 2 0 0 1-2 1.5H7z" />
+                      </svg>
+                      {choice}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>How did it make you feel?</legend>
+              <div class="post-options">
+                {['Moved', 'Angry', 'Sad', 'Happy', 'Surprised'].map(feeling => (
+                  <label>
+                    <input type="radio" class="sr-only" name="sample-feeling" value={feeling} />
+                    <span>{feeling}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <small>Try both responses. Your choices stay on this page.</small>
+          </div>
+        </article>
       </div>
-      <div>
-        <ul class="pitch-clean-list" aria-label="Feed choices">
-          <li><strong>Discovery:</strong> explore eligible public posts, newest first.</li>
-          <li><strong>Following:</strong> catch up with people you follow.</li>
-          <li><strong>Custom feeds:</strong> choose filters to focus on the conversations that interest you.</li>
-        </ul>
-        <p><a href="/features">Explore the features</a></p>
-      </div>
-    </div>
-  </section>
+    </section>
+  </div>
 
   <section class="pitch-section pitch-reputation pitch-section--compact" id="reputation" aria-labelledby="reputation-title">
     <span id="editorial"></span>
-    <h2 id="reputation-title">Build reputation through contribution.</h2>
     <div class="pitch-reputation-grid">
-      <div>
-        <p class="pitch-lede">Recognition should grow from what you contribute.</p>
-        <p>Our reputation model values constructive human-authored contributions, useful sources and accountable participation.</p>
+      <div class="pitch-story-copy">
+        <h2 id="reputation-title">Earn a reputation.</h2>
+        <p class="pitch-lede">A well-sourced story, a careful correction or a useful answer can make the conversation better.</p>
+        <p>We’re designing five reputation levels to recognise consistent contributions. Rewards are also in development. We’ll publish eligibility and availability as part of the rollout.</p>
+        <p>We won’t sell reach. Paid membership does not buy reputation, Fellowship or different moderation treatment.</p>
+        <a class="reading-link" href="/pricing">Compare Free, Premium and Black</a>
       </div>
-      <div class="pitch-reputation-copy">
-        <p>Rewards are part of that ambition. We’re developing ways to recognise sustained contributions; reward availability and eligibility will be explained as they roll out.</p>
-        <p>Paid membership does not buy reputation, Editorial recognition or different moderation treatment.</p>
-        <p><a href="/pricing">Free to join. Benefits from $5.</a></p>
-      </div>
+      <figure class="discovery-mix">
+        <figcaption>
+          <h3>How reputation shapes Discovery</h3>
+          Target share of posts seen across readers’ Discovery feeds, grouped by the author’s reputation level.
+        </figcaption>
+        <ol>
+          {[3, 7, 15, 25, 50].map((share, index) => (
+            <li>
+              <span>Level {index + 1}</span>
+              <span class="share-bar" aria-hidden="true" style={`--share: ${share * 2}%`}></span>
+              <strong>{share}%</strong>
+            </li>
+          ))}
+        </ol>
+        <small>The mix varies with eligible posts and your preferences. No individual post is guaranteed an audience.</small>
+      </figure>
     </div>
   </section>
 
-  <section class="pitch-section pitch-human-first" id="authorship" aria-labelledby="authorship-title">
-    <span id="human-first"></span><span id="accountability"></span><span id="why-lythaus"></span>
-    <h2 id="authorship-title">Understand how trust works.</h2>
-    <div class="pitch-story-copy pitch-story-copy--narrow">
-      <p>Authorship tells you how a contribution was made. Safety moderation addresses harmful content. Both matter, and they serve different purposes.</p>
-      <p>Our authorship policy uses simple labels:</p>
-    </div>
-    <dl class="pitch-authorship-list">
-      <div>
-        <dt>Human-authored</dt>
-        <dd>A person’s original contribution.</dd>
+  <div class="reading">
+    <section class="pitch-section pitch-human-first" id="authorship" aria-labelledby="authorship-title">
+      <span id="human-first"></span><span id="accountability"></span><span id="why-lythaus"></span>
+      <div class="pitch-platform-grid">
+        <div class="pitch-story-copy">
+          <h2 id="authorship-title">Know who made the work.</h2>
+          <p class="pitch-lede">Our authorship labels describe how a contribution was made. We treat fact-checking and harmful content as separate issues.</p>
+          <p>AI-generated content is not permitted for public publication. Spellcheck, grammar help, formatting and transcription of your own speech are allowed.</p>
+          <p>During alpha, authorised staff review appeals under our <a href="/terms">Terms</a>.</p>
+          <a class="reading-link" href="/guidelines">Read the Community Guidelines</a>
+        </div>
+        <dl class="pitch-authorship-list">
+          <div>
+            <dt>Human-authored</dt>
+            <dd>A person’s original contribution.</dd>
+          </div>
+          <div>
+            <dt>AI-assisted</dt>
+            <dd>Human-led text with disclosed, permitted AI assistance. The limit is 249 characters.</dd>
+          </div>
+          <div>
+            <dt>Under review</dt>
+            <dd>An authorship decision needs further review.</dd>
+          </div>
+        </dl>
       </div>
-      <div>
-        <dt>AI-assisted</dt>
-        <dd>Disclosed, human-led text with permitted AI assistance, limited to 249 characters.</dd>
-      </div>
-      <div>
-        <dt>Under review</dt>
-        <dd>An authorship decision needs further review.</dd>
-      </div>
-    </dl>
-    <div class="pitch-story-copy pitch-story-copy--narrow">
-      <p>AI-generated content is not permitted for public publication. Spellcheck, grammar help, formatting and transcription of your own speech are not penalised solely for their use.</p>
-      <p>We’re developing automated authorship signals to support trained human review. These signals do not establish whether content is safe or true.</p>
-      <p>During alpha, authorised staff review appeals under our <a href="/terms">Terms</a>. The planned trained-reviewer and adjudicator process is subject to rollout readiness; it is not an open community vote.</p>
-      <p>Your privacy comes first. Unauthorised scraping and harvesting of personal data are prohibited.</p>
-      <p><a href="/about">Read more about our principles</a></p>
-    </div>
-  </section>
+    </section>
+  </div>
 
   <section class="home-waitlist pitch-waitlist" id="waitlist" aria-labelledby="waitlist-title">
     <div class="home-waitlist-copy">

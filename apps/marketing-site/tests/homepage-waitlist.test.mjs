@@ -9,7 +9,8 @@ const layout = fs.readFileSync(path.join(root, 'src/layouts/BaseLayout.astro'), 
 const privacy = fs.readFileSync(path.join(root, 'src/pages/privacy/index.astro'), 'utf8');
 const styles = fs.readFileSync(path.join(root, 'src/styles/global.css'), 'utf8');
 const homePitchStyles = fs.readFileSync(path.join(root, 'src/styles/home-pitch.css'), 'utf8');
-const wordmark = fs.readFileSync(path.join(root, 'src/components/OpeningWordmark.astro'), 'utf8');
+const wordmark = fs.readFileSync(path.join(root, 'src/components/OpeningWordmark.astro'), 'utf8')
+  + fs.readFileSync(path.join(root, '../../web/wordmark-scene.svg'), 'utf8');
 const openingStyles = fs.readFileSync(path.join(root, 'src/styles/home-opening.css'), 'utf8');
 const openingScript = fs.readFileSync(path.join(root, 'src/scripts/home-opening.js'), 'utf8');
 const homePitchCompactStyles = fs.readFileSync(path.join(root, 'src/styles/home-pitch-compact.css'), 'utf8');
@@ -45,12 +46,13 @@ test('homepage public copy matches the living internet pitch and stays launch sa
   assert.doesNotMatch(visibleCopy, /lime|neon green|purple gradient|PlanetScale|Hyperdrive|Cloudflare|C2PA|stylometric|policy engine|appeal threshold|moderation weight/i);
   for (const phrase of [
     'For the living internet.',
-    'Human ideas. Conversations worth having.',
-    'We’re building a social platform',
-    'Share your perspective.',
+    'A sanctuary for human intelligence.',
+    'We’re building Lythaus',
+    'A light to navigate by.',
+    'The Fellowship',
     'Find conversations worth joining.',
-    'Build reputation through contribution.',
-    'Understand how trust works.',
+    'Earn a reputation.',
+    'Know who made the work.',
     'Human-authored',
     'AI-assisted',
     'AI-generated',
@@ -63,7 +65,7 @@ test('homepage public copy matches the living internet pitch and stays launch sa
   assert.doesNotMatch(homepage, /app\.lythaus\.co|Guest Preview|News Board/i);
   const retiredUserFacingNames = [String.fromCharCode(65, 115, 111, 114, 97), String.fromCharCode(65, 122, 117, 114, 101)];
   assert.doesNotMatch(visibleCopy, new RegExp(retiredUserFacingNames.join('|'), 'i'));
-  assert.equal((homepage.match(/For the living internet\./g) ?? []).length, 2);
+  assert.equal((homepage.match(/For the living internet\./g) ?? []).length, 1);
   assert.match(styles, /--accent: var\(--ds-accent\)/);
 });
 
@@ -76,11 +78,24 @@ test('homepage story sections keep their descriptive headings and anchors withou
   assert.doesNotMatch(homepage, /story-section|story-section--tint/);
 });
 
-test('homepage story content is direct and withholds the product preview until the product is ready', () => {
+test('homepage describes the planned feeds and limits its example to local controls', () => {
   assert.match(homepage, /class="pitch-intro"/);
   assert.match(homepage, /class="pitch-section pitch-platform"/);
-  assert.match(homepage, /Discovery:<\/strong> explore eligible public posts, newest first\./);
+  assert.match(homepage, /Discovery<\/strong> starts with your subjects, languages, regions, formats and exclusions/);
+  assert.match(homepage, /Among similar matches, earned reputation shapes the mix/);
+  assert.match(homepage, /Following<\/strong> shows posts from people you follow, newest first\./);
+  assert.match(homepage, /Custom feeds<\/strong> follow your own rules\./);
+  assert.match(homepage, /Target share of posts seen across readers’ Discovery feeds/);
+  assert.match(homepage, /No individual post is guaranteed an audience/);
+  assert.match(homepage, /We won’t sell reach/);
   assert.match(homepage, /Paid membership does not buy reputation/);
+  const example = homepage.match(/<article class="post-example"[\s\S]*?<\/article>/)[0];
+  assert.match(example, /Illustrative post/);
+  assert.match(example, /Your choices stay on this page/);
+  assert.match(example, /name="sample-rating"/);
+  assert.match(example, /name="sample-feeling"/);
+  assert.doesNotMatch(example, /<form|<script|\sform=|\son\w+=/);
+  assert.equal((homepage.match(/<form\b/g) ?? []).length, 1);
   assert.doesNotMatch(homepage, /Experience Lythaus|Preview how Lythaus works|pitch-preview-shell|data-preview/);
   assert.doesNotMatch(homepage, /href="https?:\/\/app\.lythaus\.co/);
 });
@@ -111,14 +126,14 @@ test('shared layout provides an accessible mobile navigation fallback', () => {
 });
 
 test('homepage hero has a single named heading and decorative vector lighting', () => {
-  assert.match(homepage, /<div class="pitch-lede">\s*<p>For the living internet\.<\/p>\s*<p>We’re building a social platform/);
+  assert.match(homepage, /<div class="pitch-lede">\s*<p>Independent journalism\. Original creativity\.<\/p>\s*<p>Conversations worth trusting\.<\/p>/);
   assert.equal((wordmark.match(/<h1\b/g) ?? []).length, 1);
   assert.match(wordmark, /aria-label="Lythaus"/);
   assert.match(wordmark, /<svg[^>]*aria-hidden="true"[^>]*focusable="false"/);
   assert.match(homepage, /<OpeningWordmark \/>/);
   assert.doesNotMatch(wordmark + openingScript, /pitch-letter|letter-index|letter-delay/);
   assert.doesNotMatch(homePitchStyles + openingStyles, /pitchSweep|pitch-presence|pitch-beam/);
-  assert.ok(homepage.includes('We’re building a social platform where people share original perspectives, discover thoughtful discussion, and earn recognition through meaningful contributions.'));
+  assert.ok(homepage.includes('We want independent journalists to publish original work that others can cite'));
   assert.doesNotMatch(homepage, /hero-card--signal|label-card|signal-mark/);
 });
 

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { STATIC_TOOLCHAIN_RELEASE, verifyMarketingArtifact, verifyPresentationScope } from './marketing-presentation-scope.mjs';
+import { LIGHTHOUSE_RELEASE, STATIC_TOOLCHAIN_RELEASE, verifyMarketingArtifact, verifyPresentationScope } from './marketing-presentation-scope.mjs';
 
 const ACCOUNT = 'e5b7ae46e04698f507b7e4b3d4ef1af0';
 const PROJECT = 'lythaus-marketing';
@@ -55,13 +55,29 @@ export function artifactDigest(root) {
   return { sha256: digest(encode(files)), fileCount: files.length };
 }
 
+export function assembleLighthousePresentation(baseline, candidate, output) {
+  if (artifactDigest(baseline).sha256 !== LIGHTHOUSE_RELEASE.baselineArtifactSha256
+    || artifactDigest(candidate).sha256 !== LIGHTHOUSE_RELEASE.buildSha256)
+    throw new Error('marketing_lighthouse_build_mismatch');
+  fs.mkdirSync(output);
+  fs.cpSync(baseline, output, { recursive: true });
+  for (const name of LIGHTHOUSE_RELEASE.files) {
+    const target = path.join(output, name);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(path.join(candidate, name), target);
+  }
+  if (artifactDigest(output).sha256 !== LIGHTHOUSE_RELEASE.artifactSha256)
+    throw new Error('marketing_qualified_artifact_mismatch');
+}
+
 export function assertCleanBuildInputs(cwd = process.cwd()) {
   try {
     execFileSync('git', ['diff', '--quiet', 'HEAD', '--'], { cwd });
     execFileSync('git', ['diff', '--cached', '--quiet', 'HEAD', '--'], { cwd });
   } catch { throw new Error('marketing_tracked_build_input_modified'); }
   const paths = ['apps/marketing-site', 'design', 'assets/brand', 'assets/fonts', 'tools/marketing',
-    'packages/contracts/src', '.env', '.env.local', '.env.production', '.env.production.local', '.npmrc'];
+    'packages/contracts/src', 'web/wordmark-light.js', 'web/wordmark-scene.svg',
+    '.env', '.env.local', '.env.production', '.env.production.local', '.npmrc'];
   const untracked = execFileSync('git', ['ls-files', '--others', '-z', '--', ...paths], { cwd, maxBuffer: 8 * 1024 * 1024 })
     .toString('utf8').split('\0').filter(Boolean)
     .filter(file => !/^apps\/marketing-site\/(?:node_modules|dist|\.astro)\//.test(file));
@@ -272,6 +288,12 @@ async function main() {
     assertCleanBuildInputs();
     const before = read('before'), scope = verifyPresentationScope(before.commitSha, releaseSha);
     write('scope', { ...scope, baselineDeploymentId: before.deploymentId });
+  } else if (operation === 'assemble') {
+    const before = read('before'), scope = read('scope');
+    if (scope.status !== 'LIGHTHOUSE_PRESENTATION_ONLY' || scope.candidateSha !== releaseSha
+      || before.commitSha !== LIGHTHOUSE_RELEASE.baseSha || before.deploymentId !== LIGHTHOUSE_RELEASE.baselineDeploymentId)
+      throw new Error('marketing_scope_binding_invalid');
+    assembleLighthousePresentation(process.argv[3], process.argv[4], artifact);
   } else if (operation === 'artifact') {
     assertCleanBuildInputs();
     const before = read('before'), scope = read('scope');
@@ -297,7 +319,7 @@ async function main() {
       || candidate.deploymentUrl !== process.env.MARKETING_DEPLOYMENT_URL) throw new Error('marketing_candidate_binding_invalid');
     write('candidate', candidate);
   } else if (operation === 'verify-served') {
-    if (read('scope').status === 'STATIC_TOOLCHAIN_ONLY') {
+    if (['STATIC_TOOLCHAIN_ONLY', 'LIGHTHOUSE_PRESENTATION_ONLY'].includes(read('scope').status)) {
       const before = read('before'), candidate = read('candidate');
       await verifyServedSignupBundle(candidate, artifact, {
         assertCurrent: async () => assertCandidateBound(before, candidate, await readCanonical({ token, account }), releaseSha),

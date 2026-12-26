@@ -52,6 +52,10 @@ after(async () => {
   if (server) await new Promise((resolve) => server.close(resolve));
 });
 
+// Use the local build even when a production site key is embedded in the HTML.
+// Neither Turnstile nor the live API is needed for these rendering checks.
+const localOnly = context => context.route('https://**', route => route.abort());
+
 async function frame(page, time) {
   await page.waitForFunction(() => document.documentElement.dataset.opening === 'playing');
   await page.evaluate((currentTime) => {
@@ -86,8 +90,8 @@ async function finished(page) {
   assert.equal(state.overflow, false, 'No horizontal overflow');
 }
 
-async function openingPixels(page) {
-  const box = await page.locator('.pitch-wordmark').boundingBox();
+async function openingPixels(page, selector = '.pitch-wordmark') {
+  const box = await page.locator(selector).boundingBox();
   const png = await page.screenshot({ clip: box });
   const { data, info } = await sharp(png).removeAlpha().raw().toBuffer({ resolveWithObject: true });
   let left = 0;
@@ -108,6 +112,59 @@ async function openingPixels(page) {
 }
 
 for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })) {
+  test(`${engineName} app opening repeats only while loading and yields immediately to Flutter`, async () => {
+    const browser = await engine.launch();
+    try {
+      const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+      await localOnly(page.context());
+      const errors = [];
+      page.on('pageerror', error => errors.push(error.message));
+      await page.route('**/__startup/{flutter_bootstrap,release-update}.js', route =>
+        route.fulfill({ contentType: 'text/javascript', body: '' }));
+      const logo = page.locator('.startup-wordmark');
+      // The existing app embeds its own scene. The shared scene uses the same
+      // wordmark slot and timeline when the app is released independently.
+      const scene = logo.locator(':scope > :is(.startup-wordmark-scene, .wordmark-scene)');
+      const start = async () => {
+        await page.goto(origin + '/__startup/');
+        await scene.waitFor({ state: 'visible', timeout: 5000 });
+      };
+      const sample = async time => {
+        await scene.evaluate((element, currentTime) => {
+          for (const animation of element.getAnimations({ subtree: true })) {
+            animation.pause();
+            animation.currentTime = currentTime;
+          }
+        }, time);
+        return openingPixels(page, '.startup-wordmark');
+      };
+      await start();
+      const bounds = await logo.boundingBox();
+      const middle = await sample(660);
+      assert.ok(middle.left > 20 && middle.amber > 20, 'The light reaches the letters');
+      assert.equal(await page.getByRole('status').textContent(), 'Loading Lythaus');
+      const settled = await sample(1600);
+      assert.ok(settled.right > middle.right && settled.amber === 0, 'The whole wordmark stays visible between passes');
+      assert.ok((await sample(3660)).amber > 20, 'The beam returns during a long wait');
+      assert.deepEqual(await logo.boundingBox(), bounds);
+      await page.evaluate(() => window.lythausStartupReady());
+      assert.equal(await page.locator('#lythaus-startup').count(), 0, 'Flutter never waits for a paused beam');
+
+      await start();
+      await page.evaluate(() => window.lythausStartupFailed());
+      assert.ok(await page.getByRole('button', { name: 'Try again' }).isVisible());
+      await scene.waitFor({ state: 'hidden', timeout: 3000 });
+      await start();
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await scene.waitFor({ state: 'hidden', timeout: 3000 });
+      await page.reload();
+      assert.equal(await scene.isVisible(), false);
+      assert.equal(await logo.locator(':scope > .approved-brand-art').isVisible(), true);
+      assert.deepEqual(await logo.boundingBox(), bounds);
+      assert.deepEqual(errors, []);
+    } finally { await browser.close(); }
+  });
+
   test(engineName + ' homepage opening', { timeout: 120000 }, async (t) => {
     const launchOptions = engineName === 'chromium' && process.env.CHROMIUM_PATH
       ? { executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] }
@@ -115,8 +172,7 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
     const browser = await engine.launch(launchOptions);
     const open = async (options = {}, setup) => {
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, ...options });
-      // Font delivery is tested separately; optical geometry must also work offline.
-      await context.route(/https:\/\/fonts\.(googleapis|gstatic)\.com\//, (route) => route.abort());
+      await localOnly(context);
       const page = await context.newPage();
       const errors = [];
       page.on('pageerror', (error) => errors.push(error.message));
@@ -177,6 +233,41 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
           } finally { await context.close(); }
         });
       }
+
+      await t.test('credited plates and independent example controls work without scripts', async () => {
+        const { context, page, errors } = await open({
+          viewport: { width: 320, height: 720 },
+          javaScriptEnabled: false,
+        });
+        try {
+          const requests = [];
+          page.on('request', request => {
+            if (request.method() !== 'GET' || request.url().includes('/api/')) requests.push(request.url());
+          });
+          const plates = page.locator('.reading figure img');
+          assert.equal(await plates.count(), 2);
+          for (const image of await plates.all()) {
+            await image.scrollIntoViewIfNeeded();
+            assert.ok(await image.evaluate(img => img.complete && img.naturalWidth > 0 && img.alt.length > 0));
+          }
+          assert.equal(await page.locator('.reading figcaption a[href^="https://commons.wikimedia.org/"]').count(), 2);
+          const example = page.locator('.post-example');
+          assert.equal(await example.getByRole('radio').count(), 7);
+          assert.ok(await example.locator('input').evaluateAll(inputs => inputs.every(input => input.form === null)));
+          await example.getByText('Like', { exact: true }).click();
+          await example.getByText('Moved', { exact: true }).click();
+          const selected = () => example.locator('input:checked').evaluateAll(inputs => inputs.map(input => input.value));
+          assert.deepEqual(await selected(), ['Like', 'Moved']);
+          await example.getByRole('radio', { name: 'Moved', exact: true }).press('ArrowRight');
+          assert.deepEqual(await selected(), ['Like', 'Angry']);
+          await example.getByText('Dislike', { exact: true }).click();
+          assert.deepEqual(await selected(), ['Dislike', 'Angry']);
+          assert.deepEqual(await page.locator('.discovery-mix li strong').allTextContents(), ['3%', '7%', '15%', '25%', '50%']);
+          assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+          assert.deepEqual(requests, []);
+          assert.deepEqual(errors, []);
+        } finally { await context.close(); }
+      });
 
       for (const [name, options, setup] of [
         ['no JavaScript', { javaScriptEnabled: false }],
@@ -273,6 +364,7 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
         } finally { await context.close(); }
         const anchor = await browser.newContext();
         try {
+          await localOnly(anchor);
           const page = await anchor.newPage();
           await page.goto(origin + '/#problem', { waitUntil: 'domcontentloaded' });
           await finished(page);
@@ -483,6 +575,7 @@ test('marketing brand assets render responsively with correct theme and MIME', {
     args: ['--no-sandbox'],
   } : {});
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await localOnly(context);
   const page = await context.newPage();
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));
@@ -615,7 +708,7 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
         ['no-javascript-masks-or-filters', false, true],
       ]) {
         const context = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce', javaScriptEnabled });
-        await context.route(/https:\/\/fonts\.(googleapis|gstatic)\.com\//, route => route.abort());
+        await localOnly(context);
         await context.route('**/__startup/flutter_bootstrap.js', route => route.fulfill({ contentType: 'text/javascript', body: '' }));
         await context.route('**/__startup/release-update.js', route => route.fulfill({ contentType: 'text/javascript', body: '' }));
         const page = await context.newPage();
@@ -717,6 +810,7 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
   test(`${engineName} four-colour supporting pages and form states`, { timeout: 90000 }, async () => {
     const browser = await engine.launch();
     const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    await localOnly(context);
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
