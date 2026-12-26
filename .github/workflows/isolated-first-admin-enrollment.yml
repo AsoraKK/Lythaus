@@ -75,7 +75,7 @@ jobs:
         run: bash scripts/ci/build-isolated-enrollment-module.sh
       - name: Retain the exact module for the protected runner
         if: inputs.operation == 'stage'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: isolated-enrollment-module-${{ github.run_id }}-1
           path: ${{ runner.temp }}/new-core-full-admin/control-worker.js
@@ -134,7 +134,7 @@ jobs:
         run: node scripts/ci/isolated-enrollment-stage.mjs stage "$RUNNER_TEMP/new-core-full-admin/control-worker.js" "$RUNNER_TEMP/isolated-enrollment-stage.json"
       - name: Retain verified isolated stage receipt
         if: inputs.operation == 'stage'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: isolated-enrollment-stage-${{ github.run_id }}-1
           path: ${{ runner.temp }}/isolated-enrollment-stage.json
