@@ -252,7 +252,7 @@ void main() {
       await tester.tap(find.text('About News Board'));
       await tester.pumpAndSettle();
       expect(
-        find.text('Editorial coverage from earned, revocable contributors.'),
+        find.text('Selected reporting from members of The Fellowship.'),
         findsOneWidget,
       );
     });

@@ -9,6 +9,7 @@ import Users from './pages/Users.jsx';
 import AccountSupport from './pages/AccountSupport.jsx';
 import Waitlist from './pages/Waitlist.jsx';
 import Accounts from './pages/Accounts.jsx';
+import Companies from './pages/Companies.jsx';
 import ProductionAuthAcceptance from './pages/ProductionAuthAcceptance.jsx';
 import AdminAccessGate from './components/AdminAccessGate.jsx';
 import AuthenticityBeta from './pages/AuthenticityBeta.jsx';
@@ -36,6 +37,7 @@ export function ControlPanelRoutes() {
   return <Routes>
     <Route path="/" element={<Dashboard />} />
     <Route path="/flags" element={<Flags />} />
+    {import.meta.env.VITE_COMPANY_ACCOUNTS_ENABLED === 'true' && <Route path="/companies" element={<Companies />} />}
     <Route path="/appeals" element={<Appeals />} />
     <Route path="/accounts" element={<Accounts />}>
       <Route index element={<AccountSupport inWorkspace />} />

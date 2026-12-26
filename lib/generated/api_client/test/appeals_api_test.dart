@@ -75,6 +75,13 @@ void main() {
       // TODO
     });
 
+    // List my recent decisions eligible for appeal and community outcomes
+    //
+    //Future<CommunityAppealsMine200Response> communityAppealsMine() async
+    test('test communityAppealsMine', () async {
+      // TODO
+    });
+
     // List private eligible community reviews
     //
     // Random case ordering; no selected panel, live counts, voter identities or restricted evidence. Requires approved configuration and a verified eligible account. No suitable cases returns no_case_available.

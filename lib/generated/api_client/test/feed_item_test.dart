@@ -52,5 +52,30 @@ void main() {
       // TODO
     });
 
+    // String languageCode
+    test('to test the property `languageCode`', () async {
+      // TODO
+    });
+
+    // String format
+    test('to test the property `format`', () async {
+      // TODO
+    });
+
+    // String matchedInterest
+    test('to test the property `matchedInterest`', () async {
+      // TODO
+    });
+
+    // String impressionReceipt
+    test('to test the property `impressionReceipt`', () async {
+      // TODO
+    });
+
+    // String developingTopic
+    test('to test the property `developingTopic`', () async {
+      // TODO
+    });
+
   });
 }

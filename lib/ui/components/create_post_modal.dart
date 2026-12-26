@@ -211,7 +211,7 @@ class _CreatePostModalState extends ConsumerState<CreatePostModal> {
                 contentPadding: EdgeInsets.zero,
                 title: const Text('This is News'),
                 subtitle: const Text(
-                  'Only Editorial Contributors can mark as news',
+                  'Only approved Fellows can mark a report as news.',
                 ),
                 value: isNews,
                 onChanged: !canEdit

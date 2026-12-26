@@ -1,4 +1,5 @@
 import type { DatabaseClient } from '@lythaus/db';
+import { allowOffer } from './offer-visibility.ts';
 import { commentParentVisibilitySql, commentPostVisibilitySql } from '../../../packages/db/src/comment-visibility.ts';
 
 export type FeedbackTarget = { type: 'post' | 'comment'; id: string };
@@ -66,10 +67,11 @@ export function feedbackInput(channel: string, value: unknown): { channel: Feedb
   return { channel, value: value as FeedbackValue | null };
 }
 
-async function visibleTarget(client: DatabaseClient, target: FeedbackTarget, actor: string | null): Promise<string> {
+async function visibleTarget(client: DatabaseClient, target: FeedbackTarget, actor: string | null, companies = false): Promise<string> {
+  const offer = "(post.author_id = $2 OR " + allowOffer('$2', companies, 'post') + ")";
   const sql = target.type === 'post'
     ? `SELECT post.author_id FROM content.posts post
-       WHERE post.id = $1 AND ${commentPostVisibilitySql('$2')}
+       WHERE post.id = $1 AND ${commentPostVisibilitySql('$2')} AND ${offer}
          AND NOT EXISTS (SELECT 1 FROM social.mutes m WHERE m.muter_id = $2 AND m.muted_id = post.author_id)
        FOR SHARE OF post`
     : `SELECT comment.author_id FROM content.comments comment
@@ -77,7 +79,7 @@ async function visibleTarget(client: DatabaseClient, target: FeedbackTarget, act
        JOIN identity.users author ON author.id = comment.author_id AND author.status = 'active' AND author.deleted_at IS NULL
        WHERE comment.id = $1 AND comment.deleted_at IS NULL AND comment.moderation_state = 'allowed'
          AND comment.declared_creation_mode IN ('human', 'ai_assisted')
-         AND ${commentPostVisibilitySql('$2')} AND ${commentParentVisibilitySql('$2')}
+         AND ${commentPostVisibilitySql('$2')} AND ${commentParentVisibilitySql('$2')} AND ${offer}
          AND NOT EXISTS (SELECT 1 FROM social.blocks b WHERE (b.blocker_id = $2 AND b.blocked_id = comment.author_id)
            OR (b.blocker_id = comment.author_id AND b.blocked_id = $2))
          AND NOT EXISTS (SELECT 1 FROM social.mutes m WHERE m.muter_id = $2 AND m.muted_id = comment.author_id)
@@ -124,20 +126,21 @@ async function summary(client: DatabaseClient, target: FeedbackTarget, actor: st
   return output;
 }
 
-export async function readFeedback(client: DatabaseClient, target: FeedbackTarget, actor: string | null): Promise<FeedbackSummary> {
-  await visibleTarget(client, target, actor);
+export async function readFeedback(client: DatabaseClient, target: FeedbackTarget, actor: string | null, companies = false): Promise<FeedbackSummary> {
+  await visibleTarget(client, target, actor, companies);
   return summary(client, target, actor);
 }
 
 export async function changeFeedback(client: DatabaseClient, input: {
   target: FeedbackTarget; actor: string; channel: FeedbackChannel; value: FeedbackValue | null; id: string;
+  companies?: boolean;
   audit: (changed: boolean) => Promise<void>;
 }): Promise<{ changed: boolean; summary: FeedbackSummary }> {
   const { target, actor, channel, value, id } = input;
   feedbackInput(channel, value);
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`feedback:${actor.toLowerCase()}:${target.type}:${target.id.toLowerCase()}:${channel}`]);
   await lockFeedbackVisibility(client, target, actor);
-  const author = await visibleTarget(client, target, actor);
+  const author = await visibleTarget(client, target, actor, input.companies);
   if (author === actor.toLowerCase()) throw new Error('self_reaction_not_allowed');
   const column = target.type === 'post' ? 'post_id' : 'comment_id';
   const existing = await client.query<{ value: FeedbackValue }>(

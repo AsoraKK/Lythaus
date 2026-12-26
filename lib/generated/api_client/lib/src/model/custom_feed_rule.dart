@@ -3,16 +3,18 @@
 //
 
 // ignore_for_file: unused_element
+import 'package:lythaus_api_client/src/model/custom_feed_filters.dart';
 import 'package:built_value/built_value.dart';
 import 'package:built_value/serializer.dart';
 
 part 'custom_feed_rule.g.dart';
 
-/// CustomFeedRule
+/// A filters rule must be the only rule in the feed. Topic and region can be combined.
 ///
 /// Properties:
 /// * [topic]
 /// * [regionCode]
+/// * [filters]
 @BuiltValue()
 abstract class CustomFeedRule implements Built<CustomFeedRule, CustomFeedRuleBuilder> {
   @BuiltValueField(wireName: r'topic')
@@ -20,6 +22,9 @@ abstract class CustomFeedRule implements Built<CustomFeedRule, CustomFeedRuleBui
 
   @BuiltValueField(wireName: r'regionCode')
   String? get regionCode;
+
+  @BuiltValueField(wireName: r'filters')
+  CustomFeedFilters? get filters;
 
   CustomFeedRule._();
 
@@ -58,6 +63,13 @@ class _$CustomFeedRuleSerializer implements PrimitiveSerializer<CustomFeedRule> 
         specifiedType: const FullType(String),
       );
     }
+    if (object.filters != null) {
+      yield r'filters';
+      yield serializers.serialize(
+        object.filters,
+        specifiedType: const FullType(CustomFeedFilters),
+      );
+    }
   }
 
   @override
@@ -94,6 +106,13 @@ class _$CustomFeedRuleSerializer implements PrimitiveSerializer<CustomFeedRule> 
             specifiedType: const FullType(String),
           ) as String;
           result.regionCode = valueDes;
+          break;
+        case r'filters':
+          final valueDes = serializers.deserialize(
+            value,
+            specifiedType: const FullType(CustomFeedFilters),
+          ) as CustomFeedFilters;
+          result.filters.replace(valueDes);
           break;
         default:
           unhandled.add(key);

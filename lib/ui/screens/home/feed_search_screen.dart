@@ -1,6 +1,7 @@
 // ignore_for_file: public_member_api_docs
 
 import 'dart:async';
+import 'package:lythaus/features/feed/application/discovery_settings.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -65,6 +66,7 @@ class _FeedSearchScreenState extends ConsumerState<FeedSearchScreen> {
   ).toString();
 
   void _search(String value) {
+    unawaited(ref.read(discoverySettingsProvider.notifier).record(value));
     setState(() {
       query = value.trim();
       _loadingMoreKey = null;
@@ -153,7 +155,9 @@ class _FeedSearchScreenState extends ConsumerState<FeedSearchScreen> {
                   TextField(
                     controller: controller,
                     decoration: InputDecoration(
-                      labelText: 'Search tags',
+                      labelText: discoverySyncEnabled
+                          ? 'Search posts, topics and people'
+                          : 'Search tags',
                       prefixIcon: const Icon(Icons.search),
                       border: const OutlineInputBorder(),
                       suffixIcon: controller.text.isNotEmpty
@@ -191,7 +195,9 @@ class _FeedSearchScreenState extends ConsumerState<FeedSearchScreen> {
                   child: Padding(
                     padding: const EdgeInsets.all(Spacing.lg),
                     child: Text(
-                      'Find posts by tag across your feeds. Results are shown in newest-first order.',
+                      discoverySyncEnabled
+                          ? 'Search public posts by words, topic, #tag or @handle.'
+                          : 'Find posts by tag across your feeds. Results are shown in newest-first order.',
                       style: Theme.of(context).textTheme.bodyLarge,
                     ),
                   ),

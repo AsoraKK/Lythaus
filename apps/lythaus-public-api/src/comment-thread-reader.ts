@@ -1,4 +1,5 @@
 import { commentConversationRootSql, commentParentVisibilitySql, commentPostVisibilitySql } from '../../../packages/db/src/comment-visibility.ts';
+import { allowOffer } from './offer-visibility.ts';
 import { FEED_AUTHOR_FIELDS, FEED_AUTHOR_JOINS } from './feed-author-projection.ts';
 import { commentPublicLabel, requireFeedPostId } from './feed-runtime-policy.ts';
 
@@ -109,6 +110,7 @@ export async function readCommentThread(input: {
   postId: string;
   viewerId: string | null;
   query: ThreadQuery;
+  companies?: boolean;
 }): Promise<Record<string, unknown>> {
   const postId = requireFeedPostId(input.postId);
   const params = new URL(input.request.url).searchParams;
@@ -143,7 +145,9 @@ export async function readCommentThread(input: {
   if ((rawIds !== null && (rawIds.length > 3699 || !conversationId || !revalidateIds?.length
       || revalidateIds.length > 100 || revalidateIds.some(id => !uuid.test(id))))
       || (revalidationOnly && (!revalidateIds || rawCursor !== null || targetId !== null))) throw new Error('invalid_pagination');
-  const postAccess = await input.query(postAccessQuery, [postId, input.viewerId]);
+  const accessSql = postAccessQuery +
+    ` AND (post.author_id = $2 OR ${allowOffer('$2', input.companies === true, 'post')})`;
+  const postAccess = await input.query(accessSql, [postId, input.viewerId]);
   if (!postAccess.rows[0]) throw new Error('post_not_found');
   if (conversationId) {
     const access = await input.query(conversationAccessQuery, [postId, input.viewerId, conversationId]);

@@ -18,6 +18,7 @@ FeedItem mapPostToFeedItem(
     contentType: hasMedia ? ContentType.image : ContentType.text,
     title: post.title ?? '',
     body: post.text,
+    discovery: post.discovery,
     viewerReaction: post.viewerReaction,
     isPublication: post.isPublication,
     backingPostId: post.backingPostId,

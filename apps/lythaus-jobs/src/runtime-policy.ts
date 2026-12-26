@@ -434,6 +434,10 @@ export function buildPrivacyDataPassport(input: {
   comments: unknown[];
   follows: unknown[];
   reactions: unknown[];
+  company?: unknown;
+  promotions?: unknown[];
+  discovery?: unknown;
+  discoveryViews?: unknown[];
   blocks: unknown[];
   mutes: unknown[];
   bookmarks: unknown[];
@@ -474,6 +478,8 @@ export function buildPrivacyDataPassport(input: {
     comments: input.comments,
     follows: input.follows,
     reactions: input.reactions,
+    ...(input.promotions !== undefined ? { company: input.company ?? null, promotions: input.promotions } : {}),
+    ...(input.discoveryViews !== undefined ? { discovery: input.discovery ?? null, discoveryViews: input.discoveryViews } : {}),
     blocks: input.blocks,
     mutes: input.mutes,
     bookmarks: input.bookmarks,

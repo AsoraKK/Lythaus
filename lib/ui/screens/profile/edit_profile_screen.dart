@@ -4,6 +4,7 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:lythaus/features/feed/presentation/discovery_settings_screen.dart';
 import 'package:lythaus/ui/components/reading_pane.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -196,6 +197,14 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                       : const Icon(Icons.save_outlined),
                   label: const Text('Save profile'),
                 ),
+                if (widget.onboarding)
+                  OutlinedButton.icon(
+                    onPressed: _saving
+                        ? null
+                        : () => openDiscoverySettings(context),
+                    icon: const Icon(Icons.tune_rounded),
+                    label: const Text('Personalise Discovery'),
+                  ),
                 if (widget.onboarding)
                   TextButton(
                     onPressed: _saving ? null : _leave,

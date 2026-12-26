@@ -1,6 +1,8 @@
 // ignore_for_file: public_member_api_docs
 
 import 'package:flutter/foundation.dart';
+import 'package:lythaus/features/feed/presentation/discovery_settings_screen.dart';
+import 'package:lythaus/features/fellowship/fellowship_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lythaus/core/routing/auth_return_location.dart';
@@ -66,7 +68,7 @@ String? resolveAppRedirect({
   final explicitReturn = requestedUri?.queryParameters['returnTo'];
   final returnTo = safeAuthReturn(explicitReturn);
 
-  if (isOnInvite) {
+  if (isOnInvite || matchedLocation.startsWith('/reports/')) {
     return null;
   }
   if (isOnLogin && explicitReturn != null && user == null) return null;
@@ -209,6 +211,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             path: 'notifications',
             builder: (context, state) => const NotificationsScreen(),
           ),
+          GoRoute(
+            path: 'reports/:id',
+            builder: (context, state) =>
+                FellowshipReportScreen(reportId: state.pathParameters['id']!),
+          ),
           // Post detail
           GoRoute(
             name: AppRoutes.post,
@@ -247,6 +254,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             builder: (context, state) =>
                 const ReadingPane(child: SettingsScreen()),
             routes: [
+              GoRoute(
+                path: 'discovery',
+                builder: (context, state) => const DiscoverySettingsScreen(),
+              ),
               GoRoute(
                 path: 'privacy',
                 builder: (context, state) => const PrivacySettingsScreen(),

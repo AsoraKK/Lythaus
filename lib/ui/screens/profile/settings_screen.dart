@@ -1,6 +1,9 @@
 // ignore_for_file: public_member_api_docs
 
 import 'package:dio/dio.dart';
+import 'package:lythaus/features/feed/application/discovery_settings.dart';
+import 'package:lythaus/features/feed/presentation/company_screen.dart';
+import 'package:lythaus/features/feed/presentation/discovery_settings_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:lythaus/ui/components/reading_pane.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -205,6 +208,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ],
               const Divider(height: Spacing.xl),
               const PresentationPreferencesSection(),
+              ListTile(
+                leading: const Icon(Icons.tune_rounded),
+                trailing: const Icon(Icons.chevron_right),
+                title: const Text('Personalise Discovery'),
+                onTap: () => openDiscoverySettings(context),
+              ),
               const Divider(height: Spacing.xl),
               Semantics(
                 container: true,
@@ -214,6 +223,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
               ),
+              if (companyAccountsEnabled &&
+                  currentUser != null &&
+                  !currentUser.isTemporary)
+                ListTile(
+                  leading: const Icon(Icons.business_outlined),
+                  trailing: const Icon(Icons.chevron_right),
+                  title: const Text('Company account'),
+                  onTap: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const CompanyScreen(),
+                    ),
+                  ),
+                ),
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Trust Passport visibility'),

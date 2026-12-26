@@ -79,7 +79,7 @@ void main() {
 
       expect(find.text('How should posts be sorted?'), findsOneWidget);
       // Sorting options render as _SortingOptionTile with labels
-      expect(find.text('Hot'), findsOneWidget);
+      expect(find.text('Hot'), findsNothing);
       expect(find.text('Newest'), findsOneWidget);
       expect(find.text('Most relevant'), findsOneWidget);
     });

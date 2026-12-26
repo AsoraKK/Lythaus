@@ -1,5 +1,8 @@
 // ignore_for_file: public_member_api_docs
 
+import 'package:lythaus/features/feed/domain/models.dart'
+    show DiscoveryMetadata;
+
 enum FeedType { discover, news, custom, moderation }
 
 enum ContentType { text, image, video, mixed }
@@ -92,6 +95,7 @@ class FeedModel {
 }
 
 class FeedItem {
+  final DiscoveryMetadata? discovery;
   final String id;
   final String feedId;
   final String author;
@@ -127,6 +131,7 @@ class FeedItem {
     required this.contentType,
     required this.title,
     required this.body,
+    this.discovery,
     this.viewerReaction,
     this.isPublication = false,
     this.backingPostId,

@@ -24,6 +24,8 @@ tags:
     description: Private, non-enforcing image evidence and review.
   - name: AuthenticityPrivateAlpha
     description: Private text/image alpha combining Safety, evidence, optional observation and bounded explanation.
+  - name: Fellowship
+    description: Field-specific professional review and accountable publication.
   - name: Feed
     description: Feed retrieval endpoints.
   - name: Health
@@ -931,6 +933,48 @@ paths:
     $ref: './product-integrity.yaml#/paths/~1custom-feeds~1{id}'
   /custom-feeds/{id}/items:
     $ref: './product-integrity.yaml#/paths/~1custom-feeds~1{id}~1items'
+  /feed/following:
+    $ref: './discovery.yaml#/paths/~1feed~1following'
+  /feed/developing:
+    $ref: './discovery.yaml#/paths/~1feed~1developing'
+  /feed/discovery-settings:
+    $ref: './discovery.yaml#/paths/~1feed~1discovery-settings'
+  /feed/impressions:
+    $ref: './discovery.yaml#/paths/~1feed~1impressions'
+  /company:
+    $ref: './discovery.yaml#/paths/~1company'
+  /company/promotions:
+    $ref: './discovery.yaml#/paths/~1company~1promotions'
+  /admin/companies:
+    $ref: './discovery.yaml#/paths/~1admin~1companies'
+  /appeals/mine:
+    $ref: './community-review-additions.yaml#/paths/~1appeals~1mine'
+  /admin/moderation/cases/{caseId}/report-context:
+    $ref: './community-review-additions.yaml#/paths/~1admin~1moderation~1cases~1{caseId}~1report-context'
+  /admin/moderation/cases/{caseId}/reviewed-reports:
+    $ref: './community-review-additions.yaml#/paths/~1admin~1moderation~1cases~1{caseId}~1reviewed-reports'
+  /fellowship/me:
+    $ref: './fellowship.yaml#/paths/~1fellowship~1me'
+  /fellowship/me/reports/{id}:
+    $ref: './fellowship.yaml#/paths/~1fellowship~1me~1reports~1{id}'
+  /fellowship/applications:
+    $ref: './fellowship.yaml#/paths/~1fellowship~1applications'
+  /fellowship/applications/{id}/review:
+    $ref: './fellowship.yaml#/paths/~1fellowship~1applications~1{id}~1review'
+  /fellowship/applications/{id}/appeal:
+    $ref: './fellowship.yaml#/paths/~1fellowship~1applications~1{id}~1appeal'
+  /fellowship/reports:
+    $ref: './fellowship.yaml#/paths/~1fellowship~1reports'
+  /fellowship/reports/{id}/corrections:
+    $ref: './fellowship.yaml#/paths/~1fellowship~1reports~1{id}~1corrections'
+  /fellowship/reports/{id}:
+    $ref: './fellowship.yaml#/paths/~1fellowship~1reports~1{id}'
+  /rewards/me/year:
+    $ref: './fellowship.yaml#/paths/~1rewards~1me~1year'
+  /rewards/me/partner-links:
+    $ref: './fellowship.yaml#/paths/~1rewards~1me~1partner-links'
+  /rewards/me/benefits:
+    $ref: './fellowship.yaml#/paths/~1rewards~1me~1benefits'
   /feed/discover:
     $ref: './product-integrity.yaml#/paths/~1feed~1discover'
   /feed/news:

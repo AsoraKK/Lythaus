@@ -97,6 +97,8 @@ Class | Method | HTTP request | Description
 [*AdminApi*](doc/AdminApi.md) | [**adminMonthlyContextReview**](doc/AdminApi.md#adminmonthlycontextreview) | **POST** /admin/reputation/comments/{commentId}/context-review | Record a scoped contextual contribution review
 [*AdminApi*](doc/AdminApi.md) | [**adminOverview**](doc/AdminApi.md#adminoverview) | **GET** /admin/overview | Read bounded owner-only community aggregates
 [*AdminApi*](doc/AdminApi.md) | [**adminPrivacyRequestsList**](doc/AdminApi.md#adminprivacyrequestslist) | **GET** /admin/privacy/requests | List privacy requests
+[*AdminApi*](doc/AdminApi.md) | [**adminReportContext**](doc/AdminApi.md#adminreportcontext) | **GET** /admin/moderation/cases/{caseId}/report-context | Inspect aggregate observations during a human review
+[*AdminApi*](doc/AdminApi.md) | [**adminReportsReviewed**](doc/AdminApi.md#adminreportsreviewed) | **POST** /admin/moderation/cases/{caseId}/reviewed-reports | Close the reviewed reports without changing visibility or reputation
 [*AdminApi*](doc/AdminApi.md) | [**adminReviewerQualificationCreate**](doc/AdminApi.md#adminreviewerqualificationcreate) | **POST** /admin/reviewers/{reviewerId}/qualification | Set reviewer qualification state
 [*AdminApi*](doc/AdminApi.md) | [**adminReviewerQualificationUpdate**](doc/AdminApi.md#adminreviewerqualificationupdate) | **PUT** /admin/reviewers/{reviewerId}/qualification | Idempotently set reviewer qualification state
 [*AdminApi*](doc/AdminApi.md) | [**adminUserDelete**](doc/AdminApi.md#adminuserdelete) | **DELETE** /admin/users/{userId} | Request controlled account deletion
@@ -121,11 +123,13 @@ Class | Method | HTTP request | Description
 [*AdminApi*](doc/AdminApi.md) | [**getAdminAuthenticityPrivateAlphaImage**](doc/AdminApi.md#getadminauthenticityprivatealphaimage) | **GET** /admin/authenticity/alpha/cases/{caseId}/image | Read a quarantined private alpha image
 [*AdminApi*](doc/AdminApi.md) | [**listAdminAuthenticityBetaCases**](doc/AdminApi.md#listadminauthenticitybetacases) | **GET** /admin/authenticity/cases | List private beta review cases
 [*AdminApi*](doc/AdminApi.md) | [**listAdminAuthenticityPrivateAlphaCases**](doc/AdminApi.md#listadminauthenticityprivatealphacases) | **GET** /admin/authenticity/alpha/cases | List private alpha cases for authorized administrators
+[*AdminApi*](doc/AdminApi.md) | [**listCompanyReviews**](doc/AdminApi.md#listcompanyreviews) | **GET** /admin/companies | List companies awaiting review and active accounts
 [*AdminApi*](doc/AdminApi.md) | [**productIntegrityAdminAuditList**](doc/AdminApi.md#productintegrityadminauditlist) | **GET** /admin/audit | List admin audit events
 [*AdminApi*](doc/AdminApi.md) | [**productIntegrityAdminUsersSearch**](doc/AdminApi.md#productintegrityadminuserssearch) | **GET** /admin/users/search | Search users
 [*AdminApi*](doc/AdminApi.md) | [**requestAdminAuthenticityBetaAdvice**](doc/AdminApi.md#requestadminauthenticitybetaadvice) | **POST** /admin/authenticity/cases/{caseId}/advice | Request one bounded explanation of eligible persisted evidence
 [*AdminApi*](doc/AdminApi.md) | [**requestAdminAuthenticityPrivateAlphaAdvice**](doc/AdminApi.md#requestadminauthenticityprivatealphaadvice) | **POST** /admin/authenticity/alpha/cases/{caseId}/advice | Request one bounded private alpha explanation
 [*AdminApi*](doc/AdminApi.md) | [**reviewAdminAuthenticityPrivateAlphaCase**](doc/AdminApi.md#reviewadminauthenticityprivatealphacase) | **POST** /admin/authenticity/alpha/cases/{caseId}/review | Record an administrator private alpha review
+[*AdminApi*](doc/AdminApi.md) | [**reviewCompany**](doc/AdminApi.md#reviewcompany) | **POST** /admin/companies | Verify, decline or suspend a company
 [*AdminSupportFeedbackApi*](doc/AdminSupportFeedbackApi.md) | [**adminSupportFeedbackOptions**](doc/AdminSupportFeedbackApi.md#adminsupportfeedbackoptions) | **GET** /admin/support/options | Read owner support workflow policy
 [*AdminSupportFeedbackApi*](doc/AdminSupportFeedbackApi.md) | [**adminSupportProblemDecision**](doc/AdminSupportFeedbackApi.md#adminsupportproblemdecision) | **POST** /admin/support/problems/{requestId}/decision | Change problem report state and send its public response
 [*AdminSupportFeedbackApi*](doc/AdminSupportFeedbackApi.md) | [**adminSupportProblemDetail**](doc/AdminSupportFeedbackApi.md#adminsupportproblemdetail) | **GET** /admin/support/problems/{requestId} | Read owner problem report details and private triage records
@@ -147,6 +151,7 @@ Class | Method | HTTP request | Description
 [*AppealsApi*](doc/AppealsApi.md) | [**appealsGet**](doc/AppealsApi.md#appealsget) | **GET** /appeals/{id} | Get a private appeal under its recorded policy
 [*AppealsApi*](doc/AppealsApi.md) | [**appealsRecuse**](doc/AppealsApi.md#appealsrecuse) | **POST** /appeals/{appealId}/recuse | Publicly record reviewer recusal
 [*AppealsApi*](doc/AppealsApi.md) | [**appealsVote**](doc/AppealsApi.md#appealsvote) | **POST** /appeals/{appealId}/vote | Record a ballot under the case policy
+[*AppealsApi*](doc/AppealsApi.md) | [**communityAppealsMine**](doc/AppealsApi.md#communityappealsmine) | **GET** /appeals/mine | List my recent decisions eligible for appeal and community outcomes
 [*AppealsApi*](doc/AppealsApi.md) | [**communityAppealsQueue**](doc/AppealsApi.md#communityappealsqueue) | **GET** /appeals/review/queue | List private eligible community reviews
 [*AppealsApi*](doc/AppealsApi.md) | [**communityAppealsWithdraw**](doc/AppealsApi.md#communityappealswithdraw) | **POST** /appeals/{appealId}/withdraw | Withdraw an owned community appeal before closure
 [*AuthApi*](doc/AuthApi.md) | [**authEmail**](doc/AuthApi.md#authemail) | **POST** /auth/email | Register, sign in, or resend email verification
@@ -185,10 +190,23 @@ Class | Method | HTTP request | Description
 [*CustomFeedsApi*](doc/CustomFeedsApi.md) | [**customFeedsList**](doc/CustomFeedsApi.md#customfeedslist) | **GET** /custom-feeds | List my custom feeds
 [*CustomFeedsApi*](doc/CustomFeedsApi.md) | [**customFeedsReplace**](doc/CustomFeedsApi.md#customfeedsreplace) | **PUT** /custom-feeds/{id} | Replace an owned custom feed
 [*CustomFeedsApi*](doc/CustomFeedsApi.md) | [**customFeedsUpdate**](doc/CustomFeedsApi.md#customfeedsupdate) | **PATCH** /custom-feeds/{id} | Partially update an owned custom feed
+[*FeedApi*](doc/FeedApi.md) | [**feedDeveloping**](doc/FeedApi.md#feeddeveloping) | **GET** /feed/developing | List recent topics with multiple human bylines
 [*FeedApi*](doc/FeedApi.md) | [**feedDiscover**](doc/FeedApi.md#feeddiscover) | **GET** /feed/discover | List the public discovery feed or search a tag
+[*FeedApi*](doc/FeedApi.md) | [**feedFollowing**](doc/FeedApi.md#feedfollowing) | **GET** /feed/following | List posts by accounts the reader follows
 [*FeedApi*](doc/FeedApi.md) | [**feedList**](doc/FeedApi.md#feedlist) | **GET** /feed | List the authenticated personal feed
 [*FeedApi*](doc/FeedApi.md) | [**feedNews**](doc/FeedApi.md#feednews) | **GET** /feed/news | List the Black-tier News Board
+[*FeedApi*](doc/FeedApi.md) | [**getDiscoverySettings**](doc/FeedApi.md#getdiscoverysettings) | **GET** /feed/discovery-settings | Read private Discovery settings
 [*FeedApi*](doc/FeedApi.md) | [**newsBoardGetLegacy**](doc/FeedApi.md#newsboardgetlegacy) | **GET** /news-board | List the Black-tier News Board
+[*FeedApi*](doc/FeedApi.md) | [**recordDiscoveryImpression**](doc/FeedApi.md#recorddiscoveryimpression) | **POST** /feed/impressions | Acknowledge a visible Discovery item
+[*FeedApi*](doc/FeedApi.md) | [**updateDiscoverySettings**](doc/FeedApi.md#updatediscoverysettings) | **PUT** /feed/discovery-settings | Save a revision of private Discovery settings
+[*FellowshipApi*](doc/FellowshipApi.md) | [**appealFellowshipDecision**](doc/FellowshipApi.md#appealfellowshipdecision) | **POST** /fellowship/applications/{id}/appeal | Request one fresh specialist panel with the original portfolio
+[*FellowshipApi*](doc/FellowshipApi.md) | [**applyForFellowship**](doc/FellowshipApi.md#applyforfellowship) | **POST** /fellowship/applications | Submit professional samples for independent review
+[*FellowshipApi*](doc/FellowshipApi.md) | [**correctFellowshipReport**](doc/FellowshipApi.md#correctfellowshipreport) | **POST** /fellowship/reports/{id}/corrections | Submit a corrected revision against the current released version
+[*FellowshipApi*](doc/FellowshipApi.md) | [**readFellowshipReport**](doc/FellowshipApi.md#readfellowshipreport) | **GET** /fellowship/reports/{id} | Latest eligible public revision with byline and citation
+[*FellowshipApi*](doc/FellowshipApi.md) | [**readMyFellowship**](doc/FellowshipApi.md#readmyfellowship) | **GET** /fellowship/me | Read own professional status, application, specialist assignments and latest reports
+[*FellowshipApi*](doc/FellowshipApi.md) | [**readMyFellowshipReport**](doc/FellowshipApi.md#readmyfellowshipreport) | **GET** /fellowship/me/reports/{id} | Read own latest submission for private review or correction
+[*FellowshipApi*](doc/FellowshipApi.md) | [**reviewFellowshipApplication**](doc/FellowshipApi.md#reviewfellowshipapplication) | **POST** /fellowship/applications/{id}/review | Record one assigned review or recuse
+[*FellowshipApi*](doc/FellowshipApi.md) | [**submitFellowshipReport**](doc/FellowshipApi.md#submitfellowshipreport) | **POST** /fellowship/reports | Submit a private original article for checks
 [*HealthApi*](doc/HealthApi.md) | [**getHealth**](doc/HealthApi.md#gethealth) | **GET** /health | Service health probe
 [*HealthApi*](doc/HealthApi.md) | [**ready**](doc/HealthApi.md#ready) | **GET** /ready | Readiness probe
 [*MediaApi*](doc/MediaApi.md) | [**mediaUploadsCreate**](doc/MediaApi.md#mediauploadscreate) | **POST** /media/uploads | Create a quarantined media upload session
@@ -241,9 +259,15 @@ Class | Method | HTTP request | Description
 [*ReputationApi*](doc/ReputationApi.md) | [**reputationMeGet**](doc/ReputationApi.md#reputationmeget) | **GET** /reputation/me | Get my private Reputation V2 summary
 [*ReputationApi*](doc/ReputationApi.md) | [**reputationUserGet**](doc/ReputationApi.md#reputationuserget) | **GET** /reputation/users/{id} | Get public Reputation V2 summary
 [*ReputationApi*](doc/ReputationApi.md) | [**reputationUserGetSingular**](doc/ReputationApi.md#reputationusergetsingular) | **GET** /reputation/user/{id} | Get public Reputation V2 summary (compatibility alias)
+[*RewardsApi*](doc/RewardsApi.md) | [**chooseMemberBenefit**](doc/RewardsApi.md#choosememberbenefit) | **POST** /rewards/me/benefits | Select a versioned offer without linking or redeeming it
 [*RewardsApi*](doc/RewardsApi.md) | [**getMyMonthlyRewards**](doc/RewardsApi.md#getmymonthlyrewards) | **GET** /rewards/me/monthly | Read my monthly level and reward eligibility
+[*RewardsApi*](doc/RewardsApi.md) | [**listMemberBenefits**](doc/RewardsApi.md#listmemberbenefits) | **GET** /rewards/me/benefits | Approved partner benefits with terms, affiliate disclosures and selection state
+[*RewardsApi*](doc/RewardsApi.md) | [**listPartnerLinks**](doc/RewardsApi.md#listpartnerlinks) | **GET** /rewards/me/partner-links | List own connections and verified redemptions while keeping consent revocation independent of eligibility
+[*RewardsApi*](doc/RewardsApi.md) | [**readRewardsYear**](doc/RewardsApi.md#readrewardsyear) | **GET** /rewards/me/year | Own confirmed monthly levels and verified savings by currency
 [*RewardsApi*](doc/RewardsApi.md) | [**rewardsMeGet**](doc/RewardsApi.md#rewardsmeget) | **GET** /rewards/me | Get my rewards snapshot
 [*RewardsApi*](doc/RewardsApi.md) | [**rewardsRedeemPost**](doc/RewardsApi.md#rewardsredeempost) | **POST** /rewards/{id}/redeem | Redeem a reward
+[*RewardsApi*](doc/RewardsApi.md) | [**updatePartnerLink**](doc/RewardsApi.md#updatepartnerlink) | **POST** /rewards/me/partner-links | Link with explicit consent, withdraw consent or request a short-lived single-use code
+[*SocialApi*](doc/SocialApi.md) | [**applyForCompany**](doc/SocialApi.md#applyforcompany) | **POST** /company | Apply as a company representative
 [*SocialApi*](doc/SocialApi.md) | [**blocksCreate**](doc/SocialApi.md#blockscreate) | **POST** /blocks | Block a user
 [*SocialApi*](doc/SocialApi.md) | [**blocksDelete**](doc/SocialApi.md#blocksdelete) | **DELETE** /blocks/{id} | Unblock a user
 [*SocialApi*](doc/SocialApi.md) | [**blocksList**](doc/SocialApi.md#blockslist) | **GET** /blocks | List my blocks
@@ -252,12 +276,14 @@ Class | Method | HTTP request | Description
 [*SocialApi*](doc/SocialApi.md) | [**bookmarksList**](doc/SocialApi.md#bookmarkslist) | **GET** /bookmarks | List my private bookmarks
 [*SocialApi*](doc/SocialApi.md) | [**followsCreate**](doc/SocialApi.md#followscreate) | **POST** /follows | Follow a user
 [*SocialApi*](doc/SocialApi.md) | [**followsDelete**](doc/SocialApi.md#followsdelete) | **DELETE** /follows/{followedId} | Unfollow a user
+[*SocialApi*](doc/SocialApi.md) | [**getCompanyStatus**](doc/SocialApi.md#getcompanystatus) | **GET** /company | Read own company application and offer eligibility
 [*SocialApi*](doc/SocialApi.md) | [**mutesCreate**](doc/SocialApi.md#mutescreate) | **POST** /mutes | Mute a user
 [*SocialApi*](doc/SocialApi.md) | [**mutesDelete**](doc/SocialApi.md#mutesdelete) | **DELETE** /mutes/{id} | Unmute a user
 [*SocialApi*](doc/SocialApi.md) | [**mutesList**](doc/SocialApi.md#muteslist) | **GET** /mutes | List my mutes
 [*SocialApi*](doc/SocialApi.md) | [**postReactionsCreate**](doc/SocialApi.md#postreactionscreate) | **POST** /posts/{postId}/reactions | Set my current reaction on a post
 [*SocialApi*](doc/SocialApi.md) | [**postReactionsDelete**](doc/SocialApi.md#postreactionsdelete) | **DELETE** /posts/{postId}/reactions | Remove my current reaction from a post
 [*SocialApi*](doc/SocialApi.md) | [**postReactionsReplace**](doc/SocialApi.md#postreactionsreplace) | **PUT** /posts/{postId}/reactions | Replace my current reaction on a post
+[*SocialApi*](doc/SocialApi.md) | [**submitCompanyOffer**](doc/SocialApi.md#submitcompanyoffer) | **POST** /company/promotions | Submit a labelled followers-only offer for moderation
 [*SocialApi*](doc/SocialApi.md) | [**usersBlockCreate**](doc/SocialApi.md#usersblockcreate) | **POST** /users/block | Block a user
 [*SocialApi*](doc/SocialApi.md) | [**usersFollowCreate**](doc/SocialApi.md#usersfollowcreate) | **POST** /users/{id}/follow | Follow the path user
 [*SocialApi*](doc/SocialApi.md) | [**usersFollowDelete**](doc/SocialApi.md#usersfollowdelete) | **DELETE** /users/{id}/follow | Unfollow the path user
@@ -311,6 +337,9 @@ Class | Method | HTTP request | Description
  - [AdminOverviewGaps](doc/AdminOverviewGaps.md)
  - [AdminOverviewMetrics](doc/AdminOverviewMetrics.md)
  - [AdminOverviewProviders](doc/AdminOverviewProviders.md)
+ - [AdminReportContext200Response](doc/AdminReportContext200Response.md)
+ - [AdminReportsReviewed200Response](doc/AdminReportsReviewed200Response.md)
+ - [AdminReportsReviewedRequest](doc/AdminReportsReviewedRequest.md)
  - [AdminUser](doc/AdminUser.md)
  - [AdminUserDeletionResponse](doc/AdminUserDeletionResponse.md)
  - [AdminUserDetail200Response](doc/AdminUserDetail200Response.md)
@@ -341,10 +370,14 @@ Class | Method | HTTP request | Description
  - [AppealDetail](doc/AppealDetail.md)
  - [AppealDetailResponse](doc/AppealDetailResponse.md)
  - [AppealDetailResponseAppeal](doc/AppealDetailResponseAppeal.md)
+ - [AppealFellowshipDecisionRequest](doc/AppealFellowshipDecisionRequest.md)
  - [AppealOutcome](doc/AppealOutcome.md)
  - [AppealRecusalResponse](doc/AppealRecusalResponse.md)
  - [AppealReviewerAssignments](doc/AppealReviewerAssignments.md)
  - [AppealReviewerAssignmentsItemsInner](doc/AppealReviewerAssignmentsItemsInner.md)
+ - [ApplyForCompany201Response](doc/ApplyForCompany201Response.md)
+ - [ApplyForCompany201ResponseAccount](doc/ApplyForCompany201ResponseAccount.md)
+ - [ApplyForFellowshipRequest](doc/ApplyForFellowshipRequest.md)
  - [AuthJwksGet200Response](doc/AuthJwksGet200Response.md)
  - [AuthLogout200Response](doc/AuthLogout200Response.md)
  - [AuthLogoutRequest](doc/AuthLogoutRequest.md)
@@ -368,6 +401,7 @@ Class | Method | HTTP request | Description
  - [BookmarkCreateRequest](doc/BookmarkCreateRequest.md)
  - [BookmarkList](doc/BookmarkList.md)
  - [BookmarkListItemsInner](doc/BookmarkListItemsInner.md)
+ - [ChooseMemberBenefitRequest](doc/ChooseMemberBenefitRequest.md)
  - [Comment](doc/Comment.md)
  - [CommentCreateRequest](doc/CommentCreateRequest.md)
  - [CommentDeleteResponse](doc/CommentDeleteResponse.md)
@@ -390,9 +424,11 @@ Class | Method | HTTP request | Description
  - [CommunityAppealTriageRequest](doc/CommunityAppealTriageRequest.md)
  - [CommunityAppealTriageResponse](doc/CommunityAppealTriageResponse.md)
  - [CommunityAppealWithdrawal](doc/CommunityAppealWithdrawal.md)
+ - [CommunityAppealsMine200Response](doc/CommunityAppealsMine200Response.md)
  - [CommunityBallotRequest](doc/CommunityBallotRequest.md)
  - [CommunityBallotResponse](doc/CommunityBallotResponse.md)
  - [CommunityOwnBallot](doc/CommunityOwnBallot.md)
+ - [CompanyApplication](doc/CompanyApplication.md)
  - [ContributionEmotion](doc/ContributionEmotion.md)
  - [ContributionEmotionCounts](doc/ContributionEmotionCounts.md)
  - [ContributionFeedbackChange](doc/ContributionFeedbackChange.md)
@@ -401,16 +437,20 @@ Class | Method | HTTP request | Description
  - [ContributionFeedbackTarget](doc/ContributionFeedbackTarget.md)
  - [ContributionQuality](doc/ContributionQuality.md)
  - [ContributionQualityCounts](doc/ContributionQualityCounts.md)
+ - [CorrectFellowshipReportRequest](doc/CorrectFellowshipReportRequest.md)
  - [CreatePostRequest](doc/CreatePostRequest.md)
  - [CursorPage](doc/CursorPage.md)
  - [CustomFeed](doc/CustomFeed.md)
  - [CustomFeedCreateRequest](doc/CustomFeedCreateRequest.md)
  - [CustomFeedDeleteResponse](doc/CustomFeedDeleteResponse.md)
+ - [CustomFeedFilters](doc/CustomFeedFilters.md)
  - [CustomFeedList](doc/CustomFeedList.md)
  - [CustomFeedRule](doc/CustomFeedRule.md)
  - [CustomFeedUpdateRequest](doc/CustomFeedUpdateRequest.md)
  - [DeclaredCreationMode](doc/DeclaredCreationMode.md)
  - [DiscoveryFeedPage](doc/DiscoveryFeedPage.md)
+ - [DiscoveryOptions](doc/DiscoveryOptions.md)
+ - [DiscoveryPreferences](doc/DiscoveryPreferences.md)
  - [EditorialPublicationCreate](doc/EditorialPublicationCreate.md)
  - [EditorialPublicationResponse](doc/EditorialPublicationResponse.md)
  - [EmailAuthRequest](doc/EmailAuthRequest.md)
@@ -423,6 +463,10 @@ Class | Method | HTTP request | Description
  - [ErrorResponse](doc/ErrorResponse.md)
  - [ErrorResponseError](doc/ErrorResponseError.md)
  - [FeedItem](doc/FeedItem.md)
+ - [FellowshipApplicationReceipt](doc/FellowshipApplicationReceipt.md)
+ - [FellowshipArticle](doc/FellowshipArticle.md)
+ - [FellowshipLink](doc/FellowshipLink.md)
+ - [FellowshipReportReceipt](doc/FellowshipReportReceipt.md)
  - [FlagCreateRequest](doc/FlagCreateRequest.md)
  - [FlagCreateResponse](doc/FlagCreateResponse.md)
  - [FollowChange](doc/FollowChange.md)
@@ -438,6 +482,7 @@ Class | Method | HTTP request | Description
  - [LegacyRefreshTokenRequest](doc/LegacyRefreshTokenRequest.md)
  - [LegalHoldCreate](doc/LegalHoldCreate.md)
  - [LegalHoldResponse](doc/LegalHoldResponse.md)
+ - [ListPartnerLinks200Response](doc/ListPartnerLinks200Response.md)
  - [MediaUploadBytesResponse](doc/MediaUploadBytesResponse.md)
  - [MediaUploadFinaliseResponse](doc/MediaUploadFinaliseResponse.md)
  - [MediaUploadSessionCreateRequest](doc/MediaUploadSessionCreateRequest.md)
@@ -512,6 +557,7 @@ Class | Method | HTTP request | Description
  - [PrivacyRequestAccepted](doc/PrivacyRequestAccepted.md)
  - [PrivacyRequestCreate](doc/PrivacyRequestCreate.md)
  - [PrivacyRequestStatusResponse](doc/PrivacyRequestStatusResponse.md)
+ - [PrivateCase](doc/PrivateCase.md)
  - [PrivateDecision](doc/PrivateDecision.md)
  - [PrivateEvidence](doc/PrivateEvidence.md)
  - [PrivateNote](doc/PrivateNote.md)
@@ -533,6 +579,11 @@ Class | Method | HTTP request | Description
  - [ReactionDeleteResponse](doc/ReactionDeleteResponse.md)
  - [ReactionRequest](doc/ReactionRequest.md)
  - [ReactionResponse](doc/ReactionResponse.md)
+ - [ReadFellowshipReport200Response](doc/ReadFellowshipReport200Response.md)
+ - [ReadMyFellowship200Response](doc/ReadMyFellowship200Response.md)
+ - [ReadMyFellowship200ResponseStatementsInner](doc/ReadMyFellowship200ResponseStatementsInner.md)
+ - [ReadRewardsYear200Response](doc/ReadRewardsYear200Response.md)
+ - [RecordDiscoveryImpressionRequest](doc/RecordDiscoveryImpressionRequest.md)
  - [RecordForegroundActivityDay200Response](doc/RecordForegroundActivityDay200Response.md)
  - [RefreshSessionRequest](doc/RefreshSessionRequest.md)
  - [RefreshTokenRequest](doc/RefreshTokenRequest.md)
@@ -545,6 +596,10 @@ Class | Method | HTTP request | Description
  - [ReputationPillars](doc/ReputationPillars.md)
  - [ReputationPrivateV2](doc/ReputationPrivateV2.md)
  - [ReputationPublicV2](doc/ReputationPublicV2.md)
+ - [ReviewCompanyRequest](doc/ReviewCompanyRequest.md)
+ - [ReviewFellowshipApplicationRequest](doc/ReviewFellowshipApplicationRequest.md)
+ - [ReviewFellowshipApplicationRequestOneOf](doc/ReviewFellowshipApplicationRequestOneOf.md)
+ - [ReviewFellowshipApplicationRequestOneOf1](doc/ReviewFellowshipApplicationRequestOneOf1.md)
  - [ReviewerQualificationResponse](doc/ReviewerQualificationResponse.md)
  - [ReviewerQualificationState](doc/ReviewerQualificationState.md)
  - [ReviewerQualificationUpdateRequest](doc/ReviewerQualificationUpdateRequest.md)
@@ -557,6 +612,7 @@ Class | Method | HTTP request | Description
  - [SimpleError](doc/SimpleError.md)
  - [StorageUsageGet200Response](doc/StorageUsageGet200Response.md)
  - [StorageUsageGet200ResponseStorage](doc/StorageUsageGet200ResponseStorage.md)
+ - [SubmitCompanyOfferRequest](doc/SubmitCompanyOfferRequest.md)
  - [SubscriptionStatus](doc/SubscriptionStatus.md)
  - [SubscriptionStatus401Response](doc/SubscriptionStatus401Response.md)
  - [SubscriptionStatus500Response](doc/SubscriptionStatus500Response.md)
@@ -571,6 +627,11 @@ Class | Method | HTTP request | Description
  - [SupportTransition](doc/SupportTransition.md)
  - [TargetUserRequest](doc/TargetUserRequest.md)
  - [UnauthorizedError](doc/UnauthorizedError.md)
+ - [UpdatePartnerLink409Response](doc/UpdatePartnerLink409Response.md)
+ - [UpdatePartnerLinkRequest](doc/UpdatePartnerLinkRequest.md)
+ - [UpdatePartnerLinkRequestOneOf](doc/UpdatePartnerLinkRequestOneOf.md)
+ - [UpdatePartnerLinkRequestOneOf1](doc/UpdatePartnerLinkRequestOneOf1.md)
+ - [UpdatePartnerLinkRequestOneOf2](doc/UpdatePartnerLinkRequestOneOf2.md)
  - [UpdatePostRequest](doc/UpdatePostRequest.md)
  - [UsersMeRegionUpdate200Response](doc/UsersMeRegionUpdate200Response.md)
  - [UsersMeRegionUpdateRequest](doc/UsersMeRegionUpdateRequest.md)

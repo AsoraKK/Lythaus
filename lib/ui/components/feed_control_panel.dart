@@ -109,7 +109,9 @@ class FeedControlPanel extends ConsumerWidget {
   String _subtitle(FeedModel feed) {
     switch (feed.type) {
       case FeedType.discover:
-        return 'Curated discover';
+        return feed.id == 'following'
+            ? 'People you follow, newest first.'
+            : 'Curated discover';
       case FeedType.news:
         return 'Hybrid news';
       case FeedType.custom:

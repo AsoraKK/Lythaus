@@ -11,6 +11,7 @@ import 'package:lythaus/features/auth/application/auth_session_revision.dart';
 import 'package:lythaus/features/rewards/application/reward_providers.dart';
 import 'package:lythaus/features/rewards/domain/reward_models.dart';
 import 'package:lythaus/ui/screens/rewards/monthly_reputation_widgets.dart';
+import 'package:lythaus/ui/screens/rewards/member_benefits_screen.dart';
 import 'package:lythaus/ui/theme/spacing.dart';
 
 class RewardsDashboardScreen extends ConsumerStatefulWidget {
@@ -230,6 +231,26 @@ class _RewardsDashboardScreenState
                 const MonthlyReputationTrackerCard(),
                 const SizedBox(height: Spacing.sm),
                 const MonthlyReputationReportCard(),
+                ListTile(
+                  leading: const Icon(Icons.date_range_outlined),
+                  title: const Text('Year in review'),
+                  subtitle: const Text('Confirmed levels and verified savings'),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const MemberBenefitsScreen(annual: true),
+                    ),
+                  ),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.local_offer_outlined),
+                  title: const Text('Partner benefits'),
+                  subtitle: const Text('Review terms and eligibility'),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const MemberBenefitsScreen(),
+                    ),
+                  ),
+                ),
                 const SizedBox(height: Spacing.lg),
                 Text(
                   'Available rewards',

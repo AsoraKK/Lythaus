@@ -13,6 +13,7 @@ part 'appeal_create_request.g.dart';
 /// Properties:
 /// * [caseId]
 /// * [statement]
+/// * [expectedDecisionId] - Restrict submission to this decision under an active community policy.
 @BuiltValue()
 abstract class AppealCreateRequest implements Built<AppealCreateRequest, AppealCreateRequestBuilder> {
   @BuiltValueField(wireName: r'caseId')
@@ -20,6 +21,10 @@ abstract class AppealCreateRequest implements Built<AppealCreateRequest, AppealC
 
   @BuiltValueField(wireName: r'statement')
   String get statement;
+
+  /// Restrict submission to this decision under an active community policy.
+  @BuiltValueField(wireName: r'expectedDecisionId')
+  String? get expectedDecisionId;
 
   AppealCreateRequest._();
 
@@ -54,6 +59,13 @@ class _$AppealCreateRequestSerializer implements PrimitiveSerializer<AppealCreat
       object.statement,
       specifiedType: const FullType(String),
     );
+    if (object.expectedDecisionId != null) {
+      yield r'expectedDecisionId';
+      yield serializers.serialize(
+        object.expectedDecisionId,
+        specifiedType: const FullType(String),
+      );
+    }
   }
 
   @override
@@ -90,6 +102,13 @@ class _$AppealCreateRequestSerializer implements PrimitiveSerializer<AppealCreat
             specifiedType: const FullType(String),
           ) as String;
           result.statement = valueDes;
+          break;
+        case r'expectedDecisionId':
+          final valueDes = serializers.deserialize(
+            value,
+            specifiedType: const FullType(String),
+          ) as String;
+          result.expectedDecisionId = valueDes;
           break;
         default:
           unhandled.add(key);

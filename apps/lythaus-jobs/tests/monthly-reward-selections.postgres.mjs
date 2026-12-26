@@ -16,6 +16,7 @@ import { readOwnMonthlyReputationReport } from '../../../packages/db/src/monthly
 import { recordMonthlyContextReview } from '../../../packages/db/src/monthly-context-review.ts';
 import { registerPartnerLinkCases,cleanupPartnerLinkCases } from './monthly-reward-partner-links.cases.mjs';
 import { registerRewardClaimCases,cleanupRewardClaimCases } from './monthly-reward-claims.cases.mjs';
+import { registerBenefitCases } from './member-benefits.cases.mjs';
 import { registerMonthlyReportCases } from './monthly-reputation-report.cases.mjs';
 
 const connectionString=process.env.PLANETSCALE_PG17_TEST_DATABASE_URL,target=new URL(connectionString??'file:///missing');
@@ -371,6 +372,7 @@ test('RPT-04/REL-02: deleting a selected member erases selections and notices be
 const fixture={tx,sql,person,snapshot,select,offer,reviewer:()=>reviewer,selectionRules:rulesVersion,policy};
 const partnerFixture=registerPartnerLinkCases(fixture);
 registerRewardClaimCases({...fixture,...partnerFixture});
+registerBenefitCases({...fixture,...partnerFixture,snapshotVersion});
 registerMonthlyReportCases({tx,sql,person,snapshot,reviewer:()=>reviewer,snapshotRulesVersion:snapshotVersion});
 
 test('RPT-04: Data Passport locators include contextual evidence and claim command receipts',async()=>{

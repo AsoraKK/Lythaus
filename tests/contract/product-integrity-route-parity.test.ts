@@ -144,7 +144,12 @@ const externalFragmentPaths = Array.from(
 describe('product-integrity OpenAPI parity', () => {
   test('guest UI keeps protected feeds private and unavailable contracts truthful', () => {
     expect(workers.public).toContain("url.pathname === '/api/feed') return await getPersonalFeed(request, env, await principal(request, env))");
-    expect(workers.public).toContain("const user = request.headers.has('authorization') ? await principal(request, env) : undefined;\n        return await discoveryFeed(request, env, user)");
+    const route = workers.public.split("url.pathname === '/api/feed/discover') {")[1].split("url.pathname === '/api/feed/news'")[0];
+    expect(route).toContain("const user = request.headers.has('authorization') ? await principal(request, env) : undefined;");
+    expect(route).toContain("if (personalised && user && !url.searchParams.has('tag'))");
+    expect(route).toContain('return await discoveryFeed(request, env, user)');
+    expect(spec.paths['/feed/discover'].get.parameters).toContainEqual({ $ref: '#/components/parameters/discoveryQuery' });
+    expect(spec.components.parameters.discoveryQuery).toMatchObject({ name: 'q', in: 'query' });
     expect(workers.public).not.toContain("url.pathname === '/api/feed/trending'");
     expect(spec.paths['/feed/trending']).toBeUndefined();
     const personalFeed = workers.public.split('async function getPersonalFeed(')[1].split('async function getPost(')[0];

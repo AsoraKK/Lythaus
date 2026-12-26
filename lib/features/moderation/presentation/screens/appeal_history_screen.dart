@@ -1,21 +1,20 @@
 // ignore_for_file: public_member_api_docs
 
 import 'package:flutter/material.dart';
+import 'package:lythaus/features/moderation/application/community_review.dart';
+import 'package:lythaus/features/moderation/presentation/screens/community_review_screen.dart';
 import 'package:lythaus/ui/components/reading_pane.dart';
 
 import 'package:lythaus/ui/screens/profile/reputation_ledger_screen.dart';
 
-/// Entry point for appeal history under the current private activity contract.
-///
-/// The API does not expose a stand-alone appeal list. Appeal records and their
-/// outcomes are shown in account activity, and a new appeal starts only from
-/// an eligible resolved moderation case.
+/// Legacy accounts retain the activity view until community review is available.
 class AppealHistoryScreen extends StatelessWidget {
   const AppealHistoryScreen({super.key, this.embedded = false});
   final bool embedded;
 
   @override
   Widget build(BuildContext context) {
+    if (communityReviewEnabled) return const CommunityReviewScreen();
     return ReadingPane(
       child: Scaffold(
         appBar: embedded ? null : AppBar(title: const Text('Appeals')),

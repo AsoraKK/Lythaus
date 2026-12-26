@@ -9,6 +9,7 @@ All URIs are relative to *https://api.lythaus.co/api*
 
 Method | HTTP request | Description
 ------------- | ------------- | -------------
+[**applyForCompany**](SocialApi.md#applyforcompany) | **POST** /company | Apply as a company representative
 [**blocksCreate**](SocialApi.md#blockscreate) | **POST** /blocks | Block a user
 [**blocksDelete**](SocialApi.md#blocksdelete) | **DELETE** /blocks/{id} | Unblock a user
 [**blocksList**](SocialApi.md#blockslist) | **GET** /blocks | List my blocks
@@ -17,12 +18,14 @@ Method | HTTP request | Description
 [**bookmarksList**](SocialApi.md#bookmarkslist) | **GET** /bookmarks | List my private bookmarks
 [**followsCreate**](SocialApi.md#followscreate) | **POST** /follows | Follow a user
 [**followsDelete**](SocialApi.md#followsdelete) | **DELETE** /follows/{followedId} | Unfollow a user
+[**getCompanyStatus**](SocialApi.md#getcompanystatus) | **GET** /company | Read own company application and offer eligibility
 [**mutesCreate**](SocialApi.md#mutescreate) | **POST** /mutes | Mute a user
 [**mutesDelete**](SocialApi.md#mutesdelete) | **DELETE** /mutes/{id} | Unmute a user
 [**mutesList**](SocialApi.md#muteslist) | **GET** /mutes | List my mutes
 [**postReactionsCreate**](SocialApi.md#postreactionscreate) | **POST** /posts/{postId}/reactions | Set my current reaction on a post
 [**postReactionsDelete**](SocialApi.md#postreactionsdelete) | **DELETE** /posts/{postId}/reactions | Remove my current reaction from a post
 [**postReactionsReplace**](SocialApi.md#postreactionsreplace) | **PUT** /posts/{postId}/reactions | Replace my current reaction on a post
+[**submitCompanyOffer**](SocialApi.md#submitcompanyoffer) | **POST** /company/promotions | Submit a labelled followers-only offer for moderation
 [**usersBlockCreate**](SocialApi.md#usersblockcreate) | **POST** /users/block | Block a user
 [**usersFollowCreate**](SocialApi.md#usersfollowcreate) | **POST** /users/{id}/follow | Follow the path user
 [**usersFollowDelete**](SocialApi.md#usersfollowdelete) | **DELETE** /users/{id}/follow | Unfollow the path user
@@ -30,6 +33,47 @@ Method | HTTP request | Description
 [**usersFollowLegacyCreate**](SocialApi.md#usersfollowlegacycreate) | **POST** /users/follow | Follow a user
 [**usersMuteCreate**](SocialApi.md#usersmutecreate) | **POST** /users/mute | Mute a user
 
+
+# **applyForCompany**
+> ApplyForCompany201Response applyForCompany(companyApplication)
+
+Apply as a company representative
+
+### Example
+```dart
+import 'package:lythaus_api_client/api.dart';
+
+final api = LythausApiClient().getSocialApi();
+final CompanyApplication companyApplication = ; // CompanyApplication |
+
+try {
+    final response = api.applyForCompany(companyApplication);
+    print(response);
+} catch on DioException (e) {
+    print('Exception when calling SocialApi->applyForCompany: $e\n');
+}
+```
+
+### Parameters
+
+Name | Type | Description  | Notes
+------------- | ------------- | ------------- | -------------
+ **companyApplication** | [**CompanyApplication**](CompanyApplication.md)|  |
+
+### Return type
+
+[**ApplyForCompany201Response**](ApplyForCompany201Response.md)
+
+### Authorization
+
+[bearerAuth](../README.md#bearerAuth)
+
+### HTTP request headers
+
+ - **Content-Type**: application/json
+ - **Accept**: application/json
+
+[[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
 
 # **blocksCreate**
 > RelationChange blocksCreate(targetUserRequest, idempotencyKey)
@@ -363,6 +407,42 @@ Name | Type | Description  | Notes
 
 [[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
 
+# **getCompanyStatus**
+> getCompanyStatus()
+
+Read own company application and offer eligibility
+
+### Example
+```dart
+import 'package:lythaus_api_client/api.dart';
+
+final api = LythausApiClient().getSocialApi();
+
+try {
+    api.getCompanyStatus();
+} catch on DioException (e) {
+    print('Exception when calling SocialApi->getCompanyStatus: $e\n');
+}
+```
+
+### Parameters
+This endpoint does not need any parameter.
+
+### Return type
+
+void (empty response body)
+
+### Authorization
+
+[bearerAuth](../README.md#bearerAuth)
+
+### HTTP request headers
+
+ - **Content-Type**: Not defined
+ - **Accept**: Not defined
+
+[[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
+
 # **mutesCreate**
 > RelationChange mutesCreate(targetUserRequest, idempotencyKey)
 
@@ -607,6 +687,49 @@ Name | Type | Description  | Notes
 ### Return type
 
 [**ReactionResponse**](ReactionResponse.md)
+
+### Authorization
+
+[bearerAuth](../README.md#bearerAuth)
+
+### HTTP request headers
+
+ - **Content-Type**: application/json
+ - **Accept**: application/json
+
+[[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
+
+# **submitCompanyOffer**
+> Post submitCompanyOffer(submitCompanyOfferRequest, idempotencyKey)
+
+Submit a labelled followers-only offer for moderation
+
+### Example
+```dart
+import 'package:lythaus_api_client/api.dart';
+
+final api = LythausApiClient().getSocialApi();
+final SubmitCompanyOfferRequest submitCompanyOfferRequest = ; // SubmitCompanyOfferRequest |
+final String idempotencyKey = idempotencyKey_example; // String | Optional caller-generated replay key. Completed requests, including safe validation failures, replay the stored response. A fresh in-flight duplicate returns `idempotency_in_progress`; an aged or ambiguous claim returns `idempotency_outcome_unknown` and is never automatically re-executed. If omitted, the mutation executes without replay protection.
+
+try {
+    final response = api.submitCompanyOffer(submitCompanyOfferRequest, idempotencyKey);
+    print(response);
+} catch on DioException (e) {
+    print('Exception when calling SocialApi->submitCompanyOffer: $e\n');
+}
+```
+
+### Parameters
+
+Name | Type | Description  | Notes
+------------- | ------------- | ------------- | -------------
+ **submitCompanyOfferRequest** | [**SubmitCompanyOfferRequest**](SubmitCompanyOfferRequest.md)|  |
+ **idempotencyKey** | **String**| Optional caller-generated replay key. Completed requests, including safe validation failures, replay the stored response. A fresh in-flight duplicate returns `idempotency_in_progress`; an aged or ambiguous claim returns `idempotency_outcome_unknown` and is never automatically re-executed. If omitted, the mutation executes without replay protection. | [optional]
+
+### Return type
+
+[**Post**](Post.md)
 
 ### Authorization
 

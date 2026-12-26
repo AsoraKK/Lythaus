@@ -6,7 +6,7 @@ import { assertCommunityTriageActor, communityAudit, communityClassifierEvidence
   communityIso, communityNow, communityOutbox, communitySession } from './community-appeal-access.ts';
 
 export async function submitCommunityAppeal(client: Client, input: {
-  userId: string; caseId: string; statement: string; rulesVersion: string;
+  userId: string; caseId: string; statement: string; rulesVersion: string; expectedDecisionId?: string;
 }) {
   await communityConfiguration(client, input.rulesVersion);
   if (typeof input.statement !== 'string' || !input.statement.trim() || input.statement.length > 2000) throw new Error('appeal_statement_required');
@@ -16,6 +16,9 @@ export async function submitCommunityAppeal(client: Client, input: {
      WHERE c.id = $1 AND c.content_type IN ('post', 'comment') AND c.state IN ('open', 'resolved') AND d.outcome IN ('block', 'queue')
      FOR UPDATE OF c`, [input.caseId])).rows[0];
   if (!row) throw new Error('appeal_not_allowed');
+  if (input.expectedDecisionId !== undefined && row.decision_id !== input.expectedDecisionId) {
+    throw new Error('community_appeal_revision_conflict');
+  }
   const table = row.content_type === 'post' ? 'content.posts' : 'content.comments';
   const content = (await client.query<{ author_id: string; body: string; declared_creation_mode: string; moderation_source_event_id: string; deleted_at: Date | null }>(
     `SELECT author_id, body, declared_creation_mode, moderation_source_event_id, deleted_at FROM ${table} WHERE id = $1 FOR SHARE`, [row.content_id])).rows[0];

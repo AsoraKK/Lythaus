@@ -8,16 +8,50 @@ import PageLayout from '../components/PageLayout.jsx';
 
 const MODERATION_GUIDE = {
   title: 'What this page does',
-  summary: 'Moderation cases aggregates neutral user flags and records one auditable allow, block, or queue decision.',
+  summary: 'Review reports by case. Each reporter counts once. A complaint or a detector alert alone cannot establish a breach.',
   items: [
-    'Review open cases before resolved cases.',
+    'Check the claim, its evidence and any signs of coordinated reporting. Anger about genuine findings is legitimate.',
     'A flag is evidence, not a public finding.',
     'Allow and block resolve the case; queue keeps it under review.',
     'Every decision requires a stable policy reason code.',
     'AI-generated content cannot be allowed for public publication.'
   ],
-  footnote: 'Appeals remain open until the independent reviewer and adjudication policy resolves them.'
+  footnote: 'Reopening a case temporarily hides the work. Use no action when reports are unsupported.'
 };
+
+const REPORT_CHECKS = {
+  compare_claim_with_evidence: 'Check the headline against the reporting and the primary evidence.',
+  compare_repeated_opening: 'This opening also appeared in other recent work. Check for a genuine update or repeated teaser.',
+  check_reporting_overlap: 'Several reporters also flagged the same other post. Check for coordination and legitimate shared concerns.',
+  seek_confidential_provenance: 'Seek private provenance and independent corroboration. A detector score cannot settle this claim.'
+};
+
+function ReportChecks({ caseId }) {
+  const [report, setReport] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const inspect = async () => {
+    setBusy(true);
+    try {
+      const data = await adminRequest(`moderation/cases/${encodeURIComponent(caseId)}/report-context`);
+      if (data?.purpose !== 'review_only' || !Array.isArray(data.checks)) throw new Error();
+      setReport(data);
+    } catch {
+      setReport({ unavailable: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <div>
+    <LythButton type="button" disabled={busy} onClick={inspect}>Check reporting patterns</LythButton>
+    {report?.unavailable && <p role="status">Pattern check unavailable.</p>}
+    {report?.checks && <>
+      <p>Review prompts based on the last 24 hours. These observations cannot establish wrongdoing.</p>
+      {report.limitedSample && <p>Only the most recent reports were sampled.</p>}
+      {report.checks.length === 0 && <p>No additional checks suggested.</p>}
+      {report.checks.map(check => REPORT_CHECKS[check] && <p key={check}>{REPORT_CHECKS[check]}</p>)}
+    </>}
+  </div>;
+}
 
 function Flags({ readOnly = false }) {
   const [items, setItems] = useState([]);
@@ -28,8 +62,10 @@ function Flags({ readOnly = false }) {
   const [reasonCode, setReasonCode] = useState('MODERATION.REVIEW_REQUIRED');
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState('');
+  const [reviewed, setReviewed] = useState(false);
 
   const loadCases = useCallback(async () => {
+    setReviewed(false);
     setLoading(true);
     setError('');
     try {
@@ -51,21 +87,27 @@ function Flags({ readOnly = false }) {
     loadCases();
   }, [loadCases]);
 
-  const submitDecision = async () => {
-    if (!selected) return;
+  const submitDecision = async (action) => {
+    if (!selected || !reviewed || submitting) return;
     const normalizedReason = reasonCode.trim().toUpperCase();
-    if (!/^[A-Z0-9_.:-]{2,80}$/.test(normalizedReason)) {
+    if (action !== 'reviewed-reports' && !/^[A-Z0-9_.:-]{2,80}$/.test(normalizedReason)) {
       setMessage('Enter a stable policy reason code.');
       return;
     }
     setSubmitting(true);
     setMessage('');
     try {
-      const result = await adminRequest(`moderation/cases/${selected.id}/decision`, {
+      const result = await adminRequest(`moderation/cases/${selected.id}/${action}`, {
         method: 'POST',
-        body: { outcome, reasonCode: normalizedReason }
+        body: action === 'rereview'
+          ? { expectedCaseState: 'resolved', expectedRevision: selected.revision, reasonCode: normalizedReason }
+          : action === 'reviewed-reports'
+            ? { through: selected.reportedThrough, decisionId: selected.revision.decisionId }
+            : { outcome, reasonCode: normalizedReason, expectedReviewCycleId: selected.reviewCycleId ?? null }
       });
-      setMessage(`Decision recorded: ${result?.outcome || outcome}.`);
+      setMessage(action === 'rereview' ? 'Case reopened for review.'
+        : action === 'reviewed-reports' ? 'Reports reviewed. Visibility is unchanged.'
+          : `Decision recorded. ${result?.outcome || outcome}.`);
       await loadCases();
     } catch (err) {
       setMessage(err.message || 'Failed to record moderation decision.');
@@ -125,8 +167,14 @@ function Flags({ readOnly = false }) {
                 <span>{item.policy_version}</span>
                 <span>{formatDateTime(item.created_at)}</span>
                 <span>
-                  <LythButton variant="ghost" type="button" onClick={() => setSelected(item)}>
-                    Decide
+                  <LythButton variant="ghost" type="button" disabled={submitting || loading} onClick={() => {
+                    setMessage('');
+                    setReviewed(false);
+                    setReasonCode('');
+                    setOutcome('queue');
+                    setSelected(item);
+                  }}>
+                    Review
                   </LythButton>
                 </span>
               </div>
@@ -137,6 +185,7 @@ function Flags({ readOnly = false }) {
 
         {!readOnly && <LythCard variant="panel">
           <div className="panel-header"><h2>Record decision</h2></div>
+          {message ? <div className="notice" role="status">{message}</div> : null}
           {!selected ? (
             <div className="empty-state">Select a moderation case.</div>
           ) : (
@@ -144,24 +193,38 @@ function Flags({ readOnly = false }) {
               <div className="detail-list">
                 <div><span className="detail-label">Case</span><span>{selected.id}</span></div>
                 <div><span className="detail-label">Content</span><span>{selected.content_type} {selected.content_id}</span></div>
+                <div><span className="detail-label">Reported concerns</span><span>{selected.reportReasons?.map(reason => reason.replaceAll('_', ' ')).join(', ') || 'None pending'}</span></div>
+                {selected.content_type === 'post' && selected.state === 'resolved' && (
+                  <a href={`https://app.lythaus.co/post/${encodeURIComponent(selected.content_id)}`} target="_blank" rel="noreferrer">View post if available</a>
+                )}
               </div>
-              <label className="field">
+              {import.meta.env.VITE_REPORT_CONTEXT_ENABLED === 'true' && selected.content_type === 'post' &&
+                <ReportChecks key={selected.id} caseId={selected.id} />}
+              {selected.state === 'open' && <label className="field">
                 <span className="field-label">Outcome</span>
                 <LythInput as="select" value={outcome} onChange={(event) => setOutcome(event.target.value)}>
                   <option value="queue">Keep under review</option>
                   <option value="allow">Allow publication</option>
                   <option value="block">Block publication</option>
                 </LythInput>
-              </label>
+              </label>}
               <label className="field">
                 <span className="field-label">Reason code</span>
                 <LythInput value={reasonCode} maxLength={80} onChange={(event) => setReasonCode(event.target.value)} />
               </label>
-              {message ? <div className="notice">{message}</div> : null}
+              <label>
+                <input type="checkbox" checked={reviewed} onChange={event => setReviewed(event.target.checked)} />
+                I reviewed the evidence and checked for misleading claims, genuine reporting and coordinated abuse.
+              </label>
               <div className="panel-actions">
-                <LythButton type="button" onClick={submitDecision} disabled={submitting}>
+                {selected.state === 'open' && <LythButton type="button" onClick={() => submitDecision('decision')} disabled={submitting || loading || !reviewed}>
                   Record decision
-                </LythButton>
+                </LythButton>}
+                {selected.state === 'resolved' && selected.revision && selected.reportedThrough && <>
+                  <LythButton type="button" onClick={() => submitDecision('reviewed-reports')} disabled={submitting || loading || !reviewed}>No action needed</LythButton>
+                  {['post', 'comment'].includes(selected.content_type) &&
+                    <LythButton type="button" onClick={() => submitDecision('rereview')} disabled={submitting || loading || !reviewed}>Reopen and temporarily hide</LythButton>}
+                </>}
               </div>
             </div>
           )}

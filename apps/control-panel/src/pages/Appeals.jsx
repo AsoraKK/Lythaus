@@ -5,10 +5,11 @@ import LythButton from '../components/LythButton.jsx';
 import LythCard from '../components/LythCard.jsx';
 import LythInput from '../components/LythInput.jsx';
 import PageLayout from '../components/PageLayout.jsx';
+import CommunityTriage from './CommunityTriage.jsx';
 
 const APPEALS_GUIDE = {
   title: 'What this page does',
-  summary: 'Appeals lists trained reviewer-panel outcomes that require independent editorial adjudication.',
+  summary: 'Historical appeals retain their original reviewer and adjudication rules. Community appeals follow a separate process.',
   items: [
     'Confirm the five-reviewer quorum and weighted panel result.',
     'Check whether the case is standard or high risk.',
@@ -81,13 +82,14 @@ function Appeals() {
   return (
     <PageLayout
       title="Appeals"
-      subtitle="Independent trained-reviewer outcomes awaiting editorial adjudication."
+      subtitle="Review each appeal under the rules recorded for its case."
       guide={APPEALS_GUIDE}
     >
+      {import.meta.env.VITE_COMMUNITY_APPEALS_ENABLED === 'true' && <CommunityTriage />}
       <div className="page-grid">
         <LythCard variant="panel">
           <div className="panel-header">
-            <h2>Pending adjudication</h2>
+            <h2>Historical cases pending adjudication</h2>
             <LythButton variant="ghost" type="button" onClick={loadAppeals} disabled={loading}>
               Refresh
             </LythButton>

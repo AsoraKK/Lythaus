@@ -43,6 +43,9 @@ import 'package:lythaus_api_client/src/model/admin_overview.dart';
 import 'package:lythaus_api_client/src/model/admin_overview_gaps.dart';
 import 'package:lythaus_api_client/src/model/admin_overview_metrics.dart';
 import 'package:lythaus_api_client/src/model/admin_overview_providers.dart';
+import 'package:lythaus_api_client/src/model/admin_report_context200_response.dart';
+import 'package:lythaus_api_client/src/model/admin_reports_reviewed200_response.dart';
+import 'package:lythaus_api_client/src/model/admin_reports_reviewed_request.dart';
 import 'package:lythaus_api_client/src/model/admin_user.dart';
 import 'package:lythaus_api_client/src/model/admin_user_deletion_response.dart';
 import 'package:lythaus_api_client/src/model/admin_user_detail200_response.dart';
@@ -73,10 +76,14 @@ import 'package:lythaus_api_client/src/model/appeal_create_response.dart';
 import 'package:lythaus_api_client/src/model/appeal_detail.dart';
 import 'package:lythaus_api_client/src/model/appeal_detail_response.dart';
 import 'package:lythaus_api_client/src/model/appeal_detail_response_appeal.dart';
+import 'package:lythaus_api_client/src/model/appeal_fellowship_decision_request.dart';
 import 'package:lythaus_api_client/src/model/appeal_outcome.dart';
 import 'package:lythaus_api_client/src/model/appeal_recusal_response.dart';
 import 'package:lythaus_api_client/src/model/appeal_reviewer_assignments.dart';
 import 'package:lythaus_api_client/src/model/appeal_reviewer_assignments_items_inner.dart';
+import 'package:lythaus_api_client/src/model/apply_for_company201_response.dart';
+import 'package:lythaus_api_client/src/model/apply_for_company201_response_account.dart';
+import 'package:lythaus_api_client/src/model/apply_for_fellowship_request.dart';
 import 'package:lythaus_api_client/src/model/auth_jwks_get200_response.dart';
 import 'package:lythaus_api_client/src/model/auth_logout200_response.dart';
 import 'package:lythaus_api_client/src/model/auth_logout_request.dart';
@@ -100,6 +107,7 @@ import 'package:lythaus_api_client/src/model/bookmark_change.dart';
 import 'package:lythaus_api_client/src/model/bookmark_create_request.dart';
 import 'package:lythaus_api_client/src/model/bookmark_list.dart';
 import 'package:lythaus_api_client/src/model/bookmark_list_items_inner.dart';
+import 'package:lythaus_api_client/src/model/choose_member_benefit_request.dart';
 import 'package:lythaus_api_client/src/model/comment.dart';
 import 'package:lythaus_api_client/src/model/comment_create_request.dart';
 import 'package:lythaus_api_client/src/model/comment_delete_response.dart';
@@ -122,9 +130,11 @@ import 'package:lythaus_api_client/src/model/community_appeal_triage_queue_items
 import 'package:lythaus_api_client/src/model/community_appeal_triage_request.dart';
 import 'package:lythaus_api_client/src/model/community_appeal_triage_response.dart';
 import 'package:lythaus_api_client/src/model/community_appeal_withdrawal.dart';
+import 'package:lythaus_api_client/src/model/community_appeals_mine200_response.dart';
 import 'package:lythaus_api_client/src/model/community_ballot_request.dart';
 import 'package:lythaus_api_client/src/model/community_ballot_response.dart';
 import 'package:lythaus_api_client/src/model/community_own_ballot.dart';
+import 'package:lythaus_api_client/src/model/company_application.dart';
 import 'package:lythaus_api_client/src/model/contribution_emotion.dart';
 import 'package:lythaus_api_client/src/model/contribution_emotion_counts.dart';
 import 'package:lythaus_api_client/src/model/contribution_feedback_change.dart';
@@ -133,16 +143,20 @@ import 'package:lythaus_api_client/src/model/contribution_feedback_summary.dart'
 import 'package:lythaus_api_client/src/model/contribution_feedback_target.dart';
 import 'package:lythaus_api_client/src/model/contribution_quality.dart';
 import 'package:lythaus_api_client/src/model/contribution_quality_counts.dart';
+import 'package:lythaus_api_client/src/model/correct_fellowship_report_request.dart';
 import 'package:lythaus_api_client/src/model/create_post_request.dart';
 import 'package:lythaus_api_client/src/model/cursor_page.dart';
 import 'package:lythaus_api_client/src/model/custom_feed.dart';
 import 'package:lythaus_api_client/src/model/custom_feed_create_request.dart';
 import 'package:lythaus_api_client/src/model/custom_feed_delete_response.dart';
+import 'package:lythaus_api_client/src/model/custom_feed_filters.dart';
 import 'package:lythaus_api_client/src/model/custom_feed_list.dart';
 import 'package:lythaus_api_client/src/model/custom_feed_rule.dart';
 import 'package:lythaus_api_client/src/model/custom_feed_update_request.dart';
 import 'package:lythaus_api_client/src/model/declared_creation_mode.dart';
 import 'package:lythaus_api_client/src/model/discovery_feed_page.dart';
+import 'package:lythaus_api_client/src/model/discovery_options.dart';
+import 'package:lythaus_api_client/src/model/discovery_preferences.dart';
 import 'package:lythaus_api_client/src/model/editorial_publication_create.dart';
 import 'package:lythaus_api_client/src/model/editorial_publication_response.dart';
 import 'package:lythaus_api_client/src/model/email_auth_request.dart';
@@ -155,6 +169,10 @@ import 'package:lythaus_api_client/src/model/error.dart';
 import 'package:lythaus_api_client/src/model/error_response.dart';
 import 'package:lythaus_api_client/src/model/error_response_error.dart';
 import 'package:lythaus_api_client/src/model/feed_item.dart';
+import 'package:lythaus_api_client/src/model/fellowship_application_receipt.dart';
+import 'package:lythaus_api_client/src/model/fellowship_article.dart';
+import 'package:lythaus_api_client/src/model/fellowship_link.dart';
+import 'package:lythaus_api_client/src/model/fellowship_report_receipt.dart';
 import 'package:lythaus_api_client/src/model/flag_create_request.dart';
 import 'package:lythaus_api_client/src/model/flag_create_response.dart';
 import 'package:lythaus_api_client/src/model/follow_change.dart';
@@ -170,6 +188,7 @@ import 'package:lythaus_api_client/src/model/legacy_appeal_vote_response.dart';
 import 'package:lythaus_api_client/src/model/legacy_refresh_token_request.dart';
 import 'package:lythaus_api_client/src/model/legal_hold_create.dart';
 import 'package:lythaus_api_client/src/model/legal_hold_response.dart';
+import 'package:lythaus_api_client/src/model/list_partner_links200_response.dart';
 import 'package:lythaus_api_client/src/model/media_upload_bytes_response.dart';
 import 'package:lythaus_api_client/src/model/media_upload_finalise_response.dart';
 import 'package:lythaus_api_client/src/model/media_upload_session_create_request.dart';
@@ -244,6 +263,7 @@ import 'package:lythaus_api_client/src/model/privacy_request.dart';
 import 'package:lythaus_api_client/src/model/privacy_request_accepted.dart';
 import 'package:lythaus_api_client/src/model/privacy_request_create.dart';
 import 'package:lythaus_api_client/src/model/privacy_request_status_response.dart';
+import 'package:lythaus_api_client/src/model/private_case.dart';
 import 'package:lythaus_api_client/src/model/private_decision.dart';
 import 'package:lythaus_api_client/src/model/private_evidence.dart';
 import 'package:lythaus_api_client/src/model/private_note.dart';
@@ -265,6 +285,11 @@ import 'package:lythaus_api_client/src/model/reaction_counts.dart';
 import 'package:lythaus_api_client/src/model/reaction_delete_response.dart';
 import 'package:lythaus_api_client/src/model/reaction_request.dart';
 import 'package:lythaus_api_client/src/model/reaction_response.dart';
+import 'package:lythaus_api_client/src/model/read_fellowship_report200_response.dart';
+import 'package:lythaus_api_client/src/model/read_my_fellowship200_response.dart';
+import 'package:lythaus_api_client/src/model/read_my_fellowship200_response_statements_inner.dart';
+import 'package:lythaus_api_client/src/model/read_rewards_year200_response.dart';
+import 'package:lythaus_api_client/src/model/record_discovery_impression_request.dart';
 import 'package:lythaus_api_client/src/model/record_foreground_activity_day200_response.dart';
 import 'package:lythaus_api_client/src/model/refresh_session_request.dart';
 import 'package:lythaus_api_client/src/model/refresh_token_request.dart';
@@ -277,6 +302,10 @@ import 'package:lythaus_api_client/src/model/reputation_ledger_page.dart';
 import 'package:lythaus_api_client/src/model/reputation_pillars.dart';
 import 'package:lythaus_api_client/src/model/reputation_private_v2.dart';
 import 'package:lythaus_api_client/src/model/reputation_public_v2.dart';
+import 'package:lythaus_api_client/src/model/review_company_request.dart';
+import 'package:lythaus_api_client/src/model/review_fellowship_application_request.dart';
+import 'package:lythaus_api_client/src/model/review_fellowship_application_request_one_of.dart';
+import 'package:lythaus_api_client/src/model/review_fellowship_application_request_one_of1.dart';
 import 'package:lythaus_api_client/src/model/reviewer_qualification_response.dart';
 import 'package:lythaus_api_client/src/model/reviewer_qualification_state.dart';
 import 'package:lythaus_api_client/src/model/reviewer_qualification_update_request.dart';
@@ -289,6 +318,7 @@ import 'package:lythaus_api_client/src/model/service_unavailable_error_error.dar
 import 'package:lythaus_api_client/src/model/simple_error.dart';
 import 'package:lythaus_api_client/src/model/storage_usage_get200_response.dart';
 import 'package:lythaus_api_client/src/model/storage_usage_get200_response_storage.dart';
+import 'package:lythaus_api_client/src/model/submit_company_offer_request.dart';
 import 'package:lythaus_api_client/src/model/subscription_status.dart';
 import 'package:lythaus_api_client/src/model/subscription_status401_response.dart';
 import 'package:lythaus_api_client/src/model/subscription_status500_response.dart';
@@ -303,6 +333,11 @@ import 'package:lythaus_api_client/src/model/support_options_initial.dart';
 import 'package:lythaus_api_client/src/model/support_transition.dart';
 import 'package:lythaus_api_client/src/model/target_user_request.dart';
 import 'package:lythaus_api_client/src/model/unauthorized_error.dart';
+import 'package:lythaus_api_client/src/model/update_partner_link409_response.dart';
+import 'package:lythaus_api_client/src/model/update_partner_link_request.dart';
+import 'package:lythaus_api_client/src/model/update_partner_link_request_one_of.dart';
+import 'package:lythaus_api_client/src/model/update_partner_link_request_one_of1.dart';
+import 'package:lythaus_api_client/src/model/update_partner_link_request_one_of2.dart';
 import 'package:lythaus_api_client/src/model/update_post_request.dart';
 import 'package:lythaus_api_client/src/model/users_me_region_update200_response.dart';
 import 'package:lythaus_api_client/src/model/users_me_region_update_request.dart';
@@ -355,6 +390,9 @@ part 'serializers.g.dart';
   AdminOverviewGaps,
   AdminOverviewMetrics,
   AdminOverviewProviders,
+  AdminReportContext200Response,
+  AdminReportsReviewed200Response,
+  AdminReportsReviewedRequest,
   AdminUser,
   AdminUserDeletionResponse,
   AdminUserDetail200Response,
@@ -385,10 +423,14 @@ part 'serializers.g.dart';
   AppealDetail,
   AppealDetailResponse,
   AppealDetailResponseAppeal,
+  AppealFellowshipDecisionRequest,
   AppealOutcome,$AppealOutcome,
   AppealRecusalResponse,
   AppealReviewerAssignments,
   AppealReviewerAssignmentsItemsInner,
+  ApplyForCompany201Response,
+  ApplyForCompany201ResponseAccount,
+  ApplyForFellowshipRequest,
   AuthJwksGet200Response,
   AuthLogout200Response,
   AuthLogoutRequest,
@@ -412,6 +454,7 @@ part 'serializers.g.dart';
   BookmarkCreateRequest,
   BookmarkList,
   BookmarkListItemsInner,
+  ChooseMemberBenefitRequest,
   Comment,
   CommentCreateRequest,
   CommentDeleteResponse,
@@ -434,9 +477,11 @@ part 'serializers.g.dart';
   CommunityAppealTriageRequest,
   CommunityAppealTriageResponse,
   CommunityAppealWithdrawal,
+  CommunityAppealsMine200Response,
   CommunityBallotRequest,
   CommunityBallotResponse,
   CommunityOwnBallot,
+  CompanyApplication,
   ContributionEmotion,
   ContributionEmotionCounts,
   ContributionFeedbackChange,
@@ -445,16 +490,20 @@ part 'serializers.g.dart';
   ContributionFeedbackTarget,
   ContributionQuality,
   ContributionQualityCounts,
+  CorrectFellowshipReportRequest,
   CreatePostRequest,
   CursorPage,$CursorPage,
   CustomFeed,
   CustomFeedCreateRequest,
   CustomFeedDeleteResponse,
+  CustomFeedFilters,
   CustomFeedList,
   CustomFeedRule,
   CustomFeedUpdateRequest,
   DeclaredCreationMode,
   DiscoveryFeedPage,
+  DiscoveryOptions,
+  DiscoveryPreferences,
   EditorialPublicationCreate,
   EditorialPublicationResponse,
   EmailAuthRequest,
@@ -467,6 +516,10 @@ part 'serializers.g.dart';
   ErrorResponse,
   ErrorResponseError,
   FeedItem,
+  FellowshipApplicationReceipt,
+  FellowshipArticle,$FellowshipArticle,
+  FellowshipLink,
+  FellowshipReportReceipt,
   FlagCreateRequest,
   FlagCreateResponse,
   FollowChange,
@@ -482,6 +535,7 @@ part 'serializers.g.dart';
   LegacyRefreshTokenRequest,
   LegalHoldCreate,
   LegalHoldResponse,
+  ListPartnerLinks200Response,
   MediaUploadBytesResponse,
   MediaUploadFinaliseResponse,
   MediaUploadSessionCreateRequest,
@@ -556,6 +610,7 @@ part 'serializers.g.dart';
   PrivacyRequestAccepted,
   PrivacyRequestCreate,
   PrivacyRequestStatusResponse,
+  PrivateCase,
   PrivateDecision,
   PrivateEvidence,
   PrivateNote,
@@ -577,6 +632,11 @@ part 'serializers.g.dart';
   ReactionDeleteResponse,
   ReactionRequest,
   ReactionResponse,
+  ReadFellowshipReport200Response,
+  ReadMyFellowship200Response,
+  ReadMyFellowship200ResponseStatementsInner,
+  ReadRewardsYear200Response,
+  RecordDiscoveryImpressionRequest,
   RecordForegroundActivityDay200Response,
   RefreshSessionRequest,
   RefreshTokenRequest,
@@ -589,6 +649,10 @@ part 'serializers.g.dart';
   ReputationPillars,
   ReputationPrivateV2,
   ReputationPublicV2,
+  ReviewCompanyRequest,
+  ReviewFellowshipApplicationRequest,
+  ReviewFellowshipApplicationRequestOneOf,
+  ReviewFellowshipApplicationRequestOneOf1,
   ReviewerQualificationResponse,
   ReviewerQualificationState,
   ReviewerQualificationUpdateRequest,
@@ -601,6 +665,7 @@ part 'serializers.g.dart';
   SimpleError,
   StorageUsageGet200Response,
   StorageUsageGet200ResponseStorage,
+  SubmitCompanyOfferRequest,
   SubscriptionStatus,
   SubscriptionStatus401Response,
   SubscriptionStatus500Response,
@@ -615,6 +680,11 @@ part 'serializers.g.dart';
   SupportTransition,
   TargetUserRequest,
   UnauthorizedError,
+  UpdatePartnerLink409Response,
+  UpdatePartnerLinkRequest,
+  UpdatePartnerLinkRequestOneOf,
+  UpdatePartnerLinkRequestOneOf1,
+  UpdatePartnerLinkRequestOneOf2,
   UpdatePostRequest,
   UsersMeRegionUpdate200Response,
   UsersMeRegionUpdateRequest,
@@ -647,6 +717,7 @@ Serializers serializers = (_$serializers.toBuilder()
       ..add(AlphaCase.serializer)
       ..add(AppealOutcome.serializer)
       ..add(CursorPage.serializer)
+      ..add(FellowshipArticle.serializer)
       ..add(PrivacyRequest.serializer)
       ..add(const OneOfSerializer())
       ..add(const AnyOfSerializer())

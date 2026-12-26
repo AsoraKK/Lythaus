@@ -7,6 +7,7 @@ import { checkTransactionHealth } from '@lythaus/db';
 import { verifyStandardUploadBytes, UploadIntegrityError, readStandardDerivative, standardDerivativeMetadata, validStandardImageDimensions, type StandardDerivative } from '../../../packages/media/src/standard-upload.ts';
 import { detectMediaMime, readBoundedRequestBody } from '../../../packages/authenticity/src/media-intake.ts';
 import { sha256Hex as mediaSha256Hex } from '../../../packages/authenticity/src/forensics.ts';
+import { inspectPrivateOriginal } from '../../../packages/authenticity/src/private-original-review.ts';
 import { json, logEvent } from '@lythaus/observability';
 import { constantTimeEqual, decryptField, uuidv7 } from '@lythaus/security';
 import { buildPrivacyDataPassport, decryptPrivatePassportIdentity, ensureWorkflowCreate, isCurrentContentModerationRevision, isCurrentProfileModerationRevision, legalHoldPlan, lockedAppealVote, moderationReputationSignal, parseContentModerationRevision, parseProfileModerationRevision, privacyRequestLifecyclePlan, queueRouteForEvent, reconcilePrivacyRequestPayload, reputationActivity, retentionCleanupPlan, reviewerReplacementPlan, securityAuditRetentionPlan, type PrivacyRequestPayload, type WorkflowCreateBinding } from './runtime-policy.ts';
@@ -50,6 +51,9 @@ interface Env extends EnvBindings {
   MONTHLY_REPUTATION_CONTEXT_RULES?: string;
   MONTHLY_REPUTATION_SNAPSHOT_RULES?: string;
   COMMUNITY_APPEAL_RULES_VERSION?: string;
+  MEDIA_PROVENANCE_REVIEW_ENABLED?: string;
+  DISCOVERY_PRIVACY_ENABLED?: string;
+  COMPANY_PRIVACY_ENABLED?: string;
   SUPPORT_FEEDBACK_POLICY?: string;
   MODERATION_QUEUE?: Queue;
   FEED_QUEUE?: Queue;
@@ -1102,6 +1106,17 @@ async function processMediaUpload(message: QueueMessage, env: Env): Promise<void
     if (row.status === 'rejected') return 'rejected';
     if (row.status === 'expired' || row.status === 'cancelled') return row.status;
     if (row.status !== 'queued') throw new Error('upload_session_not_queued');
+    const inspectOriginal = env.MEDIA_PROVENANCE_REVIEW_ENABLED === 'true';
+    if (inspectOriginal) {
+      const event = await client.query(
+        `SELECT 1 FROM system.outbox_events WHERE id = $1 AND event_type = 'media.upload.finalised'
+            AND aggregate_type = 'upload_session' AND aggregate_id = $2 AND actor_id = $3
+            AND payload->>'uploadSessionId' = $2::uuid::text AND payload->>'objectKey' = $4`,
+        [eventId, sessionId, row.user_id, objectKey]);
+      if (event.rowCount !== 1 || objectKey !== `quarantine/${row.user_id}/${sessionId}`) {
+        throw new Error('upload_session_invalid');
+      }
+    }
 
     const expireQueued = async (): Promise<void> => {
       const expired = await client.query(`UPDATE media.upload_sessions SET status = 'expired'
@@ -1155,13 +1170,12 @@ async function processMediaUpload(message: QueueMessage, env: Env): Promise<void
     };
 
     const existing = await approved.get(approvedKey);
-    let derivative: StandardDerivative;
-    if (existing) {
-      derivative = await readCachedDerivative(existing);
-    } else {
-      const source = await quarantine.get(objectKey);
-      if (!source) throw new Error('quarantine_object_missing');
-      let bytes: Uint8Array;
+    const inspectionInput = { contentType: row.content_type, expectedBytes: Number(row.expected_bytes), checksum: row.checksum_sha256 };
+    let provenance: Awaited<ReturnType<typeof inspectPrivateOriginal>> | undefined;
+    // A cached WebP cannot supply provenance for the original.
+    const source = !existing || inspectOriginal ? await quarantine.get(objectKey) : null;
+    let bytes: Uint8Array | undefined;
+    if (source) {
       try {
         bytes = await verifyStandardUploadBytes(source, row);
       } catch (error) {
@@ -1170,6 +1184,13 @@ async function processMediaUpload(message: QueueMessage, env: Env): Promise<void
           : error.message === 'unsupported_media_type' ? 'MEDIA_SIGNATURE_INVALID' : 'MEDIA_SIZE_MISMATCH');
         return 'rejected';
       }
+    }
+    if (inspectOriginal) provenance = await inspectPrivateOriginal({ ...inspectionInput, bytes });
+    let derivative: StandardDerivative;
+    if (existing) {
+      derivative = await readCachedDerivative(existing);
+    } else {
+      if (!bytes) throw new Error('quarantine_object_missing');
       if (!await sessionIsUnexpired()) {
         await expireQueued();
         return 'expired';
@@ -1229,7 +1250,8 @@ async function processMediaUpload(message: QueueMessage, env: Env): Promise<void
       [uuidv7(), objectId, approvedKey, approvedBytes.byteLength, width, height]);
     await client.query(
       `INSERT INTO media.moderation_results (id, object_id, provider, model_version, signal) VALUES ($1, $2, $3, $4, $5::jsonb)`,
-      [uuidv7(), objectId, AUTHENTICITY_PROVIDER, evaluation.modelId, JSON.stringify(evaluation)]);
+      [uuidv7(), objectId, AUTHENTICITY_PROVIDER, evaluation.modelId,
+        JSON.stringify(provenance ? { ...evaluation, provenance: { ...provenance, sourceEventId: eventId } } : evaluation)]);
     const settled = await client.query(
       `UPDATE media.storage_ledger SET bytes_uploaded = bytes_uploaded + $2,
          bytes_approved = bytes_approved + $2, bytes_reserved = bytes_reserved - $3,
@@ -2197,6 +2219,14 @@ export class AccountDeleteWorkflow extends WorkflowEntrypoint<Env, { subjectId: 
         await client.query(`DELETE FROM feed.author_outbox WHERE author_id = $1`, [subjectId]);
         await client.query(`DELETE FROM feed.discovery_candidates WHERE post_id IN (SELECT id FROM content.posts WHERE author_id = $1)`, [subjectId]);
         await client.query(`DELETE FROM feed.user_inbox WHERE user_id = $1`, [subjectId]);
+        if (this.env.COMPANY_PRIVACY_ENABLED === 'true') {
+          await client.query('DELETE FROM social.companies WHERE representative=$1', [subjectId]);
+        }
+        if (this.env.DISCOVERY_PRIVACY_ENABLED === 'true') {
+          await client.query('DELETE FROM feed.discovery_preferences WHERE user_id=$1',[subjectId]);
+          await client.query('DELETE FROM feed.discovery_windows WHERE user_id=$1',[subjectId]);
+          await client.query('DELETE FROM feed.discovery_receipts WHERE user_id=$1 OR author_id=$1',[subjectId]);
+        }
         await client.query(`DELETE FROM feed.feed_events WHERE recipient_id = $1`, [subjectId]);
         await client.query(`DELETE FROM feed.notifications WHERE recipient_id = $1`, [subjectId]);
         await client.query(`DELETE FROM feed.notification_devices WHERE user_id = $1`, [subjectId]);
@@ -2588,6 +2618,19 @@ export class AccountExportWorkflow extends WorkflowEntrypoint<Env, { subjectId: 
         monthlyReputationReports,
         accountabilitySignals: accountabilitySignals.rows,
         notificationPreferences: notificationPreferences.rows[0] ?? null,
+        ...(this.env.COMPANY_PRIVACY_ENABLED === 'true' ? {
+          company: (await query(this.env.DB_JOBS_FRESH,
+            'SELECT name, domain, status, submitted_at, reviewed_at FROM social.companies WHERE representative=$1',
+            [subjectId])).rows[0] ?? null,
+          promotions: (await query(this.env.DB_JOBS_FRESH,
+            'SELECT post_id, created_at FROM social.company_promotions WHERE representative=$1', [subjectId])).rows,
+        } : {}),
+        ...(this.env.DISCOVERY_PRIVACY_ENABLED === 'true' ? {
+          discovery: (await query(this.env.DB_JOBS_FRESH,
+            'SELECT settings,updated_at FROM feed.discovery_preferences WHERE user_id=$1',[subjectId])).rows[0] ?? null,
+          discoveryViews: (await query(this.env.DB_JOBS_FRESH,
+            'SELECT post_id,visible_at FROM feed.discovery_receipts WHERE user_id=$1 AND visible_at IS NOT NULL AND issued_at>now()-interval \'24 hours\'',[subjectId])).rows,
+        } : {}),
         notificationDevices: notificationDevices.rows,
         authenticityBeta: { cases: betaCases.rows, feedback: betaFeedback.rows, trainingConsent: false, publicationEligible: false },
         activity: userActivity.rows,
@@ -2742,6 +2785,12 @@ export class RetentionCleanupWorkflow extends WorkflowEntrypoint<Env, { runId: s
       });
       return deleted;
     });
+    if (this.env.DISCOVERY_PRIVACY_ENABLED === 'true') {
+      await step.do('expire-discovery-windows-and-receipts', async () => {
+        await query(this.env.DB_PRIVACY_FRESH, 'SELECT feed.expire_discovery_data()');
+        return true;
+      });
+    }
     const expiredSupportRecords = await step.do('purge-expired-support-feedback', async () => {
       if (!await supportFeedbackPrivacyIsReady(this.env.DB_PRIVACY_FRESH)) return 0;
       const policy = configuredSupportFeedbackPolicy(this.env);

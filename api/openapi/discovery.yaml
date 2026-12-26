@@ -1,0 +1,227 @@
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer }
+    cloudflareAccess: { type: apiKey, in: header, name: CF-Access-Jwt-Assertion }
+  parameters:
+    discoveryQuery:
+      name: q
+      in: query
+      description: Public text, topic, display name or handle. Mutually exclusive with tag.
+      schema: { type: string, minLength: 1, maxLength: 80 }
+    discoveryLimit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 50, default: 25 }
+    discoveryCursor:
+      name: cursor
+      in: query
+      schema: { type: string }
+  schemas:
+    DiscoveryTerms:
+      type: array
+      maxItems: 40
+      items: { type: string, minLength: 1, maxLength: 80 }
+    DiscoveryOptions:
+      type: object
+      additionalProperties: false
+      description: Strict requires interests. Favourites must be interests. Exclusions take priority. Search history stays local.
+      properties:
+        mode: { type: string, enum: [balanced, strict, newest], default: balanced }
+        interests: { $ref: '#/components/schemas/DiscoveryTerms' }
+        favourites: { $ref: '#/components/schemas/DiscoveryTerms' }
+        excluded: { $ref: '#/components/schemas/DiscoveryTerms' }
+        hiddenAuthors: { $ref: '#/components/schemas/DiscoveryTerms' }
+        regions: { $ref: '#/components/schemas/DiscoveryTerms' }
+        languages: { $ref: '#/components/schemas/DiscoveryTerms' }
+        formats:
+          type: array
+          maxItems: 40
+          items: { type: string, enum: [text, article, image, video, artwork] }
+        promotions: { type: boolean, default: false, description: Opt in to verified company offers in Following. }
+    DiscoveryPreferences:
+      type: object
+      required: [settings, revision]
+      properties:
+        settings: { $ref: '#/components/schemas/DiscoveryOptions' }
+        revision: { type: integer, minimum: 0 }
+    CompanyApplication:
+      type: object
+      required: [name, domain]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 100 }
+        domain: { type: string, minLength: 3, maxLength: 180 }
+  responses:
+    ReaderPage:
+      description: Eligible posts with optional Discovery metadata and an opaque continuation.
+      content:
+        application/json:
+          schema: { $ref: './product-integrity.yaml#/components/schemas/DiscoveryFeedPage' }
+    Preferences:
+      description: Private settings for this account.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/DiscoveryPreferences' }
+paths:
+  /feed/following:
+    get:
+      operationId: feedFollowing
+      summary: List posts by accounts the reader follows
+      tags: [Feed]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/discoveryLimit'
+        - $ref: '#/components/parameters/discoveryCursor'
+      responses:
+        '200': { $ref: '#/components/responses/ReaderPage' }
+        '401': { description: Sign in required. }
+  /feed/developing:
+    get:
+      operationId: feedDeveloping
+      summary: List recent topics with multiple human bylines
+      tags: [Feed]
+      security: [{}, { bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/discoveryLimit'
+      responses:
+        '200': { $ref: '#/components/responses/ReaderPage' }
+        '429': { description: Request limit reached. }
+  /feed/discovery-settings:
+    get:
+      operationId: getDiscoverySettings
+      summary: Read private Discovery settings
+      tags: [Feed]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { $ref: '#/components/responses/Preferences' }
+        '401': { description: Sign in required. }
+    put:
+      operationId: updateDiscoverySettings
+      summary: Save a revision of private Discovery settings
+      tags: [Feed]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DiscoveryPreferences' }
+      responses:
+        '200': { $ref: '#/components/responses/Preferences' }
+        '400': { description: Invalid preferences. }
+        '409': { description: Reload the current revision before editing. }
+  /feed/impressions:
+    post:
+      operationId: recordDiscoveryImpression
+      summary: Acknowledge a visible Discovery item
+      tags: [Feed]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [receipt]
+              properties:
+                receipt: { type: string, format: uuid }
+      responses:
+        '200': { description: Receipt acknowledged without revealing whether it counted. }
+        '400': { description: Malformed receipt. }
+  /company:
+    get:
+      operationId: getCompanyStatus
+      summary: Read own company application and offer eligibility
+      tags: [Social]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Own account or null and current canPromote decision. }
+        '401': { description: Sign in required. }
+    post:
+      operationId: applyForCompany
+      summary: Apply as a company representative
+      tags: [Social]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CompanyApplication' }
+      responses:
+        '201':
+          description: Submitted for verification.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [account, canPromote]
+                properties:
+                  account:
+                    type: object
+                    required: [name, domain, status]
+                    properties:
+                      name: { type: string }
+                      domain: { type: string }
+                      status: { type: string, enum: [pending] }
+                  canPromote: { type: boolean, enum: [false] }
+        '409': { description: Application already exists. }
+  /company/promotions:
+    post:
+      operationId: submitCompanyOffer
+      summary: Submit a labelled followers-only offer for moderation
+      tags: [Social]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: './product-integrity.yaml#/components/parameters/idempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [body, declaredCreationMode]
+              properties:
+                body: { type: string, minLength: 1 }
+                declaredCreationMode: { type: string, enum: [human] }
+                geoScope: { type: string, enum: [none] }
+      responses:
+        '201':
+          description: Held for moderation with the label and followers visibility assigned on the server.
+          content:
+            application/json:
+              schema: { $ref: './openapi.yaml#/components/schemas/Post' }
+        '403': { description: Requires a verified representative with confirmed Level 5. }
+        '409': { $ref: './product-integrity.yaml#/components/responses/IdempotencyConflict' }
+  /admin/companies:
+    servers: [{ url: 'https://admin.lythaus.co/api' }]
+    get:
+      operationId: listCompanyReviews
+      summary: List companies awaiting review and active accounts
+      tags: [Admin]
+      security: [{ cloudflareAccess: [] }]
+      responses:
+        '200': { description: Up to 100 pending or verified companies excluding the reviewer. }
+        '403': { description: Administrator or owner required. }
+    post:
+      operationId: reviewCompany
+      summary: Verify, decline or suspend a company
+      tags: [Admin]
+      security: [{ cloudflareAccess: [] }]
+      parameters:
+        - { $ref: './product-integrity.yaml#/components/parameters/adminMutationOrigin' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [representative, domain, status, confirmed]
+              properties:
+                representative: { type: string, format: uuid }
+                domain: { type: string }
+                status: { type: string, enum: [verified, declined, suspended] }
+                confirmed: { type: boolean, enum: [true] }
+      responses:
+        '200': { description: Decision recorded with an audit event. }
+        '403': { $ref: './product-integrity.yaml#/components/responses/AdminMutationForbidden' }
+        '415': { $ref: './product-integrity.yaml#/components/responses/AdminMutationUnsupportedMediaType' }
+        '409': { description: Stale or ineligible decision. }

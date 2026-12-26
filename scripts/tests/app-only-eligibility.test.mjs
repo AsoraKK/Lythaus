@@ -42,7 +42,7 @@ test('reviewed input inventory accepts exact blob, tree, and mode identities', (
   assert.ok(Object.isFrozen(REVIEWED_APP_INPUTS.lib));
 });
 
-test('full-stack recovery and focus changes stay outside the reviewed app-only input trees', () => {
+test('Discovery, recovery and focus changes stay outside the reviewed app-only input trees', () => {
   const directory = mkdtempSync(path.join(tmpdir(), 'lythaus-app-only-pins-'));
   const env = { ...process.env, GIT_INDEX_FILE: path.join(directory, 'index') };
   const git = (...args) => execFileSync('git', args, { env, encoding: 'utf8' }).trim();
@@ -70,6 +70,15 @@ test('full-stack recovery and focus changes stay outside the reviewed app-only i
       entries[name][2] = git('rev-parse', `${candidateTree}:${name}`);
       assert.throws(() => assertReviewedEntries(entries), /reviewed app input/, name);
     }
+    // Discovery and its generated API client belong to the full-stack release.
+    // Verify both new trees before restoring their exact pre-Discovery versions
+    // in this test's private index. The production allowlist remains unchanged.
+    const beforeDiscovery = 'db3e6374217746056e72b71c7122bef3c6169ed3';
+    for (const [name, expected] of Object.entries({
+      lib: 'cf3e96677933b903e38f31ef042d7a9f6a574a89',
+      test: '5c80367d399882ca690c8f5a2f7f37a7f611169b',
+    })) assert.equal(git('rev-parse', `${candidateTree}:${name}`), expected, name);
+    git('restore', '--staged', '--source=' + beforeDiscovery, '--', 'lib', 'test');
     // Restore only the exact prior identities in the temporary index.
     // A fresh squash checkout may lack their contents, but a Git tree records hashes.
     for (const [file, prior, current] of fullStackChanges) {
