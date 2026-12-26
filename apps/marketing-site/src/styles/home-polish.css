@@ -1,16 +1,24 @@
-/* Final homepage polish: one optical hero, one disciplined editorial type scale. */
 .home-page {
-  --pitch-max: 1200px;
-  --pitch-title: clamp(40px, 4.35vw, 60px);
-  --pitch-display: clamp(22px, 2.35vw, 32px);
-  --pitch-body: 16px;
-  --pitch-lede-size: clamp(18px, 1.45vw, 21px);
-  --pitch-hero-statement: clamp(28px, 2.75vw, 36px);
+  --pitch-max: 1160px;
+  --pitch-title: clamp(41px, 4.6vw, 62px);
+  --pitch-body: 17px;
+  --pitch-lede-size: clamp(20px, 1.6vw, 23px);
+  --display-face: Georgia, "Times New Roman", serif;
 }
 
-/* Hero composition: large wordmark, then compact and orderly supporting type. */
+/* The fixed masthead stays readable over both the charcoal and paper sections. */
 .home-page .site-header {
   min-height: 70px;
+}
+.home-page .site-header::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 50%;
+  width: 100vw;
+  transform: translateX(-50%);
+  background: var(--ds-canvas);
+  pointer-events: none;
 }
 
 .home-page .brand {
@@ -18,163 +26,193 @@
   font-size: 14px;
   font-weight: 600;
 }
-
-.home-page .brand img {
-  width: 26px;
-  height: 26px;
-}
-
-.home-page .site-nav {
-  gap: clamp(18px, 2vw, 26px);
-  font-size: 12.5px;
-}
-
-.home-page .header-cta {
-  min-height: 40px;
-  padding-inline: 14px;
-  font-size: 12.5px;
-}
-
+.home-page .brand img { width: 26px; height: 26px; }
+.home-page .site-nav { gap: clamp(18px, 2vw, 26px); font-size: 13px; }
+.home-page .header-cta { min-height: 40px; padding-inline: 14px; font-size: 13px; }
+.home-page .button { min-height: 46px; padding-inline: 22px; font-size: 14px; }
 .home-page .pitch-intro {
-  min-height: max(680px, 100svh);
-  padding-block: clamp(145px, 21svh, 220px) 88px;
+  min-height: clamp(600px, 79svh, 880px);
+  /* Keep the sweep anchored as web fonts load and the supporting lines wrap. */
+  padding-block: clamp(118px, 18svh, 210px) 84px;
 }
-
-.home-page .pitch-intro-inner {
-  gap: clamp(24px, 3.3vh, 34px);
-}
-
+.home-page .pitch-intro-inner { gap: clamp(24px, 3.3vh, 34px); }
 .home-page .pitch-intro-statement {
-  max-width: 30ch;
-  font-size: var(--pitch-hero-statement);
-  line-height: 1.18;
-  letter-spacing: -0.032em;
+  color: var(--ds-accent);
+  font: normal clamp(34px, 3.9vw, 54px)/1.12 var(--display-face);
+  text-wrap: balance;
+  letter-spacing: -0.03em;
 }
-
-.home-page .pitch-intro-support {
-  gap: 20px;
-  max-width: 620px;
-}
-
+.home-page .pitch-intro-support { gap: 26px; }
 .home-page .pitch-intro-support .pitch-lede {
-  font-size: var(--pitch-lede-size);
-  line-height: 1.58;
+  font-size: clamp(17px, 1.4vw, 20px);
+  line-height: 1.48;
+  text-wrap: balance;
 }
+.home-page .pitch-intro-support .pitch-lede p,
+.home-page figure { margin: 0; }
 
-.home-page .button {
-  min-height: 44px;
-  padding-inline: 18px;
-  font-size: 13px;
+/* Use the same four colours with the foreground and canvas reversed. */
+.reading {
+  --pitch-text: var(--ds-canvas);
+  --pitch-text-soft: var(--ds-surface);
+  --pitch-line: color-mix(in srgb, var(--ds-canvas) 16%, transparent);
+  --pitch-line-strong: color-mix(in srgb, var(--ds-canvas) 30%, transparent);
+  color: var(--pitch-text);
+  background: var(--ds-text);
+  color-scheme: light;
 }
-
-/* Editorial rhythm: stop changing headline scale chapter by chapter. */
+.reading a:focus-visible { outline-color: currentColor; }
+.reading > :first-child { border-top: 0; }
 .home-page .pitch-section,
-.home-page .pitch-section--compact {
-  padding: clamp(74px, 7.5vw, 96px) 0;
-}
-
-.home-page .pitch-section-meta,
-.home-page .pitch-section--compact .pitch-section-meta {
-  margin-bottom: clamp(26px, 3.2vw, 38px);
-  font-size: 11px;
-  letter-spacing: 0.12em;
-}
-
+.home-page .pitch-section--compact { padding: clamp(74px, 7.5vw, 110px) 0; }
 .home-page .pitch-section h2,
-.home-page .pitch-section--compact h2,
-.home-page .pitch-human-first h2,
-.home-page .pitch-platform-grid h2,
 .home-page .pitch-waitlist h2 {
   max-width: 18ch;
-  font-size: var(--pitch-title);
-  line-height: 1.08;
-  letter-spacing: -0.038em;
+  font: normal var(--pitch-title)/1.04 var(--display-face);
+  letter-spacing: -0.035em;
+  text-wrap: balance;
 }
-
+.home-page .pitch-section h3 {
+  font-size: clamp(20px, 1.6vw, 24px);
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.32;
+  text-wrap: balance;
+}
+.pitch-story-copy h3 { margin-top: 32px; }
+.pitch-story-copy h3 + p { margin-top: 8px; }
 .home-page .pitch-section p,
 .home-page .pitch-waitlist p,
-.home-page .pitch-clean-list li,
-.home-page .pitch-control-line span {
+.home-page .pitch-clean-list li {
   font-size: var(--pitch-body);
   line-height: 1.64;
+  text-wrap: pretty;
 }
-
 .home-page .pitch-section .pitch-lede {
-  max-width: 60ch;
   font-size: var(--pitch-lede-size);
-  line-height: 1.5;
+  line-height: 1.48;
 }
-
-.home-page .pitch-problem-grid,
 .home-page .pitch-platform-grid,
 .home-page .pitch-discovery-grid,
-.home-page .pitch-reputation-grid,
-.home-page .pitch-ai-grid {
-  gap: clamp(42px, 5.5vw, 72px);
-}
-
-.home-page .pitch-story-copy--narrow {
-  margin-top: 28px;
-}
-
-.home-page .pitch-result {
-  max-width: 38ch;
-  margin-top: clamp(36px, 4.2vw, 52px);
-  font-size: var(--pitch-display) !important;
-  line-height: 1.28 !important;
-  letter-spacing: -0.025em;
-}
-
-.home-page .pitch-four-lines {
-  gap: 0 34px;
-  margin-top: clamp(34px, 4.4vw, 52px);
-}
-
-.home-page .pitch-four-lines span {
-  padding: 18px 0;
-  font-size: clamp(17px, 1.5vw, 21px);
-  line-height: 1.42;
-}
-
-.home-page .pitch-control-line {
-  gap: clamp(32px, 5.5vw, 72px);
-  margin-top: clamp(46px, 5vw, 68px);
-  padding: 22px 0;
-}
-
-.home-page .pitch-control-line strong {
-  font-size: clamp(21px, 2.1vw, 29px);
-  line-height: 1.28;
-  letter-spacing: -0.026em;
-}
-
-.home-page .pitch-reputation-grid,
 .home-page .pitch-section--compact .pitch-reputation-grid {
-  margin-top: clamp(34px, 4vw, 50px);
+  gap: clamp(48px, 7vw, 108px);
+  align-items: center;
+  margin-top: 0;
 }
+.pitch-section a {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  text-decoration-thickness: 1px;
+}
+.pitch-section a:hover { text-decoration-thickness: 2px; }
+.pitch-section .reading-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 12px;
+  font-weight: 600;
+  color: var(--ds-accent);
+}
+.reading .reading-link { color: var(--pitch-text); }
+.reading figure img { width: 100%; height: auto; display: block; }
+.reading figcaption,
+.home-page .pitch-section small {
+  font-size: 13px;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+.reading figcaption { margin-top: 10px; }
+.home-page .lighthouse-plate {
+  width: min(100%, 370px);
+  justify-self: center;
+  text-align: center;
+}
+.lighthouse-plate img { mix-blend-mode: multiply; }
 
-.home-page .pitch-principle-list {
-  margin-top: clamp(34px, 4.2vw, 52px);
+/* Native radio groups let readers try both responses without sending data. */
+.post-example {
+  --pitch-text: var(--ds-text);
+  --inset: clamp(16px, 2.4vw, 30px);
+  width: min(100%, 530px);
+  min-width: 0;
+  justify-self: center;
+  padding: var(--inset);
+  background: var(--ds-surface);
+  color: var(--pitch-text);
+  border-radius: 14px;
+  box-shadow: 0 12px 36px color-mix(in srgb, var(--ds-canvas) 14%, transparent);
 }
-
-.home-page .pitch-principle-list li {
-  padding: 22px 0 22px 54px;
-  font-size: clamp(22px, 2.5vw, 33px);
-  line-height: 1.3;
-  letter-spacing: -0.028em;
+.post-heading {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 16px;
+  color: var(--ds-accent);
+  font-size: 13px;
+  font-weight: 600;
 }
-
-.home-page .pitch-principle-list li::before {
-  top: 28px;
+.home-page .post-example figure { margin: 20px 0; }
+.home-page .post-example h3 { font: normal clamp(25px, 2.4vw, 32px)/1.16 var(--display-face); }
+.post-example img { border-radius: 4px; }
+.post-controls {
+  display: grid;
+  gap: 15px;
+  border-top: 1px solid color-mix(in srgb, var(--ds-text) 20%, transparent);
+  padding-top: 18px;
 }
-
-.home-page .pitch-authorship-list {
-  margin-top: clamp(34px, 4vw, 52px);
+.post-controls fieldset { min-width: 0; border: 0; margin: 0; padding: 0; }
+.post-controls legend { font-size: 14px; font-weight: 600; margin-bottom: 6px; padding: 0; }
+.post-options { display: flex; flex-wrap: wrap; column-gap: 7px; }
+.post-options label {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  position: relative;
+  cursor: pointer;
 }
-
-.home-page .pitch-authorship-list > div {
-  padding: 17px 0;
+.post-options span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 13px;
+  border: 1px solid color-mix(in srgb, var(--ds-text) 50%, transparent);
+  border-radius: 22px;
+  font-size: 14px;
+  line-height: 1.25;
 }
+.post-options label:hover span { border-color: var(--ds-accent); }
+.post-options input:focus-visible + span { outline: 2px solid var(--ds-accent); outline-offset: 3px; }
+.post-options input:checked + span {
+  background: var(--ds-accent);
+  border-color: var(--ds-accent);
+  color: var(--ds-canvas);
+}
+.post-options .thumb { width: 18px; height: 18px; }
+.post-options .down { transform: rotate(180deg); }
+.discovery-mix { max-width: 540px; }
+.discovery-mix figcaption { line-height: 1.55; }
+.discovery-mix figcaption h3 { margin-bottom: 12px; }
+.discovery-mix ol {
+  display: grid;
+  gap: 22px;
+  margin: 28px 0;
+  padding: 0;
+  list-style: none;
+}
+.discovery-mix li {
+  display: grid;
+  grid-template-columns: 60px auto 42px;
+  align-items: center;
+  gap: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.discovery-mix strong { color: var(--ds-accent); text-align: right; }
+.share-bar { width: var(--share); background: var(--ds-accent); height: 10px; }
+.home-page .pitch-authorship-list { margin-top: 0; grid-template-columns: 1fr; }
+.home-page .pitch-authorship-list > div { padding: 24px 0; }
+.home-page .pitch-authorship-list dt { font-size: 17px; }
+.home-page .pitch-authorship-list dd { font-size: 16px; }
 
 /* Remove the old boxed homepage treatment at the bottom. The waitlist is part of the editorial page, not a floating card. */
 .home-page .home-waitlist.pitch-waitlist {
@@ -206,27 +244,6 @@
 .home-page .pitch-waitlist-signoff {
   font-size: clamp(20px, 2vw, 27px) !important;
   line-height: 1.34 !important;
-}
-
-.home-page .home-eyebrow {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  margin: 0;
-  color: var(--pitch-warm);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.13em;
-  text-transform: uppercase;
-}
-
-.home-page .home-status-dot {
-  width: 6px;
-  height: 6px;
-  flex: 0 0 auto;
-  border-radius: 50%;
-  background: var(--pitch-warm);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ds-accent) 10%, transparent);
 }
 
 .home-page .home-turnstile-shell:empty {
@@ -267,80 +284,35 @@
   .home-page .site-footer {
     width: min(calc(100% - 40px), var(--pitch-max));
   }
+  .home-page .pitch-section { max-width: 640px; }
+  .home-page .pitch-platform-grid,
+  .home-page .pitch-discovery-grid,
+  .home-page .pitch-section--compact .pitch-reputation-grid {
+    gap: 38px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .home-page .lighthouse-plate { width: min(80%, 300px); grid-row: 2; }
 }
 
 @media (max-width: 700px) {
   .home-page {
-    --pitch-title: clamp(34px, 9.2vw, 46px);
-    --pitch-display: clamp(22px, 6.4vw, 27px);
-    --pitch-hero-statement: clamp(24px, 6.6vw, 29px);
+    --pitch-title: clamp(36px, 10vw, 48px);
+    --pitch-body: 16px;
   }
-
-  .home-page .site-header {
-    min-height: 66px;
-  }
-
+  .home-page .site-header { min-height: 66px; }
   .home-page .pitch-intro {
-    min-height: max(630px, 100svh);
-    padding-block: clamp(150px, 23svh, 205px) 80px;
+    min-height: clamp(560px, 83svh, 740px);
+    padding-block: clamp(135px, 24svh, 218px) 68px;
   }
-
-  .home-page .pitch-intro-inner {
-    gap: 24px;
+  .home-page .pitch-intro-statement {
+    max-width: 17ch;
+    font-size: clamp(29px, 8vw, 38px);
   }
-
-  .home-page .pitch-intro-support {
-    max-width: 335px;
-    gap: 18px;
-  }
-
-  .home-page .pitch-intro-support .pitch-lede {
-    font-size: 16px;
-  }
-
+  .home-page .pitch-intro-support .pitch-lede { font-size: 16px; }
   .home-page .pitch-section,
-  .home-page .pitch-section--compact {
-    padding: 62px 0;
-  }
-
-  .home-page .pitch-section-meta,
-  .home-page .pitch-section--compact .pitch-section-meta {
-    margin-bottom: 26px;
-  }
-
-  .home-page .pitch-problem-grid,
-  .home-page .pitch-platform-grid,
-  .home-page .pitch-discovery-grid,
-  .home-page .pitch-reputation-grid,
-  .home-page .pitch-ai-grid,
-  .home-page .pitch-control-line {
-    gap: 28px;
-  }
-
-  .home-page .pitch-section p,
-  .home-page .pitch-waitlist p,
-  .home-page .pitch-clean-list li,
-  .home-page .pitch-control-line span {
-    font-size: 16px;
-  }
-
-  .home-page .pitch-four-lines {
-    margin-top: 30px;
-  }
-
-  .home-page .pitch-control-line {
-    margin-top: 38px;
-  }
-
-  .home-page .pitch-principle-list li {
-    padding-left: 38px;
-    font-size: clamp(22px, 6.6vw, 29px);
-  }
-
-  .home-page .pitch-principle-list li::before {
-    top: 27px;
-  }
-
+  .home-page .pitch-section--compact { padding: 58px 0; }
+  .home-page .pitch-authorship-list > div { padding: 18px 0; }
+  .home-page .pitch-waitlist .home-waitlist-copy h2 { font-size: var(--pitch-title); }
   .home-page .home-waitlist.pitch-waitlist {
     margin-bottom: 42px;
     padding: 58px 0;

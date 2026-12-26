@@ -3,7 +3,10 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 
-const script = readFileSync(new URL('../src/scripts/home-opening.js', import.meta.url), 'utf8');
+const script = [
+  '../../../web/wordmark-light.js',
+  '../src/scripts/home-opening.js',
+].map(file => readFileSync(new URL(file, import.meta.url), 'utf8')).join('\n');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 async function opening({ asset = 'loaded', unsupported = '', motion = false, animationFails = false } = {}) {
@@ -13,16 +16,14 @@ async function opening({ asset = 'loaded', unsupported = '', motion = false, ani
   const calls = [];
   let nextId = 0;
   const animate = (name) => ({
-    animate: (_frames, timing) => {
+    animate: (frames, timing) => {
       if (animationFails) throw new Error('animation unavailable');
-      calls.push({ name, timing });
+      calls.push({ name, frames, timing });
       return { finished: new Promise(() => {}), cancel() {} };
     },
   });
   const position = [animate('position'), animate('exposure')];
-  const afterlight = { setAttribute() {} };
   const selectors = {
-    '.wordmark-afterlight': afterlight,
     '[data-light-projection]': animate('projection'),
     '[data-light-energy]': animate('energy'),
     '[data-light-core]': animate('core'),
@@ -33,6 +34,7 @@ async function opening({ asset = 'loaded', unsupported = '', motion = false, ani
   };
   const source = { getAttribute: name => name === 'href' ? '/approved-wordmark.svg' : null };
   const document = {
+    timeline: { currentTime: 100 },
     documentElement: root,
     hidden: false,
     readyState: 'complete',
@@ -80,6 +82,12 @@ test('normal supported opening plays only after the approved artwork loads', asy
   state.frames[0]();
   assert.equal(state.root.dataset.opening, 'playing');
   assert.deepEqual(state.calls.map(call => call.name), ['position', 'exposure', 'projection', 'energy', 'core']);
+  const [beam, exposure] = state.calls;
+  assert.deepEqual(beam.frames, exposure.frames);
+  const positions = beam.frames.map(frame => Number.parseFloat(frame.transform.slice('translateX('.length)));
+  assert.ok(positions.every((x, i) => i === 0 || x > positions[i - 1]));
+  assert.ok(positions.filter(x => x >= 201 && x <= 799).length > positions.length * .68,
+    'The beam spends most of its time on the letters');
 });
 
 for (const unsupported of ['svg-mask', 'mask-image', 'color']) {

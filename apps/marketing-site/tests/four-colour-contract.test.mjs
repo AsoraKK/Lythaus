@@ -50,7 +50,7 @@ test('marketing and Flutter semantic aliases resolve to exactly the approved fou
 
 test('authored UI colours cannot bypass the shared palette', () => {
   for (const file of [...files('apps/marketing-site/src'), ...files('web'), 'design/approved-monochrome-svg.mjs']) {
-    if (!/\.(css|astro|html|m?js|ts)$/.test(file)) continue;
+    if (file !== 'web/wordmark-scene.svg' && !/\.(css|astro|html|m?js|ts)$/.test(file)) continue;
     const source = read(file);
     assertPaletteLiterals(source, file);
   }

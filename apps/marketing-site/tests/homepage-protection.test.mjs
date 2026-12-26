@@ -535,21 +535,25 @@ function assertReviewedReputationRepair(filename, blob) {
 }
 // The approved four-colour revision changes only the listed presentation sources.
 // Pin those bytes and retain every nonvisual, dependency and release protection.
+const openingSources = new Map([
+  ['apps/marketing-site/src/components/OpeningWordmark.astro', '7cfcb68e728ca371dcaeea43eef7c3c6b548e503'],
+  ['web/wordmark-scene.svg', '4e080c569856aeb26012fdf08c24b7ecaba57348'],
+  ['web/wordmark-light.js', '9778bcdbae16f04d7533e7980553afb3e7a8efd5'],
+]);
 function assertAuthorizedOpeningWordmark(filename, blob) {
-  assert.equal(filename, 'apps/marketing-site/src/components/OpeningWordmark.astro',
-    'The wordmark authorization covers only the existing opening component');
-  assert.equal(blob, '6fe80d9563a688631dcf725816916a8e981f96ae',
+  assert.ok(openingSources.has(filename), 'The wordmark authorization covers only the opening and its shared artwork and motion');
+  assert.equal(blob, openingSources.get(filename),
     'Opening artwork, palette and visible-content motion must match the approved design contract');
 }
 const approvedHomepageVisualEdits = new Map([
   ['apps/marketing-site/public/_headers', 'eea917a1de454e11b1f91fd438b8a06b77dbbbbd'],
   ['apps/marketing-site/public/_redirects', '4e149be2b99fa2c650fd5c619d27b3152bb4db6f'],
   ['apps/marketing-site/src/styles/global.css', '4b7d4a19e57394162c6787eeb1d2340ad71f227e'],
-  ['apps/marketing-site/src/styles/home-opening.css', '7762cb5702441b8adfff6b2887526d817b7de3e6'],
+  ['apps/marketing-site/src/styles/home-opening.css', '860afd6c4871bee393886965964f238cbc416f4e'],
   ['apps/marketing-site/src/styles/home-pitch.css', 'fb6558c20c73daee20e1bf0d250031a5662bc2a1'],
   ['apps/marketing-site/src/styles/home-pitch-compact.css', 'bad9f0e9aa17860340f2bccb0fe169c68ee41da6'],
-  ['apps/marketing-site/src/styles/home-polish.css', '6eed994b62420faa2a9087afcfd740177b955152'],
-  ['apps/marketing-site/src/scripts/home-opening.js', '5c123d46810c46a0f9b4fd09c9eb6ef8e3fcb91a'],
+  ['apps/marketing-site/src/styles/home-polish.css', 'b6ec8479b0360b7a27abe3cad395ac450232b390'],
+  ['apps/marketing-site/src/scripts/home-opening.js', '567c61b2f7bd3e72b35807668679d2ad16eaea55'],
 ]);
 const approvedMarketingBrandAssets = new Map([
   ['apps/marketing-site/public/brand/lythaus-v1/lythaus-symbol-white.8e20f9650ccb.svg', '8e20f9650ccb88053ff757e2b18cbd2b618e5a0e922bc61288c27e09ab3c6436'],
@@ -610,6 +614,9 @@ export function assertHomepageFrozen() {
   const entries = [...new Map([...originals, ...upstream].map(entry => [entry.split('\t')[1], entry])).values()];
   assert.ok(entries.length >= 30, 'Protected dependency inventory unexpectedly empty');
   const changed = [];
+  for (const filename of openingSources.keys()) {
+    assertAuthorizedOpeningWordmark(filename, git('hash-object', `--path=${filename}`, filename));
+  }
   for (const entry of entries) {
     const [metadata, filename] = entry.split('\t');
     if (hashWorkspaces.some(workspace => filename === `${workspace}/package.json`)) {
@@ -617,10 +624,7 @@ export function assertHomepageFrozen() {
       assertHashDependencyUpgrade(JSON.parse(readFileSync(path.join(root, filename), 'utf8')), original);
       continue;
     }
-    if (filename === 'apps/marketing-site/src/components/OpeningWordmark.astro') {
-      assertAuthorizedOpeningWordmark(filename, git('hash-object', `--path=${filename}`, filename));
-      continue;
-    }
+    if (openingSources.has(filename)) continue;
     if (allocatedDeclarationRepairFiles.has(filename)) {
       assertAllocatedDeclarationRepair(filename, git('hash-object', `--path=${filename}`, filename));
       continue;
@@ -689,6 +693,22 @@ export function assertHomepageFrozen() {
   return entries.length;
 }
 
+test('credited historical plates retain their original sources and exact artwork', () => {
+  const homepage = readFileSync(path.join(root, 'apps/marketing-site/src/pages/index.astro'), 'utf8');
+  for (const [name, id, digest] of [
+    ['eddystone', '198954208', '659df5032959babc0a6fc03449b329aa2069eb3c3810df66d98fe8ea8e338fc0'],
+    ['stormy-petrel', '81558381', 'bb014fe73570cd50379f2eaec3ecc134a1015331bfd9ceaff00b41470b218758'],
+  ]) {
+    const file = '/art/' + name + '.svg';
+    const credit = 'https://commons.wikimedia.org/?curid=' + id;
+    const source = readFileSync(path.join(root, 'apps/marketing-site/public', file), 'utf8').replaceAll('\r\n', '\n');
+    assert.equal(createHash('sha256').update(source).digest('hex'), digest);
+    assert.ok(source.includes(credit));
+    const plate = [...homepage.matchAll(/<figure\b[\s\S]*?<\/figure>/gu)].find(([figure]) => figure.includes(file));
+    assert.ok(plate?.[0].includes(credit));
+  }
+});
+
 test('homepage visual assets, build and waitlist dependencies remain frozen', () => {
   assertHomepageFrozen();
 });
@@ -701,20 +721,22 @@ test('opening artwork authorization rejects every other component byte and path'
     'apps/marketing-site/src/styles/home-opening.css', '.github/workflows/deploy-marketing.yml']) {
     assert.throws(() => assertAuthorizedOpeningWordmark(other, blob), assert.AssertionError);
   }
-  const source = readFileSync(path.join(root, filename), 'utf8');
-  for (const [before, after] of [
-    ['lythaus-wordmark-white.5ba0451347e2.svg', 'unapproved.svg'],
-    ['xMidYMid meet', 'none'],
-    ['viewBox="0 0 1000 166"', 'viewBox="0 0 1000 200"'],
-    ['mask-type: alpha', 'mask-type: luminance'],
-    ['rx="88" ry="164"', 'rx="89" ry="164"'],
-    ['stop-opacity=".96"', 'stop-opacity=".95"'],
-    ['aria-label="Lythaus"', 'aria-label="Other"'],
+  const scene = 'web/wordmark-scene.svg';
+  for (const [file, before, after] of [
+    [scene, 'lythaus-wordmark-white.5ba0451347e2.svg', 'unapproved.svg'],
+    [scene, 'xMidYMid meet', 'none'],
+    [scene, 'viewBox="0 0 1000 166"', 'viewBox="0 0 1000 200"'],
+    [scene, 'mask-type: alpha', 'mask-type: luminance'],
+    [scene, 'rx="88" ry="164"', 'rx="89" ry="164"'],
+    [scene, 'stop-opacity=".96"', 'stop-opacity=".95"'],
+    ['web/wordmark-light.js', 'duration = 1080', 'duration = 4080'],
+    [filename, 'aria-label="Lythaus"', 'aria-label="Other"'],
   ]) {
+    const source = readFileSync(path.join(root, file), 'utf8');
     const changed = source.replace(before, after);
     assert.notEqual(changed, source, 'The mutation must alter the authorized component');
     const altered = execFileSync('git', ['hash-object', '--stdin'], { cwd: root, encoding: 'utf8', input: changed }).trim();
-    assert.throws(() => assertAuthorizedOpeningWordmark(filename, altered), assert.AssertionError);
+    assert.throws(() => assertAuthorizedOpeningWordmark(file, altered), assert.AssertionError);
   }
 });
 test('waitlist freeze permits the reviewed Worker lock group and upload action', () => {

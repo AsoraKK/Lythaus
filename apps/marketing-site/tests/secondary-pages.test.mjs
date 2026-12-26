@@ -92,6 +92,22 @@ test('approved pricing has no invented cadence, currency designation or paid ent
   assert.match(source, /Free to join\. Benefits from \$5\./);
   assert.doesNotMatch(source, /monthly|annually|per month|per year|one-time|USD|ZAR|full access|checkout/i);
   assert.match(source, /Details of paid benefits will be shared when confirmed/);
+  assert.match(source, /Premium and Black/);
+  assert.match(source, /does not buy reach, reputation, Fellowship/);
+});
+
+test('planned Discovery, Following and Fellowship stay consistent on supporting pages', () => {
+  const features = read('src/pages/features/index.astro').replace(/\s+/gu, ' ');
+  assert.match(features, /Discovery matches your subjects, languages, regions, formats and exclusions first/);
+  assert.match(features, /Following shows posts from people you follow, newest first/);
+  assert.match(features, /Custom feeds use rules you set/);
+  assert.match(features, /moved, angry, sad, happy or surprised/);
+  assert.match(features, /Fellowship is independent of your subscription/);
+  for (const route of ['about', 'features']) {
+    const page = read('src/pages/' + route + '/index.astro');
+    assert.match(page, /The Fellowship/);
+    assert.doesNotMatch(page, /trained-reviewer|adjudicator|Editorial standing|Editorial recognition/i);
+  }
 });
 
 test('contact has a real mail route and no unconnected submission form', () => {
