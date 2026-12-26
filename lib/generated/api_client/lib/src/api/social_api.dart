@@ -9,6 +9,7 @@ import 'package:dio/dio.dart';
 
 import 'package:lythaus_api_client/src/api_util.dart';
 import 'package:lythaus_api_client/src/model/api_error.dart';
+import 'package:lythaus_api_client/src/model/apply_for_company201_response.dart';
 import 'package:lythaus_api_client/src/model/bookmark_change.dart';
 import 'package:lythaus_api_client/src/model/bookmark_create_request.dart';
 import 'package:lythaus_api_client/src/model/bookmark_list.dart';
@@ -16,6 +17,7 @@ import 'package:lythaus_api_client/src/model/company_application.dart';
 import 'package:lythaus_api_client/src/model/follow_change.dart';
 import 'package:lythaus_api_client/src/model/follow_create_request.dart';
 import 'package:lythaus_api_client/src/model/follow_status.dart';
+import 'package:lythaus_api_client/src/model/post.dart';
 import 'package:lythaus_api_client/src/model/reaction_delete_response.dart';
 import 'package:lythaus_api_client/src/model/reaction_request.dart';
 import 'package:lythaus_api_client/src/model/reaction_response.dart';
@@ -45,9 +47,9 @@ class SocialApi {
   /// * [onSendProgress] - A [ProgressCallback] that can be used to get the send progress
   /// * [onReceiveProgress] - A [ProgressCallback] that can be used to get the receive progress
   ///
-  /// Returns a [Future]
+  /// Returns a [Future] containing a [Response] with a [ApplyForCompany201Response] as data
   /// Throws [DioException] if API call or serialization fails
-  Future<Response<void>> applyForCompany({
+  Future<Response<ApplyForCompany201Response>> applyForCompany({
     required CompanyApplication companyApplication,
     CancelToken? cancelToken,
     Map<String, dynamic>? headers,
@@ -103,7 +105,35 @@ class SocialApi {
       onReceiveProgress: onReceiveProgress,
     );
 
-    return _response;
+    ApplyForCompany201Response? _responseData;
+
+    try {
+      final rawResponse = _response.data;
+      _responseData = rawResponse == null ? null : _serializers.deserialize(
+        rawResponse,
+        specifiedType: const FullType(ApplyForCompany201Response),
+      ) as ApplyForCompany201Response;
+
+    } catch (error, stackTrace) {
+      throw DioException(
+        requestOptions: _response.requestOptions,
+        response: _response,
+        type: DioExceptionType.unknown,
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+
+    return Response<ApplyForCompany201Response>(
+      data: _responseData,
+      headers: _response.headers,
+      isRedirect: _response.isRedirect,
+      requestOptions: _response.requestOptions,
+      redirects: _response.redirects,
+      statusCode: _response.statusCode,
+      statusMessage: _response.statusMessage,
+      extra: _response.extra,
+    );
   }
 
   /// Block a user
@@ -1455,9 +1485,9 @@ class SocialApi {
   /// * [onSendProgress] - A [ProgressCallback] that can be used to get the send progress
   /// * [onReceiveProgress] - A [ProgressCallback] that can be used to get the receive progress
   ///
-  /// Returns a [Future]
+  /// Returns a [Future] containing a [Response] with a [Post] as data
   /// Throws [DioException] if API call or serialization fails
-  Future<Response<void>> submitCompanyOffer({
+  Future<Response<Post>> submitCompanyOffer({
     required SubmitCompanyOfferRequest submitCompanyOfferRequest,
     String? idempotencyKey,
     CancelToken? cancelToken,
@@ -1515,7 +1545,35 @@ class SocialApi {
       onReceiveProgress: onReceiveProgress,
     );
 
-    return _response;
+    Post? _responseData;
+
+    try {
+      final rawResponse = _response.data;
+      _responseData = rawResponse == null ? null : _serializers.deserialize(
+        rawResponse,
+        specifiedType: const FullType(Post),
+      ) as Post;
+
+    } catch (error, stackTrace) {
+      throw DioException(
+        requestOptions: _response.requestOptions,
+        response: _response,
+        type: DioExceptionType.unknown,
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+
+    return Response<Post>(
+      data: _responseData,
+      headers: _response.headers,
+      isRedirect: _response.isRedirect,
+      requestOptions: _response.requestOptions,
+      redirects: _response.redirects,
+      statusCode: _response.statusCode,
+      statusMessage: _response.statusMessage,
+      extra: _response.extra,
+    );
   }
 
   /// Block a user

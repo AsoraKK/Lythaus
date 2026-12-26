@@ -17,7 +17,7 @@ part 'admin_reports_reviewed_request.g.dart';
 abstract class AdminReportsReviewedRequest implements Built<AdminReportsReviewedRequest, AdminReportsReviewedRequestBuilder> {
   /// Preserve the exact reportedThrough value with six fractional digits in UTC.
   @BuiltValueField(wireName: r'through')
-  DateTime get through;
+  String get through;
 
   @BuiltValueField(wireName: r'decisionId')
   String get decisionId;
@@ -48,7 +48,7 @@ class _$AdminReportsReviewedRequestSerializer implements PrimitiveSerializer<Adm
     yield r'through';
     yield serializers.serialize(
       object.through,
-      specifiedType: const FullType(DateTime),
+      specifiedType: const FullType(String),
     );
     yield r'decisionId';
     yield serializers.serialize(
@@ -81,8 +81,8 @@ class _$AdminReportsReviewedRequestSerializer implements PrimitiveSerializer<Adm
         case r'through':
           final valueDes = serializers.deserialize(
             value,
-            specifiedType: const FullType(DateTime),
-          ) as DateTime;
+            specifiedType: const FullType(String),
+          ) as String;
           result.through = valueDes;
           break;
         case r'decisionId':

@@ -260,6 +260,24 @@ describe('critical parameter contracts', () => {
     expectValidSchema(getParameterSchema('/feed', 'get', 'limit', 'query'), 20, 'GET /feed limit');
   });
 
+  test('company and report reviews use the guarded admin origin and preserve the report boundary', () => {
+    const reviewedReports = '/admin/moderation/cases/{caseId}/reviewed-reports';
+    for (const pathKey of ['/admin/companies', reviewedReports]) {
+      expect(spec.paths[pathKey].servers).toEqual([{ url: 'https://admin.lythaus.co/api' }]);
+      expect(getParameterSchema(pathKey, 'post', 'Origin', 'header')).toMatchObject({
+        default: 'https://admin.lythaus.co',
+      });
+      const responses = getOperation(pathKey, 'post').responses;
+      for (const status of ['403', '415']) {
+        expect(deref(responses[status]).content['application/json'].schema).toBeDefined();
+      }
+    }
+    const validate = ajv.compile(deref(getRequestContent(reviewedReports, 'post').schema));
+    const decisionId = '01900000-0000-7000-8000-000000000010';
+    expect(validate({ decisionId, through: '2026-10-10T10:00:00.123000Z' })).toBe(true);
+    expect(validate({ decisionId, through: '2026-10-10T10:00:00.123Z' })).toBe(false);
+  });
+
   test('every idempotent mutation documents the fail-closed conflict response', () => {
     const idempotentOperations: Array<{ pathKey: string; method: HttpMethod; operation: Record<string, any>; required: boolean }> = [];
     for (const [pathKey, pathItem] of Object.entries(spec.paths ?? {})) {

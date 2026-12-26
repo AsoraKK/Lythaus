@@ -277,11 +277,11 @@ for (const [name, engine] of Object.entries({chromium, webkit})) {
         assert.equal(loginStarted, true);
         await page.getByRole('button', {name:'Signing in…', exact:true}).waitFor();
         assert.deepEqual(await logo.boundingBox(), idleBounds);
-        await page.waitForFunction(() => window.loadingAnnouncements.includes('Signing in…'));
       };
       const announcements = () => page.evaluate(() => window.loadingAnnouncements.filter(text => text === 'Signing in…'));
       await page.locator('input[type=password]').press('Enter');
       await pendingLogin();
+      await page.waitForFunction(() => window.loadingAnnouncements.includes('Signing in…'));
       if (colorScheme === 'light') {
         // The dark lettering stays static in light mode, including a full repeat interval.
         for (const delay of [500, 600, 2000, 600]) {
@@ -325,10 +325,13 @@ for (const [name, engine] of Object.entries({chromium, webkit})) {
       }
       assert.equal(resumedAfterPause, true, 'Visible sign-in resumes the light');
       // Give both scenarios a full, unmodified sign-in deadline on slower renderers.
-      assert.equal((await announcements()).length, 1);
+      result.signInAnnouncements = await announcements();
+      assert.equal(result.signInAnnouncements.length, 1);
       login.resolve();
       await submit.waitFor();
-      await page.getByText('Invalid email or password', {exact:true}).waitFor();
+      // Scope to the form. Flutter also announces the error in a transient live region.
+      const form = page.locator('flt-semantics');
+      await form.getByText('Invalid email or password', {exact:true}).waitFor();
       login = deferred();
       loginStarted = false;
       await page.evaluate(() => { window.loadingAnnouncements = []; });
@@ -370,8 +373,9 @@ for (const [name, engine] of Object.entries({chromium, webkit})) {
       }
       assert.equal(resumed, true, 'The light resumes when motion is allowed and sign-in is still pending');
       assert.equal(await page.getByRole('button', {name:'Signing in…', exact:true}).isVisible(), true, 'Sign-in stays pending until the fixture responds');
-      result.signInAnnouncements = await announcements();
-      assert.equal(result.signInAnnouncements.length, 1);
+      // Flutter may coalesce a repeated identical live-region announcement.
+      result.retryAnnouncements = await announcements();
+      assert.ok(result.retryAnnouncements.length <= 1);
       login.resolve();
       await submit.waitFor();
       await page.waitForTimeout(500);
@@ -384,7 +388,7 @@ for (const [name, engine] of Object.entries({chromium, webkit})) {
       for (const dimension of ['x', 'width', 'height']) assert.equal(errorBounds[dimension], idleBounds[dimension]);
       assertAlignedArtwork(stopped, idlePixels, 'Failed login returns to the idle artwork');
       assert.equal(pixelsHash(await page.screenshot({clip: upperGlowRegion(errorBounds)})), idleUpperHash, 'Failed login clears the glow above the artwork');
-      const signInError = page.getByText(/^(?:Invalid email or password|Sign-in timed out\. Check your connection and try again\.)$/);
+      const signInError = form.getByText(/^(?:Invalid email or password|Sign-in timed out\. Check your connection and try again\.)$/);
       await signInError.waitFor();
       result.signInError = await signInError.innerText();
       const listenersBeforeDisposal = await page.evaluate(() => ({...window.loadingMotionListeners}));

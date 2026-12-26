@@ -86,25 +86,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
               const SizedBox(height: Spacing.sm),
               ListTile(
-                leading: const Icon(Icons.tune_rounded),
-                trailing: const Icon(Icons.chevron_right),
-                title: const Text('Personalise Discovery'),
-                onTap: () => openDiscoverySettings(context),
-              ),
-              if (companyAccountsEnabled &&
-                  currentUser != null &&
-                  !currentUser.isTemporary)
-                ListTile(
-                  leading: const Icon(Icons.business_outlined),
-                  trailing: const Icon(Icons.chevron_right),
-                  title: const Text('Company account'),
-                  onTap: () => Navigator.of(context).push<void>(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const CompanyScreen(),
-                    ),
-                  ),
-                ),
-              ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.security_outlined),
                 trailing: const Icon(Icons.chevron_right),
@@ -227,6 +208,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ],
               const Divider(height: Spacing.xl),
               const PresentationPreferencesSection(),
+              ListTile(
+                leading: const Icon(Icons.tune_rounded),
+                trailing: const Icon(Icons.chevron_right),
+                title: const Text('Personalise Discovery'),
+                onTap: () => openDiscoverySettings(context),
+              ),
               const Divider(height: Spacing.xl),
               Semantics(
                 container: true,
@@ -236,6 +223,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
               ),
+              if (companyAccountsEnabled &&
+                  currentUser != null &&
+                  !currentUser.isTemporary)
+                ListTile(
+                  leading: const Icon(Icons.business_outlined),
+                  trailing: const Icon(Icons.chevron_right),
+                  title: const Text('Company account'),
+                  onTap: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const CompanyScreen(),
+                    ),
+                  ),
+                ),
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Trust Passport visibility'),

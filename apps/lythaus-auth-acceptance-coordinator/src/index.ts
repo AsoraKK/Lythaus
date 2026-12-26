@@ -58,7 +58,7 @@ const RUN_TTL_MS = 45 * 60 * 1000;
 const ACCEPTANCE_COMPONENTS = ['public', 'admin', 'jobs', 'coordinator'] as const;
 const ACCEPTANCE_WORKERS: Record<(typeof ACCEPTANCE_COMPONENTS)[number], string> = {
   public: 'lythaus-public-api-development',
-  admin: 'lythaus-admin-api-development',
+  admin: 'lythaus-admin-api-new-core-test',
   jobs: 'lythaus-jobs-development',
   coordinator: 'lythaus-auth-acceptance-coordinator-development',
 };

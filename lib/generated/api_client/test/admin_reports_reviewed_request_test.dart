@@ -8,7 +8,7 @@ void main() {
 
   group(AdminReportsReviewedRequest, () {
     // Preserve the exact reportedThrough value with six fractional digits in UTC.
-    // DateTime through
+    // String through
     test('to test the property `through`', () async {
       // TODO
     });

@@ -81,6 +81,8 @@ import 'package:lythaus_api_client/src/model/appeal_outcome.dart';
 import 'package:lythaus_api_client/src/model/appeal_recusal_response.dart';
 import 'package:lythaus_api_client/src/model/appeal_reviewer_assignments.dart';
 import 'package:lythaus_api_client/src/model/appeal_reviewer_assignments_items_inner.dart';
+import 'package:lythaus_api_client/src/model/apply_for_company201_response.dart';
+import 'package:lythaus_api_client/src/model/apply_for_company201_response_account.dart';
 import 'package:lythaus_api_client/src/model/apply_for_fellowship_request.dart';
 import 'package:lythaus_api_client/src/model/auth_jwks_get200_response.dart';
 import 'package:lythaus_api_client/src/model/auth_logout200_response.dart';
@@ -167,8 +169,10 @@ import 'package:lythaus_api_client/src/model/error.dart';
 import 'package:lythaus_api_client/src/model/error_response.dart';
 import 'package:lythaus_api_client/src/model/error_response_error.dart';
 import 'package:lythaus_api_client/src/model/feed_item.dart';
+import 'package:lythaus_api_client/src/model/fellowship_application_receipt.dart';
 import 'package:lythaus_api_client/src/model/fellowship_article.dart';
 import 'package:lythaus_api_client/src/model/fellowship_link.dart';
+import 'package:lythaus_api_client/src/model/fellowship_report_receipt.dart';
 import 'package:lythaus_api_client/src/model/flag_create_request.dart';
 import 'package:lythaus_api_client/src/model/flag_create_response.dart';
 import 'package:lythaus_api_client/src/model/follow_change.dart';
@@ -424,6 +428,8 @@ part 'serializers.g.dart';
   AppealRecusalResponse,
   AppealReviewerAssignments,
   AppealReviewerAssignmentsItemsInner,
+  ApplyForCompany201Response,
+  ApplyForCompany201ResponseAccount,
   ApplyForFellowshipRequest,
   AuthJwksGet200Response,
   AuthLogout200Response,
@@ -510,8 +516,10 @@ part 'serializers.g.dart';
   ErrorResponse,
   ErrorResponseError,
   FeedItem,
+  FellowshipApplicationReceipt,
   FellowshipArticle,$FellowshipArticle,
   FellowshipLink,
+  FellowshipReportReceipt,
   FlagCreateRequest,
   FlagCreateResponse,
   FollowChange,

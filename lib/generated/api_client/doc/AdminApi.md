@@ -1214,7 +1214,7 @@ Name | Type | Description  | Notes
 [[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
 
 # **adminReportsReviewed**
-> AdminReportsReviewed200Response adminReportsReviewed(caseId, adminReportsReviewedRequest)
+> AdminReportsReviewed200Response adminReportsReviewed(caseId, origin, adminReportsReviewedRequest)
 
 Close the reviewed reports without changing visibility or reputation
 
@@ -1228,10 +1228,11 @@ import 'package:lythaus_api_client/api.dart';
 
 final api = LythausApiClient().getAdminApi();
 final String caseId = 38400000-8cf0-11bd-b23e-10b96e4ef00d; // String |
+final String origin = origin_example; // String | Must equal the request URL origin and an approved configured admin origin. Browsers supply their actual origin; approved direct clients must provide it.
 final AdminReportsReviewedRequest adminReportsReviewedRequest = ; // AdminReportsReviewedRequest |
 
 try {
-    final response = api.adminReportsReviewed(caseId, adminReportsReviewedRequest);
+    final response = api.adminReportsReviewed(caseId, origin, adminReportsReviewedRequest);
     print(response);
 } catch on DioException (e) {
     print('Exception when calling AdminApi->adminReportsReviewed: $e\n');
@@ -1243,6 +1244,7 @@ try {
 Name | Type | Description  | Notes
 ------------- | ------------- | ------------- | -------------
  **caseId** | **String**|  |
+ **origin** | **String**| Must equal the request URL origin and an approved configured admin origin. Browsers supply their actual origin; approved direct clients must provide it. | [default to 'https://admin.lythaus.co']
  **adminReportsReviewedRequest** | [**AdminReportsReviewedRequest**](AdminReportsReviewedRequest.md)|  |
 
 ### Return type
@@ -2651,7 +2653,7 @@ Name | Type | Description  | Notes
 [[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
 
 # **reviewCompany**
-> reviewCompany(reviewCompanyRequest)
+> reviewCompany(origin, reviewCompanyRequest)
 
 Verify, decline or suspend a company
 
@@ -2664,10 +2666,11 @@ import 'package:lythaus_api_client/api.dart';
 //defaultApiClient.getAuthentication<ApiKeyAuth>('cloudflareAccess').apiKeyPrefix = 'Bearer';
 
 final api = LythausApiClient().getAdminApi();
+final String origin = origin_example; // String | Must equal the request URL origin and an approved configured admin origin. Browsers supply their actual origin; approved direct clients must provide it.
 final ReviewCompanyRequest reviewCompanyRequest = ; // ReviewCompanyRequest |
 
 try {
-    api.reviewCompany(reviewCompanyRequest);
+    api.reviewCompany(origin, reviewCompanyRequest);
 } catch on DioException (e) {
     print('Exception when calling AdminApi->reviewCompany: $e\n');
 }
@@ -2677,6 +2680,7 @@ try {
 
 Name | Type | Description  | Notes
 ------------- | ------------- | ------------- | -------------
+ **origin** | **String**| Must equal the request URL origin and an approved configured admin origin. Browsers supply their actual origin; approved direct clients must provide it. | [default to 'https://admin.lythaus.co']
  **reviewCompanyRequest** | [**ReviewCompanyRequest**](ReviewCompanyRequest.md)|  |
 
 ### Return type
@@ -2690,6 +2694,6 @@ void (empty response body)
 ### HTTP request headers
 
  - **Content-Type**: application/json
- - **Accept**: Not defined
+ - **Accept**: application/json
 
 [[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)

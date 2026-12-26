@@ -789,13 +789,17 @@ test('real coordinator + restricted PostgreSQL roles: offline synthetic contract
     }),publicEnv);
     await expectStatus(anonymousObservation,401);
     const staged=new Date(Date.now()-1000).toISOString();
-    const candidateDependencies=Object.fromEntries(['public','admin','jobs','coordinator'].map(component=>[component,{
-      workerName:component==='coordinator'?'lythaus-auth-acceptance-coordinator-development':`lythaus-${component==='jobs'?'jobs':`${component}-api`}-development`,
+    const workers={
+      public:'lythaus-public-api-development',admin:'lythaus-admin-api-new-core-test',
+      jobs:'lythaus-jobs-development',coordinator:'lythaus-auth-acceptance-coordinator-development',
+    };
+    const candidateDependencies=Object.fromEntries(Object.entries(workers).map(([component,workerName])=>[component,{
+      workerName,
       versionId:component==='public'?version:component==='coordinator'?coordinatorEnv.WORKER_VERSION.id:uuidv7(),
       sourceSha:releaseSha,status:'NEW_CANDIDATE',provenance:'BUILT_FROM_RELEASE_SHA',
     }]));
     const rollbackSnapshot={schemaVersion:'lythaus-acceptance-rollback-v1',workers:Object.fromEntries(Object.keys(candidateDependencies).map(component=>[component,{versions:[{versionId:uuidv7(),percentage:100}]}])),
-      routes:{adminApi:{id:'local-route',pattern:'admin-api.lythaus.co/*',script:'lythaus-admin-api-development'},coordinator:null}};
+      routes:{adminApi:{id:'local-route',pattern:'admin-api.lythaus.co/*',script:workers.admin},coordinator:null}};
     const input={releaseSha,candidateWorker:'lythaus-public-api-development',candidateVersion:version,candidateUploadedAt:staged,candidateStagedAt:staged,candidateDependencies,rollbackSnapshot};
     const invalidChanges=[
       value=>{value.releaseSha='invalid';},value=>{value.candidateWorker='unrelated';},value=>{value.candidateVersion='invalid';},
@@ -803,6 +807,7 @@ test('real coordinator + restricted PostgreSQL roles: offline synthetic contract
       value=>{value.candidateStagedAt=new Date(Date.now()+60000).toISOString();},value=>{value.candidateUploadedAt=new Date().toISOString();},
       value=>{value.candidateDependencies=null;},value=>{value.candidateDependencies={};},value=>{value.candidateDependencies.public=null;},
       value=>{value.candidateDependencies.public.workerName='unrelated';},value=>{value.candidateDependencies.public.versionId='invalid';},
+      value=>{value.candidateDependencies.admin.workerName='lythaus-admin-api-development';},
       value=>{value.candidateDependencies.public.sourceSha='invalid';},value=>{value.candidateDependencies.public.status='invalid';},
       value=>{value.candidateDependencies.public.provenance='invalid';},value=>{value.candidateDependencies.public.provenance='REUSED_KNOWN_GOOD_PRODUCTION_VERSION';},
       value=>{value.candidateDependencies.public.status='REUSED_PRODUCTION';},value=>{value.candidateDependencies.public.sourceSha='a'.repeat(40);},

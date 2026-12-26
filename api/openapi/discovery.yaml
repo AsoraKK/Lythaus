@@ -146,7 +146,22 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/CompanyApplication' }
       responses:
-        '201': { description: Submitted for verification. }
+        '201':
+          description: Submitted for verification.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [account, canPromote]
+                properties:
+                  account:
+                    type: object
+                    required: [name, domain, status]
+                    properties:
+                      name: { type: string }
+                      domain: { type: string }
+                      status: { type: string, enum: [pending] }
+                  canPromote: { type: boolean, enum: [false] }
         '409': { description: Application already exists. }
   /company/promotions:
     post:
@@ -169,11 +184,15 @@ paths:
                 declaredCreationMode: { type: string, enum: [human] }
                 geoScope: { type: string, enum: [none] }
       responses:
-        '201': { description: Held for moderation with the label and followers visibility assigned on the server. }
+        '201':
+          description: Held for moderation with the label and followers visibility assigned on the server.
+          content:
+            application/json:
+              schema: { $ref: './openapi.yaml#/components/schemas/Post' }
         '403': { description: Requires a verified representative with confirmed Level 5. }
         '409': { $ref: './product-integrity.yaml#/components/responses/IdempotencyConflict' }
   /admin/companies:
-    servers: [{ url: 'https://admin-api.lythaus.co/api' }]
+    servers: [{ url: 'https://admin.lythaus.co/api' }]
     get:
       operationId: listCompanyReviews
       summary: List companies awaiting review and active accounts
@@ -187,6 +206,8 @@ paths:
       summary: Verify, decline or suspend a company
       tags: [Admin]
       security: [{ cloudflareAccess: [] }]
+      parameters:
+        - { $ref: './product-integrity.yaml#/components/parameters/adminMutationOrigin' }
       requestBody:
         required: true
         content:
@@ -201,4 +222,6 @@ paths:
                 confirmed: { type: boolean, enum: [true] }
       responses:
         '200': { description: Decision recorded with an audit event. }
+        '403': { $ref: './product-integrity.yaml#/components/responses/AdminMutationForbidden' }
+        '415': { $ref: './product-integrity.yaml#/components/responses/AdminMutationUnsupportedMediaType' }
         '409': { description: Stale or ineligible decision. }

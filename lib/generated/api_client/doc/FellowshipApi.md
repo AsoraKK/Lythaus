@@ -20,7 +20,7 @@ Method | HTTP request | Description
 
 
 # **appealFellowshipDecision**
-> appealFellowshipDecision(id, idempotencyKey, appealFellowshipDecisionRequest)
+> FellowshipApplicationReceipt appealFellowshipDecision(id, idempotencyKey, appealFellowshipDecisionRequest)
 
 Request one fresh specialist panel with the original portfolio
 
@@ -34,7 +34,8 @@ final String idempotencyKey = idempotencyKey_example; // String | Required calle
 final AppealFellowshipDecisionRequest appealFellowshipDecisionRequest = ; // AppealFellowshipDecisionRequest |
 
 try {
-    api.appealFellowshipDecision(id, idempotencyKey, appealFellowshipDecisionRequest);
+    final response = api.appealFellowshipDecision(id, idempotencyKey, appealFellowshipDecisionRequest);
+    print(response);
 } catch on DioException (e) {
     print('Exception when calling FellowshipApi->appealFellowshipDecision: $e\n');
 }
@@ -50,7 +51,7 @@ Name | Type | Description  | Notes
 
 ### Return type
 
-void (empty response body)
+[**FellowshipApplicationReceipt**](FellowshipApplicationReceipt.md)
 
 ### Authorization
 
@@ -64,7 +65,7 @@ void (empty response body)
 [[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
 
 # **applyForFellowship**
-> applyForFellowship(idempotencyKey, applyForFellowshipRequest)
+> FellowshipApplicationReceipt applyForFellowship(idempotencyKey, applyForFellowshipRequest)
 
 Submit professional samples for independent review
 
@@ -77,7 +78,8 @@ final String idempotencyKey = idempotencyKey_example; // String | Required calle
 final ApplyForFellowshipRequest applyForFellowshipRequest = ; // ApplyForFellowshipRequest |
 
 try {
-    api.applyForFellowship(idempotencyKey, applyForFellowshipRequest);
+    final response = api.applyForFellowship(idempotencyKey, applyForFellowshipRequest);
+    print(response);
 } catch on DioException (e) {
     print('Exception when calling FellowshipApi->applyForFellowship: $e\n');
 }
@@ -92,7 +94,7 @@ Name | Type | Description  | Notes
 
 ### Return type
 
-void (empty response body)
+[**FellowshipApplicationReceipt**](FellowshipApplicationReceipt.md)
 
 ### Authorization
 
@@ -106,7 +108,7 @@ void (empty response body)
 [[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
 
 # **correctFellowshipReport**
-> correctFellowshipReport(id, idempotencyKey, correctFellowshipReportRequest)
+> FellowshipReportReceipt correctFellowshipReport(id, idempotencyKey, correctFellowshipReportRequest)
 
 Submit a corrected revision against the current released version
 
@@ -120,7 +122,8 @@ final String idempotencyKey = idempotencyKey_example; // String | Required calle
 final CorrectFellowshipReportRequest correctFellowshipReportRequest = ; // CorrectFellowshipReportRequest |
 
 try {
-    api.correctFellowshipReport(id, idempotencyKey, correctFellowshipReportRequest);
+    final response = api.correctFellowshipReport(id, idempotencyKey, correctFellowshipReportRequest);
+    print(response);
 } catch on DioException (e) {
     print('Exception when calling FellowshipApi->correctFellowshipReport: $e\n');
 }
@@ -136,7 +139,7 @@ Name | Type | Description  | Notes
 
 ### Return type
 
-void (empty response body)
+[**FellowshipReportReceipt**](FellowshipReportReceipt.md)
 
 ### Authorization
 
@@ -312,7 +315,7 @@ void (empty response body)
 [[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
 
 # **submitFellowshipReport**
-> submitFellowshipReport(idempotencyKey, fellowshipArticle)
+> FellowshipReportReceipt submitFellowshipReport(idempotencyKey, fellowshipArticle)
 
 Submit a private original article for checks
 
@@ -325,7 +328,8 @@ final String idempotencyKey = idempotencyKey_example; // String | Required calle
 final FellowshipArticle fellowshipArticle = ; // FellowshipArticle |
 
 try {
-    api.submitFellowshipReport(idempotencyKey, fellowshipArticle);
+    final response = api.submitFellowshipReport(idempotencyKey, fellowshipArticle);
+    print(response);
 } catch on DioException (e) {
     print('Exception when calling FellowshipApi->submitFellowshipReport: $e\n');
 }
@@ -340,7 +344,7 @@ Name | Type | Description  | Notes
 
 ### Return type
 
-void (empty response body)
+[**FellowshipReportReceipt**](FellowshipReportReceipt.md)
 
 ### Authorization
 

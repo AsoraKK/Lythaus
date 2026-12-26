@@ -9,21 +9,21 @@ void main() {
   group(FellowshipApi, () {
     // Request one fresh specialist panel with the original portfolio
     //
-    //Future appealFellowshipDecision(String id, String idempotencyKey, AppealFellowshipDecisionRequest appealFellowshipDecisionRequest) async
+    //Future<FellowshipApplicationReceipt> appealFellowshipDecision(String id, String idempotencyKey, AppealFellowshipDecisionRequest appealFellowshipDecisionRequest) async
     test('test appealFellowshipDecision', () async {
       // TODO
     });
 
     // Submit professional samples for independent review
     //
-    //Future applyForFellowship(String idempotencyKey, ApplyForFellowshipRequest applyForFellowshipRequest) async
+    //Future<FellowshipApplicationReceipt> applyForFellowship(String idempotencyKey, ApplyForFellowshipRequest applyForFellowshipRequest) async
     test('test applyForFellowship', () async {
       // TODO
     });
 
     // Submit a corrected revision against the current released version
     //
-    //Future correctFellowshipReport(String id, String idempotencyKey, CorrectFellowshipReportRequest correctFellowshipReportRequest) async
+    //Future<FellowshipReportReceipt> correctFellowshipReport(String id, String idempotencyKey, CorrectFellowshipReportRequest correctFellowshipReportRequest) async
     test('test correctFellowshipReport', () async {
       // TODO
     });
@@ -58,7 +58,7 @@ void main() {
 
     // Submit a private original article for checks
     //
-    //Future submitFellowshipReport(String idempotencyKey, FellowshipArticle fellowshipArticle) async
+    //Future<FellowshipReportReceipt> submitFellowshipReport(String idempotencyKey, FellowshipArticle fellowshipArticle) async
     test('test submitFellowshipReport', () async {
       // TODO
     });

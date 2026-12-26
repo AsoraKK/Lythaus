@@ -73,6 +73,8 @@ doc/AppealRecusalResponse.md
 doc/AppealReviewerAssignments.md
 doc/AppealReviewerAssignmentsItemsInner.md
 doc/AppealsApi.md
+doc/ApplyForCompany201Response.md
+doc/ApplyForCompany201ResponseAccount.md
 doc/ApplyForFellowshipRequest.md
 doc/AuthApi.md
 doc/AuthJwksGet200Response.md
@@ -166,8 +168,10 @@ doc/ErrorResponseError.md
 doc/FeedApi.md
 doc/FeedItem.md
 doc/FellowshipApi.md
+doc/FellowshipApplicationReceipt.md
 doc/FellowshipArticle.md
 doc/FellowshipLink.md
+doc/FellowshipReportReceipt.md
 doc/FlagCreateRequest.md
 doc/FlagCreateResponse.md
 doc/FollowChange.md
@@ -466,6 +470,8 @@ lib/src/model/appeal_outcome.dart
 lib/src/model/appeal_recusal_response.dart
 lib/src/model/appeal_reviewer_assignments.dart
 lib/src/model/appeal_reviewer_assignments_items_inner.dart
+lib/src/model/apply_for_company201_response.dart
+lib/src/model/apply_for_company201_response_account.dart
 lib/src/model/apply_for_fellowship_request.dart
 lib/src/model/auth_jwks_get200_response.dart
 lib/src/model/auth_logout200_response.dart
@@ -553,8 +559,10 @@ lib/src/model/error.dart
 lib/src/model/error_response.dart
 lib/src/model/error_response_error.dart
 lib/src/model/feed_item.dart
+lib/src/model/fellowship_application_receipt.dart
 lib/src/model/fellowship_article.dart
 lib/src/model/fellowship_link.dart
+lib/src/model/fellowship_report_receipt.dart
 lib/src/model/flag_create_request.dart
 lib/src/model/flag_create_response.dart
 lib/src/model/follow_change.dart
@@ -812,6 +820,8 @@ test/appeal_recusal_response_test.dart
 test/appeal_reviewer_assignments_items_inner_test.dart
 test/appeal_reviewer_assignments_test.dart
 test/appeals_api_test.dart
+test/apply_for_company201_response_account_test.dart
+test/apply_for_company201_response_test.dart
 test/apply_for_fellowship_request_test.dart
 test/auth_api_test.dart
 test/auth_jwks_get200_response_test.dart
@@ -905,8 +915,10 @@ test/error_test.dart
 test/feed_api_test.dart
 test/feed_item_test.dart
 test/fellowship_api_test.dart
+test/fellowship_application_receipt_test.dart
 test/fellowship_article_test.dart
 test/fellowship_link_test.dart
+test/fellowship_report_receipt_test.dart
 test/flag_create_request_test.dart
 test/flag_create_response_test.dart
 test/follow_change_test.dart

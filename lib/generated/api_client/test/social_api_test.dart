@@ -9,7 +9,7 @@ void main() {
   group(SocialApi, () {
     // Apply as a company representative
     //
-    //Future applyForCompany(CompanyApplication companyApplication) async
+    //Future<ApplyForCompany201Response> applyForCompany(CompanyApplication companyApplication) async
     test('test applyForCompany', () async {
       // TODO
     });
@@ -121,7 +121,7 @@ void main() {
 
     // Submit a labelled followers-only offer for moderation
     //
-    //Future submitCompanyOffer(SubmitCompanyOfferRequest submitCompanyOfferRequest, { String idempotencyKey }) async
+    //Future<Post> submitCompanyOffer(SubmitCompanyOfferRequest submitCompanyOfferRequest, { String idempotencyKey }) async
     test('test submitCompanyOffer', () async {
       // TODO
     });

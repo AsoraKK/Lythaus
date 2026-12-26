@@ -35,7 +35,7 @@ Method | HTTP request | Description
 
 
 # **applyForCompany**
-> applyForCompany(companyApplication)
+> ApplyForCompany201Response applyForCompany(companyApplication)
 
 Apply as a company representative
 
@@ -47,7 +47,8 @@ final api = LythausApiClient().getSocialApi();
 final CompanyApplication companyApplication = ; // CompanyApplication |
 
 try {
-    api.applyForCompany(companyApplication);
+    final response = api.applyForCompany(companyApplication);
+    print(response);
 } catch on DioException (e) {
     print('Exception when calling SocialApi->applyForCompany: $e\n');
 }
@@ -61,7 +62,7 @@ Name | Type | Description  | Notes
 
 ### Return type
 
-void (empty response body)
+[**ApplyForCompany201Response**](ApplyForCompany201Response.md)
 
 ### Authorization
 
@@ -70,7 +71,7 @@ void (empty response body)
 ### HTTP request headers
 
  - **Content-Type**: application/json
- - **Accept**: Not defined
+ - **Accept**: application/json
 
 [[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
 
@@ -699,7 +700,7 @@ Name | Type | Description  | Notes
 [[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
 
 # **submitCompanyOffer**
-> submitCompanyOffer(submitCompanyOfferRequest, idempotencyKey)
+> Post submitCompanyOffer(submitCompanyOfferRequest, idempotencyKey)
 
 Submit a labelled followers-only offer for moderation
 
@@ -712,7 +713,8 @@ final SubmitCompanyOfferRequest submitCompanyOfferRequest = ; // SubmitCompanyOf
 final String idempotencyKey = idempotencyKey_example; // String | Optional caller-generated replay key. Completed requests, including safe validation failures, replay the stored response. A fresh in-flight duplicate returns `idempotency_in_progress`; an aged or ambiguous claim returns `idempotency_outcome_unknown` and is never automatically re-executed. If omitted, the mutation executes without replay protection.
 
 try {
-    api.submitCompanyOffer(submitCompanyOfferRequest, idempotencyKey);
+    final response = api.submitCompanyOffer(submitCompanyOfferRequest, idempotencyKey);
+    print(response);
 } catch on DioException (e) {
     print('Exception when calling SocialApi->submitCompanyOffer: $e\n');
 }
@@ -727,7 +729,7 @@ Name | Type | Description  | Notes
 
 ### Return type
 
-void (empty response body)
+[**Post**](Post.md)
 
 ### Authorization
 

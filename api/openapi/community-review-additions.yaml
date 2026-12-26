@@ -46,7 +46,7 @@ paths:
         '401': { description: Sign in required. }
         '503': { description: Community policy is unavailable. }
   /admin/moderation/cases/{caseId}/report-context:
-    servers: [{ url: 'https://admin-api.lythaus.co/api' }]
+    servers: [{ url: 'https://admin.lythaus.co/api' }]
     parameters:
       - $ref: '#/components/parameters/caseId'
     get:
@@ -74,7 +74,7 @@ paths:
                       type: string
                       enum: [compare_claim_with_evidence, compare_repeated_opening, check_reporting_overlap, seek_confidential_provenance]
   /admin/moderation/cases/{caseId}/reviewed-reports:
-    servers: [{ url: 'https://admin-api.lythaus.co/api' }]
+    servers: [{ url: 'https://admin.lythaus.co/api' }]
     parameters:
       - $ref: '#/components/parameters/caseId'
     post:
@@ -82,6 +82,8 @@ paths:
       tags: [Admin]
       summary: Close the reviewed reports without changing visibility or reputation
       security: [{ cloudflareAccess: [] }]
+      parameters:
+        - { $ref: './product-integrity.yaml#/components/parameters/adminMutationOrigin' }
       requestBody:
         required: true
         content:
@@ -92,7 +94,7 @@ paths:
               properties:
                 through:
                   type: string
-                  format: date-time
+                  pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$'
                   description: Preserve the exact reportedThrough value with six fractional digits in UTC.
                 decisionId: { type: string, format: uuid }
       responses:
@@ -105,4 +107,6 @@ paths:
                 required: [reviewed]
                 properties:
                   reviewed: { type: boolean, enum: [true] }
+        '403': { $ref: './product-integrity.yaml#/components/responses/AdminMutationForbidden' }
+        '415': { $ref: './product-integrity.yaml#/components/responses/AdminMutationUnsupportedMediaType' }
         '409': { description: Refresh the case and review the changed decision. }

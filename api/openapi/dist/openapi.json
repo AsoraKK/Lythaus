@@ -6058,7 +6058,48 @@
         },
         "responses": {
           "201": {
-            "description": "Submitted for verification."
+            "description": "Submitted for verification.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "account",
+                    "canPromote"
+                  ],
+                  "properties": {
+                    "account": {
+                      "type": "object",
+                      "required": [
+                        "name",
+                        "domain",
+                        "status"
+                      ],
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "domain": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "pending"
+                          ]
+                        }
+                      }
+                    },
+                    "canPromote": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    }
+                  }
+                }
+              }
+            }
           },
           "409": {
             "description": "Application already exists."
@@ -6118,7 +6159,14 @@
         },
         "responses": {
           "201": {
-            "description": "Held for moderation with the label and followers visibility assigned on the server."
+            "description": "Held for moderation with the label and followers visibility assigned on the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Post"
+                }
+              }
+            }
           },
           "403": {
             "description": "Requires a verified representative with confirmed Level 5."
@@ -6132,7 +6180,7 @@
     "/admin/companies": {
       "servers": [
         {
-          "url": "https://admin-api.lythaus.co/api"
+          "url": "https://admin.lythaus.co/api"
         }
       ],
       "get": {
@@ -6164,6 +6212,11 @@
         "security": [
           {
             "cloudflareAccess": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/adminMutationOrigin"
           }
         ],
         "requestBody": {
@@ -6209,8 +6262,14 @@
           "200": {
             "description": "Decision recorded with an audit event."
           },
+          "403": {
+            "$ref": "#/components/responses/AdminMutationForbidden"
+          },
           "409": {
             "description": "Stale or ineligible decision."
+          },
+          "415": {
+            "$ref": "#/components/responses/AdminMutationUnsupportedMediaType"
           }
         }
       }
@@ -6262,7 +6321,7 @@
     "/admin/moderation/cases/{caseId}/report-context": {
       "servers": [
         {
-          "url": "https://admin-api.lythaus.co/api"
+          "url": "https://admin.lythaus.co/api"
         }
       ],
       "parameters": [
@@ -6331,7 +6390,7 @@
     "/admin/moderation/cases/{caseId}/reviewed-reports": {
       "servers": [
         {
-          "url": "https://admin-api.lythaus.co/api"
+          "url": "https://admin.lythaus.co/api"
         }
       ],
       "parameters": [
@@ -6350,6 +6409,11 @@
             "cloudflareAccess": []
           }
         ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/adminMutationOrigin"
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -6363,7 +6427,7 @@
                 "properties": {
                   "through": {
                     "type": "string",
-                    "format": "date-time",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{6}Z$",
                     "description": "Preserve the exact reportedThrough value with six fractional digits in UTC."
                   },
                   "decisionId": {
@@ -6397,8 +6461,14 @@
               }
             }
           },
+          "403": {
+            "$ref": "#/components/responses/AdminMutationForbidden"
+          },
           "409": {
             "description": "Refresh the case and review the changed decision."
+          },
+          "415": {
+            "$ref": "#/components/responses/AdminMutationUnsupportedMediaType"
           }
         }
       }
@@ -6584,7 +6654,14 @@
         },
         "responses": {
           "201": {
-            "description": "Application received"
+            "description": "Application received",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FellowshipApplicationReceipt"
+                }
+              }
+            }
           },
           "409": {
             "$ref": "#/components/responses/IdempotencyConflict"
@@ -6718,7 +6795,14 @@
         },
         "responses": {
           "201": {
-            "description": "New review requested"
+            "description": "New review requested",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FellowshipApplicationReceipt"
+                }
+              }
+            }
           },
           "404": {
             "description": "No eligible declined application"
@@ -6758,7 +6842,14 @@
         },
         "responses": {
           "202": {
-            "description": "Held privately until the publication pipeline clears this exact revision"
+            "description": "Held privately until the publication pipeline clears this exact revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FellowshipReportReceipt"
+                }
+              }
+            }
           },
           "403": {
             "description": "Active Fellowship credential required"
@@ -6822,7 +6913,14 @@
         },
         "responses": {
           "202": {
-            "description": "Held privately for checks"
+            "description": "Held privately for checks",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FellowshipReportReceipt"
+                }
+              }
+            }
           },
           "409": {
             "$ref": "#/components/responses/IdempotencyConflict"
@@ -19348,6 +19446,25 @@
           }
         }
       },
+      "FellowshipApplicationReceipt": {
+        "type": "object",
+        "required": [
+          "id",
+          "state"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "submitted"
+            ]
+          }
+        }
+      },
       "FellowshipArticle": {
         "type": "object",
         "required": [
@@ -19388,6 +19505,30 @@
             "items": {
               "$ref": "#/components/schemas/FellowshipLink"
             }
+          }
+        }
+      },
+      "FellowshipReportReceipt": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "state"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "held"
+            ]
           }
         }
       },

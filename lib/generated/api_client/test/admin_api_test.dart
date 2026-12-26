@@ -214,7 +214,7 @@ void main() {
 
     // Close the reviewed reports without changing visibility or reputation
     //
-    //Future<AdminReportsReviewed200Response> adminReportsReviewed(String caseId, AdminReportsReviewedRequest adminReportsReviewedRequest) async
+    //Future<AdminReportsReviewed200Response> adminReportsReviewed(String caseId, String origin, AdminReportsReviewedRequest adminReportsReviewedRequest) async
     test('test adminReportsReviewed', () async {
       // TODO
     });
@@ -451,7 +451,7 @@ void main() {
 
     // Verify, decline or suspend a company
     //
-    //Future reviewCompany(ReviewCompanyRequest reviewCompanyRequest) async
+    //Future reviewCompany(String origin, ReviewCompanyRequest reviewCompanyRequest) async
     test('test reviewCompany', () async {
       // TODO
     });

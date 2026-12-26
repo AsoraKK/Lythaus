@@ -2404,6 +2404,7 @@ class AdminApi {
   ///
   /// Parameters:
   /// * [caseId]
+  /// * [origin] - Must equal the request URL origin and an approved configured admin origin. Browsers supply their actual origin; approved direct clients must provide it.
   /// * [adminReportsReviewedRequest]
   /// * [cancelToken] - A [CancelToken] that can be used to cancel the operation
   /// * [headers] - Can be used to add additional headers to the request
@@ -2416,6 +2417,7 @@ class AdminApi {
   /// Throws [DioException] if API call or serialization fails
   Future<Response<AdminReportsReviewed200Response>> adminReportsReviewed({
     required String caseId,
+    String origin = 'https://admin.lythaus.co',
     required AdminReportsReviewedRequest adminReportsReviewedRequest,
     CancelToken? cancelToken,
     Map<String, dynamic>? headers,
@@ -2428,6 +2430,7 @@ class AdminApi {
     final _options = Options(
       method: r'POST',
       headers: <String, dynamic>{
+        r'Origin': origin,
         ...?headers,
       },
       extra: <String, dynamic>{
@@ -5289,6 +5292,7 @@ class AdminApi {
   ///
   ///
   /// Parameters:
+  /// * [origin] - Must equal the request URL origin and an approved configured admin origin. Browsers supply their actual origin; approved direct clients must provide it.
   /// * [reviewCompanyRequest]
   /// * [cancelToken] - A [CancelToken] that can be used to cancel the operation
   /// * [headers] - Can be used to add additional headers to the request
@@ -5300,6 +5304,7 @@ class AdminApi {
   /// Returns a [Future]
   /// Throws [DioException] if API call or serialization fails
   Future<Response<void>> reviewCompany({
+    String origin = 'https://admin.lythaus.co',
     required ReviewCompanyRequest reviewCompanyRequest,
     CancelToken? cancelToken,
     Map<String, dynamic>? headers,
@@ -5312,6 +5317,7 @@ class AdminApi {
     final _options = Options(
       method: r'POST',
       headers: <String, dynamic>{
+        r'Origin': origin,
         ...?headers,
       },
       extra: <String, dynamic>{

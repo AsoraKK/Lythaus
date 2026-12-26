@@ -12,7 +12,9 @@ import 'package:lythaus_api_client/src/model/api_error.dart';
 import 'package:lythaus_api_client/src/model/appeal_fellowship_decision_request.dart';
 import 'package:lythaus_api_client/src/model/apply_for_fellowship_request.dart';
 import 'package:lythaus_api_client/src/model/correct_fellowship_report_request.dart';
+import 'package:lythaus_api_client/src/model/fellowship_application_receipt.dart';
 import 'package:lythaus_api_client/src/model/fellowship_article.dart';
+import 'package:lythaus_api_client/src/model/fellowship_report_receipt.dart';
 import 'package:lythaus_api_client/src/model/read_fellowship_report200_response.dart';
 import 'package:lythaus_api_client/src/model/read_my_fellowship200_response.dart';
 import 'package:lythaus_api_client/src/model/review_fellowship_application_request.dart';
@@ -39,9 +41,9 @@ class FellowshipApi {
   /// * [onSendProgress] - A [ProgressCallback] that can be used to get the send progress
   /// * [onReceiveProgress] - A [ProgressCallback] that can be used to get the receive progress
   ///
-  /// Returns a [Future]
+  /// Returns a [Future] containing a [Response] with a [FellowshipApplicationReceipt] as data
   /// Throws [DioException] if API call or serialization fails
-  Future<Response<void>> appealFellowshipDecision({
+  Future<Response<FellowshipApplicationReceipt>> appealFellowshipDecision({
     required String id,
     required String idempotencyKey,
     required AppealFellowshipDecisionRequest appealFellowshipDecisionRequest,
@@ -100,7 +102,35 @@ class FellowshipApi {
       onReceiveProgress: onReceiveProgress,
     );
 
-    return _response;
+    FellowshipApplicationReceipt? _responseData;
+
+    try {
+      final rawResponse = _response.data;
+      _responseData = rawResponse == null ? null : _serializers.deserialize(
+        rawResponse,
+        specifiedType: const FullType(FellowshipApplicationReceipt),
+      ) as FellowshipApplicationReceipt;
+
+    } catch (error, stackTrace) {
+      throw DioException(
+        requestOptions: _response.requestOptions,
+        response: _response,
+        type: DioExceptionType.unknown,
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+
+    return Response<FellowshipApplicationReceipt>(
+      data: _responseData,
+      headers: _response.headers,
+      isRedirect: _response.isRedirect,
+      requestOptions: _response.requestOptions,
+      redirects: _response.redirects,
+      statusCode: _response.statusCode,
+      statusMessage: _response.statusMessage,
+      extra: _response.extra,
+    );
   }
 
   /// Submit professional samples for independent review
@@ -116,9 +146,9 @@ class FellowshipApi {
   /// * [onSendProgress] - A [ProgressCallback] that can be used to get the send progress
   /// * [onReceiveProgress] - A [ProgressCallback] that can be used to get the receive progress
   ///
-  /// Returns a [Future]
+  /// Returns a [Future] containing a [Response] with a [FellowshipApplicationReceipt] as data
   /// Throws [DioException] if API call or serialization fails
-  Future<Response<void>> applyForFellowship({
+  Future<Response<FellowshipApplicationReceipt>> applyForFellowship({
     required String idempotencyKey,
     required ApplyForFellowshipRequest applyForFellowshipRequest,
     CancelToken? cancelToken,
@@ -176,7 +206,35 @@ class FellowshipApi {
       onReceiveProgress: onReceiveProgress,
     );
 
-    return _response;
+    FellowshipApplicationReceipt? _responseData;
+
+    try {
+      final rawResponse = _response.data;
+      _responseData = rawResponse == null ? null : _serializers.deserialize(
+        rawResponse,
+        specifiedType: const FullType(FellowshipApplicationReceipt),
+      ) as FellowshipApplicationReceipt;
+
+    } catch (error, stackTrace) {
+      throw DioException(
+        requestOptions: _response.requestOptions,
+        response: _response,
+        type: DioExceptionType.unknown,
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+
+    return Response<FellowshipApplicationReceipt>(
+      data: _responseData,
+      headers: _response.headers,
+      isRedirect: _response.isRedirect,
+      requestOptions: _response.requestOptions,
+      redirects: _response.redirects,
+      statusCode: _response.statusCode,
+      statusMessage: _response.statusMessage,
+      extra: _response.extra,
+    );
   }
 
   /// Submit a corrected revision against the current released version
@@ -193,9 +251,9 @@ class FellowshipApi {
   /// * [onSendProgress] - A [ProgressCallback] that can be used to get the send progress
   /// * [onReceiveProgress] - A [ProgressCallback] that can be used to get the receive progress
   ///
-  /// Returns a [Future]
+  /// Returns a [Future] containing a [Response] with a [FellowshipReportReceipt] as data
   /// Throws [DioException] if API call or serialization fails
-  Future<Response<void>> correctFellowshipReport({
+  Future<Response<FellowshipReportReceipt>> correctFellowshipReport({
     required String id,
     required String idempotencyKey,
     required CorrectFellowshipReportRequest correctFellowshipReportRequest,
@@ -254,7 +312,35 @@ class FellowshipApi {
       onReceiveProgress: onReceiveProgress,
     );
 
-    return _response;
+    FellowshipReportReceipt? _responseData;
+
+    try {
+      final rawResponse = _response.data;
+      _responseData = rawResponse == null ? null : _serializers.deserialize(
+        rawResponse,
+        specifiedType: const FullType(FellowshipReportReceipt),
+      ) as FellowshipReportReceipt;
+
+    } catch (error, stackTrace) {
+      throw DioException(
+        requestOptions: _response.requestOptions,
+        response: _response,
+        type: DioExceptionType.unknown,
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+
+    return Response<FellowshipReportReceipt>(
+      data: _responseData,
+      headers: _response.headers,
+      isRedirect: _response.isRedirect,
+      requestOptions: _response.requestOptions,
+      redirects: _response.redirects,
+      statusCode: _response.statusCode,
+      statusMessage: _response.statusMessage,
+      extra: _response.extra,
+    );
   }
 
   /// Latest eligible public revision with byline and citation
@@ -561,9 +647,9 @@ class FellowshipApi {
   /// * [onSendProgress] - A [ProgressCallback] that can be used to get the send progress
   /// * [onReceiveProgress] - A [ProgressCallback] that can be used to get the receive progress
   ///
-  /// Returns a [Future]
+  /// Returns a [Future] containing a [Response] with a [FellowshipReportReceipt] as data
   /// Throws [DioException] if API call or serialization fails
-  Future<Response<void>> submitFellowshipReport({
+  Future<Response<FellowshipReportReceipt>> submitFellowshipReport({
     required String idempotencyKey,
     required FellowshipArticle fellowshipArticle,
     CancelToken? cancelToken,
@@ -621,7 +707,35 @@ class FellowshipApi {
       onReceiveProgress: onReceiveProgress,
     );
 
-    return _response;
+    FellowshipReportReceipt? _responseData;
+
+    try {
+      final rawResponse = _response.data;
+      _responseData = rawResponse == null ? null : _serializers.deserialize(
+        rawResponse,
+        specifiedType: const FullType(FellowshipReportReceipt),
+      ) as FellowshipReportReceipt;
+
+    } catch (error, stackTrace) {
+      throw DioException(
+        requestOptions: _response.requestOptions,
+        response: _response,
+        type: DioExceptionType.unknown,
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+
+    return Response<FellowshipReportReceipt>(
+      data: _responseData,
+      headers: _response.headers,
+      isRedirect: _response.isRedirect,
+      requestOptions: _response.requestOptions,
+      redirects: _response.redirects,
+      statusCode: _response.statusCode,
+      statusMessage: _response.statusMessage,
+      extra: _response.extra,
+    );
   }
 
 }
