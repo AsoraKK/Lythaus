@@ -198,7 +198,7 @@ class _CustomFeedCreationFlowState
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text('Created "${created.name}"')));
-      Navigator.of(context).pop();
+      Navigator.of(context).pop(created.id);
     } catch (error) {
       if (!mounted) {
         return;
@@ -292,7 +292,7 @@ class _Step2Sorting extends ConsumerWidget {
             style: Theme.of(context).textTheme.bodyLarge,
           ),
           const SizedBox(height: Spacing.lg),
-          ...SortingRule.values.map((rule) {
+          ...SortingRule.values.where((r) => r != SortingRule.hot).map((rule) {
             final selected = draft.sorting == rule;
             return Padding(
               padding: const EdgeInsets.only(bottom: Spacing.sm),

@@ -3,6 +3,7 @@
 library custom_feed_service;
 
 import 'package:dio/dio.dart';
+import 'package:lythaus/core/network/idempotency_key.dart';
 
 import 'package:lythaus/state/models/feed_models.dart';
 import 'package:lythaus/features/feed/domain/models.dart' as domain;
@@ -32,6 +33,25 @@ class CustomFeedService {
         .whereType<Map<String, dynamic>>()
         .map(_mapFeedDefinition)
         .toList();
+  }
+
+  Future<domain.FeedResponse> getFollowingPage({
+    required String token,
+    String? cursor,
+  }) async {
+    final response = await _dio.get<Map<String, dynamic>>(
+      '/api/feed/following',
+      queryParameters: {'limit': 25, if (cursor != null) 'cursor': cursor},
+      options: Options(headers: {'Authorization': 'Bearer $token'}),
+    );
+    final data = _unwrapEnvelope(response.data);
+    return domain.FeedResponse.fromCursor(
+      posts: (data['items'] as List)
+          .map((v) => domain.Post.fromJson(v as Map<String, dynamic>))
+          .toList(),
+      nextCursor: _nextCursor(data),
+      limit: 25,
+    );
   }
 
   Future<domain.FeedResponse> getCustomFeedItems({
@@ -73,15 +93,26 @@ class CustomFeedService {
       '/api/custom-feeds',
       data: {
         'name': draft.name.trim(),
-        'contentType': _contentTypeToApi(draft.contentType),
-        'sorting': _sortingToApi(draft.sorting),
-        'includeKeywords': draft.refinements.includeKeywords,
-        'excludeKeywords': draft.refinements.excludeKeywords,
-        'includeAccounts': draft.refinements.includeAccounts,
-        'excludeAccounts': draft.refinements.excludeAccounts,
-        'isHome': draft.setAsHome,
+        'rules': [
+          {
+            'filters': {
+              'contentType': _contentTypeToApi(draft.contentType),
+              'sorting': _sortingToApi(draft.sorting),
+              'includeKeywords': draft.refinements.includeKeywords,
+              'excludeKeywords': draft.refinements.excludeKeywords,
+              'includeAccounts': draft.refinements.includeAccounts,
+              'excludeAccounts': draft.refinements.excludeAccounts,
+              'isHome': draft.setAsHome,
+            },
+          },
+        ],
       },
-      options: Options(headers: {'Authorization': 'Bearer $token'}),
+      options: Options(
+        headers: {
+          'Authorization': 'Bearer $token',
+          'Idempotency-Key': IdempotencyKey.create('custom-feed-create'),
+        },
+      ),
     );
 
     final payload = _unwrapEnvelope(response.data);
@@ -89,6 +120,21 @@ class CustomFeedService {
   }
 
   FeedModel _mapFeedDefinition(Map<String, dynamic> json) {
+    final rules =
+        (json['rules'] as List?)?.whereType<Map<String, dynamic>>().toList() ??
+        [];
+    if (rules.length == 1 && rules.first['filters'] is Map<String, dynamic>) {
+      json = {...json, ...rules.first['filters'] as Map<String, dynamic>};
+    } else if (rules.isNotEmpty) {
+      json = {
+        ...json,
+        'includeKeywords': rules
+            .map((r) => r['topic'])
+            .whereType<String>()
+            .toList(),
+        'sorting': 'newest',
+      };
+    }
     final contentType = _parseContentType(json['contentType'] as String?);
     return FeedModel(
       id:

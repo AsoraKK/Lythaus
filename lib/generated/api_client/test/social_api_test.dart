@@ -7,6 +7,13 @@ void main() {
   final instance = LythausApiClient().getSocialApi();
 
   group(SocialApi, () {
+    // Apply as a company representative
+    //
+    //Future applyForCompany(CompanyApplication companyApplication) async
+    test('test applyForCompany', () async {
+      // TODO
+    });
+
     // Block a user
     //
     //Future<RelationChange> blocksCreate(TargetUserRequest targetUserRequest, { String idempotencyKey }) async
@@ -63,6 +70,13 @@ void main() {
       // TODO
     });
 
+    // Read own company application and offer eligibility
+    //
+    //Future getCompanyStatus() async
+    test('test getCompanyStatus', () async {
+      // TODO
+    });
+
     // Mute a user
     //
     //Future<RelationChange> mutesCreate(TargetUserRequest targetUserRequest, { String idempotencyKey }) async
@@ -102,6 +116,13 @@ void main() {
     //
     //Future<ReactionResponse> postReactionsReplace(String postId, ReactionRequest reactionRequest, { String idempotencyKey }) async
     test('test postReactionsReplace', () async {
+      // TODO
+    });
+
+    // Submit a labelled followers-only offer for moderation
+    //
+    //Future submitCompanyOffer(SubmitCompanyOfferRequest submitCompanyOfferRequest, { String idempotencyKey }) async
+    test('test submitCompanyOffer', () async {
       // TODO
     });
 

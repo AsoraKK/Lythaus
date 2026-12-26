@@ -2,8 +2,9 @@
 
 import 'package:flutter/material.dart';
 import 'package:lythaus/design_system/tokens/semantic_colors.dart';
-
+import 'package:lythaus/features/moderation/application/community_review.dart';
 import 'package:lythaus/features/moderation/domain/appeal.dart';
+import 'package:lythaus/features/moderation/presentation/screens/community_review_screen.dart';
 
 /// Explains the case-gated appeal process without attempting to submit an
 /// appeal from a content identifier alone.
@@ -44,23 +45,31 @@ class AppealDialog extends StatelessWidget {
                 ),
               ],
               const SizedBox(height: 16),
-              const Text(
-                'Appeals can be submitted only from an eligible resolved '
-                'moderation case. This content view does not have the case '
-                'record needed to start one.',
-              ),
-              const SizedBox(height: 12),
-              const Text(
-                'Each eligible appeal is reviewed by five independently '
-                'assigned trained reviewers and a trained adjudicator. '
-                'Reviewer decisions alone do not change content state.',
-              ),
-              const SizedBox(height: 12),
-              Text(
-                'Open account activity to see whether an appeal is available '
-                'for this case.',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
+              if (communityReviewEnabled)
+                const Text(
+                  'Open My cases to check which decisions you can appeal. '
+                  'Members review a screened excerpt and the relevant rule. '
+                  'Sensitive evidence stays private.',
+                )
+              else ...[
+                const Text(
+                  'Appeals can be submitted only from an eligible resolved '
+                  'moderation case. This content view does not have the case '
+                  'record needed to start one.',
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Each eligible appeal is reviewed by five independently '
+                  'assigned trained reviewers and a trained adjudicator. '
+                  'Reviewer decisions alone do not change content state.',
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'Open account activity to see whether an appeal is available '
+                  'for this case.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
             ],
           ),
         ),
@@ -70,6 +79,19 @@ class AppealDialog extends StatelessWidget {
           onPressed: () => Navigator.of(context).pop(false),
           child: const Text('Close'),
         ),
+        if (communityReviewEnabled)
+          TextButton(
+            onPressed: () {
+              final navigator = Navigator.of(context);
+              navigator.pop(false);
+              navigator.push<void>(
+                MaterialPageRoute(
+                  builder: (_) => const CommunityReviewScreen(),
+                ),
+              );
+            },
+            child: const Text('My cases'),
+          ),
       ],
     );
   }

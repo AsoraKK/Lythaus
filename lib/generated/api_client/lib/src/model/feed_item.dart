@@ -23,6 +23,11 @@ part 'feed_item.g.dart';
 /// * [viewerReaction]
 /// * [topic]
 /// * [regionCode]
+/// * [languageCode]
+/// * [format]
+/// * [matchedInterest]
+/// * [impressionReceipt]
+/// * [developingTopic]
 @BuiltValue()
 abstract class FeedItem implements Built<FeedItem, FeedItemBuilder> {
   @BuiltValueField(wireName: r'id')
@@ -53,6 +58,21 @@ abstract class FeedItem implements Built<FeedItem, FeedItemBuilder> {
 
   @BuiltValueField(wireName: r'regionCode')
   String? get regionCode;
+
+  @BuiltValueField(wireName: r'languageCode')
+  String? get languageCode;
+
+  @BuiltValueField(wireName: r'format')
+  String? get format;
+
+  @BuiltValueField(wireName: r'matchedInterest')
+  String? get matchedInterest;
+
+  @BuiltValueField(wireName: r'impressionReceipt')
+  String? get impressionReceipt;
+
+  @BuiltValueField(wireName: r'developingTopic')
+  String? get developingTopic;
 
   FeedItem._();
 
@@ -124,6 +144,41 @@ class _$FeedItemSerializer implements PrimitiveSerializer<FeedItem> {
       yield serializers.serialize(
         object.regionCode,
         specifiedType: const FullType.nullable(String),
+      );
+    }
+    if (object.languageCode != null) {
+      yield r'languageCode';
+      yield serializers.serialize(
+        object.languageCode,
+        specifiedType: const FullType.nullable(String),
+      );
+    }
+    if (object.format != null) {
+      yield r'format';
+      yield serializers.serialize(
+        object.format,
+        specifiedType: const FullType.nullable(String),
+      );
+    }
+    if (object.matchedInterest != null) {
+      yield r'matchedInterest';
+      yield serializers.serialize(
+        object.matchedInterest,
+        specifiedType: const FullType.nullable(String),
+      );
+    }
+    if (object.impressionReceipt != null) {
+      yield r'impressionReceipt';
+      yield serializers.serialize(
+        object.impressionReceipt,
+        specifiedType: const FullType(String),
+      );
+    }
+    if (object.developingTopic != null) {
+      yield r'developingTopic';
+      yield serializers.serialize(
+        object.developingTopic,
+        specifiedType: const FullType(String),
       );
     }
   }
@@ -214,6 +269,44 @@ class _$FeedItemSerializer implements PrimitiveSerializer<FeedItem> {
           ) as String?;
           if (valueDes == null) continue;
           result.regionCode = valueDes;
+          break;
+        case r'languageCode':
+          final valueDes = serializers.deserialize(
+            value,
+            specifiedType: const FullType.nullable(String),
+          ) as String?;
+          if (valueDes == null) continue;
+          result.languageCode = valueDes;
+          break;
+        case r'format':
+          final valueDes = serializers.deserialize(
+            value,
+            specifiedType: const FullType.nullable(String),
+          ) as String?;
+          if (valueDes == null) continue;
+          result.format = valueDes;
+          break;
+        case r'matchedInterest':
+          final valueDes = serializers.deserialize(
+            value,
+            specifiedType: const FullType.nullable(String),
+          ) as String?;
+          if (valueDes == null) continue;
+          result.matchedInterest = valueDes;
+          break;
+        case r'impressionReceipt':
+          final valueDes = serializers.deserialize(
+            value,
+            specifiedType: const FullType(String),
+          ) as String;
+          result.impressionReceipt = valueDes;
+          break;
+        case r'developingTopic':
+          final valueDes = serializers.deserialize(
+            value,
+            specifiedType: const FullType(String),
+          ) as String;
+          result.developingTopic = valueDes;
           break;
         default:
           unhandled.add(key);

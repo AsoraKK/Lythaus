@@ -249,8 +249,12 @@ class _MonthlyReputationReportCardState
             'Source score: ${total['sourceScore']} of ${total['maximumSourceMonth']}',
           ),
           Text(
-            'Weekly: ${total['weeklyPoints']} · Monthly: ${total['monthlyPoints']} · Quarterly email: ${total['quarterlyPoints']}',
+            'Weekly: ${total['weeklyPoints']} · Monthly: ${total['monthlyPoints']} · Quarterly: ${total['quarterlyPoints']}',
           ),
+          if (total['suggestionPoints'] != null)
+            Text(
+              'Optional accepted suggestion · ${total['suggestionPoints']} of 150',
+            ),
         ],
         const SizedBox(height: Spacing.xs),
         Text(

@@ -271,6 +271,8 @@ test('routes every worker queue family and preserves a complete privacy data pas
     entitlement: { subscriptionTier: 'black' }, rewardRedemptions: [{ id: 'reward-1' }], accountEvents: [{ id: 'account-event-1', eventType: 'email_login' }],
     posts: [{ id: 'post-1' }], comments: [{ id: 'comment-1' }], follows: [{ followedId: 'user-2' }],
     reactions: [{ postId: 'post-1', reactionType: 'like' }], blocks: [{ blockedId: 'user-3' }],
+    company: { status: 'pending' }, promotions: [],
+    discovery: { settings: { interests: ['ocean'] } }, discoveryViews: [{ post_id: 'post-1' }],
     mutes: [{ mutedId: 'user-4' }], bookmarks: [{ postId: 'post-2' }],
     customFeeds: [{ id: 'feed-1', rules: [{ id: 'rule-1' }] }], submittedFlags: [{ id: 'flag-1' }],
     media: [{ id: 'media-1' }], provenance: [{ contentId: 'post-1' }], humanContribution: [{ contentId: 'post-1' }],
@@ -291,6 +293,11 @@ test('routes every worker queue family and preserves a complete privacy data pas
   assert.deepEqual(passport.customFeeds, [{ id: 'feed-1', rules: [{ id: 'rule-1' }] }]);
   assert.deepEqual(passport.submittedFlags, [{ id: 'flag-1' }]);
   assert.deepEqual(passport.reactions, [{ postId: 'post-1', reactionType: 'like' }]);
+  assert.deepEqual(passport.company, { status: 'pending' });
+  assert.deepEqual(passport.promotions, []);
+  assert.deepEqual(passport.discovery, { settings: { interests: ['ocean'] } });
+  assert.deepEqual(passport.discoveryViews, [{ post_id: 'post-1' }]);
+  assert.equal(JSON.stringify(passport.reputation).includes('ocean'), false);
   assert.deepEqual(passport.appeals, {
     submitted: [{ id: 'appeal-1' }], reviewerQualification: { state: 'trained' }, assignments: [{ id: 'assignment-1' }],
     votes: [{ id: 'vote-1' }], adjudications: [{ id: 'adjudication-1' }], outcomes: [{ id: 'outcome-1' }], outcomeEffects: [{ id: 'effect-1' }],

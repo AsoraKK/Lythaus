@@ -8,7 +8,9 @@ export {
   type KeysetCursor,
 } from '@lythaus/contracts';
 
+import { normalizeSelection, type CustomSelection } from './custom-selection.ts';
 export interface CustomFeedRule {
+  filters?: CustomSelection;
   topic?: string;
   regionCode?: string;
 }
@@ -25,6 +27,9 @@ export function normalizeCustomFeedRules(input: unknown): readonly CustomFeedRul
   return input.map((item) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('invalid_custom_feed_rule');
     const candidate = item as Record<string, unknown>;
+    if (input.length === 1 && Object.keys(candidate).length === 1 && 'filters' in candidate) {
+      return Object.freeze({ filters: normalizeSelection(candidate.filters) });
+    }
     if (Object.keys(candidate).some((key) => !['topic', 'regionCode'].includes(key))) throw new Error('invalid_custom_feed_rule');
     const topic = candidate.topic;
     const regionCode = candidate.regionCode;

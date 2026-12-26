@@ -1,6 +1,7 @@
 // ignore_for_file: public_member_api_docs
 
 import 'package:flutter/material.dart';
+import 'package:lythaus/features/feed/application/discovery_settings.dart';
 import 'package:lythaus/ui/components/reading_pane.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lythaus/features/feed/domain/social_feed_repository.dart';
@@ -21,7 +22,11 @@ class TrendingFeedScreen extends ConsumerWidget {
 
     return ReadingPane(
       child: Scaffold(
-        appBar: AppBar(title: const Text('Trending')),
+        appBar: AppBar(
+          title: const Text(
+            developingStoriesEnabled ? 'Developing stories' : 'Trending',
+          ),
+        ),
         body: trending.when(
           data: (feed) => RefreshIndicator(
             onRefresh: () => ref.read(trendingFeedProvider.notifier).refresh(),
@@ -31,7 +36,9 @@ class TrendingFeedScreen extends ConsumerWidget {
                     children: const [
                       LythEmptyState(
                         icon: Icons.trending_up_outlined,
-                        title: 'No trending posts yet',
+                        title: developingStoriesEnabled
+                            ? 'No shared topics in the last two days'
+                            : 'No trending posts yet',
                         subtitle: 'Pull down to refresh.',
                       ),
                     ],
@@ -42,8 +49,18 @@ class TrendingFeedScreen extends ConsumerWidget {
                       bottom: Spacing.xl,
                     ),
                     itemBuilder: (context, index) {
+                      if (developingStoriesEnabled && index == 0) {
+                        return const Padding(
+                          padding: EdgeInsets.all(16),
+                          child: Text(
+                            'The latest post on each topic covered by at least two authors in the last 48 hours. Shared topics don’t establish agreement or accuracy.',
+                          ),
+                        );
+                      }
                       final item = mapPostToFeedItem(
-                        feed.posts[index],
+                        feed.posts[developingStoriesEnabled
+                            ? index - 1
+                            : index],
                         feedId: 'trending',
                         fallbackTitle: 'Update',
                       );
@@ -58,7 +75,8 @@ class TrendingFeedScreen extends ConsumerWidget {
                     },
                     separatorBuilder: (_, __) =>
                         const SizedBox(height: Spacing.xs),
-                    itemCount: feed.posts.length,
+                    itemCount:
+                        feed.posts.length + (developingStoriesEnabled ? 1 : 0),
                   ),
           ),
           loading: () => const Center(child: CircularProgressIndicator()),
@@ -75,7 +93,9 @@ class TrendingFeedScreen extends ConsumerWidget {
                     padding: const EdgeInsets.all(Spacing.lg),
                     child: LythEmptyState(
                       icon: Icons.cloud_off_outlined,
-                      title: 'Unable to load trending right now.',
+                      title: developingStoriesEnabled
+                          ? 'Unable to load developing stories.'
+                          : 'Unable to load trending right now.',
                       actionLabel: 'Retry',
                       onAction: () => ref.invalidate(trendingFeedProvider),
                     ),

@@ -11,6 +11,8 @@ library social_feed_service;
 
 import 'package:dio/dio.dart';
 import 'package:lythaus/features/auth/domain/auth_required_exception.dart';
+import 'package:lythaus/features/feed/application/discovery_settings.dart'
+    show discoverySyncEnabled, developingStoriesEnabled;
 import 'package:lythaus/features/feed/domain/social_feed_repository.dart';
 import 'package:lythaus/features/feed/domain/models.dart';
 import 'package:lythaus/core/error/error_codes.dart';
@@ -128,7 +130,11 @@ class SocialFeedService implements SocialFeedRepository {
       cursor: cursor,
       limit: limit,
       token: token,
-      extraQuery: tag == null ? null : {'tag': tag},
+      extraQuery: tag == null
+          ? null
+          : discoverySyncEnabled && !tag.startsWith('#')
+          ? {'q': tag}
+          : {'tag': tag},
       cancellation: cancellation,
     );
   }
@@ -224,6 +230,14 @@ class SocialFeedService implements SocialFeedRepository {
     int pageSize = 20,
     String? token,
   }) async {
+    if (developingStoriesEnabled && page == 1) {
+      return _fetchCursorFeed(
+        operation: 'getDevelopingStories',
+        urlPath: '/feed/developing',
+        limit: pageSize,
+        token: token,
+      );
+    }
     throw const SocialFeedException(
       'Trending is not available yet.',
       code: 'TRENDING_UNAVAILABLE',

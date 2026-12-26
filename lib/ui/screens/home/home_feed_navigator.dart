@@ -3,6 +3,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lythaus/features/feed/application/discovery_settings.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lythaus/features/auth/application/auth_providers.dart';
@@ -59,6 +60,7 @@ class HomeFeedNavigatorState extends ConsumerState<HomeFeedNavigator> {
   PageController? _pageController;
   String _selectedId = 'discover';
   String? _reportedId;
+  bool _homeResolved = false;
   String? _pagesIdentity;
   FeedReadSession? _lastSession;
   bool _feedControlsOpen = false;
@@ -84,6 +86,7 @@ class HomeFeedNavigatorState extends ConsumerState<HomeFeedNavigator> {
     if (oldWidget.initialFeedId != widget.initialFeedId ||
         oldWidget.section != widget.section) {
       _selectedId = _requestedId;
+      _homeResolved = true;
       _jumpToSelection();
     }
   }
@@ -103,6 +106,7 @@ class HomeFeedNavigatorState extends ConsumerState<HomeFeedNavigator> {
     ...feeds
         .where((feed) => feed.type == FeedType.custom)
         .map((feed) => feed.id),
+    'following',
   ];
 
   void _jumpToSelection() {
@@ -114,6 +118,7 @@ class HomeFeedNavigatorState extends ConsumerState<HomeFeedNavigator> {
   }
 
   void _selectId(String id, {bool fromSwipe = false}) {
+    _homeResolved = true;
     if (_selectedId == id) return;
     setState(() => _selectedId = id);
     _reportedId = id;
@@ -138,11 +143,20 @@ class HomeFeedNavigatorState extends ConsumerState<HomeFeedNavigator> {
     if (_lastSession != null && !identical(_lastSession, session)) {
       _selectedId = _requestedId;
       _pagesIdentity = null;
+      _homeResolved = false;
     }
     _lastSession = session;
     final feeds = ref.watch(feedListProvider);
     final custom = feeds.where((feed) => feed.type == FeedType.custom).toList();
     final ids = _ids(feeds);
+    if (!_homeResolved &&
+        widget.initialFeedId == null &&
+        widget.section == AlphaFeedSection.discover &&
+        custom.isNotEmpty) {
+      _homeResolved = true;
+      _selectedId =
+          custom.where((f) => f.isHome).firstOrNull?.id ?? _selectedId;
+    }
     if (_selectedId == '_custom' && custom.isNotEmpty) {
       _selectedId = custom.first.id;
     }
@@ -164,7 +178,12 @@ class HomeFeedNavigatorState extends ConsumerState<HomeFeedNavigator> {
       _pagesIdentity = identity;
       WidgetsBinding.instance.addPostFrameCallback((_) => old?.dispose());
     }
-    final labels = ['Discovery', 'News', ...custom.map((feed) => feed.name)];
+    final labels = [
+      'Discovery',
+      'News',
+      ...custom.map((feed) => feed.name),
+      'Following',
+    ];
     final customState = ref.watch(customFeedsProvider);
     final entitlements = ref.watch(feedEntitlementsProvider);
     return Scaffold(
@@ -243,6 +262,19 @@ class HomeFeedNavigatorState extends ConsumerState<HomeFeedNavigator> {
                           itemCount: ids.length,
                           itemBuilder: (context, index) {
                             final id = ids[index];
+                            if (id == 'following') {
+                              return session.isAuthenticated
+                                  ? _FeedPage(
+                                      key: ValueKey((id, session)),
+                                      feed: followingFeedModel,
+                                      session: session,
+                                    )
+                                  : const SignInRequired(
+                                      message:
+                                          'Sign in to see people you follow.',
+                                      returnTo: '/?feed=following',
+                                    );
+                            }
                             if (id == 'news' &&
                                 !feeds.any(
                                   (feed) => feed.type == FeedType.news,
@@ -314,10 +346,10 @@ class HomeFeedNavigatorState extends ConsumerState<HomeFeedNavigator> {
     ),
   );
 
-  void _createFeed() {
+  Future<void> _createFeed() async {
     final session = ref.read(feedReadSessionProvider);
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
+    final created = await Navigator.of(context).push(
+      MaterialPageRoute<String>(
         builder: (_) => session.isAuthenticated
             ? const CustomFeedCreationFlow()
             : const Scaffold(
@@ -328,6 +360,12 @@ class HomeFeedNavigatorState extends ConsumerState<HomeFeedNavigator> {
               ),
       ),
     );
+    if (created != null &&
+        mounted &&
+        session.isCurrent &&
+        _feeds.any((f) => f.id == created)) {
+      _selectId(created);
+    }
   }
 
   String get selectedFeedId => _selectedId;
@@ -339,7 +377,11 @@ class HomeFeedNavigatorState extends ConsumerState<HomeFeedNavigator> {
   void showTrending() => _openTrending();
 
   void refreshFeed() {
-    final feed = _feeds.where((feed) => feed.id == _selectedId).firstOrNull;
+    final feed = _selectedId == 'following'
+        ? ref.read(feedReadSessionProvider).isAuthenticated
+              ? followingFeedModel
+              : null
+        : _feeds.where((feed) => feed.id == _selectedId).firstOrNull;
     if (feed != null) ref.read(liveFeedStateProvider(feed).notifier).refresh();
   }
 
@@ -385,7 +427,7 @@ class HomeFeedNavigatorState extends ConsumerState<HomeFeedNavigator> {
                   ),
                   child: SingleChildScrollView(
                     child: FeedControlPanel(
-                      availableFeeds: available,
+                      availableFeeds: [...available, followingFeedModel],
                       selectedFeedId: _selectedId,
                       onCreateCustom: () {
                         Navigator.of(sheetContext).pop();
@@ -589,11 +631,26 @@ class _FeedPageState extends ConsumerState<_FeedPage> {
 
     switch (feed.type) {
       case FeedType.discover:
+        final following = feed.id == 'following';
+        final choices = following ? null : ref.watch(discoverySettingsProvider);
+        if (choices != null && choices.hasError) {
+          return Center(
+            child: TextButton(
+              onPressed: () => ref.invalidate(discoverySettingsProvider),
+              child: const Text('Couldn’t load Discovery settings. Retry'),
+            ),
+          );
+        }
+        if (choices != null && choices.isLoading) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final settings = choices?.valueOrNull?.settings;
         return DiscoverFeed(
           showContext: false,
           controller: controller,
           feed: feed,
-          items: items,
+          settings: settings,
+          items: settings?.select(items) ?? items,
           onOpenItem: (item) =>
               _openPostDetail(context, item.interactionPostId ?? item.id),
           currentUserId: currentUserId,

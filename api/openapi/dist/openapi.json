@@ -25,6 +25,10 @@
       "description": "Private text/image alpha combining Safety, evidence, optional observation and bounded explanation."
     },
     {
+      "name": "Fellowship",
+      "description": "Field-specific professional review and accountable publication."
+    },
+    {
       "name": "Feed",
       "description": "Feed retrieval endpoints."
     },
@@ -5856,6 +5860,1428 @@
         }
       }
     },
+    "/feed/following": {
+      "get": {
+        "operationId": "feedFollowing",
+        "summary": "List posts by accounts the reader follows",
+        "tags": [
+          "Feed"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/discoveryLimit"
+          },
+          {
+            "$ref": "#/components/parameters/discoveryCursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ReaderPage"
+          },
+          "401": {
+            "description": "Sign in required."
+          }
+        }
+      }
+    },
+    "/feed/developing": {
+      "get": {
+        "operationId": "feedDeveloping",
+        "summary": "List recent topics with multiple human bylines",
+        "tags": [
+          "Feed"
+        ],
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/discoveryLimit"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ReaderPage"
+          },
+          "429": {
+            "description": "Request limit reached."
+          }
+        }
+      }
+    },
+    "/feed/discovery-settings": {
+      "get": {
+        "operationId": "getDiscoverySettings",
+        "summary": "Read private Discovery settings",
+        "tags": [
+          "Feed"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Preferences"
+          },
+          "401": {
+            "description": "Sign in required."
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateDiscoverySettings",
+        "summary": "Save a revision of private Discovery settings",
+        "tags": [
+          "Feed"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiscoveryPreferences"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Preferences"
+          },
+          "400": {
+            "description": "Invalid preferences."
+          },
+          "409": {
+            "description": "Reload the current revision before editing."
+          }
+        }
+      }
+    },
+    "/feed/impressions": {
+      "post": {
+        "operationId": "recordDiscoveryImpression",
+        "summary": "Acknowledge a visible Discovery item",
+        "tags": [
+          "Feed"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "receipt"
+                ],
+                "properties": {
+                  "receipt": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Receipt acknowledged without revealing whether it counted."
+          },
+          "400": {
+            "description": "Malformed receipt."
+          }
+        }
+      }
+    },
+    "/company": {
+      "get": {
+        "operationId": "getCompanyStatus",
+        "summary": "Read own company application and offer eligibility",
+        "tags": [
+          "Social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Own account or null and current canPromote decision."
+          },
+          "401": {
+            "description": "Sign in required."
+          }
+        }
+      },
+      "post": {
+        "operationId": "applyForCompany",
+        "summary": "Apply as a company representative",
+        "tags": [
+          "Social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompanyApplication"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Submitted for verification."
+          },
+          "409": {
+            "description": "Application already exists."
+          }
+        }
+      }
+    },
+    "/company/promotions": {
+      "post": {
+        "operationId": "submitCompanyOffer",
+        "summary": "Submit a labelled followers-only offer for moderation",
+        "tags": [
+          "Social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "body",
+                  "declaredCreationMode"
+                ],
+                "properties": {
+                  "body": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "declaredCreationMode": {
+                    "type": "string",
+                    "enum": [
+                      "human"
+                    ]
+                  },
+                  "geoScope": {
+                    "type": "string",
+                    "enum": [
+                      "none"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Held for moderation with the label and followers visibility assigned on the server."
+          },
+          "403": {
+            "description": "Requires a verified representative with confirmed Level 5."
+          },
+          "409": {
+            "$ref": "#/components/responses/IdempotencyConflict"
+          }
+        }
+      }
+    },
+    "/admin/companies": {
+      "servers": [
+        {
+          "url": "https://admin-api.lythaus.co/api"
+        }
+      ],
+      "get": {
+        "operationId": "listCompanyReviews",
+        "summary": "List companies awaiting review and active accounts",
+        "tags": [
+          "Admin"
+        ],
+        "security": [
+          {
+            "cloudflareAccess": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Up to 100 pending or verified companies excluding the reviewer."
+          },
+          "403": {
+            "description": "Administrator or owner required."
+          }
+        }
+      },
+      "post": {
+        "operationId": "reviewCompany",
+        "summary": "Verify, decline or suspend a company",
+        "tags": [
+          "Admin"
+        ],
+        "security": [
+          {
+            "cloudflareAccess": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "representative",
+                  "domain",
+                  "status",
+                  "confirmed"
+                ],
+                "properties": {
+                  "representative": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "domain": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "verified",
+                      "declined",
+                      "suspended"
+                    ]
+                  },
+                  "confirmed": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decision recorded with an audit event."
+          },
+          "409": {
+            "description": "Stale or ineligible decision."
+          }
+        }
+      }
+    },
+    "/appeals/mine": {
+      "get": {
+        "operationId": "communityAppealsMine",
+        "tags": [
+          "Appeals"
+        ],
+        "summary": "List my recent decisions eligible for appeal and community outcomes",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Private records for the signed-in member. No original text or reviewer identity.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "maxItems": 50,
+                      "items": {
+                        "$ref": "#/components/schemas/PrivateCase"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in required."
+          },
+          "503": {
+            "description": "Community policy is unavailable."
+          }
+        }
+      }
+    },
+    "/admin/moderation/cases/{caseId}/report-context": {
+      "servers": [
+        {
+          "url": "https://admin-api.lythaus.co/api"
+        }
+      ],
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/caseId"
+        }
+      ],
+      "get": {
+        "operationId": "adminReportContext",
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Inspect aggregate observations during a human review",
+        "security": [
+          {
+            "cloudflareAccess": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read-only prompts with no reporter identities or raw complaints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "purpose",
+                    "limitedSample",
+                    "checks"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "purpose": {
+                      "type": "string",
+                      "enum": [
+                        "review_only"
+                      ]
+                    },
+                    "limitedSample": {
+                      "type": "boolean"
+                    },
+                    "checks": {
+                      "type": "array",
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "compare_claim_with_evidence",
+                          "compare_repeated_opening",
+                          "check_reporting_overlap",
+                          "seek_confidential_provenance"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Moderation access required."
+          }
+        }
+      }
+    },
+    "/admin/moderation/cases/{caseId}/reviewed-reports": {
+      "servers": [
+        {
+          "url": "https://admin-api.lythaus.co/api"
+        }
+      ],
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/caseId"
+        }
+      ],
+      "post": {
+        "operationId": "adminReportsReviewed",
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Close the reviewed reports without changing visibility or reputation",
+        "security": [
+          {
+            "cloudflareAccess": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "through",
+                  "decisionId"
+                ],
+                "properties": {
+                  "through": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "Preserve the exact reportedThrough value with six fractional digits in UTC."
+                  },
+                  "decisionId": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Reports through this timestamp were reviewed. Later reports remain pending.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "reviewed"
+                  ],
+                  "properties": {
+                    "reviewed": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Refresh the case and review the changed decision."
+          }
+        }
+      }
+    },
+    "/fellowship/me": {
+      "get": {
+        "operationId": "readMyFellowship",
+        "tags": [
+          "Fellowship"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Read own professional status, application, specialist assignments and latest reports",
+        "responses": {
+          "200": {
+            "description": "Private response. Optional owner-only statements are separate from professional recognition and reputation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "specialties",
+                    "membership",
+                    "application",
+                    "assignments",
+                    "reports"
+                  ],
+                  "properties": {
+                    "specialties": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "membership": {
+                      "type": "object",
+                      "nullable": true
+                    },
+                    "application": {
+                      "type": "object",
+                      "nullable": true
+                    },
+                    "assignments": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "reports": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "statements": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "period",
+                          "rank",
+                          "score",
+                          "amountMinor",
+                          "currency",
+                          "version",
+                          "reconciled"
+                        ],
+                        "properties": {
+                          "period": {
+                            "type": "string"
+                          },
+                          "rank": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "score": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 10000
+                          },
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "currency": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": "string"
+                          },
+                          "reconciled": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Programme disabled"
+          }
+        }
+      }
+    },
+    "/fellowship/me/reports/{id}": {
+      "get": {
+        "operationId": "readMyFellowshipReport",
+        "tags": [
+          "Fellowship"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/FellowshipId"
+          }
+        ],
+        "summary": "Read own latest submission for private review or correction",
+        "responses": {
+          "200": {
+            "description": "Owner-only full revision including held work"
+          },
+          "404": {
+            "description": "No matching submission owned by the caller"
+          }
+        }
+      }
+    },
+    "/fellowship/applications": {
+      "post": {
+        "operationId": "applyForFellowship",
+        "tags": [
+          "Fellowship"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/requiredIdempotencyKey"
+          }
+        ],
+        "summary": "Submit professional samples for independent review",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "specialty",
+                  "samples"
+                ],
+                "properties": {
+                  "specialty": {
+                    "type": "string",
+                    "description": "Field selected from the available specialties"
+                  },
+                  "samples": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 5,
+                    "items": {
+                      "$ref": "#/components/schemas/FellowshipLink"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Application received"
+          },
+          "409": {
+            "$ref": "#/components/responses/IdempotencyConflict"
+          }
+        }
+      }
+    },
+    "/fellowship/applications/{id}/review": {
+      "post": {
+        "operationId": "reviewFellowshipApplication",
+        "tags": [
+          "Fellowship"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/FellowshipId"
+          },
+          {
+            "$ref": "#/components/parameters/requiredIdempotencyKey"
+          }
+        ],
+        "summary": "Record one assigned review or recuse",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "outcome"
+                    ],
+                    "properties": {
+                      "outcome": {
+                        "type": "string",
+                        "enum": [
+                          "recuse"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "outcome",
+                      "reason",
+                      "independent"
+                    ],
+                    "properties": {
+                      "outcome": {
+                        "type": "string",
+                        "enum": [
+                          "accept",
+                          "decline"
+                        ]
+                      },
+                      "reason": {
+                        "type": "string",
+                        "maxLength": 1000
+                      },
+                      "independent": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Private receipt"
+          },
+          "404": {
+            "description": "No open assignment"
+          },
+          "409": {
+            "$ref": "#/components/responses/IdempotencyConflict"
+          }
+        }
+      }
+    },
+    "/fellowship/applications/{id}/appeal": {
+      "post": {
+        "operationId": "appealFellowshipDecision",
+        "tags": [
+          "Fellowship"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/FellowshipId"
+          },
+          {
+            "$ref": "#/components/parameters/requiredIdempotencyKey"
+          }
+        ],
+        "summary": "Request one fresh specialist panel with the original portfolio",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "statement"
+                ],
+                "properties": {
+                  "statement": {
+                    "type": "string",
+                    "maxLength": 1200
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "New review requested"
+          },
+          "404": {
+            "description": "No eligible declined application"
+          },
+          "409": {
+            "$ref": "#/components/responses/IdempotencyConflict"
+          }
+        }
+      }
+    },
+    "/fellowship/reports": {
+      "post": {
+        "operationId": "submitFellowshipReport",
+        "tags": [
+          "Fellowship"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/requiredIdempotencyKey"
+          }
+        ],
+        "summary": "Submit a private original article for checks",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FellowshipArticle"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Held privately until the publication pipeline clears this exact revision"
+          },
+          "403": {
+            "description": "Active Fellowship credential required"
+          },
+          "409": {
+            "$ref": "#/components/responses/IdempotencyConflict"
+          }
+        }
+      }
+    },
+    "/fellowship/reports/{id}/corrections": {
+      "post": {
+        "operationId": "correctFellowshipReport",
+        "tags": [
+          "Fellowship"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/FellowshipId"
+          },
+          {
+            "$ref": "#/components/parameters/requiredIdempotencyKey"
+          }
+        ],
+        "summary": "Submit a corrected revision against the current released version",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/FellowshipArticle"
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "correction",
+                      "previousVersion"
+                    ],
+                    "properties": {
+                      "correction": {
+                        "type": "string",
+                        "maxLength": 1200
+                      },
+                      "previousVersion": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Held privately for checks"
+          },
+          "409": {
+            "$ref": "#/components/responses/IdempotencyConflict"
+          }
+        }
+      }
+    },
+    "/fellowship/reports/{id}": {
+      "get": {
+        "operationId": "readFellowshipReport",
+        "tags": [
+          "Fellowship"
+        ],
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/FellowshipId"
+          }
+        ],
+        "summary": "Latest eligible public revision with byline and citation",
+        "responses": {
+          "200": {
+            "description": "Current publication with author, sources and latest correction",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "title",
+                    "byline",
+                    "publishedAt",
+                    "canonicalPath",
+                    "version",
+                    "article",
+                    "specialty",
+                    "method",
+                    "sources",
+                    "disclosures",
+                    "correction"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "byline": {
+                      "type": "string"
+                    },
+                    "publishedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "canonicalPath": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "integer"
+                    },
+                    "article": {
+                      "type": "string"
+                    },
+                    "specialty": {
+                      "type": "string"
+                    },
+                    "method": {
+                      "type": "string"
+                    },
+                    "sources": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/FellowshipLink"
+                      }
+                    },
+                    "disclosures": {
+                      "type": "string"
+                    },
+                    "correction": {
+                      "type": "string",
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Disabled or unavailable to this reader"
+          }
+        }
+      }
+    },
+    "/rewards/me/year": {
+      "get": {
+        "operationId": "readRewardsYear",
+        "tags": [
+          "Rewards"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "year",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 2026
+            }
+          }
+        ],
+        "summary": "Own confirmed monthly levels and verified savings by currency",
+        "responses": {
+          "200": {
+            "description": "Calendar year recap without additional points",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "year",
+                    "months",
+                    "savings",
+                    "verifiedReceipts"
+                  ],
+                  "properties": {
+                    "year": {
+                      "type": "integer"
+                    },
+                    "months": {
+                      "type": "array",
+                      "maxItems": 12,
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "savings": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "verifiedReceipts": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in required."
+          }
+        }
+      }
+    },
+    "/rewards/me/partner-links": {
+      "get": {
+        "operationId": "listPartnerLinks",
+        "tags": [
+          "Rewards"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List own connections and verified redemptions while keeping consent revocation independent of eligibility",
+        "responses": {
+          "200": {
+            "description": "No email, customer identifier or claim token. Code issuance remains unavailable without a verified adapter.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "claimsEnabled",
+                    "links",
+                    "receipts"
+                  ],
+                  "properties": {
+                    "claimsEnabled": {
+                      "type": "boolean"
+                    },
+                    "links": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "receipts": {
+                      "type": "array",
+                      "maxItems": 50,
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in required."
+          }
+        }
+      },
+      "post": {
+        "operationId": "updatePartnerLink",
+        "tags": [
+          "Rewards"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Link with explicit consent, withdraw consent or request a short-lived single-use code",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUIDv7 for specialised transactional replay"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "action",
+                      "consentId"
+                    ],
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "revoke"
+                        ]
+                      },
+                      "consentId": {
+                        "type": "string",
+                        "format": "uuid"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "action",
+                      "consentId",
+                      "variantId"
+                    ],
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "claim"
+                        ]
+                      },
+                      "consentId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "variantId": {
+                        "type": "string",
+                        "format": "uuid"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "action",
+                      "variantId",
+                      "termsVersion",
+                      "expectedRevision",
+                      "invitationToken",
+                      "agree"
+                    ],
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "link"
+                        ]
+                      },
+                      "variantId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "termsVersion": {
+                        "type": "string"
+                      },
+                      "expectedRevision": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "invitationToken": {
+                        "type": "string",
+                        "minLength": 32,
+                        "maxLength": 100,
+                        "writeOnly": true
+                      },
+                      "agree": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Private result. An issued code requires separate online verification before redemption."
+          },
+          "409": {
+            "description": "Approval or verified adapter unavailable. The partner transaction handles its own replay and never caches a claim token in generic idempotency storage.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "state"
+                  ],
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "pending"
+                      ]
+                    }
+                  }
+                },
+                "examples": {
+                  "pending": {
+                    "value": {
+                      "state": "pending"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/rewards/me/benefits": {
+      "get": {
+        "operationId": "listMemberBenefits",
+        "tags": [
+          "Rewards"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Approved partner benefits with terms, affiliate disclosures and selection state",
+        "responses": {
+          "200": {
+            "description": "Private catalogue or pending eligibility"
+          },
+          "404": {
+            "description": "Catalogue disabled"
+          }
+        }
+      },
+      "post": {
+        "operationId": "chooseMemberBenefit",
+        "tags": [
+          "Rewards"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/requiredIdempotencyKey"
+          }
+        ],
+        "summary": "Select a versioned offer without linking or redeeming it",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "variantId",
+                  "termsVersion",
+                  "expectedRevision",
+                  "acceptTerms"
+                ],
+                "properties": {
+                  "variantId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "termsVersion": {
+                    "type": "string"
+                  },
+                  "expectedRevision": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "acceptTerms": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Selection recorded"
+          },
+          "409": {
+            "$ref": "#/components/responses/IdempotencyConflict"
+          }
+        }
+      }
+    },
     "/feed/discover": {
       "get": {
         "operationId": "feedDiscover",
@@ -5876,6 +7302,9 @@
           },
           {
             "$ref": "#/components/parameters/limit"
+          },
+          {
+            "$ref": "#/components/parameters/discoveryQuery"
           },
           {
             "name": "tag",
@@ -9326,7 +10755,7 @@
             "cloudflareAccess": []
           }
         ],
-        "description": "Each resolved item includes a `revision` token containing its exact `resolvedAt` timestamp, `sourceEventId`, and latest `decisionId`. Use that token with the re-review operation to compare-and-set the case back into review. Each item also includes reviewCycleId, null until the first re-review; copy its current value to expectedReviewCycleId on decisions.\n",
+        "description": "Each resolved item includes a `revision` token containing its exact `resolvedAt` timestamp, `sourceEventId`, and latest `decisionId`. Use that token with the re-review operation to compare-and-set the case back into review. Each item also includes reviewCycleId, null until the first re-review; copy its current value to expectedReviewCycleId on decisions. When report context is enabled each case also includes reportReasons (distinct concern categories), reportedThrough (the last pending report timestamp in UTC, or null), and flag_count counts distinct reporters.\n",
         "responses": {
           "200": {
             "description": "Recent moderation cases.",
@@ -16769,6 +18198,11 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 2000
+          },
+          "expectedDecisionId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Restrict submission to this decision under an active community policy."
           }
         }
       },
@@ -17432,6 +18866,59 @@
           }
         }
       },
+      "CustomTerms": {
+        "type": "array",
+        "maxItems": 20,
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "CustomFeedFilters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sorting",
+          "contentType",
+          "isHome"
+        ],
+        "properties": {
+          "sorting": {
+            "type": "string",
+            "enum": [
+              "newest",
+              "relevant",
+              "local",
+              "following"
+            ]
+          },
+          "contentType": {
+            "type": "string",
+            "enum": [
+              "mixed",
+              "text",
+              "image",
+              "video"
+            ]
+          },
+          "isHome": {
+            "type": "boolean"
+          },
+          "includeKeywords": {
+            "$ref": "#/components/schemas/CustomTerms"
+          },
+          "excludeKeywords": {
+            "$ref": "#/components/schemas/CustomTerms"
+          },
+          "includeAccounts": {
+            "$ref": "#/components/schemas/CustomTerms"
+          },
+          "excludeAccounts": {
+            "$ref": "#/components/schemas/CustomTerms"
+          }
+        }
+      },
       "CustomFeedRule": {
         "type": "object",
         "additionalProperties": false,
@@ -17447,8 +18934,12 @@
             "minLength": 2,
             "maxLength": 20,
             "pattern": "^[A-Z0-9-]{2,20}$"
+          },
+          "filters": {
+            "$ref": "#/components/schemas/CustomFeedFilters"
           }
         },
+        "description": "A filters rule must be the only rule in the feed. Topic and region can be combined.",
         "anyOf": [
           {
             "required": [
@@ -17459,8 +18950,22 @@
             "required": [
               "regionCode"
             ]
+          },
+          {
+            "required": [
+              "filters"
+            ]
           }
-        ]
+        ],
+        "not": {
+          "properties": {
+            "filters": {}
+          },
+          "required": [
+            "filters"
+          ],
+          "minProperties": 2
+        }
       },
       "CustomFeed": {
         "type": "object",
@@ -17615,6 +19120,25 @@
           "regionCode": {
             "type": "string",
             "nullable": true
+          },
+          "languageCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "format": {
+            "type": "string",
+            "nullable": true
+          },
+          "matchedInterest": {
+            "type": "string",
+            "nullable": true
+          },
+          "impressionReceipt": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "developingTopic": {
+            "type": "string"
           }
         }
       },
@@ -17638,6 +19162,234 @@
             }
           }
         ]
+      },
+      "DiscoveryTerms": {
+        "type": "array",
+        "maxItems": 40,
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "DiscoveryOptions": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Strict requires interests. Favourites must be interests. Exclusions take priority. Search history stays local.",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "balanced",
+              "strict",
+              "newest"
+            ],
+            "default": "balanced"
+          },
+          "interests": {
+            "$ref": "#/components/schemas/DiscoveryTerms"
+          },
+          "favourites": {
+            "$ref": "#/components/schemas/DiscoveryTerms"
+          },
+          "excluded": {
+            "$ref": "#/components/schemas/DiscoveryTerms"
+          },
+          "hiddenAuthors": {
+            "$ref": "#/components/schemas/DiscoveryTerms"
+          },
+          "regions": {
+            "$ref": "#/components/schemas/DiscoveryTerms"
+          },
+          "languages": {
+            "$ref": "#/components/schemas/DiscoveryTerms"
+          },
+          "formats": {
+            "type": "array",
+            "maxItems": 40,
+            "items": {
+              "type": "string",
+              "enum": [
+                "text",
+                "article",
+                "image",
+                "video",
+                "artwork"
+              ]
+            }
+          },
+          "promotions": {
+            "type": "boolean",
+            "default": false,
+            "description": "Opt in to verified company offers in Following."
+          }
+        }
+      },
+      "DiscoveryPreferences": {
+        "type": "object",
+        "required": [
+          "settings",
+          "revision"
+        ],
+        "properties": {
+          "settings": {
+            "$ref": "#/components/schemas/DiscoveryOptions"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "CompanyApplication": {
+        "type": "object",
+        "required": [
+          "name",
+          "domain"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 100
+          },
+          "domain": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 180
+          }
+        }
+      },
+      "PrivateCase": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "caseId",
+          "decisionId",
+          "contentType",
+          "recordedAt",
+          "state",
+          "appealId",
+          "restoration"
+        ],
+        "properties": {
+          "caseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "decisionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "contentType": {
+            "type": "string",
+            "enum": [
+              "post",
+              "comment"
+            ]
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "eligible",
+              "submitted",
+              "triaged",
+              "open",
+              "closing",
+              "extended",
+              "resolved_allow",
+              "resolved_retain",
+              "unresolved",
+              "restricted_review",
+              "withdrawn"
+            ]
+          },
+          "appealId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "restoration": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "not_applicable",
+              "restored",
+              "content_changed_or_deleted",
+              "independent_hold",
+              "publication_rule_hold",
+              null
+            ]
+          }
+        }
+      },
+      "FellowshipLink": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "title",
+          "url"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://",
+            "maxLength": 1024
+          }
+        }
+      },
+      "FellowshipArticle": {
+        "type": "object",
+        "required": [
+          "humanAuthored",
+          "title",
+          "article",
+          "method",
+          "sources",
+          "disclosures"
+        ],
+        "properties": {
+          "humanAuthored": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "article": {
+            "type": "string",
+            "maxLength": 50000
+          },
+          "method": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "disclosures": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "sources": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 12,
+            "items": {
+              "$ref": "#/components/schemas/FellowshipLink"
+            }
+          }
+        }
       },
       "NewsBoardItem": {
         "type": "object",
@@ -22955,6 +24707,51 @@
           "format": "uuid"
         }
       },
+      "discoveryLimit": {
+        "name": "limit",
+        "in": "query",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "default": 25
+        }
+      },
+      "discoveryCursor": {
+        "name": "cursor",
+        "in": "query",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "caseId": {
+        "name": "caseId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "FellowshipId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "discoveryQuery": {
+        "name": "q",
+        "in": "query",
+        "description": "Public text, topic, display name or handle. Mutually exclusive with tag.",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
       "limit100": {
         "name": "limit",
         "in": "query",
@@ -23207,6 +25004,26 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "ReaderPage": {
+        "description": "Eligible posts with optional Discovery metadata and an opaque continuation.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/DiscoveryFeedPage"
+            }
+          }
+        }
+      },
+      "Preferences": {
+        "description": "Private settings for this account.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/DiscoveryPreferences"
             }
           }
         }

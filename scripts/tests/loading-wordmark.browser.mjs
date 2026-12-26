@@ -13,27 +13,32 @@ const build = path.resolve(process.env.LOADING_BUILD ?? 'build/loading-web');
 const output = path.resolve(process.env.LOADING_EVIDENCE ?? path.join(tmpdir(), 'lythaus-loading-evidence'));
 await mkdir(output, {recursive: true});
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
-const productionInputs = ['lib/main.dart', 'lib/design_system/widgets/lyth_loading_wordmark.dart', 'lib/design_system/widgets/loading_motion_preference_stub.dart', 'lib/design_system/widgets/loading_motion_preference_web.dart', 'lib/features/auth/presentation/auth_choice_screen.dart', 'web/index.html', 'web/startup-presentation.css', 'web/startup-presentation.js', 'pubspec.yaml', 'pubspec.lock'];
+const presentationFiles = ['startup-presentation.css', 'startup-presentation.js', 'wordmark-light.js', 'wordmark-scene.svg'];
+const productionInputs = ['lib/main.dart', 'lib/design_system/widgets/lyth_loading_wordmark.dart', 'lib/design_system/widgets/loading_motion_preference_stub.dart', 'lib/design_system/widgets/loading_motion_preference_web.dart', 'lib/features/auth/presentation/auth_choice_screen.dart', 'web/index.html', ...presentationFiles.map(file => `web/${file}`), 'pubspec.yaml', 'pubspec.lock'];
 const identity = {
   checkoutHead: execFileSync('git', ['rev-parse', 'HEAD'], {encoding:'utf8'}).trim(),
   productionSourceSha256: Object.fromEntries(await Promise.all(productionInputs.map(async file => [file, hash(await readFile(file))]))),
-  buildSha256: Object.fromEntries(await Promise.all(['main.dart.js', 'index.html', 'startup-presentation.css', 'startup-presentation.js'].map(async file => [file, hash(await readFile(path.join(build, file)))]))),
+  buildSha256: Object.fromEntries(await Promise.all(['main.dart.js', 'index.html', ...presentationFiles].map(async file => [file, hash(await readFile(path.join(build, file)))]))),
 };
-for (const file of ['startup-presentation.css', 'startup-presentation.js']) {
+for (const file of presentationFiles) {
   assert.equal(identity.productionSourceSha256[`web/${file}`], identity.buildSha256[file], 'Browser build must include the current presentation source');
 }
 const mime = {'.html':'text/html', '.css':'text/css', '.js':'application/javascript', '.json':'application/json', '.wasm':'application/wasm', '.ttf':'font/ttf', '.otf':'font/otf', '.png':'image/png', '.svg':'image/svg+xml', '.ico':'image/x-icon'};
 const results = [];
 const {PNG} = createRequire(import.meta.url)('playwright-core/lib/utilsBundle');
 const pixelsHash = bytes => hash(PNG.sync.read(bytes).data);
-function assertPainted(bytes, label) {
+function assertPainted(bytes, label, colorScheme = 'dark') {
   const png = PNG.sync.read(bytes);
-  let ivory = 0;
+  let letters = 0;
   for (let i = 0; i < png.data.length; i += 4) {
-    if (png.data[i] > 180 && png.data[i + 1] > 150 && png.data[i + 2] > 100 && png.data[i + 3] > 200) ivory++;
+    const ink = colorScheme === 'light'
+      ? png.data[i] < 100 && png.data[i + 1] < 100 && png.data[i + 2] < 100
+      : png.data[i] > 180 && png.data[i + 1] > 150 && png.data[i + 2] > 100;
+    if (ink && png.data[i + 3] > 200) letters++;
   }
-  assert.ok(ivory > 50, `${label}: approved artwork must paint meaningful visible pixels (found ${ivory})`);
-  return ivory;
+  assert.ok(letters > 50 && letters < png.width * png.height / 2,
+    `${label}: expected visible lettering distinct from its background (found ${letters})`);
+  return letters;
 }
 function assertReadable(bytes, referenceBytes, label) {
   const current = PNG.sync.read(bytes), reference = PNG.sync.read(referenceBytes);
@@ -82,11 +87,12 @@ const deferred = () => { let resolve; const promise = new Promise(done => { reso
 
 for (const [name, engine] of Object.entries({chromium, webkit})) {
   if (process.env.LOADING_ENGINE && process.env.LOADING_ENGINE !== name) continue;
-  for (const width of [390, 1440]) {
+  for (const [width, colorScheme] of [[390, 'dark'], [390, 'light'], [1440, 'dark'], [1440, 'light']]) {
     if (process.env.LOADING_WIDTH && Number(process.env.LOADING_WIDTH) !== width) continue;
-    const id = `${name}-${width}`;
-    const refresh = deferred(), login = deferred();
-    let refreshStarted = false, loginStarted = false;
+    if (process.env.LOADING_THEME && process.env.LOADING_THEME !== colorScheme) continue;
+    const id = `${name}-${width}${colorScheme === 'light' ? '-light' : ''}`;
+    const refresh = deferred();
+    let login = deferred(), refreshStarted = false, loginStarted = false;
     const calls = [], errors = [], unexpected = [], environmentWarnings = [];
     const fixture = await localAuthBrowserServer(async route => {
       const request = route.request(), url = new URL(request.url());
@@ -118,7 +124,7 @@ for (const [name, engine] of Object.entries({chromium, webkit})) {
     });
     const browser = await engine.launch({headless: true, proxy: {server: fixture.proxy},
       ...(name === 'webkit' && process.env.WEBKIT_EXECUTABLE ? {executablePath: process.env.WEBKIT_EXECUTABLE} : {})});
-    const context = await browser.newContext({viewport: {width, height: 900}, ignoreHTTPSErrors: true, serviceWorkers: 'block'});
+    const context = await browser.newContext({viewport: {width, height: 900}, colorScheme, ignoreHTTPSErrors: true, serviceWorkers: 'block'});
     await context.addInitScript(() => {
       window.loadingMotionEvents = [];
       window.loadingMotionListeners = {added:0, removed:0};
@@ -153,7 +159,7 @@ for (const [name, engine] of Object.entries({chromium, webkit})) {
       if (message.type() === 'error' && /401/.test(message.text()) && /\/api\/auth\/(refresh|email)/.test(message.location().url)) return;
       errors.push(message.text());
     });
-    const result = {id, browser: browser.version(), viewport: {width, height: 900}, synthetic: true, screenshots: []};
+    const result = {id, colorScheme, browser: browser.version(), viewport: {width, height: 900}, synthetic: true, screenshots: []};
     async function capture(label) {
       const file = `${id}-${label}.png`;
       await page.screenshot({path: path.join(output, file)});
@@ -247,7 +253,7 @@ for (const [name, engine] of Object.entries({chromium, webkit})) {
       const upperGlowRegion = bounds => ({x:0, y:Math.max(0, Math.floor(bounds.y) - 55), width, height:Math.min(50, Math.floor(bounds.y))});
       const idleRegionHash = pixelsHash(await page.screenshot({clip: glowRegion(idleBounds)}));
       const idleUpperHash = pixelsHash(await page.screenshot({clip: upperGlowRegion(idleBounds)}));
-      result.loginPaintedPixels = assertPainted(idlePixels, 'Actual main login');
+      result.loginPaintedPixels = assertPainted(idlePixels, 'Actual main login', colorScheme);
       await capture('login-idle');
       await page.evaluate(() => {
         window.loadingAnnouncements = [];
@@ -266,12 +272,34 @@ for (const [name, engine] of Object.entries({chromium, webkit})) {
         await field.pressSequentially(value, {delay:20});
         assert.equal(await field.inputValue(), value);
       }
+      const pendingLogin = async () => {
+        for (let i = 0; !loginStarted && i < 200; i++) await page.waitForTimeout(50);
+        assert.equal(loginStarted, true);
+        await page.getByRole('button', {name:'Signing in…', exact:true}).waitFor();
+        assert.deepEqual(await logo.boundingBox(), idleBounds);
+        await page.waitForFunction(() => window.loadingAnnouncements.includes('Signing in…'));
+      };
+      const announcements = () => page.evaluate(() => window.loadingAnnouncements.filter(text => text === 'Signing in…'));
       await page.locator('input[type=password]').press('Enter');
-      for (let i = 0; !loginStarted && i < 200; i++) await page.waitForTimeout(50);
-      assert.equal(loginStarted, true);
-      await page.getByRole('button', {name:'Signing in…', exact:true}).waitFor();
-      assert.deepEqual(await logo.boundingBox(), idleBounds);
-      await page.waitForFunction(() => window.loadingAnnouncements.includes('Signing in…'));
+      await pendingLogin();
+      if (colorScheme === 'light') {
+        // The dark lettering stays static in light mode, including a full repeat interval.
+        for (const delay of [500, 600, 2000, 600]) {
+          await page.waitForTimeout(delay);
+          assert.deepEqual(await logo.boundingBox(), idleBounds);
+          assert.equal(pixelsHash(await logo.screenshot()), idleHash, 'Light-mode sign-in stays static');
+          assert.equal(pixelsHash(await page.screenshot({clip: glowRegion(idleBounds)})), idleRegionHash);
+        }
+        assert.ok(await page.getByRole('button', {name:'Signing in…', exact:true}).isVisible());
+        assert.equal((await announcements()).length, 1);
+        await capture('login-light-static');
+        login.resolve();
+        await submit.waitFor();
+        assert.deepEqual(errors, []);
+        assert.deepEqual(unexpected, []);
+        result.checks = 'startup, session handoff and static light-mode sign-in passed';
+        continue;
+      }
       await page.waitForTimeout(500); await capture('login-first-sweep');
       await page.waitForTimeout(3000); await capture('login-repeat');
       assertPainted(await logo.screenshot(), 'Pending login repeat');
@@ -296,6 +324,17 @@ for (const [name, engine] of Object.entries({chromium, webkit})) {
         if (pixelsHash(await logo.screenshot()) !== paused) { resumedAfterPause = true; break; }
       }
       assert.equal(resumedAfterPause, true, 'Visible sign-in resumes the light');
+      // Give both scenarios a full, unmodified sign-in deadline on slower renderers.
+      assert.equal((await announcements()).length, 1);
+      login.resolve();
+      await submit.waitFor();
+      await page.getByText('Invalid email or password', {exact:true}).waitFor();
+      login = deferred();
+      loginStarted = false;
+      await page.evaluate(() => { window.loadingAnnouncements = []; });
+      await submit.click();
+      await pendingLogin();
+      await page.waitForTimeout(500);
       let inSweep = false;
       for (let sample = 0; sample < 20; sample++) {
         if (pixelsHash(await logo.screenshot()) !== idleHash) { inSweep = true; break; }
@@ -331,7 +370,7 @@ for (const [name, engine] of Object.entries({chromium, webkit})) {
       }
       assert.equal(resumed, true, 'The light resumes when motion is allowed and sign-in is still pending');
       assert.equal(await page.getByRole('button', {name:'Signing in…', exact:true}).isVisible(), true, 'Sign-in stays pending until the fixture responds');
-      result.signInAnnouncements = await page.evaluate(() => window.loadingAnnouncements.filter(text => text === 'Signing in…'));
+      result.signInAnnouncements = await announcements();
       assert.equal(result.signInAnnouncements.length, 1);
       login.resolve();
       await submit.waitFor();
@@ -369,4 +408,4 @@ for (const [name, engine] of Object.entries({chromium, webkit})) {
     }
   }
 }
-assert.ok(results.every(result => !result.error), 'Inspect retained browser failures in results.json');
+assert.ok(results.length > 0 && results.every(result => !result.error), 'Inspect retained browser failures in results.json');

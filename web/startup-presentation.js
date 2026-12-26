@@ -10,75 +10,97 @@
   let failed = false;
   let pageHidden = false;
   let revealSettled = false;
-  const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const wordmark = overlay.querySelector('.startup-wordmark');
+  const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
   const animations = [];
+  let pending;
+  let scene;
   const stopLight = () => {
+    pending?.abort();
+    pending = null;
     animations.splice(0).forEach(animation => animation.cancel());
+    wordmark?.classList.remove('is-opening');
     delete overlay.dataset.light;
   };
   const startLight = () => {
-    const scene = overlay.querySelector('.startup-wordmark-scene');
-    if (!scene?.animate || motion.matches || finished || failed) return;
     try {
-      const delay = 120, duration = 1080, settle = 120, period = 3000;
-      const passage = Array.from({length: 61}, (_, index) => {
-        const progress = index / 60;
-        const projected = (Math.tan((progress - .5) * 1.1) / Math.tan(.55) + 1) / 2;
-        return {offset: progress, x: -70 + 1140 * projected};
-      });
-      const afterlight = scene.querySelector('.startup-wordmark-afterlight');
-      afterlight.setAttribute('rx', String(1140 * settle / duration / 2));
-      afterlight.setAttribute('cx', String(-1140 * settle / duration / 2));
-      const animate = (element, frames, timing) => {
-        animations.push(element.animate(frames, {fill: 'both', ...timing}));
-      };
-      const repeat = (element, frames, length = duration) => {
-        const timed = frames.map(frame => ({...frame, offset: (delay + frame.offset * length) / period}));
-        animate(element, [{...frames[0], offset: 0}, ...timed, {...frames.at(-1), offset: 1}], {duration: period, iterations: Infinity});
-      };
-      const positions = passage.map(({offset, x}) => ({offset, transform: `translateX(${x}px)`}));
-      scene.querySelectorAll('[data-light-position]').forEach(element => {
-        if (element.closest('mask')) {
-          if (revealSettled) element.style.transform = positions.at(-1).transform;
-          else animate(element, positions, {duration, delay});
-        } else repeat(element, positions);
-      });
-      repeat(scene.querySelector('[data-light-projection]'), passage.map(({offset, x}) => ({offset, transform: `translate(500px, 80px) scaleX(${x - 500})`})));
-      repeat(scene.querySelector('[data-light-energy]'), [
-        {offset: 0, opacity: 0}, {offset: .08, opacity: .34},
-        {offset: .26, opacity: .7}, {offset: .43, opacity: 1},
-        {offset: .56, opacity: 1}, {offset: .7, opacity: .62},
-        {offset: .88, opacity: .26}, {offset: 1, opacity: 0},
-      ], duration + settle);
-      repeat(scene.querySelector('[data-light-core]'), [
-        {offset: 0, opacity: 0}, {offset: .05, opacity: 1},
-        {offset: .9, opacity: 1}, {offset: 1, opacity: 0},
-      ]);
-      const start = document.timeline.currentTime;
-      animations.forEach(animation => { animation.startTime = start; });
+      window.playLythausWordmark(scene, animations);
+      for (const animation of [...animations]) {
+        const effect = animation.effect;
+        const frames = effect.getKeyframes();
+        if (effect.target.closest('mask')) {
+          if (revealSettled) {
+            effect.target.style.transform = frames.at(-1).transform;
+            animation.cancel();
+            animations.splice(animations.indexOf(animation), 1);
+          }
+          continue;
+        }
+        const { delay, duration } = effect.getTiming();
+        const period = 3000;
+        effect.setKeyframes([
+          { ...frames[0], offset: 0 },
+          ...frames.map(frame => ({ ...frame, offset: (delay + frame.offset * duration) / period })),
+          { ...frames.at(-1), offset: 1 },
+        ]);
+        effect.updateTiming({ delay: 0, duration: period, iterations: Infinity });
+      }
       overlay.dataset.light = 'playing';
     } catch {
       stopLight();
+    }
+  };
+  const loadScene = async () => {
+    const controller = new AbortController();
+    pending = controller;
+    if (!revealSettled) wordmark.classList.add('is-opening');
+    const deadline = window.setTimeout(() => {
+      if (pending === controller) stopLight();
+    }, 1200);
+    try {
+      const [source] = await Promise.all([
+        fetch('wordmark-scene.svg', { signal: controller.signal }).then(response => response.ok ? response.text() : null),
+        window.playLythausWordmark || import('./wordmark-light.js'),
+      ]);
+      if (controller.signal.aborted || !source) return;
+      const svg = new DOMParser().parseFromString(source, 'image/svg+xml');
+      if (!svg.documentElement.matches('svg.wordmark-scene')) return;
+      const node = document.importNode(svg.documentElement, true);
+      const material = wordmark.querySelector('.approved-brand-art').cloneNode(true);
+      material.id = 'wordmark-material';
+      material.removeAttribute('class');
+      material.setAttribute('width', '1000');
+      material.setAttribute('height', '166');
+      node.querySelector('#wordmark-material').replaceWith(material);
+      wordmark.append(node);
+      scene = node;
+      syncLight();
+    } catch {
+      // The inline wordmark remains available if either optional asset fails.
+    } finally {
+      window.clearTimeout(deadline);
+      if (pending === controller) {
+        pending = null;
+        wordmark.classList.remove('is-opening');
+      }
     }
   };
   const syncLight = () => {
     if (finished || failed) return stopLight();
     if (motion.matches) {
       revealSettled = true;
+      wordmark.classList.add('is-revealed');
       return stopLight();
     }
     if (document.hidden || pageHidden) {
       animations.forEach(animation => { if (animation.playState === 'running') animation.pause(); });
+    } else if (!scene) {
+      if (!pending) loadScene();
     } else if (!animations.length) startLight();
     else animations.forEach(animation => { if (animation.playState === 'paused') animation.play(); });
   };
   const onPageHide = () => { pageHidden = true; syncLight(); };
   const onPageShow = () => { pageHidden = false; syncLight(); };
-  document.addEventListener('visibilitychange', syncLight);
-  motion.addEventListener('change', syncLight);
-  window.addEventListener('pagehide', onPageHide);
-  window.addEventListener('pageshow', onPageShow);
-  syncLight();
   window.lythausStartupDeferred = () => { deferred = true; };
   const onFirstFrame = () => {
     if (!deferred) window.lythausStartupReady();
@@ -120,7 +142,7 @@
     finished = true;
     stopLight();
     document.removeEventListener('visibilitychange', syncLight);
-    motion.removeEventListener('change', syncLight);
+    motion?.removeEventListener?.('change', syncLight);
     window.removeEventListener('pagehide', onPageHide);
     window.removeEventListener('pageshow', onPageShow);
     clearTimeout(timer);
@@ -131,4 +153,12 @@
     for (const [view, inert] of views) view.inert = inert;
     views.clear();
   };
+
+  if (!wordmark || !motion?.addEventListener || !window.SVGMaskElement ||
+      !Element.prototype.animate || !window.AbortController || !CSS.supports('mask-image', 'url("#wordmark-contours")')) return;
+  document.addEventListener('visibilitychange', syncLight);
+  motion.addEventListener('change', syncLight);
+  window.addEventListener('pagehide', onPageHide);
+  window.addEventListener('pageshow', onPageShow);
+  syncLight();
 })();

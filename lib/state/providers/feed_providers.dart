@@ -15,16 +15,28 @@ import 'package:lythaus/services/subscription/subscription_service.dart';
 import 'package:lythaus/state/models/feed_models.dart';
 import 'package:lythaus/state/models/post_feed_item_mapper.dart';
 
+const followingFeedModel = FeedModel(
+  id: 'following',
+  name: 'Following',
+  type: FeedType.discover,
+  contentFilters: ContentFilters(allowedTypes: {ContentType.mixed}),
+  sorting: SortingRule.following,
+  refinements: FeedRefinements(),
+  subscriptionLevelRequired: 0,
+);
+
 const FeedModel _discoverFeed = FeedModel(
   id: 'discover',
   name: 'Discover',
   type: FeedType.discover,
   contentFilters: ContentFilters(allowedTypes: {ContentType.mixed}),
-  sorting: SortingRule.hot,
+  sorting: SortingRule.relevant,
   refinements: FeedRefinements(),
   subscriptionLevelRequired: 0,
   isHome: true,
 );
+
+final _discoverWithCustomHome = _discoverFeed.copyWith(isHome: false);
 
 /// News Board model for presentation. Add it to [feedListProvider] only after
 /// the server-issued entitlement confirms Black access.
@@ -121,7 +133,9 @@ final feedListProvider = Provider<List<FeedModel>>((ref) {
       ? const <FeedModel>[]
       : customState.asData?.value ?? const <FeedModel>[];
   final systemFeeds = <FeedModel>[
-    _discoverFeed,
+    customFeeds.take(entitlements?.maxCustomFeeds ?? 0).any((f) => f.isHome)
+        ? _discoverWithCustomHome
+        : _discoverFeed,
     if (entitlements?.canAccessNewsBoard ?? false) newsBoardFeedModel,
   ];
   final visibleCustomFeeds = entitlements == null
@@ -171,6 +185,15 @@ final liveFeedItemsProvider = FutureProvider.family<List<FeedItem>, FeedModel>((
 
   switch (feed.type) {
     case FeedType.discover:
+      if (feed.id == 'following') {
+        if (authToken == null) throw const AuthRequiredException();
+        posts =
+            (await ref
+                    .read(customFeedServiceProvider)
+                    .getFollowingPage(token: authToken))
+                .posts;
+        break;
+      }
       posts = (await service.getDiscoverFeed(
         limit: 25,
         token: authToken,
@@ -459,6 +482,12 @@ class LiveFeedNotifier extends LiveFeedController {
     final service = _ref.read(socialFeedServiceProvider);
     switch (_feed.type) {
       case FeedType.discover:
+        if (_feed.id == 'following') {
+          if (token == null) throw const AuthRequiredException();
+          return _ref
+              .read(customFeedServiceProvider)
+              .getFollowingPage(token: token, cursor: cursor);
+        }
         return service.getDiscoverFeed(
           cursor: cursor,
           limit: 25,

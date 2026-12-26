@@ -90,12 +90,16 @@ class CustomFeedView extends ConsumerWidget {
               ),
             ),
             if (items.isEmpty)
-              const SliverFillRemaining(
+              SliverFillRemaining(
                 hasScrollBody: false,
                 child: LythEmptyState(
                   icon: Icons.filter_alt_outlined,
                   title: 'No matching posts',
-                  subtitle: 'Broaden your filters to see more results.',
+                  subtitle: hasMore
+                      ? 'Check earlier posts for matches.'
+                      : 'Broaden your filters to see more results.',
+                  actionLabel: hasMore ? 'Search older posts' : null,
+                  onAction: hasMore && !isLoadingMore ? onLoadMore : null,
                 ),
               )
             else ...[

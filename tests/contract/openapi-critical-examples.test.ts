@@ -276,9 +276,18 @@ describe('critical parameter contracts', () => {
     }
 
     expect(idempotentOperations.length).toBeGreaterThanOrEqual(42);
-    for (const { operation } of idempotentOperations) {
+    for (const { pathKey, method, operation, required } of idempotentOperations) {
       const conflict = deref(operation.responses?.['409']);
       expect(conflict?.content?.['application/json']?.schema).toBeDefined();
+      if (pathKey === '/rewards/me/partner-links' && method === 'post') {
+        // This endpoint uses transactional replay to avoid storing bearer codes.
+        expect(required).toBe(true);
+        const content = conflict.content['application/json'];
+        expect(content.examples.pending.value).toEqual({ state: 'pending' });
+        expectValidSchema(content.schema, { state: 'pending' }, 'Partner approval unavailable');
+        expect(ajv.compile(deref(content.schema))({ state: 'pending', code: 'secret' })).toBe(false);
+        continue;
+      }
       const errors = Object.values(conflict?.content?.['application/json']?.examples ?? {})
         .map((example: any) => example?.value?.error);
       const supportMutation = operation.tags?.includes('SupportFeedback') || operation.tags?.includes('AdminSupportFeedback');

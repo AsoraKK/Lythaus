@@ -38,16 +38,25 @@ import {
 import { maintainPostTagIndex, tagSearchCandidateScanLimit, tagSearchMaxDistinctTags } from './tag-search-indexing.ts';
 import { FEED_AUTHOR_FIELDS, FEED_AUTHOR_JOINS } from './feed-author-projection.ts';
 import { TAGGED_DISCOVERY_SQL } from './tag-search-query.ts';
+import { applySelection } from './custom-selection.ts';
+import { companyApplication, companyStatus } from '../../../packages/db/src/company-accounts.ts';
+import { readDeveloping, changeSettings, personalisedPage, readFollowing, readSettings, registerImpression, searchDiscovery } from './discovery-runtime.ts';
+import { allowOffer, companiesEnabled } from './offer-visibility.ts';
 import { readBoundedJson } from './request-body-runtime.ts';
 import { parseProfileUpdate, readPresentationPreferences } from './profile-runtime-policy.ts';
 import { acceptanceContextToken } from '@lythaus/contracts';
 import { createWaitlistRouteHandler } from './waitlist-handler.ts';
 import { parseWaitlistRequest, requireWaitlistSecrets, verifyWaitlistTurnstile } from './waitlist-runtime-policy.ts';
-import { communityReviewQueue, readCommunityAppeal } from '../../../packages/db/src/community-appeal-access.ts';
+import { communityConfiguration, communityReviewQueue, readCommunityAppeal } from '../../../packages/db/src/community-appeal-access.ts';
+import { memberCases } from './member-cases.ts';
 import { castCommunityBallot, submitCommunityAppeal, withdrawCommunityAppeal, type CommunityBallotInput } from '../../../packages/db/src/community-appeal-mutations.ts';
 import { MONTHLY_REPUTATION_POLICY_VERSION } from '../../../packages/contracts/src/monthly-reputation-policy.ts';
 import { recordMonthlyEmailControl } from '../../../packages/db/src/monthly-maintenance.ts';
 import { handleMonthlyReputationRead } from './monthly-reputation-routes.ts';
+import { handleFellowship } from './fellowship-routes.ts';
+import { chooseBenefit, readBenefits, yearInReview } from './member-benefits.ts';
+import { ownPartnerActivity, partnerCommand } from './partner-claims.ts';
+import { FELLOWSHIP_POLICY } from '../../../packages/contracts/src/fellowship.ts';
 import { handleJobsReputationSessionBridge } from './jobs-reputation-session-bridge.ts';
 import { JOBS_SESSION_PATH } from '../../../packages/contracts/src/jobs-reputation-session.ts';
 
@@ -65,6 +74,10 @@ interface Env extends EnvBindings {
   MONTHLY_REPUTATION_MAINTENANCE_RULES?: string;
   MONTHLY_REPUTATION_SNAPSHOT_RULES?: string;
   MONTHLY_REPUTATION_SELECTION_RULES?: string;
+  FELLOWSHIP_POLICY?: string;
+  FELLOWSHIP_PUBLIC_REPORTS?: string;
+  FELLOWSHIP_STATEMENTS?: string;
+  MONTHLY_BENEFITS_CATALOGUE?: string;
   SUPPORT_FEEDBACK_ENABLED?: string;
   SUPPORT_FEEDBACK_POLICY?: string;
   TAG_SEARCH_INDEX_MAINTENANCE_ENABLED?: string;
@@ -72,6 +85,9 @@ interface Env extends EnvBindings {
   TAG_SEARCH_MAX_DISTINCT_TAGS_PER_POST?: string;
   TAG_SEARCH_MAX_CANDIDATES_PER_REQUEST?: string;
   CONTRIBUTION_FEEDBACK_ENABLED?: string;
+  DISCOVERY_PERSONALISATION_ENABLED?: string;
+  DISCOVERY_DEVELOPING_ENABLED?: string;
+  COMPANY_ACCOUNTS_ENABLED?: string;
 }
 
 function hasReadinessAuthorization(request: Request, env: Env): boolean {
@@ -1306,9 +1322,15 @@ async function idempotentMutation(
   });
 }
 
-async function createPost(request: Request, env: Env, user: Principal): Promise<Response> {
+async function createPost(request: Request, env: Env, user: Principal, company?: string): Promise<Response> {
   const input = await readJson<CreatePostInput>(request, 64 * 1024);
   assertTextOnlyPostInput(input);
+  if (company) {
+    if (typeof input.body!=='string' || !input.body.trim() || input.declaredCreationMode!=='human')
+      return privateResponse(request,env,{error:'human_promotion_required'},{status:400});
+    input.geoScope = 'none';
+    input.body = 'Promotion · '+company+'\n\n'+input.body.trim();
+  }
   const declaration = enforceContentDeclaration(input);
   await enforceDailyAction(env, user.userId, 'post');
   const tagSearchMaintenanceEnabled = env.TAG_SEARCH_INDEX_MAINTENANCE_ENABLED === 'true';
@@ -1327,7 +1349,12 @@ async function createPost(request: Request, env: Env, user: Principal): Promise<
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9)`,
       [postId, user.userId, declaration.body, declaration.declaredCreationMode, publication.geoScope, publication.placeId ?? null, publication.moderationState, createdAt, eventId]
     );
-    if (tagSearchMaintenanceEnabled) {
+    if (company) {
+      const current = await companyStatus(client,user.userId,env.MONTHLY_REPUTATION_SNAPSHOT_RULES);
+      if (!current.canPromote || current.account.name!==company) throw new Error('account_unavailable');
+      await client.query("UPDATE content.posts SET visibility='followers' WHERE id=$1",[postId]);
+      await client.query('INSERT INTO social.company_promotions(post_id,representative) VALUES($1,$2)',[postId,user.userId]);
+    } else if (tagSearchMaintenanceEnabled) {
       await maintainPostTagIndex(client, postId, declaration.body, maxDistinctTags);
     }
     if (publication.locationPrecision) {
@@ -1351,7 +1378,7 @@ async function createPost(request: Request, env: Env, user: Principal): Promise<
       objectType: 'post',
       objectId: postId,
       reputationEffect: declaration.declaredCreationMode === 'human' ? 'withheld' : 'none',
-      metadata: { contentType: 'post', creationMode: declaration.declaredCreationMode, visibility: 'public', moderationState: publication.moderationState },
+      metadata: { contentType: 'post', creationMode: declaration.declaredCreationMode, visibility: company ? 'followers' : 'public', moderationState: publication.moderationState },
     });
     await writeActivity(client, request, user, eventId, {
       eventType: 'content.declaration_selected',
@@ -1371,7 +1398,7 @@ async function createPost(request: Request, env: Env, user: Principal): Promise<
     authorId: user.userId,
     content: declaration.body,
     contentType: 'text',
-    visibility: 'public',
+    visibility: company ? 'followers' : 'public',
     isNews: false,
     authorship: {
       authorshipLabel: 'Under review',
@@ -1693,6 +1720,11 @@ async function getUserProfile(request: Request, env: Env, userId: string, privat
     if (!privateView) return privateResponse(request, env, { error: 'not_found' }, { status: 404 });
     throw new Error('profile_not_found');
   }
+  const fellowship = env.FELLOWSHIP_POLICY === FELLOWSHIP_POLICY
+    ? (await query<{ specialty: string }>(env.DB_APP_FRESH,
+      `SELECT specialty FROM editorial.memberships WHERE user_id=$1
+        AND policy_version=$2 AND state='active' AND specialty IS NOT NULL`, [userId,FELLOWSHIP_POLICY])).rows[0]
+    : null;
   const level = Number(profile.reputation_level);
   const levelName = REPUTATION_POLICY.levels.find((candidate) => candidate.level === level)?.name ?? 'New';
   const body: { user: Record<string, unknown> } = {
@@ -1704,7 +1736,7 @@ async function getUserProfile(request: Request, env: Env, userId: string, privat
       bio: profile.bio,
       trustPassportVisibility: profile.trust_passport_visibility,
       journalistVerified: false,
-      badges: [],
+      badges: fellowship ? [`Lythaus Fellow · ${fellowship.specialty}`] : [],
     },
   };
   if (privateView) {
@@ -1935,6 +1967,7 @@ async function assertSocialInteractionAllowed(client: DatabaseClient, actorId: s
 
 async function visiblePostForInteraction(
   client: DatabaseClient,
+  env: Env,
   postId: string,
   userId: string,
 ): Promise<{ author_id: string }> {
@@ -1943,6 +1976,7 @@ async function visiblePostForInteraction(
        FROM content.posts p
        JOIN identity.users author ON author.id = p.author_id AND author.status = 'active'
       WHERE p.id = $1 AND p.deleted_at IS NULL AND p.moderation_state = 'allowed'
+        AND (p.author_id=$2 OR ${allowOffer('$2',companiesEnabled(env))})
         AND (
           p.visibility = 'public'
           OR p.author_id = $2
@@ -2086,7 +2120,7 @@ async function setBookmark(request: Request, env: Env, user: Principal, postId: 
   const changed = await transaction(env.DB_APP_FRESH, async (client) => {
     let mutation;
     if (bookmarked) {
-      await visiblePostForInteraction(client, postId, user.userId);
+      await visiblePostForInteraction(client, env, postId, user.userId);
       mutation = await client.query(`INSERT INTO social.bookmarks (user_id, post_id) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING post_id`, [user.userId, postId]);
     } else mutation = await client.query(`DELETE FROM social.bookmarks WHERE user_id = $1 AND post_id = $2 RETURNING post_id`, [user.userId, postId]);
     if (mutation.rowCount === 0) return false;
@@ -2115,7 +2149,7 @@ async function createComment(request: Request, env: Env, user: Principal, postId
   const bodyHash = await sha256Hex(declaration.body);
   let depth = 0;
   await transaction(env.DB_APP_FRESH, async (client) => {
-    await visiblePostForInteraction(client, postId, user.userId);
+    await visiblePostForInteraction(client, env, postId, user.userId);
     if (comment.isReply) {
       const parent = await client.query<{ depth: number }>(commentReplyTargetQuery, [comment.parentId, postId, user.userId]);
       depth = nestedReplyDepth(parent.rows[0]);
@@ -2317,7 +2351,7 @@ async function createReaction(request: Request, env: Env, user: Principal, postI
   await enforceDailyAction(env, user.userId, 'reaction');
   const sourceEventId = uuidv7();
   await transaction(env.DB_APP_FRESH, async (client) => {
-    const post = await visiblePostForInteraction(client, postId, user.userId);
+    const post = await visiblePostForInteraction(client, env, postId, user.userId);
     assertDistinctReactionAuthor(post.author_id, user.userId);
     await client.query(`DELETE FROM social.reactions WHERE user_id = $1 AND post_id = $2`, [user.userId, postId]);
     await client.query(`INSERT INTO social.reactions (user_id, post_id, reaction_type) VALUES ($1, $2, $3)`, [user.userId, postId, reaction.reactionType]);
@@ -2357,6 +2391,10 @@ async function createFlag(request: Request, env: Env, user: Principal): Promise<
   const flagId = uuidv7();
   const sourceEventId = uuidv7();
   const result = await transaction(env.DB_APP_FRESH, async (client) => {
+    if (input.contentType === 'post') {
+      const post = await visiblePostForInteraction(client, env, requireFeedPostId(input.contentId!), user.userId);
+      if (post.author_id === user.userId) throw new Error('invalid_flag');
+    }
     const inserted = await client.query<{ id: string }>(`INSERT INTO moderation.content_flags (id, reporter_id, content_type, content_id, reason_code) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING RETURNING id`, [flagId, user.userId, input.contentType, input.contentId, input.reasonCode]);
     if (!inserted.rows[0]) {
       const existing = await client.query<{ id: string }>(
@@ -2383,13 +2421,18 @@ async function createFlag(request: Request, env: Env, user: Principal): Promise<
 
 async function createAppeal(request: Request, env: Env, user: Principal): Promise<Response> {
   await enforceDailyAction(env, user.userId, 'appeal');
-  const input = await readJson<{ caseId?: string; statement?: string }>(request, 16 * 1024);
+  const input = await readJson<{ caseId?: string; statement?: string; expectedDecisionId?: string }>(request, 16 * 1024);
   if (!input.caseId) throw new Error('case_id_required');
+  if (input.expectedDecisionId !== undefined) {
+    if (!env.COMMUNITY_APPEAL_RULES_VERSION) throw new Error('community_appeals_unavailable');
+    if (typeof input.expectedDecisionId !== 'string' || !input.expectedDecisionId) throw new Error('community_appeal_revision_conflict');
+  }
   const statement = input.statement?.normalize('NFC').trim() ?? '';
   if (!statement || statement.length > 2000) throw new Error('appeal_statement_required');
   if (env.COMMUNITY_APPEAL_RULES_VERSION) {
     const result = await transaction(env.DB_APP_FRESH, client => submitCommunityAppeal(client, {
       userId: user.userId, caseId: input.caseId!, statement, rulesVersion: env.COMMUNITY_APPEAL_RULES_VERSION!,
+      expectedDecisionId: input.expectedDecisionId,
     }));
     return privateResponse(request, env, result, { status: result.created ? 201 : 200 });
   }
@@ -2827,6 +2870,10 @@ async function createCustomFeed(request: Request, env: Env, user: Principal): Pr
     const existing = await client.query<{ count: string }>(
       `SELECT count(*)::text AS count FROM social.custom_feeds WHERE user_id = $1`, [targetUserId]);
     assertCustomFeedAvailable(tier, Number(existing.rows[0]?.count ?? 0));
+    if(rules[0]?.filters?.isHome){
+      await client.query(`UPDATE social.custom_feed_rules r SET rule=jsonb_set(rule,'{filters,isHome}','false'::jsonb)
+        FROM social.custom_feeds f WHERE f.user_id=$1 AND r.feed_id=f.id AND r.rule #>> '{filters,isHome}'='true'`,[targetUserId]);
+    }
     await client.query(`INSERT INTO social.custom_feeds (id, user_id, name) VALUES ($1, $2, $3)`, [feedId, targetUserId, name]);
     for (const rule of rules) {
       await client.query(`INSERT INTO social.custom_feed_rules (id, feed_id, rule) VALUES ($1, $2, $3::jsonb)`, [uuidv7(), feedId, JSON.stringify(rule)]);
@@ -2873,6 +2920,11 @@ async function customFeed(request: Request, env: Env, user: Principal, feedId: s
   }
   const sourceEventId = uuidv7();
   const changed = await transaction(env.DB_APP_FRESH, async (client) => {
+    if (Array.isArray(input.rules) && normalizeCustomFeedRules(input.rules)[0]?.filters?.isHome) {
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('user-entitlement:' || $1::uuid::text, 0))", [user.userId]);
+      await client.query(`UPDATE social.custom_feed_rules r SET rule=jsonb_set(rule,'{filters,isHome}','false'::jsonb)
+        FROM social.custom_feeds f WHERE f.user_id=$1 AND r.feed_id=f.id AND r.rule #>> '{filters,isHome}'='true'`,[user.userId]);
+    }
     const mutation = await client.query(`UPDATE social.custom_feeds SET name = $1 WHERE id = $2 AND user_id = $3 RETURNING id`, [name, feedId, user.userId]);
     if (mutation.rowCount !== 1) return false;
     if (Array.isArray(input.rules)) {
@@ -2898,10 +2950,13 @@ async function customFeedItems(request: Request, env: Env, user: Principal, feed
      WHERE f.id = $1 AND f.user_id = $2 GROUP BY f.id`, [feedId, user.userId]);
   if (!owned.rows[0]) throw new Error('custom_feed_not_found');
   const page = pageRequest(new URL(request.url));
-  const result = await query<FeedResponseCandidate & { id: string; publishedAt: string }>(env.DB_APP_FRESH,
+  const selection=normalizeCustomFeedRules(owned.rows[0].rules)[0]?.filters;
+  const result = await query<FeedResponseCandidate & { id: string; publishedAt: string; body:string;regionCode:string|null; localRegion?:string;format?:string }>(env.DB_APP_FRESH,
     `SELECT p.id, p.author_id AS "authorId", ${FEED_AUTHOR_FIELDS}, p.body, p.published_at AS "publishedAt",
+            (SELECT region_code FROM identity.user_region_preferences WHERE user_id=$2) AS "localRegion",
+            ${env.DISCOVERY_PERSONALISATION_ENABLED === 'true' ? '(SELECT format FROM feed.discovery_search WHERE post_id=p.id)' : "'text'"} AS format,
             p.visibility, p.moderation_state AS "moderationState", (p.deleted_at IS NOT NULL) AS "feedItemDeleted",
-            declaration.public_label AS "publicLabel", d.topic, d.region_code AS "regionCode",
+            declaration.public_label AS "publicLabel", d.topic, d.region_code AS "regionCode", d.language_code AS "languageCode",
             COALESCE((SELECT jsonb_object_agg(counted.reaction_type, counted.reaction_count)
                         FROM (SELECT reaction.reaction_type, count(*)::integer AS reaction_count
                                 FROM social.reactions reaction WHERE reaction.post_id = p.id
@@ -2918,8 +2973,8 @@ async function customFeedItems(request: Request, env: Env, user: Principal, feed
        ${FEED_AUTHOR_JOINS}
        JOIN content.content_declarations declaration ON declaration.post_id = p.id
        LEFT JOIN feed.discovery_candidates d ON d.post_id = p.id
-      WHERE p.visibility = 'public' AND p.moderation_state = 'allowed' AND p.deleted_at IS NULL
-        AND declaration.public_label IN ('Human-authored', 'AI-assisted')
+      WHERE p.visibility = 'public' AND p.moderation_state = 'allowed' AND p.deleted_at IS NULL AND p.published_at IS NOT NULL
+        AND declaration.public_label IN ('Human-authored', 'AI-assisted') AND declaration.review_required=false
         AND NOT EXISTS (SELECT 1 FROM social.blocks b WHERE (b.blocker_id = $2 AND b.blocked_id = p.author_id) OR (b.blocker_id = p.author_id AND b.blocked_id = $2))
         AND NOT EXISTS (SELECT 1 FROM social.mutes m WHERE m.muter_id = $2 AND m.muted_id = p.author_id)
         AND (
@@ -2936,8 +2991,10 @@ async function customFeedItems(request: Request, env: Env, user: Principal, feed
     [feedId, user.userId, page.cursor?.timestamp ?? null, page.cursor?.id ?? null, page.limit + 1]);
   assertFeedResponseCandidates(result.rows, user);
   const hasMore = result.rows.length > page.limit;
-  const items = result.rows.slice(0, page.limit);
-  const tail = items.at(-1);
+  const window = result.rows.slice(0,page.limit);
+  const tail = window.at(-1);
+  const items=(selection ? applySelection(window,selection,window[0]?.localRegion??null) : window)
+    .map(({localRegion:_privateRegion,...post})=>post);
   return feedResponse(request, env, { items: presentFeedItems(items), nextCursor: hasMore && tail ? encodeCursor({ timestamp: tail.publishedAt, id: tail.id }) : null }, 'custom', true);
 }
 
@@ -3059,7 +3116,7 @@ async function discoveryFeed(request: Request, env: Env, viewer?: Principal): Pr
   const result = await query<FeedResponseCandidate & { id: string; publishedAt: string }>(env.DB_APP_FRESH,
     `SELECT p.id, p.author_id AS "authorId", ${FEED_AUTHOR_FIELDS}, p.body, p.published_at AS "publishedAt",
             p.visibility, p.moderation_state AS "moderationState", (p.deleted_at IS NOT NULL) AS "feedItemDeleted",
-            declaration.public_label AS "publicLabel", d.topic, d.region_code AS "regionCode",
+            declaration.public_label AS "publicLabel", d.topic, d.region_code AS "regionCode", d.language_code AS "languageCode",
             COALESCE((SELECT jsonb_object_agg(counted.reaction_type, counted.reaction_count)
                         FROM (SELECT reaction.reaction_type, count(*)::integer AS reaction_count
                                 FROM social.reactions reaction WHERE reaction.post_id = p.id
@@ -3077,7 +3134,7 @@ async function discoveryFeed(request: Request, env: Env, viewer?: Principal): Pr
        JOIN content.content_declarations declaration ON declaration.post_id = p.id
        LEFT JOIN feed.discovery_candidates d ON d.post_id = p.id
       WHERE p.visibility = 'public' AND p.moderation_state = 'allowed' AND p.deleted_at IS NULL
-        AND declaration.public_label IN ('Human-authored', 'AI-assisted')
+        AND declaration.public_label IN ('Human-authored', 'AI-assisted') AND declaration.review_required=false AND p.published_at IS NOT NULL
         AND ($1::uuid IS NULL OR (
           NOT EXISTS (SELECT 1 FROM social.blocks b WHERE (b.blocker_id = $1 AND b.blocked_id = p.author_id) OR (b.blocker_id = p.author_id AND b.blocked_id = $1))
           AND NOT EXISTS (SELECT 1 FROM social.mutes m WHERE m.muter_id = $1 AND m.muted_id = p.author_id)
@@ -3446,6 +3503,7 @@ async function getPersonalFeed(request: Request, env: Env, user: Principal): Pro
        ${FEED_AUTHOR_JOINS}
        JOIN content.content_declarations declaration ON declaration.post_id = p.id
       WHERE i.user_id = $1 AND p.deleted_at IS NULL AND p.moderation_state = 'allowed'
+        AND p.body NOT LIKE 'Promotion · %'
         AND declaration.public_label IN ('Human-authored', 'AI-assisted')
         AND (p.visibility = 'public' OR p.author_id = $1 OR (p.visibility = 'followers' AND EXISTS (
           SELECT 1 FROM social.follows f WHERE f.follower_id = $1 AND f.followed_id = p.author_id
@@ -3485,6 +3543,7 @@ async function getPost(request: Request, env: Env, postId: string, viewer?: Prin
        JOIN content.content_declarations declaration ON declaration.post_id = p.id
       WHERE p.id = $1 AND p.deleted_at IS NULL AND p.moderation_state = 'allowed'
         AND declaration.public_label IN ('Human-authored', 'AI-assisted')
+        AND (p.author_id=$2 OR ${allowOffer('$2',companiesEnabled(env))})
         AND (p.visibility = 'public' OR p.author_id = $2 OR (p.visibility = 'followers' AND EXISTS (
           SELECT 1 FROM social.follows f WHERE f.follower_id = $2 AND f.followed_id = p.author_id
         )))
@@ -3499,6 +3558,7 @@ async function getPost(request: Request, env: Env, postId: string, viewer?: Prin
 async function getComments(request: Request, env: Env, postId: string, viewer?: Principal): Promise<Response> {
   try {
     const body = await readCommentThread({ request, postId, viewerId: viewer?.userId ?? null,
+      companies: companiesEnabled(env),
       query: (sql, values) => query(env.DB_APP_FRESH, sql, [...values]) });
     return privateResponse(request, env, body);
   } catch (error) {
@@ -3624,7 +3684,7 @@ export default {
         }
         const target = feedbackTarget(feedbackRead[1], feedbackRead[2]);
         const user = request.headers.has('authorization') ? await principal(request, env) : undefined;
-        const data = await transaction(env.DB_APP_FRESH, client => readFeedback(client, target, user?.userId ?? null));
+        const data = await transaction(env.DB_APP_FRESH, client => readFeedback(client, target, user?.userId ?? null, companiesEnabled(env)));
         return privateResponse(request, env, data);
       }
       const feedbackWrite = url.pathname.match(/^\/api\/feedback\/(post|comment)\/([^/]+)\/(quality|emotion)$/);
@@ -3640,7 +3700,7 @@ export default {
         return await idempotentMutation(request, env, user.userId, 'contribution-feedback.change', async () => {
           await enforceDailyAction(env, user.userId, 'reaction');
           const result = await transaction(env.DB_APP_FRESH, async client => changeFeedback(client, {
-            target, actor: user.userId, ...input, id: uuidv7(),
+            target, actor: user.userId, ...input, id: uuidv7(), companies: companiesEnabled(env),
             audit: async () => writeActivity(client, request, user, uuidv7(), {
               eventType: input.value === null ? 'content.reaction_removed' : 'content.reaction_added',
               category: 'content', title: input.channel === 'quality' ? 'You rated a contribution' : 'You reacted to content',
@@ -3662,8 +3722,148 @@ export default {
         });
         if (ownerContent) return ownerContent;
       }
+      if (request.method === 'GET' && url.pathname === '/api/feed/following') {
+        const user = await principal(request, env);
+        const result = await transaction(env.DB_APP_FRESH, (db) =>
+          readFollowing(db, user.userId, pageRequest(url), companiesEnabled(env)),
+        );
+        assertFeedResponseCandidates(result.items, user);
+        return privateResponse(request, env, {
+          items: presentFeedItems(result.items),
+          nextCursor: result.nextCursor,
+        });
+      }
+      const personalised = env.DISCOVERY_PERSONALISATION_ENABLED === 'true';
+      if (
+        personalised &&
+        env.DISCOVERY_DEVELOPING_ENABLED === 'true' &&
+        request.method === 'GET' &&
+        url.pathname === '/api/feed/developing'
+      ) {
+        const user = request.headers.has('authorization') ? await principal(request, env) : undefined;
+        await enforceRateLimit(request, env, 'feed:developing', 30);
+        const result = await transaction(env.DB_APP_FRESH, (db) =>
+          readDeveloping(db, user?.userId ?? null, pageRequest(url).limit),
+        );
+        assertFeedResponseCandidates(result.items, user);
+        return privateResponse(request, env, { items: presentFeedItems(result.items), nextCursor: null });
+      }
+      if (
+        personalised &&
+        env.COMPANY_ACCOUNTS_ENABLED === 'true' &&
+        (url.pathname === '/api/company' || url.pathname === '/api/company/promotions')
+      ) {
+        const user = await principal(request, env);
+        const status = await transaction(env.DB_APP_FRESH, (db) =>
+          companyStatus(db, user.userId, env.MONTHLY_REPUTATION_SNAPSHOT_RULES),
+        );
+        if (request.method === 'GET' && url.pathname === '/api/company') return privateResponse(request, env, status);
+        if (request.method === 'POST' && url.pathname === '/api/company/promotions') {
+          if (!status.canPromote)
+            return privateResponse(
+              request,
+              env,
+              { error: 'promotion_requires_verified_company_and_level_five' },
+              { status: 403 },
+            );
+          return await idempotentMutation(request, env, user.userId, 'promotion.create', () =>
+            createPost(request, env, user, status.account.name),
+          );
+        }
+        if (request.method === 'POST' && url.pathname === '/api/company') {
+          await enforceRateLimit(request, env, 'company:apply', 5);
+          const data = companyApplication(await readJson<Record<string, unknown>>(request, 1024));
+          if (!data) return privateResponse(request, env, { error: 'invalid_company_application' }, { status: 400 });
+          const result = await query(
+            env.DB_APP_FRESH,
+            `INSERT INTO social.companies(representative,name,domain)
+                  VALUES ($1,$2,$3) ON CONFLICT(representative) DO UPDATE SET name=excluded.name,domain=excluded.domain,
+                  status='pending',submitted_at=now(),reviewed_at=NULL,reviewed_by=NULL WHERE social.companies.status='declined'
+                  RETURNING name,domain,status`,
+            [user.userId, data.name, data.domain],
+          );
+          return result.rowCount
+            ? privateResponse(request, env, { account: result.rows[0], canPromote: false }, { status: 201 })
+            : privateResponse(request, env, { error: 'company_exists' }, { status: 409 });
+        }
+      }
+      if (
+        personalised &&
+        url.pathname === '/api/feed/discovery-settings' &&
+        ['GET', 'PUT'].includes(request.method)
+      ) {
+        const user = await principal(request, env);
+        if (request.method === 'GET') {
+          return privateResponse(
+            request,
+            env,
+            await transaction(env.DB_APP_FRESH, (db) => readSettings(db, user.userId)),
+          );
+        }
+        await enforceRateLimit(request, env, 'feed:preferences', 30);
+        const input = await readJson<Record<string, unknown>>(request, 32 * 1024);
+        if (!input || typeof input !== 'object')
+          return privateResponse(request, env, { error: 'invalid_discovery_preferences' }, { status: 400 });
+        try {
+          return privateResponse(
+            request,
+            env,
+            await transaction(env.DB_APP_FRESH, (db) => changeSettings(db, user.userId, input)),
+          );
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            ['discovery_revision_conflict', 'invalid_discovery_preferences'].includes(error.message)
+          )
+            return privateResponse(
+              request,
+              env,
+              { error: error.message },
+              { status: error.message === 'discovery_revision_conflict' ? 409 : 400 },
+            );
+          throw error;
+        }
+      }
+      if (personalised && url.pathname === '/api/feed/impressions' && request.method === 'POST') {
+        const user = await principal(request, env);
+        await enforceRateLimit(request, env, 'feed:impressions', 120);
+        const input = await readJson<{ receipt?: string }>(request, 512);
+        try {
+          await transaction(env.DB_APP_FRESH, (db) => registerImpression(db, user.userId, input?.receipt));
+        } catch (error) {
+          if (error instanceof Error && error.message === 'invalid_impression')
+            return privateResponse(request, env, { error: error.message }, { status: 400 });
+          throw error;
+        }
+        return privateResponse(request, env, { received: true });
+      }
       if (request.method === 'GET' && url.pathname === '/api/feed/discover') {
         const user = request.headers.has('authorization') ? await principal(request, env) : undefined;
+        if (url.searchParams.has('q')) {
+          if (url.searchParams.has('tag') || url.searchParams.getAll('q').length !== 1)
+            throw new Error('invalid_tag_search');
+          if (!personalised) throw new Error('tag_search_unavailable');
+          await enforceRateLimit(request, env, 'feed:search', 30);
+          const result = await transaction(env.DB_APP_FRESH, (db) =>
+            searchDiscovery(db, user?.userId ?? null, pageRequest(url), url.searchParams.get('q')!),
+          );
+          assertFeedResponseCandidates(result.items, user);
+          return privateResponse(request, env, {
+            items: presentFeedItems(result.items),
+            nextCursor: result.nextCursor,
+          });
+        }
+        if (personalised && user && !url.searchParams.has('tag')) {
+          await enforceRateLimit(request, env, 'feed:personalised', 60);
+          const result = await transaction(env.DB_APP_FRESH, (db) =>
+            personalisedPage(db, user.userId, pageRequest(url), uuidv7, env.MONTHLY_REPUTATION_SNAPSHOT_RULES),
+          );
+          assertFeedResponseCandidates(result.items, user);
+          return privateResponse(request, env, {
+            items: presentFeedItems(result.items),
+            nextCursor: result.nextCursor,
+          });
+        }
         return await discoveryFeed(request, env, user);
       }
       if (request.method === 'GET' && (url.pathname === '/api/feed/news' || url.pathname === '/api/news-board')) {
@@ -3794,6 +3994,14 @@ export default {
         const user = await principal(request, env);
         return await idempotentMutation(request, env, user.userId, 'appeal.create', () => createAppeal(request, env, user));
       }
+      if (request.method === 'GET' && url.pathname === '/api/appeals/mine') {
+        const user = await principal(request, env);
+        if (!env.COMMUNITY_APPEAL_RULES_VERSION) throw new Error('community_appeals_unavailable');
+        return privateResponse(request, env, await transaction(env.DB_APP_FRESH, async client => {
+          await communityConfiguration(client, env.COMMUNITY_APPEAL_RULES_VERSION!);
+          return memberCases(client, user.userId);
+        }));
+      }
       if (request.method === 'GET' && url.pathname === '/api/appeals/review/queue') {
         const user = await principal(request, env);
         if (!env.COMMUNITY_APPEAL_RULES_VERSION) throw new Error('community_appeals_unavailable');
@@ -3844,6 +4052,70 @@ export default {
       if (request.method === 'GET' && (url.pathname === '/api/activity' || url.pathname === '/api/users/me/activity')) return await activityLog(request, env, await principal(request, env));
       const reputationUser = url.pathname.match(/^\/api\/reputation\/(?:users|user)\/([^/]+)$/);
       if (request.method === 'GET' && reputationUser) return await reputationSummary(request, env, reputationUser[1], false);
+      const dispatchFellowship = async () => {
+        return await handleFellowship(request, {
+          policy: env.FELLOWSHIP_POLICY,
+          publicReports: env.FELLOWSHIP_PUBLIC_REPORTS,
+          statements: env.FELLOWSHIP_STATEMENTS,
+          authenticate: () => principal(request, env),
+          run: (work) => transaction(env.DB_APP_FRESH, work),
+          read: () => readJson(request, 256 * 1024),
+          respond: (body, status) => privateResponse(request, env, body, { status }),
+          mutate: (actor, work) => idempotentMutation(request, env, actor, 'fellowship.write', work, true),
+        });
+      };
+      if (request.method === 'GET' && (
+        url.pathname === '/api/fellowship/me' ||
+        url.pathname.match(/^\/api\/fellowship\/me\/reports\/([^/]+)$/) ||
+        url.pathname.match(/^\/api\/fellowship\/reports\/([^/]+)$/)
+      )) return await dispatchFellowship();
+      if (request.method === 'POST' && (
+        url.pathname === '/api/fellowship/applications' ||
+        url.pathname.match(/^\/api\/fellowship\/applications\/([^/]+)\/(review|appeal)$/) ||
+        url.pathname === '/api/fellowship/reports' ||
+        url.pathname.match(/^\/api\/fellowship\/reports\/([^/]+)\/corrections$/)
+      )) return await dispatchFellowship();
+      if (request.method === 'GET' && url.pathname === '/api/rewards/me/year') {
+        const user = await principal(request, env);
+        const year = Number(url.searchParams.get('year'));
+        if (!Number.isInteger(year) || year < 2026 || year > new Date().getUTCFullYear()) {
+          return privateResponse(request, env, { error: 'invalid_year' }, { status: 400 });
+        }
+        return privateResponse(request, env, await transaction(env.DB_APP_FRESH, db =>
+          yearInReview(db, user.userId, year, env.MONTHLY_REPUTATION_SNAPSHOT_RULES, env.MONTHLY_BENEFITS_CATALOGUE === 'approved-v1')));
+      }
+      if (url.pathname === '/api/rewards/me/partner-links' &&
+          ['approved-v1', 'withdrawal-only'].includes(env.MONTHLY_BENEFITS_CATALOGUE ?? '')) {
+        const user = await principal(request,env);
+        if (request.method === 'GET') {
+          return privateResponse(request, env, await transaction(env.DB_APP_FRESH,
+            db => ownPartnerActivity(db, user.userId)));
+        }
+        if (request.method === 'POST') {
+          const data = await readJson(request, 2048);
+          // Replay is handled by the specialised transactional command itself.
+          const result = await transaction(env.DB_APP_FRESH,
+            db => partnerCommand(db, user.userId, request.headers.get('idempotency-key'), data));
+          return privateResponse(request, env, result, {
+            status: result.state === 'invalid' ? 400 : result.state === 'pending' ? 409 : 200,
+          });
+        }
+      }
+      if (url.pathname === '/api/rewards/me/benefits' && env.MONTHLY_BENEFITS_CATALOGUE === 'approved-v1') {
+        const user = await principal(request, env);
+        if (request.method === 'GET') {
+          return privateResponse(request, env, await transaction(env.DB_APP_FRESH, db =>
+            readBenefits(db, user.userId, env.MONTHLY_REPUTATION_SELECTION_RULES)));
+        }
+        if (request.method === 'POST') {
+          return await idempotentMutation(request, env, user.userId, 'benefits.select', async () => {
+            const body = await readJson(request, 2048);
+            const chosen = await transaction(env.DB_APP_FRESH, db =>
+              chooseBenefit(db, user.userId, body, env.MONTHLY_REPUTATION_SELECTION_RULES));
+            return privateResponse(request, env, chosen, { status: chosen.state === 'selected' ? 200 : chosen.state === 'invalid' ? 400 : 409 });
+          }, true);
+        }
+      }
       if (request.method === 'GET' && url.pathname === '/api/rewards/me') return await rewardsSnapshot(request, env, await principal(request, env));
       const rewardRedeem = url.pathname.match(/^\/api\/rewards\/([^/]+)\/redeem$/);
       if (request.method === 'POST' && rewardRedeem) {

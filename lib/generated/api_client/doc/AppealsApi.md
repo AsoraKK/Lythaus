@@ -17,6 +17,7 @@ Method | HTTP request | Description
 [**appealsGet**](AppealsApi.md#appealsget) | **GET** /appeals/{id} | Get a private appeal under its recorded policy
 [**appealsRecuse**](AppealsApi.md#appealsrecuse) | **POST** /appeals/{appealId}/recuse | Publicly record reviewer recusal
 [**appealsVote**](AppealsApi.md#appealsvote) | **POST** /appeals/{appealId}/vote | Record a ballot under the case policy
+[**communityAppealsMine**](AppealsApi.md#communityappealsmine) | **GET** /appeals/mine | List my recent decisions eligible for appeal and community outcomes
 [**communityAppealsQueue**](AppealsApi.md#communityappealsqueue) | **GET** /appeals/review/queue | List private eligible community reviews
 [**communityAppealsWithdraw**](AppealsApi.md#communityappealswithdraw) | **POST** /appeals/{appealId}/withdraw | Withdraw an owned community appeal before closure
 
@@ -377,6 +378,43 @@ Name | Type | Description  | Notes
 ### HTTP request headers
 
  - **Content-Type**: application/json
+ - **Accept**: application/json
+
+[[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
+
+# **communityAppealsMine**
+> CommunityAppealsMine200Response communityAppealsMine()
+
+List my recent decisions eligible for appeal and community outcomes
+
+### Example
+```dart
+import 'package:lythaus_api_client/api.dart';
+
+final api = LythausApiClient().getAppealsApi();
+
+try {
+    final response = api.communityAppealsMine();
+    print(response);
+} catch on DioException (e) {
+    print('Exception when calling AppealsApi->communityAppealsMine: $e\n');
+}
+```
+
+### Parameters
+This endpoint does not need any parameter.
+
+### Return type
+
+[**CommunityAppealsMine200Response**](CommunityAppealsMine200Response.md)
+
+### Authorization
+
+[bearerAuth](../README.md#bearerAuth)
+
+### HTTP request headers
+
+ - **Content-Type**: Not defined
  - **Accept**: application/json
 
 [[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)

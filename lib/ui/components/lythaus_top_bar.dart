@@ -1,6 +1,7 @@
 // ignore_for_file: public_member_api_docs
 
 import 'package:flutter/material.dart';
+import 'package:lythaus/features/feed/application/discovery_settings.dart';
 import 'package:lythaus/design_system/widgets/lyth_brand.dart';
 
 import 'package:lythaus/design_system/components/lyth_icon_button.dart';
@@ -99,7 +100,9 @@ class LythausTopBar extends StatelessWidget implements PreferredSizeWidget {
                 ),
               LythIconButton(
                 icon: Icons.trending_up_outlined,
-                tooltip: 'Trending',
+                tooltip: developingStoriesEnabled
+                    ? 'Developing stories'
+                    : 'Trending',
                 onPressed: onTrendingTap,
               ),
               if (onCreateTap != null)

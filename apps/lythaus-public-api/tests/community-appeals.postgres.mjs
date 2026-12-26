@@ -217,6 +217,55 @@ test('APP-01: pending defaults, missing approval and disabled flag cannot activa
   assert.deepEqual(await tx(client => communityReviewQueue(client, voters[0].id, rules)), { state: 'no_case_available', items: [] });
 });
 
+test('multiple complaints and dismissal leave a legitimate post visible', async () => {
+  const fixture = await blocked();
+  const duplicate = await blocked({ body: fixture.body });
+  const reader = voters[1];
+  try {
+    await sql("UPDATE content.posts SET moderation_state = 'allowed', published_at = now() WHERE id = $1", [fixture.id]);
+    await sql("UPDATE content.content_declarations SET public_label='Human-authored' WHERE post_id = $1", [fixture.id]);
+    await sql('UPDATE moderation.cases SET resolved_at = clock_timestamp() WHERE id = $1', [fixture.caseId]);
+    for (const reasonCode of ['misleading_headline','coordinated_manipulation']) {
+      const report = await call(reader, 'POST', '/api/flags', { contentType:'post', contentId:fixture.id, reasonCode });
+      assert.equal(report.status, 201, await report.clone().text());
+    }
+    const token = await access.issue(triager.id);
+    const staff = (method, route, body) => adminWorker.fetch(new Request('https://admin-api.lythaus.test/api/admin' + route, {
+      method, headers: { 'CF-Access-Jwt-Assertion': token, Origin:'https://admin-api.lythaus.test', 'Content-Type':'application/json' },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    }), { ...adminEnv, REPORT_CONTEXT_ENABLED: 'true' });
+    const list = async () => (await (await staff('GET', '/moderation/cases')).json()).items.find(item => item.id === fixture.caseId);
+    const item = await list();
+    assert.equal(item.flag_count, 1);
+    assert.equal(item.reportReasons.length, 2);
+    assert.ok(!JSON.stringify(item).includes(reader.id));
+    const later = await call(voters[2], 'POST', '/api/flags', { contentType:'post', contentId:fixture.id, reasonCode:'spam' });
+    assert.equal(later.status, 201);
+    const review = await staff('POST', `/moderation/cases/${fixture.caseId}/reviewed-reports`,
+      { decisionId:item.revision.decisionId, through:item.reportedThrough });
+    assert.equal(review.status, 200, await review.clone().text());
+    assert.deepEqual((await list()).reportReasons, ['spam']);
+    const signals = () => staff('GET', `/moderation/cases/${fixture.caseId}/report-context`);
+    const first = await signals();
+    assert.equal(first.status, 200, await first.clone().text());
+    assert.deepEqual((await first.json()).checks, ['compare_claim_with_evidence']);
+    await sql("UPDATE content.posts SET moderation_state = 'allowed', published_at = now() WHERE id = $1", [duplicate.id]);
+    for (const post of [fixture, duplicate]) {
+      for (const reporter of [reader, voters[2], voters[3]]) {
+        await sql(`INSERT INTO moderation.content_flags (id, content_id, content_type, reason_code, reporter_id)
+                   VALUES ($1, $2, 'post', 'synthetic_media', $3)`, [uuidv7(), post.id, reporter.id]);
+      }
+    }
+    assert.deepEqual(await (await signals()).json(), {
+      purpose:'review_only', limitedSample:false,
+      checks:['compare_claim_with_evidence','compare_repeated_opening','check_reporting_overlap','seek_confidential_provenance']
+    });
+    assert.equal((await call(reader, 'GET', '/api/posts/' + fixture.id)).status, 200);
+  } finally {
+    await sql("DELETE FROM moderation.content_flags WHERE content_id IN ($1, $2)", [fixture.id, duplicate.id]);
+  }
+});
+
 test('reopened review cycle blocks enabled community closure until a fresh eligible staff decision', async () => {
   const fixture = await opened();
   await majority(fixture.appealId);
@@ -281,13 +330,29 @@ test('reopened review cycle blocks enabled community closure until a fresh eligi
 
 test('APP-04/07/12: JWT ownership, frozen evidence, safe triage and private reads use real API routes', async () => {
   const fixture = await blocked();
+  const mine = await call(owner, 'GET', '/api/appeals/mine');
+  assert.equal(mine.status, 200, await mine.clone().text());
+  assert.match(mine.headers.get('cache-control'), /private.*no-store/);
+  const pending = (await mine.json()).items.find(item => item.caseId === fixture.caseId);
+  assert.equal(pending.state, 'eligible');
+  assert.equal(pending.decisionId, fixture.decision);
+  assert.ok(!JSON.stringify(pending).includes(fixture.body));
+  const unrelated = await call(voters[0], 'GET', '/api/appeals/mine');
+  assert.equal((await unrelated.json()).items.some(item => item.caseId === fixture.caseId), false);
+  await assert.rejects(tx(client => submitCommunityAppeal(client, {
+    userId: owner.id, caseId: fixture.caseId, expectedDecisionId: uuidv7(),
+    statement: 'Check this decision.', rulesVersion: rules,
+  })), /community_appeal_revision_conflict/);
   assert.equal((await call(null, 'POST', '/api/appeals', { caseId: fixture.caseId, statement: 'Review' })).status, 401);
   assert.equal((await call(voters[0], 'POST', '/api/appeals', { caseId: fixture.caseId, statement: 'Review' })).status, 400);
-  const response = await call(owner, 'POST', '/api/appeals', { caseId: fixture.caseId, statement: 'Review the rule.' });
+  const response = await call(owner, 'POST', '/api/appeals', {
+    caseId: fixture.caseId, expectedDecisionId: pending.decisionId, statement: 'Review the rule.' });
   assert.equal(response.status, 201, await response.clone().text());
   const appeal = await response.json();
   matches('AppealCreateResponse', appeal);
   assert.equal(appeal.state, 'submitted');
+  const refreshed = await call(owner, 'GET', '/api/appeals/mine');
+  assert.equal((await refreshed.json()).items.find(item => item.caseId === fixture.caseId).state, 'submitted');
   assert.equal((await submit(fixture)).appealId, appeal.appealId);
   assert.equal((await call(voters[0], 'GET', `/api/appeals/${appeal.appealId}`)).status, 404);
   assert.ok((await tx(client => communityTriageQueue(client, triager.id, rules), 'lythaus_admin')).items.some(item => item.appealId === appeal.appealId));

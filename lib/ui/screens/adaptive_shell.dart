@@ -366,8 +366,13 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
         .where((feed) => feed.type == FeedType.custom)
         .toList();
     return FeedNavigationRail(
-      ids: ['discover', 'news', ...custom.map((feed) => feed.id)],
-      labels: ['Discovery', 'News', ...custom.map((feed) => feed.name)],
+      ids: ['discover', 'news', ...custom.map((feed) => feed.id), 'following'],
+      labels: [
+        'Discovery',
+        'News',
+        ...custom.map((feed) => feed.name),
+        'Following',
+      ],
       selectedId: _activeFeedId,
       selectedFocusNode: _feedFocus,
       onSelect: (id) {

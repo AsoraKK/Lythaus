@@ -28,6 +28,7 @@ import 'package:lythaus/features/profile/domain/public_user.dart';
 import 'package:lythaus/features/profile/domain/owner_profile.dart';
 import 'package:lythaus/features/profile/domain/owner_post.dart';
 import 'package:lythaus/features/feed/presentation/post_detail_screen.dart';
+import 'package:lythaus/features/fellowship/fellowship_screen.dart';
 import 'package:lythaus/features/profile/presentation/profile_tab_view.dart';
 import 'package:lythaus/features/profile/presentation/profile_content_status.dart';
 import 'package:lythaus/features/auth/application/auth_session_revision.dart';
@@ -280,6 +281,9 @@ class ProfileScreen extends ConsumerWidget {
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
               ],
+              for (final badge in profile.badges)
+                if (badge.startsWith('Lythaus Fellow · '))
+                  Text(badge, style: Theme.of(context).textTheme.titleMedium),
               if (isOwner) ...[
                 const SizedBox(height: Spacing.xl),
                 _OwnerPostsSection(userId: profile.id, preview: true),
@@ -385,6 +389,18 @@ class ProfileScreen extends ConsumerWidget {
                 ),
                 const SizedBox(height: Spacing.md),
                 const MonthlyReputationTrackerCard(),
+                ListTile(
+                  leading: const Icon(Icons.workspace_premium_outlined),
+                  title: const Text('The Fellowship'),
+                  subtitle: const Text(
+                    'Professional recognition and peer review',
+                  ),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const FellowshipScreen(),
+                    ),
+                  ),
+                ),
               ],
               const SizedBox(height: Spacing.lg),
             ],

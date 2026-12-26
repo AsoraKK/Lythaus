@@ -17,5 +17,10 @@ void main() {
       // TODO
     });
 
+    // CustomFeedFilters filters
+    test('to test the property `filters`', () async {
+      // TODO
+    });
+
   });
 }

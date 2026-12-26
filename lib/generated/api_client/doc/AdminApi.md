@@ -33,6 +33,8 @@ Method | HTTP request | Description
 [**adminMonthlyContextReview**](AdminApi.md#adminmonthlycontextreview) | **POST** /admin/reputation/comments/{commentId}/context-review | Record a scoped contextual contribution review
 [**adminOverview**](AdminApi.md#adminoverview) | **GET** /admin/overview | Read bounded owner-only community aggregates
 [**adminPrivacyRequestsList**](AdminApi.md#adminprivacyrequestslist) | **GET** /admin/privacy/requests | List privacy requests
+[**adminReportContext**](AdminApi.md#adminreportcontext) | **GET** /admin/moderation/cases/{caseId}/report-context | Inspect aggregate observations during a human review
+[**adminReportsReviewed**](AdminApi.md#adminreportsreviewed) | **POST** /admin/moderation/cases/{caseId}/reviewed-reports | Close the reviewed reports without changing visibility or reputation
 [**adminReviewerQualificationCreate**](AdminApi.md#adminreviewerqualificationcreate) | **POST** /admin/reviewers/{reviewerId}/qualification | Set reviewer qualification state
 [**adminReviewerQualificationUpdate**](AdminApi.md#adminreviewerqualificationupdate) | **PUT** /admin/reviewers/{reviewerId}/qualification | Idempotently set reviewer qualification state
 [**adminUserDelete**](AdminApi.md#adminuserdelete) | **DELETE** /admin/users/{userId} | Request controlled account deletion
@@ -57,11 +59,13 @@ Method | HTTP request | Description
 [**getAdminAuthenticityPrivateAlphaImage**](AdminApi.md#getadminauthenticityprivatealphaimage) | **GET** /admin/authenticity/alpha/cases/{caseId}/image | Read a quarantined private alpha image
 [**listAdminAuthenticityBetaCases**](AdminApi.md#listadminauthenticitybetacases) | **GET** /admin/authenticity/cases | List private beta review cases
 [**listAdminAuthenticityPrivateAlphaCases**](AdminApi.md#listadminauthenticityprivatealphacases) | **GET** /admin/authenticity/alpha/cases | List private alpha cases for authorized administrators
+[**listCompanyReviews**](AdminApi.md#listcompanyreviews) | **GET** /admin/companies | List companies awaiting review and active accounts
 [**productIntegrityAdminAuditList**](AdminApi.md#productintegrityadminauditlist) | **GET** /admin/audit | List admin audit events
 [**productIntegrityAdminUsersSearch**](AdminApi.md#productintegrityadminuserssearch) | **GET** /admin/users/search | Search users
 [**requestAdminAuthenticityBetaAdvice**](AdminApi.md#requestadminauthenticitybetaadvice) | **POST** /admin/authenticity/cases/{caseId}/advice | Request one bounded explanation of eligible persisted evidence
 [**requestAdminAuthenticityPrivateAlphaAdvice**](AdminApi.md#requestadminauthenticityprivatealphaadvice) | **POST** /admin/authenticity/alpha/cases/{caseId}/advice | Request one bounded private alpha explanation
 [**reviewAdminAuthenticityPrivateAlphaCase**](AdminApi.md#reviewadminauthenticityprivatealphacase) | **POST** /admin/authenticity/alpha/cases/{caseId}/review | Record an administrator private alpha review
+[**reviewCompany**](AdminApi.md#reviewcompany) | **POST** /admin/companies | Verify, decline or suspend a company
 
 
 # **adminAccountSupportAccess**
@@ -940,7 +944,7 @@ Name | Type | Description  | Notes
 
 List moderation cases
 
-Each resolved item includes a `revision` token containing its exact `resolvedAt` timestamp, `sourceEventId`, and latest `decisionId`. Use that token with the re-review operation to compare-and-set the case back into review. Each item also includes reviewCycleId, null until the first re-review; copy its current value to expectedReviewCycleId on decisions.
+Each resolved item includes a `revision` token containing its exact `resolvedAt` timestamp, `sourceEventId`, and latest `decisionId`. Use that token with the re-review operation to compare-and-set the case back into review. Each item also includes reviewCycleId, null until the first re-review; copy its current value to expectedReviewCycleId on decisions. When report context is enabled each case also includes reportReasons (distinct concern categories), reportedThrough (the last pending report timestamp in UTC, or null), and flag_count counts distinct reporters.
 
 ### Example
 ```dart
@@ -1160,6 +1164,98 @@ This endpoint does not need any parameter.
 ### HTTP request headers
 
  - **Content-Type**: Not defined
+ - **Accept**: application/json
+
+[[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
+
+# **adminReportContext**
+> AdminReportContext200Response adminReportContext(caseId)
+
+Inspect aggregate observations during a human review
+
+### Example
+```dart
+import 'package:lythaus_api_client/api.dart';
+// TODO Configure API key authorization: cloudflareAccess
+//defaultApiClient.getAuthentication<ApiKeyAuth>('cloudflareAccess').apiKey = 'YOUR_API_KEY';
+// uncomment below to setup prefix (e.g. Bearer) for API key, if needed
+//defaultApiClient.getAuthentication<ApiKeyAuth>('cloudflareAccess').apiKeyPrefix = 'Bearer';
+
+final api = LythausApiClient().getAdminApi();
+final String caseId = 38400000-8cf0-11bd-b23e-10b96e4ef00d; // String |
+
+try {
+    final response = api.adminReportContext(caseId);
+    print(response);
+} catch on DioException (e) {
+    print('Exception when calling AdminApi->adminReportContext: $e\n');
+}
+```
+
+### Parameters
+
+Name | Type | Description  | Notes
+------------- | ------------- | ------------- | -------------
+ **caseId** | **String**|  |
+
+### Return type
+
+[**AdminReportContext200Response**](AdminReportContext200Response.md)
+
+### Authorization
+
+[cloudflareAccess](../README.md#cloudflareAccess)
+
+### HTTP request headers
+
+ - **Content-Type**: Not defined
+ - **Accept**: application/json
+
+[[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
+
+# **adminReportsReviewed**
+> AdminReportsReviewed200Response adminReportsReviewed(caseId, adminReportsReviewedRequest)
+
+Close the reviewed reports without changing visibility or reputation
+
+### Example
+```dart
+import 'package:lythaus_api_client/api.dart';
+// TODO Configure API key authorization: cloudflareAccess
+//defaultApiClient.getAuthentication<ApiKeyAuth>('cloudflareAccess').apiKey = 'YOUR_API_KEY';
+// uncomment below to setup prefix (e.g. Bearer) for API key, if needed
+//defaultApiClient.getAuthentication<ApiKeyAuth>('cloudflareAccess').apiKeyPrefix = 'Bearer';
+
+final api = LythausApiClient().getAdminApi();
+final String caseId = 38400000-8cf0-11bd-b23e-10b96e4ef00d; // String |
+final AdminReportsReviewedRequest adminReportsReviewedRequest = ; // AdminReportsReviewedRequest |
+
+try {
+    final response = api.adminReportsReviewed(caseId, adminReportsReviewedRequest);
+    print(response);
+} catch on DioException (e) {
+    print('Exception when calling AdminApi->adminReportsReviewed: $e\n');
+}
+```
+
+### Parameters
+
+Name | Type | Description  | Notes
+------------- | ------------- | ------------- | -------------
+ **caseId** | **String**|  |
+ **adminReportsReviewedRequest** | [**AdminReportsReviewedRequest**](AdminReportsReviewedRequest.md)|  |
+
+### Return type
+
+[**AdminReportsReviewed200Response**](AdminReportsReviewed200Response.md)
+
+### Authorization
+
+[cloudflareAccess](../README.md#cloudflareAccess)
+
+### HTTP request headers
+
+ - **Content-Type**: application/json
  - **Accept**: application/json
 
 [[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
@@ -2293,6 +2389,46 @@ This endpoint does not need any parameter.
 
 [[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
 
+# **listCompanyReviews**
+> listCompanyReviews()
+
+List companies awaiting review and active accounts
+
+### Example
+```dart
+import 'package:lythaus_api_client/api.dart';
+// TODO Configure API key authorization: cloudflareAccess
+//defaultApiClient.getAuthentication<ApiKeyAuth>('cloudflareAccess').apiKey = 'YOUR_API_KEY';
+// uncomment below to setup prefix (e.g. Bearer) for API key, if needed
+//defaultApiClient.getAuthentication<ApiKeyAuth>('cloudflareAccess').apiKeyPrefix = 'Bearer';
+
+final api = LythausApiClient().getAdminApi();
+
+try {
+    api.listCompanyReviews();
+} catch on DioException (e) {
+    print('Exception when calling AdminApi->listCompanyReviews: $e\n');
+}
+```
+
+### Parameters
+This endpoint does not need any parameter.
+
+### Return type
+
+void (empty response body)
+
+### Authorization
+
+[cloudflareAccess](../README.md#cloudflareAccess)
+
+### HTTP request headers
+
+ - **Content-Type**: Not defined
+ - **Accept**: Not defined
+
+[[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
+
 # **productIntegrityAdminAuditList**
 > AdminItems productIntegrityAdminAuditList()
 
@@ -2511,5 +2647,49 @@ Name | Type | Description  | Notes
 
  - **Content-Type**: application/json
  - **Accept**: application/json
+
+[[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
+
+# **reviewCompany**
+> reviewCompany(reviewCompanyRequest)
+
+Verify, decline or suspend a company
+
+### Example
+```dart
+import 'package:lythaus_api_client/api.dart';
+// TODO Configure API key authorization: cloudflareAccess
+//defaultApiClient.getAuthentication<ApiKeyAuth>('cloudflareAccess').apiKey = 'YOUR_API_KEY';
+// uncomment below to setup prefix (e.g. Bearer) for API key, if needed
+//defaultApiClient.getAuthentication<ApiKeyAuth>('cloudflareAccess').apiKeyPrefix = 'Bearer';
+
+final api = LythausApiClient().getAdminApi();
+final ReviewCompanyRequest reviewCompanyRequest = ; // ReviewCompanyRequest |
+
+try {
+    api.reviewCompany(reviewCompanyRequest);
+} catch on DioException (e) {
+    print('Exception when calling AdminApi->reviewCompany: $e\n');
+}
+```
+
+### Parameters
+
+Name | Type | Description  | Notes
+------------- | ------------- | ------------- | -------------
+ **reviewCompanyRequest** | [**ReviewCompanyRequest**](ReviewCompanyRequest.md)|  |
+
+### Return type
+
+void (empty response body)
+
+### Authorization
+
+[cloudflareAccess](../README.md#cloudflareAccess)
+
+### HTTP request headers
+
+ - **Content-Type**: application/json
+ - **Accept**: Not defined
 
 [[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)

@@ -40,9 +40,9 @@ const allocatedJobsDiagnosticFiles = new Map([
   // Proposed PR1063 text allocation; subject-lock support remains separately gated.
   // Exact comment hooks independently reviewed at 211f0e064b501ec6ed680c891ee36bd3e38d8a41.
   // PR #1127 adds independently reviewed, default-off feedback and privacy hooks.
-  ['apps/lythaus-jobs/src/index.ts', '5c44fcbbdebae9de780705f42a9716aea05e058c'],
+  ['apps/lythaus-jobs/src/index.ts', 'f25486592d3c5aa8aa3a05fad5bc77e9431a8393'],
   // Ordinary links retain their token/password form while invitations require the matching address.
-  ['apps/lythaus-public-api/src/index.ts', '8005e4c9b500cbda8b84933669b4f0cd247af5dc'],
+  ['apps/lythaus-public-api/src/index.ts', '872061840698b5c19b31e40d097bd8c951e08e32'],
   ['apps/lythaus-jobs/src/reputation-session-diagnostic.ts', '058811914e95c404369a31d696c834b4d43d77f8'],
   ['apps/lythaus-public-api/src/jobs-reputation-session-bridge.ts', 'be480beb3c083c9ce4c7edc9310781c42987db31'],
   ['packages/contracts/src/jobs-reputation-session.ts', 'eb501f6cfa74188b6b3a280507b2f17575893e27'],
@@ -521,7 +521,7 @@ const reviewedReputationRepairFiles = new Map([
   ['packages/db/tests/reputation-persistence.test.mjs', '09168383904d4a62319aae6345b820ed29946f13'],
 ]);
 const reviewedImageRecoveryFiles = new Map([
-  ['apps/lythaus-public-api/src/product-policy.ts', '19a483dde1862c72685cd95b846f0e0517c20879'],
+  ['apps/lythaus-public-api/src/product-policy.ts', '2d4a4166d663719e0c692486b25cf94199f7fde7'],
   ['apps/lythaus-public-api/tests/critical-product-policy.test.mjs', 'e4b8d86ef63b476243e186188619b64fa7269c95'],
   ['apps/lythaus-public-api/src/authenticity-beta.ts', '4e0eeb56bff042ff80e22bc9cfd9a8ea71cee9b0'],
 ]);
@@ -1100,6 +1100,23 @@ test('tooling security pins reject the previous Axios and SVG parser dependencie
   }
 });
 
+test('new product routes and cleanup retain the original pre-dispatch and waitlist purge bytes', () => {
+  for (const [filename, previous, boundary, digest] of [
+    ['apps/lythaus-public-api/src/index.ts', '8005e4c9b500cbda8b84933669b4f0cd247af5dc',
+      /export default \{\n  async fetch[\s\S]*?\n      const rateLimit = rateLimitPlan/gu,
+      '45e0edbfb620920751529bbb6f01399043814ddce4911ce8bdd2ab909ce48a8c'],
+    ['apps/lythaus-jobs/src/index.ts', '5c44fcbbdebae9de780705f42a9716aea05e058c',
+      /export class RetentionCleanupWorkflow[\s\S]*?const expiredWaitlistSignups[\s\S]*?\n    \}\);/gu,
+      '236b8a1576f35068991f379540382a65254d6a167649c157900fe778b33741de'],
+  ]) {
+    assert.throws(() => assertAllocatedJobsDiagnosticFile(filename, previous), assert.AssertionError);
+    const source = readFileSync(path.join(root, filename), 'utf8').replaceAll('\r\n', '\n');
+    const matches = source.match(boundary);
+    assert.equal(matches?.length, 1);
+    assert.equal(createHash('sha256').update(matches[0]).digest('hex'), digest);
+  }
+});
+
 test('auth repair exceptions cannot alter homepage assets or waitlist routing', () => {
   assert.deepEqual([...authRepairPaths].filter(filename => filename.startsWith('apps/marketing-site/')), ['apps/marketing-site/package.json']);
   const before = git('show', `${upstreamBaselineSha}:apps/lythaus-public-api/src/index.ts`);
@@ -1357,9 +1374,10 @@ test('allocated Jobs pins reject altered historical and unrelated source paths',
 `, '')
         .replace('FROM privacy.retention_rules WHERE user_id = $1 AND content_type = $2`',
           'FROM privacy.retention_rules WHERE user_id = $1 AND content_type = $2 FOR UPDATE`');
-      assert.equal(execFileSync('git', ['hash-object', '--stdin'], { cwd: root, encoding: 'utf8', input: original }).trim(),
-        '9fc28f5402dc45f225cfad71c36980bf063d4d19');
+      const revertedLockBlob = execFileSync('git', ['hash-object', '--stdin'], { cwd: root, encoding: 'utf8', input: original }).trim();
+      assert.equal(revertedLockBlob, '10f04efb95e2b05b6d84297fec125be7191efe10');
       for (const previousPublicApiBlob of [
+        revertedLockBlob,
         '9fc28f5402dc45f225cfad71c36980bf063d4d19',
         '36635cfd97bcedcb047bfed4f3c2de3b95a4e70d',
         '5ca637b72d241d89df5178bec6f0f730aafe41cd',
@@ -1469,6 +1487,20 @@ test('feedback allocation rejects predecessor blobs and missing default-off or p
       assert.throws(() => assertAllocatedJobsDiagnosticFile(filename, blob), assert.AssertionError, description);
     }
   }
+});
+
+test('custom feed support retains all other frozen product policy and image recovery bytes', () => {
+  const filename = 'apps/lythaus-public-api/src/product-policy.ts';
+  let source = readFileSync(path.join(root, filename), 'utf8').replaceAll('\r\n', '\n');
+  for (const addition of [
+    "import { normalizeSelection, type CustomSelection } from './custom-selection.ts';\n",
+    '  filters?: CustomSelection;\n',
+    "    if (input.length === 1 && Object.keys(candidate).length === 1 && 'filters' in candidate) {\n" +
+      '      return Object.freeze({ filters: normalizeSelection(candidate.filters) });\n' +
+      '    }\n',
+  ]) source = replaceExactText(source, addition, '', 'custom feed hook');
+  const original = execFileSync('git', ['hash-object', '--stdin'], { cwd: root, encoding: 'utf8', input: source }).trim();
+  assert.equal(original, '19a483dde1862c72685cd95b846f0e0517c20879');
 });
 
 test('image recovery allocation rejects previous and unrelated dependency bytes', () => {

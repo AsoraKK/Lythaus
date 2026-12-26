@@ -20,6 +20,7 @@ import { communityTriageQueue, readCommunityTriageEvidence } from '../../../pack
 import { handleMonthlyContextReview } from './monthly-context-review.ts';
 import { appealOutcomeAuditPlan, assertActionableModerationCase, evaluateAppealFromRecords, parseAppealAdjudicationRequest, type AppealAdjudicationRecord, type AppealVoteRecord } from './runtime-policy.ts';
 import { reopenModerationCase } from './moderation-rereview-runtime.ts';
+import { readReportContext } from './report-context.ts';
 import { assertExpectedModerationReviewCycle } from '../../../packages/db/src/moderation-review-cycle.ts';
 import { LEGACY_WAITLIST_STATUS_SQL, assertWaitlistAdminRole, assertWaitlistStatusTransition, parseWaitlistStatusUpdate, parseWaitlistId, parseWaitlistRetentionHoldUpdate, requireWaitlistEncryptionKey, waitlistAuditMetadata, waitlistPageRequest, WAITLIST_SEARCH_MAX_CANDIDATES } from './waitlist-runtime-policy.ts';
 import {
@@ -39,12 +40,15 @@ import {
   type KeeperEnv,
 } from './keeper-runtime.ts';
 
+import { verifyCompany } from '../../../packages/db/src/company-accounts.ts';
 interface Env extends EnvBindings {
+  COMPANY_ACCOUNTS_ENABLED?: string;
   WORKER_VERSION: NonNullable<EnvBindings['WORKER_VERSION']>;
   DB_ADMIN_FRESH: HyperdriveBinding;
   DB_PRIVACY_FRESH: HyperdriveBinding;
   ACCESS_AUDIENCES?: string;
   COMMUNITY_APPEAL_RULES_VERSION?: string;
+  REPORT_CONTEXT_ENABLED?: string;
   MONTHLY_REPUTATION_CONTEXT_RULES?: string;
   WAITLIST_INVITE_SCHEMA_ENABLED?: string;
   SUPPORT_FEEDBACK_ENABLED?: string;
@@ -151,7 +155,50 @@ async function enforceAdminRateLimit(request: Request, env: Env, actorId: string
 }
 
 async function listModerationCases(env: Env): Promise<unknown[]> {
-  const result = await query(env.DB_ADMIN_FRESH, casesSql);
+  // The enrolled Admin read uses its reviewed projection until the expanded
+  // report columns and their privileges have passed a separate review.
+  if (env.REPORT_CONTEXT_ENABLED !== 'true') return (await query(env.DB_ADMIN_FRESH, casesSql)).rows;
+  const result = await query(env.DB_ADMIN_FRESH,
+    `SELECT c.id, c.content_type, c.content_id, c.state, c.policy_version, c.created_at,
+            CASE WHEN c.state = 'resolved' AND c.resolved_at IS NOT NULL
+                       AND c.source_event_id IS NOT NULL AND latest_decision.id IS NOT NULL
+              THEN jsonb_build_object(
+                'resolvedAt', to_char(c.resolved_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+                'sourceEventId', c.source_event_id::text,
+                'decisionId', latest_decision.id::text
+              )
+              ELSE NULL
+            END AS revision, review_cycle.id::text AS "reviewCycleId",
+            count(DISTINCT f.reporter_id)::integer AS flag_count,
+            COALESCE(array_agg(DISTINCT CASE WHEN f.reason_code IN
+              ('misinformation','misleading_headline','coordinated_manipulation','synthetic_media','harassment','spam')
+              THEN f.reason_code ELSE 'other' END) FILTER (WHERE f.id IS NOT NULL), '{}'::text[]) AS "reportReasons",
+            to_char(max(f.created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "reportedThrough"
+     FROM moderation.cases c
+     LEFT JOIN LATERAL (
+       SELECT max((audit.metadata->>'through')::timestamptz) AS through_at FROM system.audit_events audit
+        WHERE audit.target_type = 'moderation_case' AND audit.target_id = c.id
+          AND audit.action = 'moderation.reports.reviewed'
+     ) reviewed ON true
+     LEFT JOIN moderation.content_flags f ON f.content_type = c.content_type AND f.content_id = c.content_id
+       AND f.created_at >= c.created_at AND c.state IN ('open', 'resolved')
+       AND f.created_at > COALESCE(c.resolved_at, '-infinity'::timestamptz)
+       AND f.created_at > COALESCE(reviewed.through_at, '-infinity'::timestamptz)
+     LEFT JOIN LATERAL (
+       SELECT decision.id FROM moderation.decisions decision
+        WHERE decision.case_id = c.id
+        ORDER BY decision.created_at DESC, decision.id DESC
+        LIMIT 1
+     ) latest_decision ON true
+     LEFT JOIN LATERAL (
+       SELECT audit.id FROM system.audit_events audit
+        WHERE audit.target_type = 'moderation_case' AND audit.target_id = c.id
+          AND audit.action = 'moderation.case.reopened'
+        ORDER BY audit.created_at DESC, audit.id DESC LIMIT 1
+     ) review_cycle ON true
+     GROUP BY c.id, c.content_type, c.content_id, c.state, c.policy_version, c.created_at,
+              c.resolved_at, c.source_event_id, latest_decision.id, review_cycle.id
+     ORDER BY (c.state = 'open' OR count(f.id) > 0) DESC, COALESCE(min(f.created_at), c.created_at), c.id LIMIT 200`);
   return result.rows;
 }
 
@@ -1288,9 +1335,38 @@ export default {
       if (request.method === 'GET' && url.pathname === '/api/admin/moderation/cases') {
         return cors(json({ items: await listModerationCases(env) }, { headers: { 'x-correlation-id': id, 'cache-control': 'private, no-store' } }));
       }
+      const reportContext = url.pathname.match(/^\/api\/admin\/moderation\/cases\/([^/]+)\/report-context$/);
+      if (request.method === 'GET' && reportContext && env.REPORT_CONTEXT_ENABLED === 'true') {
+        return cors(json(await transaction(env.DB_ADMIN_FRESH, client => readReportContext(client, actor.role, reportContext[1])),
+          { headers: { 'cache-control': 'private, no-store' } }));
+      }
       const moderationRereview = url.pathname.match(/^\/api\/admin\/moderation\/cases\/([^/]+)\/rereview$/);
+      const reviewedReports = url.pathname.match(/^\/api\/admin\/moderation\/cases\/([^/]+)\/reviewed-reports$/);
+      if (request.method === 'POST' && reviewedReports && env.REPORT_CONTEXT_ENABLED === 'true') {
+        assertAdminMutationRequest(request, env.CORS_ALLOWED_ORIGINS);
+        if (!['moderator', 'administrator', 'owner'].includes(actor.role)) throw new Error('admin_role_required');
+        const input = await readBoundedJson<{ through?: string; decisionId?: string }>(request);
+        if (typeof input.through !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(input.through)
+          || typeof input.decisionId !== 'string') throw new Error('moderation_case_revision_conflict');
+        // A reviewer can close a batch without touching publication or reputation.
+        // Later reports stay in the queue even if they arrive during this review.
+        const reviewed = await query(env.DB_ADMIN_FRESH,
+          `INSERT INTO system.audit_events (id, actor_id, action, target_type, target_id, reason_code, correlation_id, metadata)
+           SELECT $1, $2, 'moderation.reports.reviewed', 'moderation_case', c.id, 'REPORTS.NO_ACTION', $3,
+                  jsonb_build_object('through', $4::text, 'decisionId', $6::text)
+             FROM moderation.cases c
+            WHERE c.id = $5 AND c.state = 'resolved' AND c.resolved_at < $4::text::timestamptz
+              AND (SELECT d.id::text FROM moderation.decisions d WHERE d.case_id = c.id
+                   ORDER BY d.created_at DESC, d.id DESC LIMIT 1) = $6::text
+              AND EXISTS (SELECT 1 FROM moderation.content_flags f WHERE f.content_type = c.content_type
+                          AND f.content_id = c.content_id AND f.created_at = $4::text::timestamptz)`,
+          [uuidv7(), actor.userId, id, input.through, reviewedReports[1], input.decisionId]);
+        if (reviewed.rowCount !== 1) throw new Error('moderation_case_revision_conflict');
+        return cors(json({ reviewed: true }, { headers: { 'cache-control': 'private, no-store' } }));
+      }
       if (request.method === 'POST' && moderationRereview) {
         assertAdminMutationRequest(request, env.CORS_ALLOWED_ORIGINS);
+        if (!['moderator', 'administrator', 'owner'].includes(actor.role)) throw new Error('admin_role_required');
         const input = await readBoundedJson<unknown>(request);
         const reopened = await transaction(env.DB_ADMIN_FRESH, client => reopenModerationCase(
           client, moderationRereview[1], actor, id, input,
@@ -1369,6 +1445,46 @@ export default {
       if (request.method === 'POST' && legalHoldClear) {
         assertAdminMutationRequest(request, env.CORS_ALLOWED_ORIGINS);
         return cors(await clearLegalHold(env, actor, legalHoldClear[1], id));
+      }
+      if (url.pathname === '/api/admin/companies' && env.COMPANY_ACCOUNTS_ENABLED === 'true') {
+        if (actor.role !== 'administrator' && actor.role !== 'owner') throw new Error('admin_role_required');
+        const headers = { 'cache-control': 'private, no-store', 'x-correlation-id': id };
+        if (request.method === 'GET') {
+          const items = await query(
+            env.DB_ADMIN_FRESH,
+            `SELECT representative,domain,name,status,submitted_at FROM social.companies
+                   WHERE status IN ('pending','verified') AND representative<>$1
+                   ORDER BY (status='pending') DESC,submitted_at LIMIT 100`,
+            [actor.userId],
+          );
+          return cors(json({ items: items.rows }, { headers }));
+        }
+        if (request.method === 'POST') {
+          assertAdminMutationRequest(request, env.CORS_ALLOWED_ORIGINS);
+          const input = await readBoundedJson<{
+            representative: string;
+            domain: string;
+            status: string;
+            confirmed: boolean;
+          }>(request);
+          if (
+            input?.confirmed !== true ||
+            !/^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(input.representative)
+          ) {
+            return cors(json({ error: 'invalid_company_decision' }, { status: 400, headers }));
+          }
+          const changed = await transaction(env.DB_ADMIN_FRESH, async (client) => {
+            if (!(await verifyCompany(client, input.representative, actor.userId, input.status, input.domain)))
+              return false;
+            await client.query(
+              `INSERT INTO system.audit_events(id,actor_id,action,target_type,target_id,reason_code,correlation_id)
+                    VALUES ($1,$2,'company.reviewed','company',$3,$4,$5)`,
+              [uuidv7(), actor.userId, input.representative, input.status.toUpperCase(), id],
+            );
+            return true;
+          });
+          return cors(json({ changed }, { status: changed ? 200 : 409, headers }));
+        }
       }
       if (request.method === 'POST' && url.pathname === '/api/admin/editorial/publications') {
         assertAdminMutationRequest(request, env.CORS_ALLOWED_ORIGINS);

@@ -1,6 +1,9 @@
 // ignore_for_file: public_member_api_docs
 
 import 'package:flutter/material.dart';
+import 'package:lythaus/features/feed/application/discovery_settings.dart';
+import 'package:lythaus/features/feed/presentation/discovery_settings_screen.dart';
+import 'package:lythaus/features/feed/presentation/discovery_visibility.dart';
 import 'package:lythaus/design_system/theme/theme_build_context_x.dart';
 import 'package:lythaus/state/models/feed_models.dart';
 import 'package:lythaus/ui/components/interactive_feed_card.dart';
@@ -9,6 +12,7 @@ class DiscoverFeed extends StatelessWidget {
   const DiscoverFeed({
     super.key,
     required this.feed,
+    this.settings,
     required this.items,
     this.controller,
     this.hasMore = false,
@@ -26,6 +30,7 @@ class DiscoverFeed extends StatelessWidget {
   });
 
   final FeedModel feed;
+  final DiscoverySettings? settings;
   final List<FeedItem> items;
   final ScrollController? controller;
   final bool hasMore;
@@ -44,6 +49,8 @@ class DiscoverFeed extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final following = feed.id == 'following';
+    final filtered = settings?.filtered ?? false;
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
@@ -81,12 +88,31 @@ class DiscoverFeed extends StatelessWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  'Public posts, newest first.',
+                                  following
+                                      ? 'People you follow, newest first.'
+                                      : settings == null ||
+                                            settings!.mode ==
+                                                DiscoveryMode.newest
+                                      ? 'Public posts, newest first.'
+                                      : settings!.mode == DiscoveryMode.strict
+                                      ? 'Your selected interests.'
+                                      : settings!.interests.isEmpty
+                                      ? (discoverySyncEnabled &&
+                                                currentUserId != null
+                                            ? 'Explore public posts.'
+                                            : 'Public posts, newest first.')
+                                      : 'Selected for your interests.',
                                   style: theme.textTheme.bodySmall,
                                 ),
                               ],
                             ),
                           ),
+                          if (!following && settings != null)
+                            IconButton(
+                              tooltip: 'Personalise Discovery',
+                              onPressed: () => openDiscoverySettings(context),
+                              icon: const Icon(Icons.tune_rounded),
+                            ),
                           if (onRefresh != null &&
                               !hasError &&
                               items.isNotEmpty)
@@ -121,12 +147,30 @@ class DiscoverFeed extends StatelessWidget {
                   SliverToBoxAdapter(
                     child: _FeedNotice(
                       icon: Icons.forum_outlined,
-                      title: 'No public posts yet',
-                      message: currentUserId == null
+                      title: following
+                          ? 'No posts from people you follow'
+                          : filtered
+                          ? 'No matching posts'
+                          : 'No public posts yet',
+                      message: following
+                          ? 'Follow an author to see their latest work here.'
+                          : filtered
+                          ? 'Change your interests or explore older posts.'
+                          : currentUserId == null
                           ? 'Discover shows public posts. Check again later for new posts.'
                           : 'Only public posts appear in Discover. Your private and pending posts are in Profile.',
-                      action: onRefresh == null ? null : () => onRefresh!(),
-                      actionLabel: 'Check for posts',
+                      action: hasMore
+                          ? onLoadMore
+                          : filtered
+                          ? () => openDiscoverySettings(context)
+                          : onRefresh == null
+                          ? null
+                          : () => onRefresh!(),
+                      actionLabel: hasMore
+                          ? 'Explore older posts'
+                          : filtered
+                          ? 'Edit interests'
+                          : 'Check for posts',
                     ),
                   ),
                 if (showNewPostsPill && items.isNotEmpty)
@@ -148,7 +192,7 @@ class DiscoverFeed extends StatelessWidget {
                     final item = items[index];
                     final canEdit =
                         currentUserId != null && currentUserId == item.authorId;
-                    return InteractiveFeedCard(
+                    final card = InteractiveFeedCard(
                       item: item,
                       onTap: onOpenItem == null
                           ? null
@@ -157,6 +201,31 @@ class DiscoverFeed extends StatelessWidget {
                       onEdit: canEdit && onEditItem != null
                           ? () => onEditItem!(item)
                           : null,
+                    );
+                    final match =
+                        item.discovery?.reason ?? settings?.match(item);
+                    final receipt = item.discovery?.receipt;
+                    final post = receipt == null
+                        ? card
+                        : DiscoveryVisibility(
+                            key: ValueKey(receipt),
+                            receipt: receipt,
+                            child: card,
+                          );
+                    if (match == null || following) return post;
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          child: TextButton.icon(
+                            onPressed: () => openDiscoverySettings(context),
+                            icon: const Icon(Icons.tune, size: 16),
+                            label: Text('$match · Edit interests'),
+                          ),
+                        ),
+                        post,
+                      ],
                     );
                   },
                   itemCount: items.length,
@@ -175,11 +244,15 @@ class DiscoverFeed extends StatelessWidget {
                                           : onLoadMore,
                                       child: const Text('Load more posts'),
                                     )
-                                  : Text(
-                                      'You’re up to date with public posts.',
-                                      textAlign: TextAlign.center,
-                                      style: theme.textTheme.bodySmall,
-                                    ),
+                                  : filtered
+                                  ? TextButton(
+                                      onPressed: () =>
+                                          openDiscoverySettings(context),
+                                      child: const Text(
+                                        'Broaden your interests',
+                                      ),
+                                    )
+                                  : const SizedBox.shrink(),
                             ),
                     ),
                   ),

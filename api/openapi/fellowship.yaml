@@ -1,0 +1,344 @@
+components:
+  parameters:
+    FellowshipId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  schemas:
+    FellowshipLink:
+      type: object
+      additionalProperties: false
+      required: [title, url]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 180 }
+        url: { type: string, format: uri, pattern: '^https://', maxLength: 1024 }
+    FellowshipArticle:
+      type: object
+      required: [humanAuthored, title, article, method, sources, disclosures]
+      properties:
+        humanAuthored: { type: boolean, enum: [true] }
+        title: { type: string, maxLength: 180 }
+        article: { type: string, maxLength: 50000 }
+        method: { type: string, maxLength: 2000 }
+        disclosures: { type: string, maxLength: 1000 }
+        sources:
+          type: array
+          minItems: 1
+          maxItems: 12
+          items: { $ref: '#/components/schemas/FellowshipLink' }
+paths:
+  /fellowship/me:
+    get:
+      operationId: readMyFellowship
+      tags: [Fellowship]
+      security: [{ bearerAuth: [] }]
+      summary: Read own professional status, application, specialist assignments and latest reports
+      responses:
+        '200':
+          description: Private response. Optional owner-only statements are separate from professional recognition and reputation.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [specialties, membership, application, assignments, reports]
+                properties:
+                  specialties: { type: array, items: { type: string } }
+                  membership: { type: object, nullable: true }
+                  application: { type: object, nullable: true }
+                  assignments: { type: array, items: { type: object } }
+                  reports: { type: array, items: { type: object } }
+                  statements:
+                    type: array
+                    items:
+                      type: object
+                      required: [period, rank, score, amountMinor, currency, version, reconciled]
+                      properties:
+                        period: { type: string }
+                        rank: { type: integer, minimum: 1 }
+                        score: { type: integer, minimum: 1, maximum: 10000 }
+                        amountMinor: { type: integer, minimum: 0 }
+                        currency: { type: string }
+                        version: { type: string }
+                        reconciled: { type: boolean }
+        '404': { description: Programme disabled }
+  /fellowship/me/reports/{id}:
+    get:
+      operationId: readMyFellowshipReport
+      tags: [Fellowship]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/FellowshipId' }
+      summary: Read own latest submission for private review or correction
+      responses:
+        '200': { description: Owner-only full revision including held work }
+        '404': { description: No matching submission owned by the caller }
+  /fellowship/applications:
+    post:
+      operationId: applyForFellowship
+      tags: [Fellowship]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: './product-integrity.yaml#/components/parameters/requiredIdempotencyKey' }
+      summary: Submit professional samples for independent review
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [specialty, samples]
+              properties:
+                specialty: { type: string, description: Field selected from the available specialties }
+                samples: { type: array, minItems: 1, maxItems: 5, items: { $ref: '#/components/schemas/FellowshipLink' } }
+      responses:
+        '201': { description: Application received }
+        '409': { $ref: './product-integrity.yaml#/components/responses/IdempotencyConflict' }
+  /fellowship/applications/{id}/review:
+    post:
+      operationId: reviewFellowshipApplication
+      tags: [Fellowship]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/FellowshipId' }
+        - { $ref: './product-integrity.yaml#/components/parameters/requiredIdempotencyKey' }
+      summary: Record one assigned review or recuse
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  required: [outcome]
+                  properties: { outcome: { type: string, enum: [recuse] } }
+                - type: object
+                  required: [outcome, reason, independent]
+                  properties:
+                    outcome: { type: string, enum: [accept, decline] }
+                    reason: { type: string, maxLength: 1000 }
+                    independent: { type: boolean, enum: [true] }
+      responses:
+        '200': { description: Private receipt }
+        '404': { description: No open assignment }
+        '409': { $ref: './product-integrity.yaml#/components/responses/IdempotencyConflict' }
+  /fellowship/applications/{id}/appeal:
+    post:
+      operationId: appealFellowshipDecision
+      tags: [Fellowship]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/FellowshipId' }
+        - { $ref: './product-integrity.yaml#/components/parameters/requiredIdempotencyKey' }
+      summary: Request one fresh specialist panel with the original portfolio
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [statement]
+              properties: { statement: { type: string, maxLength: 1200 } }
+      responses:
+        '201': { description: New review requested }
+        '404': { description: No eligible declined application }
+        '409': { $ref: './product-integrity.yaml#/components/responses/IdempotencyConflict' }
+  /fellowship/reports:
+    post:
+      operationId: submitFellowshipReport
+      tags: [Fellowship]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: './product-integrity.yaml#/components/parameters/requiredIdempotencyKey' }
+      summary: Submit a private original article for checks
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FellowshipArticle' }
+      responses:
+        '202': { description: Held privately until the publication pipeline clears this exact revision }
+        '403': { description: Active Fellowship credential required }
+        '409': { $ref: './product-integrity.yaml#/components/responses/IdempotencyConflict' }
+  /fellowship/reports/{id}/corrections:
+    post:
+      operationId: correctFellowshipReport
+      tags: [Fellowship]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/FellowshipId' }
+        - { $ref: './product-integrity.yaml#/components/parameters/requiredIdempotencyKey' }
+      summary: Submit a corrected revision against the current released version
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: '#/components/schemas/FellowshipArticle' }
+                - type: object
+                  required: [correction, previousVersion]
+                  properties:
+                    correction: { type: string, maxLength: 1200 }
+                    previousVersion: { type: integer, minimum: 1 }
+      responses:
+        '202': { description: Held privately for checks }
+        '409': { $ref: './product-integrity.yaml#/components/responses/IdempotencyConflict' }
+  /fellowship/reports/{id}:
+    get:
+      operationId: readFellowshipReport
+      tags: [Fellowship]
+      security: [{}, { bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/FellowshipId' }
+      summary: Latest eligible public revision with byline and citation
+      responses:
+        '200':
+          description: Current publication with author, sources and latest correction
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, title, byline, publishedAt, canonicalPath, version, article, specialty, method, sources, disclosures, correction]
+                properties:
+                  id: { type: string, format: uuid }
+                  title: { type: string }
+                  byline: { type: string }
+                  publishedAt: { type: string, format: date-time }
+                  canonicalPath: { type: string }
+                  version: { type: integer }
+                  article: { type: string }
+                  specialty: { type: string }
+                  method: { type: string }
+                  sources: { type: array, items: { $ref: '#/components/schemas/FellowshipLink' } }
+                  disclosures: { type: string }
+                  correction: { type: string, nullable: true }
+        '404': { description: Disabled or unavailable to this reader }
+  /rewards/me/year:
+    get:
+      operationId: readRewardsYear
+      tags: [Rewards]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: year, in: query, required: true, schema: { type: integer, minimum: 2026 } }
+      summary: Own confirmed monthly levels and verified savings by currency
+      responses:
+        '401': { description: Sign in required. }
+        '200':
+          description: Calendar year recap without additional points
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [year, months, savings, verifiedReceipts]
+                properties:
+                  year: { type: integer }
+                  months: { type: array, maxItems: 12, items: { type: object } }
+                  savings: { type: array, items: { type: object } }
+                  verifiedReceipts: { type: integer }
+  /rewards/me/partner-links:
+    get:
+      operationId: listPartnerLinks
+      tags: [Rewards]
+      security: [{ bearerAuth: [] }]
+      summary: List own connections and verified redemptions while keeping consent revocation independent of eligibility
+      responses:
+        '401': { description: Sign in required. }
+        '200':
+          description: No email, customer identifier or claim token. Code issuance remains unavailable without a verified adapter.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [claimsEnabled, links, receipts]
+                properties:
+                  claimsEnabled: { type: boolean }
+                  links: { type: array, items: { type: object } }
+                  receipts: { type: array, maxItems: 50, items: { type: object } }
+    post:
+      operationId: updatePartnerLink
+      tags: [Rewards]
+      security: [{ bearerAuth: [] }]
+      summary: Link with explicit consent, withdraw consent or request a short-lived single-use code
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, format: uuid, description: UUIDv7 for specialised transactional replay }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [action, consentId]
+                  properties:
+                    action: { type: string, enum: [revoke] }
+                    consentId: { type: string, format: uuid }
+                - type: object
+                  additionalProperties: false
+                  required: [action, consentId, variantId]
+                  properties:
+                    action: { type: string, enum: [claim] }
+                    consentId: { type: string, format: uuid }
+                    variantId: { type: string, format: uuid }
+                - type: object
+                  additionalProperties: false
+                  required: [action, variantId, termsVersion, expectedRevision, invitationToken, agree]
+                  properties:
+                    action: { type: string, enum: [link] }
+                    variantId: { type: string, format: uuid }
+                    termsVersion: { type: string }
+                    expectedRevision: { type: integer, minimum: 0 }
+                    invitationToken: { type: string, minLength: 32, maxLength: 100, writeOnly: true }
+                    agree: { type: boolean, enum: [true] }
+      responses:
+        '200': { description: Private result. An issued code requires separate online verification before redemption. }
+        '409':
+          description: Approval or verified adapter unavailable. The partner transaction handles its own replay and never caches a claim token in generic idempotency storage.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [state]
+                properties:
+                  state: { type: string, enum: [pending] }
+              examples:
+                pending:
+                  value: { state: pending }
+  /rewards/me/benefits:
+    get:
+      operationId: listMemberBenefits
+      tags: [Rewards]
+      security: [{ bearerAuth: [] }]
+      summary: Approved partner benefits with terms, affiliate disclosures and selection state
+      responses:
+        '200': { description: Private catalogue or pending eligibility }
+        '404': { description: Catalogue disabled }
+    post:
+      operationId: chooseMemberBenefit
+      tags: [Rewards]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: './product-integrity.yaml#/components/parameters/requiredIdempotencyKey' }
+      summary: Select a versioned offer without linking or redeeming it
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [variantId, termsVersion, expectedRevision, acceptTerms]
+              properties:
+                variantId: { type: string, format: uuid }
+                termsVersion: { type: string }
+                expectedRevision: { type: integer, minimum: 0 }
+                acceptTerms: { type: boolean, enum: [true] }
+      responses:
+        '200': { description: Selection recorded }
+        '409': { $ref: './product-integrity.yaml#/components/responses/IdempotencyConflict' }

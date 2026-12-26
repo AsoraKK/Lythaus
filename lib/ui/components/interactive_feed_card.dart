@@ -311,11 +311,12 @@ class _FeedActionsState extends ConsumerState<_FeedActions> {
     var reason = 'misinformation';
     _sheet('Report post', [
       const Text(
-        'A report requests review; it does not establish that the author is wrong. Reports are assessed regardless of the author’s reputation.',
+        'A report requests review. The same rules apply to every author.',
       ),
       const SizedBox(height: 16),
       DropdownButtonFormField<String>(
         initialValue: reason,
+        isExpanded: true,
         decoration: const InputDecoration(labelText: 'Reason'),
         items: const [
           DropdownMenuItem(
@@ -323,6 +324,18 @@ class _FeedActionsState extends ConsumerState<_FeedActions> {
             child: Text('Concern about accuracy'),
           ),
           DropdownMenuItem(value: 'spam', child: Text('Spam')),
+          DropdownMenuItem(
+            value: 'misleading_headline',
+            child: Text('Misleading headline'),
+          ),
+          DropdownMenuItem(
+            value: 'coordinated_manipulation',
+            child: Text('Coordinated manipulation'),
+          ),
+          DropdownMenuItem(
+            value: 'synthetic_media',
+            child: Text('Suspected generated media'),
+          ),
           DropdownMenuItem(value: 'harassment', child: Text('Harassment')),
           DropdownMenuItem(value: 'other', child: Text('Other concern')),
         ],

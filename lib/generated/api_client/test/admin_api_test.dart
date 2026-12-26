@@ -166,7 +166,7 @@ void main() {
 
     // List moderation cases
     //
-    // Each resolved item includes a `revision` token containing its exact `resolvedAt` timestamp, `sourceEventId`, and latest `decisionId`. Use that token with the re-review operation to compare-and-set the case back into review. Each item also includes reviewCycleId, null until the first re-review; copy its current value to expectedReviewCycleId on decisions.
+    // Each resolved item includes a `revision` token containing its exact `resolvedAt` timestamp, `sourceEventId`, and latest `decisionId`. Use that token with the re-review operation to compare-and-set the case back into review. Each item also includes reviewCycleId, null until the first re-review; copy its current value to expectedReviewCycleId on decisions. When report context is enabled each case also includes reportReasons (distinct concern categories), reportedThrough (the last pending report timestamp in UTC, or null), and flag_count counts distinct reporters.
     //
     //Future<AdminItems> adminModerationCasesList() async
     test('test adminModerationCasesList', () async {
@@ -202,6 +202,20 @@ void main() {
     //
     //Future<AdminItems> adminPrivacyRequestsList() async
     test('test adminPrivacyRequestsList', () async {
+      // TODO
+    });
+
+    // Inspect aggregate observations during a human review
+    //
+    //Future<AdminReportContext200Response> adminReportContext(String caseId) async
+    test('test adminReportContext', () async {
+      // TODO
+    });
+
+    // Close the reviewed reports without changing visibility or reputation
+    //
+    //Future<AdminReportsReviewed200Response> adminReportsReviewed(String caseId, AdminReportsReviewedRequest adminReportsReviewedRequest) async
+    test('test adminReportsReviewed', () async {
       // TODO
     });
 
@@ -391,6 +405,13 @@ void main() {
       // TODO
     });
 
+    // List companies awaiting review and active accounts
+    //
+    //Future listCompanyReviews() async
+    test('test listCompanyReviews', () async {
+      // TODO
+    });
+
     // List admin audit events
     //
     //Future<AdminItems> productIntegrityAdminAuditList() async
@@ -425,6 +446,13 @@ void main() {
     //
     //Future<AlphaAction> reviewAdminAuthenticityPrivateAlphaCase(String caseId, AlphaFeedback alphaFeedback) async
     test('test reviewAdminAuthenticityPrivateAlphaCase', () async {
+      // TODO
+    });
+
+    // Verify, decline or suspend a company
+    //
+    //Future reviewCompany(ReviewCompanyRequest reviewCompanyRequest) async
+    test('test reviewCompany', () async {
       // TODO
     });
 

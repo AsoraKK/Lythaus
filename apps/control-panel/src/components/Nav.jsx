@@ -13,6 +13,7 @@ function Nav() {
     { to: '/production-auth-acceptance', label: 'Auth acceptance' }
   ];
   if (supportFeedbackEnabled()) links.splice(5, 0, { to: '/support', label: 'Support' });
+  if (import.meta.env.VITE_COMPANY_ACCOUNTS_ENABLED === 'true') links.push({to:'/companies',label:'Companies'});
 
   return (
     <header className="nav">

@@ -173,7 +173,7 @@ export const REWARD_CATALOG: readonly RewardCatalogItem[] = [
   { id: 'level-1-learning', rewardLevel: 1, title: 'Learning access', description: 'Curated learning material for responsible publishing.', partnerName: 'Lythaus Learning' },
   { id: 'level-2-source-tools', rewardLevel: 2, title: 'Source toolkit', description: 'Source tracking and citation workflow tools.', partnerName: 'Lythaus Research' },
   { id: 'level-3-community', rewardLevel: 3, title: 'Community sessions', description: 'Priority registration for selected community sessions.', partnerName: 'Lythaus Community' },
-  { id: 'level-4-editorial', rewardLevel: 4, title: 'Editorial toolkit', description: 'Advanced editorial and long-form publishing tools.', partnerName: 'Lythaus Editorial' },
+  { id: 'level-4-editorial', rewardLevel: 4, title: 'Research toolkit', description: 'Tools for organising sources and research notes.', partnerName: 'Lythaus Research' },
   { id: 'level-5-professional', rewardLevel: 5, title: 'Professional suite', description: 'Professional tooling for established contributors.', partnerName: 'Lythaus Professional' },
 ];
 export { acceptanceContextToken, requireAcceptanceRejection } from './acceptance-context.ts';

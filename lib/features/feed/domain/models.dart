@@ -11,7 +11,31 @@ import 'package:lythaus/features/profile/domain/public_author_label.dart';
 /// 🔐 Dependency Rule: No dependencies on external layers
 /// 📱 Platform: Dart domain models
 
+class DiscoveryMetadata {
+  const DiscoveryMetadata({
+    this.topic,
+    this.language,
+    this.region,
+    this.format,
+    this.handle,
+    this.receipt,
+    this.reason,
+  });
+  final String? topic, language, region, format, handle, receipt, reason;
+  factory DiscoveryMetadata.fromJson(Map<String, dynamic> json) =>
+      DiscoveryMetadata(
+        topic: json['topic'] as String?,
+        language: json['languageCode'] as String?,
+        region: json['regionCode'] as String?,
+        format: json['format'] as String?,
+        handle: json['authorHandle'] as String?,
+        receipt: json['impressionReceipt'] as String?,
+        reason: json['matchedInterest'] as String?,
+      );
+}
+
 class Post {
+  final DiscoveryMetadata? discovery;
   final String id;
   final String authorId;
   final String authorUsername;
@@ -49,6 +73,7 @@ class Post {
     required this.authorUsername,
     required this.text,
     this.title,
+    this.discovery,
     this.viewerReaction,
     this.isPublication = false,
     this.backingPostId,
@@ -113,6 +138,7 @@ class Post {
       authorId: authorId,
       authorUsername: username,
       text: textValue,
+      discovery: DiscoveryMetadata.fromJson(json),
       title: json['title'] is String ? (json['title'] as String).trim() : null,
       viewerReaction:
           const [

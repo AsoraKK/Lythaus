@@ -79,10 +79,14 @@ try {for(const [engine,type] of Object.entries({webkit,chromium})) {
     await page.waitForTimeout(Math.max(0,anchor+delay-await page.evaluate(()=>performance.now())));
     assert.equal(await page.locator('flt-semantics').count(),0);
     assert.equal(await page.locator('flutter-view').evaluate(e=>e.inert),true);
-    const logo=await page.locator('#lythaus-startup img').boundingBox();
-    const text=await page.locator('#lythaus-startup p').boundingBox();
+    const logo=await page.locator('#lythaus-startup .approved-brand-art').boundingBox();
+    const status=page.locator('#lythaus-startup [role="status"]');
+    assert.equal(await status.textContent(),'Loading Lythaus');
+    assert.equal(await status.getAttribute('aria-live'),'polite');
+    const text=await status.boundingBox();
+    assert.deepEqual([text.width,text.height],[1,1]);
     const bytes=await page.screenshot({path:`${output}/${result.name}-pending-${delay}.png`});const png=PNG.sync.read(bytes);
-    const pixels={brand:regionPixels(png,logo),status:regionPixels(png,text)};assertLoginFirstPaintPixels({pixels});
+    const pixels={brand:regionPixels(png,logo)};assertLoginFirstPaintPixels({pixels});
     result.captures.push({stage:'pending-document-fallback',delay,pixels,semantics:0,sha256:createHash('sha256').update(bytes).digest('hex')});
    }
    if(!timeoutCase)release();

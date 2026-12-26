@@ -18,6 +18,7 @@ import 'package:lythaus_api_client/src/api/authenticity_private_alpha_api.dart';
 import 'package:lythaus_api_client/src/api/comments_api.dart';
 import 'package:lythaus_api_client/src/api/custom_feeds_api.dart';
 import 'package:lythaus_api_client/src/api/feed_api.dart';
+import 'package:lythaus_api_client/src/api/fellowship_api.dart';
 import 'package:lythaus_api_client/src/api/health_api.dart';
 import 'package:lythaus_api_client/src/api/media_api.dart';
 import 'package:lythaus_api_client/src/api/moderation_api.dart';
@@ -139,6 +140,12 @@ class LythausApiClient {
   /// by doing that all interceptors will not be executed
   FeedApi getFeedApi() {
     return FeedApi(dio, serializers);
+  }
+
+  /// Get FellowshipApi instance, base route and serializer can be overridden by a given but be careful,
+  /// by doing that all interceptors will not be executed
+  FellowshipApi getFellowshipApi() {
+    return FellowshipApi(dio, serializers);
   }
 
   /// Get HealthApi instance, base route and serializer can be overridden by a given but be careful,

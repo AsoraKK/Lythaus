@@ -142,6 +142,37 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
+  testWidgets('the first pass lights the letters from left to right', (
+    tester,
+  ) async {
+    await tester.pumpWidget(fixture());
+    await tester.pump();
+    final start = await pixels(tester);
+    await tester.pump(const Duration(milliseconds: 660));
+    final middle = await pixels(tester);
+    await tester.pump(const Duration(milliseconds: 900));
+    final end = await pixels(tester);
+
+    // Sample opaque interiors only, outside the halo at the midpoint.
+    var left = 0, right = 0;
+    for (var i = 3; i < end.length; i += 4) {
+      if (end[i] < 250) continue;
+      final x = (i ~/ 4) % 400;
+      if (x < 148) {
+        expect(start[i], closeTo(102, 3));
+        expect(middle[i], greaterThanOrEqualTo(250));
+        left++;
+      } else if (x > 253) {
+        expect(start[i], closeTo(102, 3));
+        expect(middle[i], closeTo(102, 3));
+        right++;
+      }
+    }
+    expect(left, greaterThan(20));
+    expect(right, greaterThan(20));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'light repeats at three seconds without darkening revealed letters',
     (tester) async {

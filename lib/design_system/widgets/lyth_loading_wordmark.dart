@@ -222,22 +222,24 @@ class _LoadingWordmarkPainter extends CustomPainter {
     canvas.clipRect(_space);
     final time = light.value * 3000;
     final progress = ((time - 120) / 1080).clamp(0.0, 1.0);
-    final projected = (math.tan((progress - .5) * 1.1) / math.tan(.55) + 1) / 2;
-    final x = -70 + 1140 * projected;
+    final x = 500 + 580 * math.tan((progress - .5) * 2.12) / math.tan(1.06);
+    final direction = Offset(1, math.tan(math.pi / 15));
+    final front = Offset(x, 80);
     if (!active || revealed()) {
       _artwork(canvas, _ivory);
     } else {
-      _artwork(canvas, LythSemanticColors.canvas);
+      _artwork(canvas, _ivory.withValues(alpha: .4));
       canvas.saveLayer(_scene, Paint());
       _artwork(canvas, _ivory);
       canvas.drawRect(
         _scene,
         Paint()
           ..blendMode = BlendMode.dstIn
-          ..shader = ui.Gradient.linear(Offset(x - 12, 0), Offset(x, 0), [
-            _ivory,
-            _ivory.withValues(alpha: 0),
-          ]),
+          ..shader = ui.Gradient.linear(
+            front - direction * 40,
+            front + direction * 8,
+            [_ivory, _ivory.withValues(alpha: 0)],
+          ),
       );
       canvas.restore();
     }
@@ -247,19 +249,19 @@ class _LoadingWordmarkPainter extends CustomPainter {
     }
     final energy = _energy(
       ((time - 120) / 1200).clamp(0.0, 1.0),
-      [0, .08, .26, .43, .56, .7, .88, 1],
-      [0, .34, .7, 1, 1, .62, .26, 0],
+      const [0, .13, .27, .46, .64, .76, .9, 1],
+      const [0, .82, .94, 1, .96, .82, .12, 0],
     );
-    List<Color> atmosphere(double gain) => [
-      _ivory.withValues(alpha: .8 * gain),
-      _gold.withValues(alpha: .55 * gain),
-      _gold.withValues(alpha: .1 * gain),
-      _gold.withValues(alpha: 0),
-    ];
     List<Color> bloom(double gain) => [
       _ivory.withValues(alpha: .96 * gain),
+      _gold.withValues(alpha: .72 * gain),
+      _gold.withValues(alpha: .28 * gain),
+      _gold.withValues(alpha: 0),
+    ];
+    List<Color> glint(double gain) => [
+      _ivory.withValues(alpha: gain),
       _ivory.withValues(alpha: .9 * gain),
-      _gold.withValues(alpha: .5 * gain),
+      _gold.withValues(alpha: .4 * gain),
       _gold.withValues(alpha: 0),
     ];
     canvas.save();
@@ -268,83 +270,88 @@ class _LoadingWordmarkPainter extends CustomPainter {
     canvas.drawPath(
       Path()
         ..moveTo(0, 0)
-        ..quadraticBezierTo(.45, -12, 1, -100)
-        ..lineTo(1, 100)
-        ..quadraticBezierTo(.45, 12, 0, 0)
+        ..quadraticBezierTo(.55, -8, 1, -64)
+        ..lineTo(1, 64)
+        ..quadraticBezierTo(.55, 8, 0, 0)
         ..close(),
       Paint()
         ..shader = ui.Gradient.linear(
-          const Offset(0, -100),
-          const Offset(0, 100),
+          const Offset(0, -64),
+          const Offset(0, 64),
           [
             _gold.withValues(alpha: 0),
-            _gold.withValues(alpha: .18 * energy),
-            _ivory.withValues(alpha: .52 * energy),
-            _gold.withValues(alpha: .18 * energy),
+            _gold.withValues(alpha: .15 * energy),
+            _ivory.withValues(alpha: .32 * energy),
+            _gold.withValues(alpha: .15 * energy),
             _gold.withValues(alpha: 0),
           ],
-          [0, .35, .5, .65, 1],
+          const [0, .4, .5, .6, 1],
         ),
     );
     canvas.restore();
-    canvas.saveLayer(_scene, Paint());
-    _brand.paint(canvas, _scene.size);
-    canvas.saveLayer(_scene, Paint()..blendMode = BlendMode.srcIn);
-    void reflection(double center, double radius, double height, double gain) =>
-        _ellipse(
-          canvas,
-          center,
-          80,
-          radius,
-          height,
-          [
-            _ivory.withValues(alpha: gain),
-            _ivory.withValues(alpha: .98 * gain),
-            _ivory.withValues(alpha: .5 * gain),
-            _gold.withValues(alpha: 0),
-          ],
-          [0, .16, .48, 1],
-        );
-    reflection(
-      x - 1140 * 120 / 1080 / 2,
-      1140 * 120 / 1080 / 2,
-      170,
-      .65 * energy,
+    _ellipse(
+      canvas,
+      x - 18,
+      80,
+      205,
+      180,
+      [
+        _gold.withValues(alpha: .32 * energy),
+        _gold.withValues(alpha: .14 * energy),
+        _gold.withValues(alpha: 0),
+      ],
+      const [0, .53, 1],
     );
-    reflection(x, 21, 155, energy);
-    canvas.restore();
-    canvas.restore();
-    _ellipse(canvas, x - 18, 80, 250, 300, atmosphere(energy), [
+    canvas.save();
+    canvas.translate(x, 80);
+    canvas.rotate(math.pi / 15);
+    _ellipse(canvas, 0, 0, compact ? 76 : 88, 164, bloom(energy), const [
       0,
-      .35,
-      .68,
+      .09,
+      .34,
       1,
     ]);
-    _ellipse(
-      canvas,
-      x,
-      80,
-      compact ? 76 : 88,
-      compact ? 148 : 164,
-      bloom(energy),
-      [0, .12, .36, 1],
+    canvas.restore();
+    _ellipse(canvas, x, 80, 106, 2.2, glint(energy), const [0, .16, .45, 1]);
+    canvas.drawOval(
+      Rect.fromCenter(center: front, width: 10, height: 12),
+      Paint()..color = _ivory.withValues(alpha: energy),
     );
-    final core = _energy(progress, [0, .05, .9, 1], [0, 1, 1, 0]);
-    _ellipse(canvas, 500, 80, 42, 34, atmosphere(.42 * core), [0, .35, .68, 1]);
-    _ellipse(canvas, 500, 80, 16, 12, bloom(core), [0, .12, .36, 1]);
-    _ellipse(
-      canvas,
-      500,
-      80,
-      3,
-      4,
-      [
-        _ivory.withValues(alpha: core),
-        _ivory.withValues(alpha: core),
-        _ivory.withValues(alpha: 0),
-      ],
-      [0, .3, 1],
+    canvas.saveLayer(_scene, Paint());
+    _brand.paint(canvas, _scene.size);
+    canvas.drawRect(
+      _scene,
+      Paint()
+        ..blendMode = BlendMode.srcIn
+        ..shader = ui.Gradient.linear(
+          front - direction * 168,
+          front + direction * 32,
+          [
+            _gold.withValues(alpha: 0),
+            _gold.withValues(alpha: .45 * energy),
+            _gold.withValues(alpha: energy),
+            _ivory.withValues(alpha: energy),
+            _gold.withValues(alpha: .86 * energy),
+            _gold.withValues(alpha: 0),
+          ],
+          const [0, .38, .68, .84, .9, 1],
+        ),
     );
+    canvas.restore();
+    final core = _energy(
+      progress,
+      const [0, .08, .36, .52, 1],
+      const [0, 1, .65, 0, 0],
+    );
+    if (core > 0) {
+      _ellipse(canvas, 500, 80, 40, 24, bloom(core), const [0, .09, .34, 1]);
+      _ellipse(canvas, 500, 80, 42, 1.5, glint(core), const [0, .16, .45, 1]);
+      canvas.drawCircle(
+        const Offset(500, 80),
+        3,
+        Paint()..color = _ivory.withValues(alpha: core),
+      );
+    }
     canvas.restore();
   }
 

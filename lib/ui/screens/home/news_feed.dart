@@ -137,7 +137,7 @@ class NewsFeed extends ConsumerWidget {
                     ),
                     const SizedBox(height: Spacing.sm),
                     Text(
-                      'Editorial coverage from earned, revocable contributors.',
+                      'Selected reporting from members of The Fellowship.',
                       style: Theme.of(context).textTheme.bodyLarge,
                     ),
                     _MembershipComparison(current: currentEntitlements),
