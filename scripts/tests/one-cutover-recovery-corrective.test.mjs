@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {inlineDigest,releaseContext} from '../ci/new-core-inline-review.mjs';
 import {transition} from '../ci/new-core-owner-dispatch.mjs';
 import {baseline,compareWritten} from '../ci/new-core-written-state.mjs';
+import {verifyAdminPrimary} from '../ci/new-core-admin-release.mjs';
 import {eventCovers,matchingEvent,priorObservation,resetProjection,restartDecision,restartHistory,restartSample}
   from '../ci/new-core-primary-restart.mjs';
 import {checkWritten,correctionPlan,correctionApproval,verifyLineage,checkChanges,verifyDeployments}
@@ -11,6 +12,32 @@ import {checkWritten,correctionPlan,correctionApproval,verifyLineage,checkChange
 
 const parent=JSON.parse(readFileSync('infrastructure/cloudflare/new-core-forward-parent.json'));
 const receipt=JSON.parse(readFileSync('infrastructure/cloudflare/new-core-forward-placement.json'));
+
+test('Admin release reports only verified nested primary facts and stops on missing or ambiguous evidence',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2027-01-05T12:00:00.000Z')});
+  const now=Date.now(),time=offset=>new Date(now+offset).toISOString();
+  const db={id:'87dbkhprjh30',name:'lythaus-new-core',kind:'postgresql'};
+  const branch={id:'xwkb9quljkzd',name:'main',kind:'postgresql',production:true,ready:true,deletion_protected:true,deleted_at:null};
+  const backup={id:'fixture12345',database_branch:branch,started_at:time(-120000),completed_at:time(-60000),
+    expires_at:time(86400000),state:'success',size:4096,emergency:false,deleted_at:null};
+  const request=async(url,options)=>{
+    assert.equal(options.method,'GET');
+    const data=url.endsWith('/'+backup.id)?backup:url.includes('/backups?')?{data:[backup],total_count:1}
+      :url.endsWith('/branches/main')?branch:db;
+    return Response.json(data);
+  };
+  const env={PLANETSCALE_API_TOKEN:'fixture:only',ADMIN_DATABASE_URL:'admin',LEDGER_DATABASE_URL:'ledger'};
+  const calls=[];
+  const snapshot={...baseline,branch:branch.id,snapshotAt:time(0)};
+  const run=marker=>verifyAdminPrimary(env,request,async value=>{calls.push(value);},async value=>{calls.push(value);return marker;});
+  assert.deepEqual(await run(snapshot),{branch:branch.id,backup:backup.id,completed:backup.completed_at,
+    expires:backup.expires_at,restoreClaimed:false,observed:snapshot.snapshotAt,permissions:baseline.facts.entries,
+    matrix:baseline.facts.matrix,ambiguous:0});
+  assert.deepEqual(calls,['admin','ledger']);
+  for(const patch of [{facts:undefined,...baseline.facts},{branch:'other'},{facts:{...baseline.facts,effects:undefined}},
+    {facts:{...baseline.facts,effects:{ambiguous:1}}},{facts:{...baseline.facts,entries:0}},{facts:{...baseline.facts,matrix:''}}])
+    await assert.rejects(run({...snapshot,...patch}),/primary_snapshot/);
+});
 const sha='a'.repeat(40),start='2027-02-01T12:00:00.000Z',checks=['11','12','13','14','15'];
 const checkpoint={...receipt.checkpoint,id:'fixture12345',started:'2027-02-01T08:00:00.000Z',
   completed:'2027-02-01T08:02:00.000Z',expires:'2027-02-03T08:00:00.000Z'};
