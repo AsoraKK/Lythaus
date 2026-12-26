@@ -1,20 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import pg from 'pg';
+import { productPostgresFixture } from './product-postgres-fixture.mjs';
 import { uuidv7 } from '../../../packages/security/src/uuidv7.ts';
 import { parseArticle, canonicalReportText } from '../../../packages/contracts/src/fellowship.ts';
 import { freezeFellowStatements, ownFellowStatements, reconcileFellowReceipt } from '../../../packages/db/src/fellowship-compensation.ts';
 import { readFellowship, submitFellowship, reviewFellowship, submitReport, readReport, readOwnReport } from '../../../packages/db/src/fellowship.ts';
 
-test('specialist recusal, refusal, fresh appeal, held drafts and exact public revisions', async () => {
-  const url = new URL(process.env.FELLOWSHIP_LOCAL_PG17);
-  assert.equal(url.hostname,'127.0.0.1');
-  assert.equal(url.pathname,'/fellowship_fixture');
-  const db = new pg.Client({connectionString:url.href,ssl:false});
-  await db.connect();
+test('specialist recusal, refusal, fresh appeal, held drafts and exact public revisions', async t => {
+  const { db } = await productPostgresFixture(t);
   try {
-    assert.match((await db.query('SHOW server_version_num')).rows[0].server_version_num,/^17/);
     const ddl = readFileSync('database/planetscale/proposals/fellowship.sql','utf8');
     await db.query(ddl.replace('COMMIT;',''));
     const people = Array.from({length:9},()=>uuidv7());
@@ -134,6 +129,5 @@ test('specialist recusal, refusal, fresh appeal, held drafts and exact public re
     assert.equal((await db.query('SELECT * FROM editorial.membership_events WHERE user_id=$1',[author])).rowCount,0);
   } finally {
     await db.query('ROLLBACK');
-    await db.end();
   }
 });

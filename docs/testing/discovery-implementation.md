@@ -32,12 +32,13 @@ No hosted migration, provider change or deployment is part of this work. All new
 
 ## Local acceptance
 
-Use the repository toolchain and disposable loopback PostgreSQL 17 only. Bootstrap the approved baseline once in `discovery_fixture`. The direct SQL suite runs proposals inside a rollback. Use a separate `lythaus_auth_test_discovery` control database for the Worker suite. It creates and drops its own disposable child, tests with the normal application role and rejects external services. Its monthly records and moderation approvals are synthetic.
+Use the repository toolchain and a disposable loopback PostgreSQL 17 cluster. Set `DISCOVERY_CONTROL_URL` to a local `postgresql://` URL for an empty database named `lythaus_auth_test_discovery`. The fixture user must be able to create databases and bootstrap the approved roles. Only the disposable GitHub Actions service may use `/postgres` as its control database.
+
+Discovery, Fellowship and the Worker each create a separate child database, apply the approved baseline there and drop the child after the test. Direct SQL tests also roll back their proposals. The Worker exercises the normal application role and rejects external services. Monthly records and moderation approvals are synthetic.
 
 ```sh
 node --experimental-strip-types --test apps/lythaus-public-api/tests/discovery-policy.test.mjs
-PLANETSCALE_PG17_TEST_DATABASE_URL="$DISCOVERY_FIXTURE_URL" node --experimental-strip-types --test apps/lythaus-public-api/tests/discovery.postgres.mjs
-PLANETSCALE_PG17_TEST_DATABASE_URL="$DISCOVERY_CONTROL_URL" node --experimental-strip-types --experimental-test-module-mocks --test apps/lythaus-public-api/tests/worker-discovery.postgres.mjs
+PLANETSCALE_PG17_TEST_DATABASE_URL="$DISCOVERY_CONTROL_URL" node --experimental-strip-types --experimental-test-module-mocks --test --test-concurrency=1 apps/lythaus-public-api/tests/discovery.postgres.mjs apps/lythaus-public-api/tests/fellowship.postgres.mjs apps/lythaus-public-api/tests/worker-discovery.postgres.mjs
 flutter test --no-pub test/features/feed/application/discovery_settings_test.dart test/state/providers/feed_session_isolation_test.dart
 flutter test --no-pub --dart-define=LYTHAUS_DISCOVERY_SYNC=true --dart-define=LYTHAUS_COMPANY_ACCOUNTS=true --dart-define=LYTHAUS_DEVELOPING=true test/features/feed/application/discovery_settings_test.dart
 ```

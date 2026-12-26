@@ -1,37 +1,16 @@
-// Use an empty local PostgreSQL 17 control DB named lythaus_auth_test_discovery.
 // The Worker connects only to a fresh child DB and cannot reach external services.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { exportJWK, exportPKCS8, generateKeyPair } from 'jose';
 import { signAccessToken, uuidv7 } from '@lythaus/security';
-import pg from 'pg';
 import { nativePostgresProfileFixture } from './native-postgres-worker-fixture.mjs';
-import { privacyPostgresTarget } from './privacy-postgres-target.mjs';
+import { productPostgresFixture } from './product-postgres-fixture.mjs';
 
-const target = process.env.PLANETSCALE_PG17_TEST_DATABASE_URL;
-
-test('Discovery through the public Worker and disposable PG17', { skip: !target }, async t => {
-  const local = privacyPostgresTarget(target);
-  assert.equal(local.pathname, '/lythaus_auth_test_discovery');
-  const control = new pg.Client({ connectionString: local.toString(), ssl: false });
-  await control.connect();
-  t.after(async () => control.end());
-  assert.match((await control.query('SHOW server_version_num')).rows[0].server_version_num, /^17/);
-  const name = 'lythaus_auth_test_discovery_' + randomUUID().replaceAll('-', '');
-  await control.query('CREATE DATABASE ' + name);
-  const url = new URL(local);
-  url.pathname = '/' + name;
-  const connectionString = url.toString();
-  const db = new pg.Client({ connectionString, ssl: false });
+test('Discovery through the public Worker and disposable PG17', async t => {
+  const { db, connectionString } = await productPostgresFixture(t);
   let fixture;
   try {
-    execFileSync(process.execPath, ['scripts/ci/validate-planetscale-postgres17.mjs'], {
-      env: { ...process.env, PLANETSCALE_PG17_TEST_DATABASE_URL: connectionString },
-    });
-    await db.connect();
     for (const file of ['discovery.local.sql', 'companies.local.sql']) {
       await db.query(await readFile(new URL('../../../database/planetscale/proposals/' + file, import.meta.url), 'utf8'));
     }
@@ -235,10 +214,6 @@ test('Discovery through the public Worker and disposable PG17', { skip: !target 
     });
     assert.equal(outbound, 0);
   } finally {
-    try { await fixture?.dispose(); }
-    finally {
-      await db.end();
-      await control.query('DROP DATABASE ' + name);
-    }
+    await fixture?.dispose();
   }
 });

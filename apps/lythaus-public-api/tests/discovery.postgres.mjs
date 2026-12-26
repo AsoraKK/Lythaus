@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { Client } from 'pg';
+import { productPostgresFixture } from './product-postgres-fixture.mjs';
 import {
   changeSettings,
   readSettings,
@@ -14,21 +14,13 @@ import {
 import { decodeCursor } from '../../../packages/contracts/src/keyset-cursor.ts';
 import { companyApplication, verifyCompany } from '../../../packages/db/src/company-accounts.ts';
 
-const url = process.env.PLANETSCALE_PG17_TEST_DATABASE_URL;
 const id = () => randomUUID().replace(/^(.{14})./, '$17');
 
 test(
   'PG17 discovery, preferences, following, receipts, index lifecycle, session isolation',
-  { skip: !url },
-  async () => {
-    const origin = new URL(url);
-    assert.ok(
-      ['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname) && /fixture|test/.test(origin.pathname),
-    );
-    const db = new Client({ connectionString: url });
-    await db.connect();
+  async t => {
+    const { db } = await productPostgresFixture(t);
     try {
-      assert.equal((await db.query('SHOW server_version_num')).rows[0].server_version_num.slice(0, 2), '17');
       const proposal = await readFile(
         new URL('../../../database/planetscale/proposals/discovery.local.sql', import.meta.url),
         'utf8',
@@ -131,7 +123,6 @@ test(
       await db.query('RESET ROLE');
     } finally {
       await db.query('ROLLBACK');
-      await db.end();
     }
   },
 );

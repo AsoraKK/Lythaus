@@ -102,11 +102,11 @@ is required. Compensation does not affect professional status or reach.
 - Run the Fellowship and member-benefit contract tests, the Worker route
   tests and the Flutter tests under `test/features/fellowship` and
   `test/ui/screens/rewards`. The app uses synthetic HTTP fixtures.
-- Apply the approved baseline via `scripts/ci/validate-planetscale-postgres17.mjs`
-  to a disposable loopback PostgreSQL 17 database named `fellowship_fixture`.
-  Pass that same local connection as `FELLOWSHIP_LOCAL_PG17` to Node's
-  `apps/lythaus-public-api/tests/fellowship.postgres.mjs`. Both proposals and
-  all synthetic records roll back. Repeat the canonical baseline on a distinct
+- Follow the [Discovery acceptance steps](discovery-implementation.md#local-acceptance)
+  to run `apps/lythaus-public-api/tests/fellowship.postgres.mjs`. The fixture
+  uses `PLANETSCALE_PG17_TEST_DATABASE_URL` to create a fresh local PostgreSQL 17
+  database, applies the approved baseline and drops the database after rollback.
+  Apply the canonical baseline separately on a distinct
   disposable `lythaus_monthly_test` database for the existing monthly selection
   suite in `apps/lythaus-jobs/tests/monthly-reward-selections.postgres.mjs`.
 - Review real role permissions, data export and deletion, lawful financial

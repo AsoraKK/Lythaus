@@ -30,6 +30,7 @@ on:
       - 'scripts/tests/alpha-waitlist-invite-cleanup.postgres.mjs'
       - 'apps/lythaus-public-api/tests/native-postgres-workflow-fixture.mjs'
       - 'apps/lythaus-public-api/tests/native-postgres-worker-fixture.mjs'
+      - 'apps/lythaus-public-api/tests/product-postgres-fixture.mjs'
       - 'apps/lythaus-public-api/tests/privacy-postgres-target*.mjs'
       - 'apps/lythaus-public-api/tests/auth-failure-paths.workerd.mjs'
       - 'apps/lythaus-public-api/tests/account-role-isolation.workerd.mjs'
