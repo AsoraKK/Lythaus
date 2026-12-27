@@ -14,9 +14,6 @@ library appeal_models;
 /// Resolved appeal outcomes are distinct from an initial moderation state.
 enum ModerationStatus { clean, flagged, hidden, appealRestored, appealUpheld }
 
-/// Appeal status enum.
-enum AppealStatus { pending, overturned, upheld, expired }
-
 /// Appeal record for an independently assigned reviewer panel.
 class Appeal {
   final String appealId;

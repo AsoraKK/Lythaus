@@ -38,11 +38,6 @@ final reputationLedgerPageProvider =
       );
     });
 
-/// The first ledger page for concise consumers that do not paginate yet.
-final reputationLedgerProvider = FutureProvider<List<LedgerEntry>>((ref) async {
-  return (await ref.watch(reputationLedgerPageProvider(null).future)).items;
-});
-
 /// One server-paginated page of private account activity.
 final activityPageProvider =
     FutureProvider.family<CursorPage<ActivityEntry>, ActivityPageQuery?>((
