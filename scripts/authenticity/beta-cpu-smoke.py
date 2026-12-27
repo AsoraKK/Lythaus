@@ -12,6 +12,7 @@ import urllib.request
 import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
+PILLOW_VERSION = "13.0.0"
 CHECKPOINT = "b3f5ecfb46a154ed553aaaf4bf3ba59182310726ddb0cbb1fe42bd0e22d2f20e"
 PREPROCESSING = "SAFE_OFFICIAL_RGB_CENTER_CROP_256_DWT_CLASS1_V1"
 THRESHOLD = 0.5864923000335693
@@ -64,7 +65,7 @@ def prepare(manifest, approval):
             raise ValueError("FIXTURE_CHECKSUM_MISMATCH")
         records.append(({**record, "descendant": False}, data))
     from PIL import Image, __version__
-    if __version__ != "12.3.0":
+    if __version__ != PILLOW_VERSION:
         raise ValueError("FROZEN_PILLOW_VERSION_REQUIRED")
     Image.MAX_IMAGE_PIXELS = 16777216
     for record, data in records:
