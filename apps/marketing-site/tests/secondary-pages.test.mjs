@@ -93,7 +93,7 @@ test('marketing distinguishes plans, authorship, safety and peer appeals without
     if (file === 'ai-moderation') {
       assert.doesNotMatch(source, /no community vot|always appeal|automated decisions can/i);
     } else {
-      const notice = source.match(/<aside aria-label="Upcoming publishing rules">[\s\S]*?<\/aside>/)?.[0];
+      const notice = source.match(/<aside class="section" aria-label="Upcoming publishing rules">[\s\S]*?<\/aside>/)?.[0];
       assert.match(notice, /Publishing changes for launch/);
       assert.match(notice, /href="\/ai-moderation#appeals"/);
     }

@@ -185,8 +185,8 @@ try {
     verifyBody(result.writes[0],'Retry canonical child body','human','c2');
     assert.equal(await page.getByRole('textbox',{name:/Write a reply/}).isEnabled(),false);
     assert.equal(await page.getByRole('textbox',{name:/Write a reply/}).inputValue(),'Retry canonical child body');
-    await content(page,'My own words').waitFor();
-    await content(page,'I used AI').waitFor();
+    assert.equal(await content(page,'My own words').count(),0);
+    assert.equal(await content(page,'I used AI').count(),0);
     await screenshot(page,result,'reply-uncertain');
     await button(page,'Retry').click();
     await content(page,'Retry canonical child body',{exact:true}).waitFor();

@@ -509,11 +509,12 @@ function assertReviewedFeedReadFile(filename, blob) {
   assert.equal(blob, reviewedFeedReadFiles.get(filename), 'Feed reads must match the exact independently reviewed source and test bytes');
 }
 const allocatedDeclarationRepairFiles = new Map([
+  ['apps/lythaus-public-api/tests/content-runtime-policy.test.mjs', '6314ffadb2b6b9171f60bba39c5d4f335075e212'],
   ['packages/contracts/src/content-policy.ts', '83ff0ebf2318a95c4123666591b187b7fe257c5a'],
   ['packages/contracts/tests/critical-content-policy.test.mjs', '8cace6b0592d784c5fd8a17ff169e03148809697'],
 ]);
 function assertAllocatedDeclarationRepair(filename, blob) {
-  assert.ok(allocatedDeclarationRepairFiles.has(filename), 'The publication exception covers only the two allocated declaration files');
+  assert.ok(allocatedDeclarationRepairFiles.has(filename), 'The publication exception covers only the allocated declaration source and tests');
   assert.equal(blob, allocatedDeclarationRepairFiles.get(filename), 'Declaration portability must match the exact allocated source/test bytes');
 }
 const reviewedReputationRepairFiles = new Map([
@@ -1396,8 +1397,9 @@ test('allocated Jobs pins reject altered historical and unrelated source paths',
         .replace('FROM privacy.retention_rules WHERE user_id = $1 AND content_type = $2`',
           'FROM privacy.retention_rules WHERE user_id = $1 AND content_type = $2 FOR UPDATE`');
       const revertedLockBlob = execFileSync('git', ['hash-object', '--stdin'], { cwd: root, encoding: 'utf8', input: original }).trim();
-      assert.equal(revertedLockBlob, '10f04efb95e2b05b6d84297fec125be7191efe10');
+      assert.equal(revertedLockBlob, 'bc1e0b06df1783e07296c161ad35b4f16becc5cd');
       for (const previousPublicApiBlob of [
+        '10f04efb95e2b05b6d84297fec125be7191efe10',
         revertedLockBlob,
         '9fc28f5402dc45f225cfad71c36980bf063d4d19',
         '36635cfd97bcedcb047bfed4f3c2de3b95a4e70d',

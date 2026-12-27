@@ -213,9 +213,7 @@ void main() {
     });
   }
 
-  testWidgets('a new private draft has no inferred authorship', (
-    tester,
-  ) async {
+  testWidgets('a new private draft has no inferred authorship', (tester) async {
     final fixture = _Fixture();
     addTearDown(fixture.container.dispose);
     await fixture.mount(tester, const CreatePostScreen());

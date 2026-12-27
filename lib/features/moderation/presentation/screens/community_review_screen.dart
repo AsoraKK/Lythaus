@@ -73,9 +73,9 @@ class _CaseList extends ConsumerWidget {
         const SizedBox(height: 6),
         Text(
           review
-              ? 'Eligible members at Levels 3, 4 and 5 each have one equal vote. '
-                    'Keep the excerpt private. Judge the rule and the evidence, '
-                    'even when you disagree with the author.'
+              ? 'Eligible members at Levels 3, 4 and 5 each have one equal '
+                    'vote. Keep the excerpt private. Judge the rule and the '
+                    'evidence, even when you disagree with the author.'
               : 'You can challenge an incorrect AI flag at any reputation '
                     'level. Open an eligible decision to explain how you made '
                     'the work. Find earlier notices in account activity.',
@@ -117,13 +117,11 @@ class _CaseList extends ConsumerWidget {
           data: (items) {
             final focus = initialCaseId;
             final ordered = [
-              if (focus != null)
-                ...items.where((item) => item['caseId'] == focus),
-              ...items.where((item) => focus == null || item['caseId'] != focus),
+              if (focus != null) ...items.where((e) => e['caseId'] == focus),
+              ...items.where((e) => focus == null || e['caseId'] != focus),
             ];
             return [
-              if (focus != null &&
-                  !items.any((item) => item['caseId'] == focus))
+              if (focus != null && !items.any((e) => e['caseId'] == focus))
                 const Text(
                   'That decision is not listed. Check account activity for '
                   'its current status before appealing.',
@@ -160,10 +158,12 @@ String _caseStatus(ReviewData row) => switch (row['state']) {
   _ => 'Check account activity',
 };
 
-String? _caseNote(ReviewData row) => switch (row['restoration']) {
-  'publication_rule_hold' =>
+const _publicationHold =
     'Your appeal succeeded. Publication checks still apply. '
-        'The work remains private.',
+    'The work remains private.';
+
+String? _caseNote(ReviewData row) => switch (row['restoration']) {
+  'publication_rule_hold' => _publicationHold,
   'independent_hold' => 'A separate restriction still applies.',
   'content_changed_or_deleted' => 'The original work changed or was deleted.',
   'restored' => 'The original contribution was restored.',

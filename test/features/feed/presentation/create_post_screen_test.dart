@@ -201,7 +201,10 @@ void main() {
         await tester.tap(find.text('I used AI'));
         await tester.pumpAndSettle();
         expect(tester.widget<FilledButton>(post).onPressed, isNotNull);
-        expect(find.textContaining('earns no authorship points'), findsOneWidget);
+        expect(
+          find.textContaining('earns no authorship points'),
+          findsOneWidget,
+        );
         await tester.enterText(field, 'é' * 250);
         await tester.pumpAndSettle();
         expect(tester.widget<FilledButton>(post).onPressed, isNull);

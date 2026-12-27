@@ -224,7 +224,6 @@ try {
         await enterText(p,input,originalText);
         await content(p,'My own words').click();
       }
-      await content(p,'My own words').click();
       await button(p,kind==='post'?'Post':/Send reply/).click();
       await until(()=>r.writes.length===1,'Original request was not sent');
       const original=r.writes[0];
@@ -246,7 +245,6 @@ try {
       await open(p,kind==='post'?'Open composer':'Open comments',kind==='post'?'Your post':'Synthetic owner comment');
       await expectInputText(input,currentText);
       await enterText(p,input,originalText);
-      await content(p,'My own words').click();
       await button(p,kind==='post'?'Post':/Send reply/).click();
       if(kind==='post') await button(p,'Open composer').waitFor();
       else await content(p,originalText).waitFor();
