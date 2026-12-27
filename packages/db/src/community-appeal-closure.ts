@@ -17,10 +17,11 @@ async function notifyCommunityParticipants(client: Client, session: CommunitySes
 }
 
 async function restoreChallengedContent(client: Client, session: CommunitySession, now: string) {
-  await client.query(`INSERT INTO moderation.community_appeal_overrides
-    (appeal_id, decision_id, content_type, content_id, source_event_id, content_hash, evidence_hash, recorded_at)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, [session.appeal_id, session.challenged_decision_id, session.content_type,
-    session.content_id, session.source_event_id, session.content_hash, session.evidence_hash, now]);
+  // Authorising peer review alone must never switch on publication or override a hold.
+  const release = await client.query(`SELECT 1 FROM system.feature_flags
+    WHERE flag_key = 'moderation.community_appeal_restoration' AND enabled AND policy_version = $1`,
+    [session.rules_version]);
+  if (!release.rowCount) return 'publication_rule_hold';
   const table = session.content_type === 'post' ? 'content.posts' : 'content.comments';
   const content = (await client.query<{ body: string; declared_creation_mode: string; author_id: string; post_id: string | null; parent_id: string | null;
     moderation_source_event_id: string; deleted_at: Date | null }>(
@@ -35,9 +36,15 @@ async function restoreChallengedContent(client: Client, session: CommunitySessio
       AND d.outcome IN ('block', 'queue') AND d.id <> $4 LIMIT 1`,
     [session.content_type, session.content_id, session.source_event_id, session.challenged_decision_id]);
   if (hold.rowCount) return 'independent_hold';
+  // Legacy author-private generated drafts cannot be made public by peer vote.
+  if (content.declared_creation_mode === 'ai_generated') return 'publication_rule_hold';
   let label: string;
   try { label = enforceContentDeclaration({ body: content.body, declaredCreationMode: content.declared_creation_mode }).publicLabel; }
   catch { return 'publication_rule_hold'; }
+  await client.query(`INSERT INTO moderation.community_appeal_overrides
+    (appeal_id, decision_id, content_type, content_id, source_event_id, content_hash, evidence_hash, recorded_at)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, [session.appeal_id, session.challenged_decision_id, session.content_type,
+    session.content_id, session.source_event_id, session.content_hash, session.evidence_hash, now]);
   if (session.content_type === 'post') {
     const declaration = await client.query(`UPDATE content.content_declarations SET public_label = $2, review_required = false, updated_at = $3 WHERE post_id = $1`, [session.content_id, label, now]);
     if (declaration.rowCount !== 1) throw new Error('moderation_declaration_missing');

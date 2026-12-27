@@ -90,7 +90,13 @@ test('marketing distinguishes plans, authorship, safety and peer appeals without
     const source = read('src/pages/' + file + '/index.astro');
     assert.match(source, /under 250 characters/i);
     assert.match(source, /Level[s]? 3, 4 and 5/);
-    assert.doesNotMatch(source, /no community vot|always appeal|automated decisions can/i);
+    if (file === 'ai-moderation') {
+      assert.doesNotMatch(source, /no community vot|always appeal|automated decisions can/i);
+    } else {
+      const notice = source.match(/<aside aria-label="Upcoming publishing rules">[\s\S]*?<\/aside>/)?.[0];
+      assert.match(notice, /Publishing changes for launch/);
+      assert.match(notice, /href="\/ai-moderation#appeals"/);
+    }
   }
 });
 

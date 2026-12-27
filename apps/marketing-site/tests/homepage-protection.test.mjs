@@ -40,9 +40,9 @@ const allocatedJobsDiagnosticFiles = new Map([
   // Proposed PR1063 text allocation; subject-lock support remains separately gated.
   // Exact comment hooks independently reviewed at 211f0e064b501ec6ed680c891ee36bd3e38d8a41.
   // PR #1127 adds independently reviewed, default-off feedback and privacy hooks.
-  ['apps/lythaus-jobs/src/index.ts', 'f25486592d3c5aa8aa3a05fad5bc77e9431a8393'],
+  ['apps/lythaus-jobs/src/index.ts', '56f140d6831821b586e0d2ca254adeb0af6df5fd'],
   // Ordinary links retain their token/password form while invitations require the matching address.
-  ['apps/lythaus-public-api/src/index.ts', '872061840698b5c19b31e40d097bd8c951e08e32'],
+  ['apps/lythaus-public-api/src/index.ts', 'a90c20a2b7fceb0a07e0854f8f89f312843f59c7'],
   ['apps/lythaus-jobs/src/reputation-session-diagnostic.ts', '058811914e95c404369a31d696c834b4d43d77f8'],
   ['apps/lythaus-public-api/src/jobs-reputation-session-bridge.ts', 'be480beb3c083c9ce4c7edc9310781c42987db31'],
   ['packages/contracts/src/jobs-reputation-session.ts', 'eb501f6cfa74188b6b3a280507b2f17575893e27'],
@@ -509,8 +509,8 @@ function assertReviewedFeedReadFile(filename, blob) {
   assert.equal(blob, reviewedFeedReadFiles.get(filename), 'Feed reads must match the exact independently reviewed source and test bytes');
 }
 const allocatedDeclarationRepairFiles = new Map([
-  ['packages/contracts/src/content-policy.ts', '644bebca65503fa96bed03d9ba490b467c8defdd'],
-  ['packages/contracts/tests/critical-content-policy.test.mjs', 'a63ccaa4e21b8f16f61a2cde419f0221501ce7fe'],
+  ['packages/contracts/src/content-policy.ts', '83ff0ebf2318a95c4123666591b187b7fe257c5a'],
+  ['packages/contracts/tests/critical-content-policy.test.mjs', '8cace6b0592d784c5fd8a17ff169e03148809697'],
 ]);
 function assertAllocatedDeclarationRepair(filename, blob) {
   assert.ok(allocatedDeclarationRepairFiles.has(filename), 'The publication exception covers only the two allocated declaration files');

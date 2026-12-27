@@ -18,7 +18,7 @@ export async function textReviewQueueFixture() {
   const accountWaiters = [];
   const sessions = new Map(), statements = [], errors = [], budgetKeys = [];
   function reset(type = 'post') {
-    const row = { id: fixtureId(1), author_id: fixtureId(2), body: 'Synthetic text revision', declared_creation_mode: 'human',
+    const row = { id: fixtureId(1), author_id: fixtureId(2), body: 'Synthetic text revision'.padEnd(250, 'x'), declared_creation_mode: 'human',
       moderation_state: 'under_review', moderation_source_event_id: fixtureId(3), deleted_at: null, published_at: null };
     const payload = { [type + 'Id']: row.id, sourceEventId: row.moderation_source_event_id,
       bodyHash: hash(row.body), declaredCreationMode: 'human' };

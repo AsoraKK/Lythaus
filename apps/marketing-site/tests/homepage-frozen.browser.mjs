@@ -108,7 +108,7 @@ async function open(width, reducedMotion = 'no-preference', fixture) {
   });
   await page.goto(origin + '/', { waitUntil: 'load' });
   await page.evaluate(() => document.fonts.ready);
-  assert.equal(await page.title(), 'For the living internet');
+  assert.equal(await page.title(), 'Lythaus | People and their stories.');
   assert.equal(await page.getByRole('heading', { level: 1, name: 'Lythaus', exact: true }).count(), 1);
   return { context, page, errors };
 }

@@ -43,8 +43,8 @@ export async function communitySession(client: Client, appealId: string, lock = 
   return row;
 }
 export async function communityEligibility(client: Client, userId: string, session?: CommunitySession): Promise<CommunityVoterEligibility> {
-  const row = (await client.query<{ registered: boolean; verified: boolean; restricted: boolean; conflict: boolean; duplicate: boolean }>(
-    `SELECT u.status = 'active' AND u.deleted_at IS NULL AS registered, e.verified_at IS NOT NULL AS verified,
+  const row = (await client.query<{ level: number | null; registered: boolean; verified: boolean; restricted: boolean; conflict: boolean; duplicate: boolean }>(
+    `SELECT p.current_level AS level, u.status = 'active' AND u.deleted_at IS NULL AS registered, e.verified_at IS NOT NULL AS verified,
        EXISTS (SELECT 1 FROM moderation.community_voting_restrictions r WHERE r.subject_user_id = u.id
          AND (r.appeal_id IS NULL OR r.appeal_id = $2) AND r.starts_at <= clock_timestamp() AND r.expires_at > clock_timestamp()) AS restricted,
        EXISTS (SELECT 1 FROM moderation.community_voting_restrictions r WHERE r.subject_user_id = u.id
@@ -53,9 +53,12 @@ export async function communityEligibility(client: Client, userId: string, sessi
        EXISTS (SELECT 1 FROM moderation.community_voting_restrictions r WHERE r.subject_user_id = u.id
          AND (r.appeal_id IS NULL OR r.appeal_id = $2) AND r.starts_at <= clock_timestamp() AND r.expires_at > clock_timestamp()
          AND r.reason_code = 'established_controlled_duplicate') AS duplicate
-     FROM identity.users u LEFT JOIN identity.email_credentials e ON e.user_id = u.id WHERE u.id = $1`,
+     FROM identity.users u
+     LEFT JOIN identity.email_credentials e ON e.user_id = u.id
+     LEFT JOIN trust.reputation_profiles p ON p.user_id = u.id AND p.status = 'active'
+     WHERE u.id = $1`,
     [userId, session?.appeal_id ?? null])).rows[0];
-  return { registered: row?.registered === true, emailVerified: row?.verified === true,
+  return { reputationLevel: row?.level ?? null, registered: row?.registered === true, emailVerified: row?.verified === true,
     activeVotingRestriction: row?.restricted === true, appellant: session?.appellant_id === userId,
     relevantConflict: row?.conflict === true || session?.decided_by === userId || session?.triaged_by === userId,
     establishedControlledDuplicate: row?.duplicate === true };
@@ -78,9 +81,12 @@ export async function communityClassifierEvidence(client: Client, type: string, 
 export async function readCommunityAppeal(client: Client, userId: string, appealId: string) {
   const session = await communitySession(client, appealId);
   const owner = session.appellant_id === userId;
-  const eligible = isEligibleCommunityVoter(await communityEligibility(client, userId, session));
-  if (!owner && (!eligible || session.review_class !== 'standard' || session.state === 'withdrawn')) throw new Error('appeal_not_found');
-  if (!owner) await communityConfiguration(client, session.rules_version);
+  // Appealing and checking your own case never require reviewer standing.
+  if (!owner) {
+    if (session.review_class !== 'standard' || session.state === 'withdrawn'
+      || !isEligibleCommunityVoter(await communityEligibility(client, userId, session))) throw new Error('appeal_not_found');
+    await communityConfiguration(client, session.rules_version);
+  }
   const own = (await client.query(`SELECT r.revision, r.choice, r.reason_code, r.cast_at FROM moderation.community_appeal_ballots b
     JOIN LATERAL (SELECT revision, choice, reason_code, cast_at FROM moderation.community_appeal_ballot_revisions
       WHERE ballot_id = b.id ORDER BY revision DESC LIMIT 1) r ON true WHERE b.appeal_id = $1 AND b.voter_user_id = $2`, [appealId, userId])).rows[0];

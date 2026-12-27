@@ -34,6 +34,21 @@ async function bound(event, expectedReasoning) {
   pending();
 }
 
+for (const mode of ['human', 'ai_assisted']) test(`249 graphemes (${mode}) bypass optional inference while retaining the full review hold`, async () => {
+  fixture.reset();
+  const calls = fixture.modelCalls;
+  fixture.data.row.body = '👩‍💻'.repeat(249);
+  fixture.data.row.declared_creation_mode = mode;
+  fixture.data.source.payload.bodyHash = hash(fixture.data.row.body);
+  fixture.data.source.payload.declaredCreationMode = mode;
+  const event = fixture.event();
+  assert.deepEqual(await fixture.deliver(event), { ack: 1, retry: 0 });
+  await bound(event, 'NOT_RUN');
+  assert.equal(fixture.modelCalls, calls);
+  assert.deepEqual(fixture.budgetKeys, []);
+  assert.deepEqual(fixture.errors, []);
+});
+
 for (const type of ['post', 'comment']) test(`${type} ordinary queue persists one exact evaluation-only evidence/decision bundle`, async () => {
   const event = fixture.reset(type), calls = fixture.modelCalls;
   assert.deepEqual(await fixture.deliver(event), { ack: 1, retry: 0 });
@@ -54,7 +69,7 @@ for (const type of ['post', 'comment']) test(`${type} concurrent and repeated de
 
 for (const type of ['post', 'comment']) test(`${type} out-of-order old revision is ignored and current revision binds fresh source`, async () => {
   const old = fixture.reset(type), calls = fixture.modelCalls;
-  fixture.data.row.body = 'Synthetic revised body'; fixture.data.row.moderation_source_event_id = fixtureId(4);
+  fixture.data.row.body = 'Synthetic revised body'.padEnd(250, 'x'); fixture.data.row.moderation_source_event_id = fixtureId(4);
   fixture.data.source.id = fixtureId(4); fixture.data.source.event_type = `content.${type}.updated`;
   fixture.data.source.payload.sourceEventId = fixtureId(4); fixture.data.source.payload.bodyHash = hash(fixture.data.row.body);
   assert.deepEqual(await fixture.deliver(old), { ack: 1, retry: 0 }); assert.deepEqual(counts(), [0, 0, 0, 0]);
@@ -130,7 +145,7 @@ test('post budget/model idempotency is stable per source event and distinct acro
   const firstKey = fixture.budgetKeys[0]; assert.ok(firstKey.endsWith(original.eventId));
   fixture.data.source.id = fixtureId(7); fixture.data.source.event_type = 'content.post.updated';
   fixture.data.row.moderation_source_event_id = fixtureId(7); fixture.data.source.payload.sourceEventId = fixtureId(7);
-  fixture.data.row.body = 'Different revision'; fixture.data.source.payload.bodyHash = hash(fixture.data.row.body);
+  fixture.data.row.body = 'Different revision'.padEnd(250, 'x'); fixture.data.source.payload.bodyHash = hash(fixture.data.row.body);
   assert.deepEqual(await fixture.deliver(), { ack: 1, retry: 0 });
   assert.equal(fixture.budgetKeys.length, 2); assert.notEqual(fixture.budgetKeys[1], firstKey);
   assert.ok(fixture.budgetKeys[1].endsWith(fixtureId(7))); pending();
