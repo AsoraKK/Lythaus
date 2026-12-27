@@ -552,7 +552,7 @@ const approvedHomepageVisualEdits = new Map([
   ['apps/marketing-site/src/styles/home-opening.css', '860afd6c4871bee393886965964f238cbc416f4e'],
   ['apps/marketing-site/src/styles/home-pitch.css', 'fb6558c20c73daee20e1bf0d250031a5662bc2a1'],
   ['apps/marketing-site/src/styles/home-pitch-compact.css', 'bad9f0e9aa17860340f2bccb0fe169c68ee41da6'],
-  ['apps/marketing-site/src/styles/home-polish.css', 'b6ec8479b0360b7a27abe3cad395ac450232b390'],
+  ['apps/marketing-site/src/styles/home-polish.css', '8a77d2378a312b98b656d84d18c5a7a57b392a09'],
   ['apps/marketing-site/src/scripts/home-opening.js', '567c61b2f7bd3e72b35807668679d2ad16eaea55'],
 ]);
 const approvedMarketingBrandAssets = new Map([
@@ -693,7 +693,7 @@ export function assertHomepageFrozen() {
   return entries.length;
 }
 
-test('credited historical plates retain their original sources and exact artwork', () => {
+test('archived plates retain their credits and bytes but stay off the homepage', () => {
   const homepage = readFileSync(path.join(root, 'apps/marketing-site/src/pages/index.astro'), 'utf8');
   for (const [name, id, digest] of [
     ['eddystone', '198954208', '659df5032959babc0a6fc03449b329aa2069eb3c3810df66d98fe8ea8e338fc0'],
@@ -704,8 +704,7 @@ test('credited historical plates retain their original sources and exact artwork
     const source = readFileSync(path.join(root, 'apps/marketing-site/public', file), 'utf8').replaceAll('\r\n', '\n');
     assert.equal(createHash('sha256').update(source).digest('hex'), digest);
     assert.ok(source.includes(credit));
-    const plate = [...homepage.matchAll(/<figure\b[\s\S]*?<\/figure>/gu)].find(([figure]) => figure.includes(file));
-    assert.ok(plate?.[0].includes(credit));
+    assert.equal(homepage.includes(file), false, 'The homepage uses the text example only');
   }
 });
 
