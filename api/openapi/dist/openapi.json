@@ -3681,7 +3681,7 @@
       "post": {
         "operationId": "posts_create",
         "summary": "Create a post with moderation and AI authenticity checks",
-        "description": "Create a post for the authenticated user. An authorship disclosure is required. Human-authored text may publish after review. AI-assisted text may publish only when its normalised, trimmed body is at most 249 user-perceived Unicode characters and receives the categorical `AI-assisted` label. AI-generated public content is blocked and may exist only in an author-private feedback or appeal state where supported.\n",
+        "description": "Create a post for the authenticated user. An authorship disclosure is required. Human-authored text may publish after review. AI-assisted text may publish only when its normalised, trimmed body is at most 249 user-perceived Unicode characters and receives the categorical `AI-assisted` label. Use ai_assisted for any amount of generated text within that limit. AI-generated images and videos are prohibited.\n",
         "tags": [
           "Posts"
         ],
@@ -15895,7 +15895,7 @@
           },
           "declaredCreationMode": {
             "type": "string",
-            "description": "Required with body changes. AI-generated public content is rejected.",
+            "description": "Required with body changes. Use ai_assisted for any amount of generated text, up to 249 characters in total.",
             "enum": [
               "human",
               "ai_assisted"
@@ -17749,7 +17749,7 @@
           "human",
           "ai_assisted"
         ],
-        "description": "Public author disclosure. AI-generated public content is not accepted."
+        "description": "Public author disclosure. Use ai_assisted for partially or fully generated text under 250 characters."
       },
       "ModerationState": {
         "type": "string",
@@ -20312,7 +20312,7 @@
         "required": [
           "body"
         ],
-        "description": "Body-only edits preserve the stored declaration; an explicit declaration may replace it, but generated public content remains blocked.",
+        "description": "Body-only edits preserve the stored declaration. For partially or fully generated text under 250 characters, declare ai_assisted.",
         "properties": {
           "body": {
             "type": "string",

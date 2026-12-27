@@ -192,8 +192,22 @@ class DiscoverFeed extends StatelessWidget {
                     final item = items[index];
                     final canEdit =
                         currentUserId != null && currentUserId == item.authorId;
+                    final match =
+                        item.discovery?.reason ?? settings?.match(item);
                     final card = InteractiveFeedCard(
                       item: item,
+                      feedExplanation: following
+                          ? 'You follow this author. Following shows newest posts first.'
+                          : settings?.mode == DiscoveryMode.newest
+                          ? 'Newest first keeps your filters and sorts by date.'
+                          : match != null
+                          ? 'This post matches your interest in “$match”. '
+                                'You can change your interests in Discovery.'
+                          : settings?.mode == DiscoveryMode.balanced
+                          ? 'Balanced Discovery includes work outside your '
+                                'interests. Choose Selected interests only to '
+                                'narrow your feed.'
+                          : null,
                       onTap: onOpenItem == null
                           ? null
                           : () => onOpenItem!(item),
@@ -202,8 +216,6 @@ class DiscoverFeed extends StatelessWidget {
                           ? () => onEditItem!(item)
                           : null,
                     );
-                    final match =
-                        item.discovery?.reason ?? settings?.match(item);
                     final receipt = item.discovery?.receipt;
                     final post = receipt == null
                         ? card

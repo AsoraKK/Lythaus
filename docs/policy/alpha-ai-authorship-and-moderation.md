@@ -3,14 +3,14 @@
 Status: Approved amendment for controlled Alpha
 Classifier: Lythaus Authenticity AI
 
-Authority reconciled 11 October 2026: [current policy authority](current-policy-authority.md).
-The disclosure rules below remain unchanged. Public publishing stays withheld
+Authority reconciled 27 December 2026: [current policy authority](current-policy-authority.md).
+The short-text amendment applies prospectively. Public publishing stays withheld
 until the complete pipeline is validated and activation is approved; this Alpha
 policy and owner-test deployment do not certify authentication or detection.
 
 ## Public labels
 
-Lythaus displays exactly one categorical label on every post surface:
+Each post surface must display one categorical label:
 
 - `Human-authored`
 - `AI-assisted`
@@ -20,17 +20,18 @@ Public APIs may also return the user declaration, whether the current label came
 
 ## Creation policy
 
-Users must declare `human` or `ai_assisted`. Direct API calls without a valid declaration are rejected.
+Clients must declare `human` or `ai_assisted`. The latter covers partial or full AI writing. New short-text intake also normalises an explicit `ai_generated` value to the same disclosure. Missing or invalid declarations are rejected.
 
 - Human-authored content is allowed unless it violates another content rule.
 - AI-assisted text is allowed when disclosed, labelled, normalised, trimmed, and no longer than 249 user-perceived Unicode characters. It is Discovery eligible but receives no authorship reputation.
 - AI-assisted text at 250 user-perceived characters or more is blocked. AI-assisted image and video publication is blocked.
-- AI-generated content is blocked from normal public publication and may exist only in an author-private feedback, review, edit, delete, or appeal state where supported.
+- Generated text below that boundary may be entirely generated. The limit applies to the complete text, never just the generated part. Skip optional text inference for short posts. Safety, visibility and review checks still apply.
+- Generated or AI-edited images and videos are blocked at any length. Audio policy and detection are future work. Do not reclassify historical private generated records.
 - Undisclosed or deceptively declared AI content enters review when Lythaus Authenticity AI conflicts with a human declaration.
 - Classifier unavailability follows the audited Alpha configuration: `under_review` or `fail_closed`.
 - Sexual exploitation, credible threats, illegal content, malicious impersonation, fraud, prohibited manipulation, and other safety/legal violations remain blocked regardless of declaration.
 
-Honestly disclosed AI-assisted content receives a neutral disclosure ledger event. It receives no authorship points and no automatic penalty solely for honest disclosure. AI-generated public content receives no authorship reputation because publication is blocked.
+Honestly disclosed short AI text gets no human authorship points and no automatic penalty for disclosure. Human authorship alone makes no guarantee about accuracy.
 
 ## Appeals
 
@@ -39,8 +40,12 @@ version, reason, policy-versioned review/outcome, final label and moderation
 action, decision version and timestamps. Private scores and evidence remain
 internal. Historical reviewer and adjudication evidence must be preserved.
 
-New standard appeals use timed, private community review with one equal vote per
-eligible member and no routine Editorial confirmation. The duration, quorum and
+Authors at any level can appeal an adverse AI decision. A pending check is
+distinct from a ruling. Screen the disputed revision and share only a safe
+excerpt and relevant rule in the private appeals feed. For new standard
+appeals, eligible active Level 3, 4 and 5 members get one equal vote each.
+No routine Editorial confirmation is required. A valid final ballot can
+qualify for trial participation credit regardless of the winning side. The duration, quorum and
 activation are separate approvals. Restricted safety and unresolved cases require
 accountable handling; no outcome may override legal or safety requirements.
 
@@ -52,4 +57,4 @@ response policies; a resolved appeal does not bypass publishing holds.
 
 ## Surfaces
 
-The categorical label is rendered in Discovery, followed/home feed, custom feeds, News Board, profile feed, post detail, and Lythaus-generated post cards/previews. Public Flutter models and widgets do not contain numeric AI score fields.
+Verify the categorical label in Discovery, followed/home feed, custom feeds, News Board, profile feed, post detail, and Lythaus-generated post cards/previews. Public Flutter models and widgets do not contain numeric AI score fields.

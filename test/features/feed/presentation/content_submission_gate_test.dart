@@ -213,7 +213,7 @@ void main() {
     });
   }
 
-  testWidgets('new draft preserves stored mode without displaying it', (
+  testWidgets('a new private draft has no inferred authorship', (
     tester,
   ) async {
     final fixture = _Fixture();
@@ -226,7 +226,7 @@ void main() {
     await tester.pumpAndSettle();
     final draft = fixture.registry.draft('post-create:draft-owner');
     expect(draft?['body'], 'Undeclared private draft');
-    expect(draft?['declaredCreationMode'], 'human');
+    expect(draft?['declaredCreationMode'], isNull);
     _expectNoDeclarations();
     fixture.expectNoWrites();
   });

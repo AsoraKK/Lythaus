@@ -147,7 +147,7 @@ components:
     DeclaredCreationMode:
       type: string
       enum: [human, ai_assisted]
-      description: Public author disclosure. AI-generated public content is not accepted.
+      description: Public author disclosure. Use ai_assisted for partially or fully generated text under 250 characters.
     PublicAuthorshipLabel:
       type: string
       enum: [Human-authored, AI-assisted]
@@ -345,7 +345,7 @@ components:
       type: object
       additionalProperties: false
       required: [body]
-      description: Body-only edits preserve the stored declaration; an explicit declaration may replace it, but generated public content remains blocked.
+      description: Body-only edits preserve the stored declaration. For partially or fully generated text under 250 characters, declare ai_assisted.
       properties:
         body: { type: string, minLength: 1, maxLength: 20000 }
         declaredCreationMode: { $ref: '#/components/schemas/DeclaredCreationMode' }

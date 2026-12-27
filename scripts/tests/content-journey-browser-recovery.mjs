@@ -98,6 +98,7 @@ try {
       await content(q,'Draft restored on this device.').waitFor();
       await expectInputText(q.getByRole('textbox',{name:/Write a/}),'Durable unsent comment');
       assert.equal((await stats(q,r.caseId)).requests.length,0);
+      await content(q,'My own words').click();
       await button(q,/Send reply/).click();
       await content(q,'Durable unsent comment').waitFor();
       assert.deepEqual(qr.writes[0].body,{body:'Durable unsent comment',declaredCreationMode:'human'});
@@ -110,6 +111,7 @@ try {
       const text='Lost '+kind+' create acknowledgement';
       await open(p,kind==='post'?'Open composer':'Open comments',kind==='post'?'Your post':'Synthetic owner comment');
       await enterText(p,p.getByRole('textbox',{name:kind==='post'?/Your post/:/Write a/}),text);
+      await content(p,'My own words').click();
       await button(p,kind==='post'?'Post':/Send reply/).click();
       await content(p,kind==='post'?'unconfirmed':'outcome is unknown').waitFor();
       const original=r.writes[0];
@@ -189,6 +191,7 @@ try {
   await run('logout-and-account-isolation',{width:390,theme:'light',scenario:'outcome-unknown'},async(p,context,r)=>{
     await open(p,'Open comments','Synthetic owner comment');
     await enterText(p,p.getByRole('textbox',{name:/Write a/}),'Retry private unresolved request');
+    await content(p,'My own words').click();
     await button(p,/Send reply/).click();
     await button(p,'Retry same comment').waitFor();
     const original=r.writes[0];
@@ -217,7 +220,11 @@ try {
       }
       await open(p,kind==='post'?'Open composer':'Open comments',kind==='post'?'Your post':'Synthetic owner comment');
       if(kind==='post') await expectInputText(input,originalText);
-      else await enterText(p,input,originalText);
+      else {
+        await enterText(p,input,originalText);
+        await content(p,'My own words').click();
+      }
+      await content(p,'My own words').click();
       await button(p,kind==='post'?'Post':/Send reply/).click();
       await until(()=>r.writes.length===1,'Original request was not sent');
       const original=r.writes[0];
@@ -239,6 +246,7 @@ try {
       await open(p,kind==='post'?'Open composer':'Open comments',kind==='post'?'Your post':'Synthetic owner comment');
       await expectInputText(input,currentText);
       await enterText(p,input,originalText);
+      await content(p,'My own words').click();
       await button(p,kind==='post'?'Post':/Send reply/).click();
       if(kind==='post') await button(p,'Open composer').waitFor();
       else await content(p,originalText).waitFor();

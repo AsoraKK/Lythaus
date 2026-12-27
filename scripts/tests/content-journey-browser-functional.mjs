@@ -89,8 +89,10 @@ try {
       await button(page,'Open composer').click();
       await button(page,'Post').waitFor();
       assert.equal(await button(page,'Post').isEnabled(),false);
-      assert.equal(await page.getByRole('checkbox').count(),0);
+      await content(page,'My own words').waitFor();
+      await content(page,'I used AI').waitFor();
       await screenshot(page,result,'composer-empty');
+      await content(page,'My own words').click();
       await enterText(page,page.getByRole('textbox',{name:/Your post/}),'Delayed synthetic post');
       await tick(page);
       await until(()=>button(page,'Post').isEnabled(),'Post did not enable');
@@ -104,7 +106,7 @@ try {
       verifyBody(result.writes[0],'Delayed synthetic post');
       assert.equal(result.writes[0].method,'POST');
       assert.equal(result.writes[0].path,'/api/posts');
-      result.checks.push('Nonblank page with expected identity','Floating label visible in screenshot','Legacy contract sends its stored mode without visible declaration controls','Double submit sends one canonical request','Pending creation feedback');
+      result.checks.push('Nonblank page with expected identity','Floating label visible in screenshot','Explicit selection sends canonical declaration','Double submit sends one canonical request','Pending creation feedback');
       await screenshot(page,result,'post-created-pending');
     });
     await run('comments-crud', {width,theme,submissionMode:'legacy-contract'}, async (page,result) => {
@@ -118,7 +120,8 @@ try {
       });
       await button(page,'Edit comment').click();
       await page.getByRole('textbox',{name:/Your comment/}).waitFor();
-      assert.equal(await page.getByRole('checkbox').count(),0);
+      await content(page,'My own words').waitFor();
+      await content(page,'I used AI').waitFor();
       await enterText(page,page.getByRole('textbox',{name:/Your comment/}),'Synthetic edited comment');
       await button(page,'Submit edit').click();
       await content(page,'Synthetic edited comment',{exact:true}).waitFor();
@@ -145,7 +148,8 @@ try {
       await open(page,'Open post','Synthetic published post');
       await button(page,'Edit post').click();
       await page.getByRole('textbox',{name:/Your post/}).waitFor();
-      assert.equal(await page.getByRole('checkbox').count(),0);
+      await content(page,'My own words').waitFor();
+      await content(page,'I used AI').waitFor();
       await enterText(page,page.getByRole('textbox',{name:/Your post/}),'Synthetic edited post');
       await button(page,'Submit edit').click();
       await content(page,'Synthetic edited post',{exact:true}).waitFor();
@@ -174,13 +178,15 @@ try {
     await button(page,'Reply').nth(1).click();
     await content(page,'Replying to Rowan West',{exact:true}).waitFor();
     await enterText(page,page.getByRole('textbox',{name:/Write a reply/}),'Retry canonical child body');
+    await content(page,'My own words').click();
     await button(page,/Send reply/).click();
     await button(page,'Retry same comment').waitFor();
     assert.equal(result.writes.length,1);
     verifyBody(result.writes[0],'Retry canonical child body','human','c2');
     assert.equal(await page.getByRole('textbox',{name:/Write a reply/}).isEnabled(),false);
     assert.equal(await page.getByRole('textbox',{name:/Write a reply/}).inputValue(),'Retry canonical child body');
-    assert.equal(await page.getByRole('checkbox').count(),0);
+    await content(page,'My own words').waitFor();
+    await content(page,'I used AI').waitFor();
     await screenshot(page,result,'reply-uncertain');
     await button(page,'Retry').click();
     await content(page,'Retry canonical child body',{exact:true}).waitFor();
@@ -194,6 +200,7 @@ try {
   await run('comment-inflight',{submissionMode:'legacy-contract',width:390,theme:'dark'},async(page,result)=>{
     await open(page,'Open comments','Synthetic owner comment');
     await enterText(page,page.getByRole('textbox',{name:/Write a reply/}),'Delayed single comment');
+    await content(page,'My own words').click();
     await button(page,/Send reply/).evaluate(node=>{node.click();node.click();});
     await until(()=>Promise.resolve(result.writes.length===1),'Comment request not sent');
     await button(page,'Back').click();

@@ -589,7 +589,7 @@ ContentMutationFailure contentMutationFailure(Object error) {
       'This content conflicts with policy and was not submitted.',
     'ai_assisted_public_text_too_long' ||
     'ai_assisted_character_limit_exceeded' =>
-      'Public text cannot exceed 249 user-perceived characters.',
+      'AI text cannot exceed 249 user-perceived characters.',
     'declared_creation_mode_required' || 'invalid_declared_creation_mode' =>
       'Content does not meet Lythaus posting requirements.',
     'invalid_comment_parent' => 'This reply target is unavailable.',

@@ -177,7 +177,13 @@ class _CreatePostModalState extends ConsumerState<CreatePostModal> {
             SizedBox(height: spacing.md),
             Text('${state.text.length}/$postTextMaxLength'),
             if (!submissionsEnabled)
-              const Text(contentSubmissionUnavailableMessage),
+              const Text(contentSubmissionUnavailableMessage)
+            else if (canCreate)
+              TextDisclosure(
+                text: state.text,
+                value: state.aiLabel,
+                onChanged: canEdit ? notifier.setAiLabel : null,
+              ),
             if (state.draftStatus != null)
               Text(
                 !submissionsEnabled && state.draftStatus!.contains('disclosure')
@@ -188,6 +194,7 @@ class _CreatePostModalState extends ConsumerState<CreatePostModal> {
               onPressed: () => showDialog<void>(
                 context: context,
                 builder: (dialogContext) => AlertDialog(
+                  scrollable: true,
                   title: const Text('Posting policy'),
                   content: const Text(_policyReminderMessage),
                   actions: [
@@ -257,7 +264,8 @@ class _CreatePostModalState extends ConsumerState<CreatePostModal> {
                         !submissionsEnabled ||
                             state.isSubmitting ||
                             state.isRestoring ||
-                            !canCreate
+                            !canCreate ||
+                            !state.isValid
                         ? null
                         : _handleSubmit,
                     isLoading: state.isSubmitting,

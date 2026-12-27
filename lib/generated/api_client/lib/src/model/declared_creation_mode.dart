@@ -11,10 +11,10 @@ part 'declared_creation_mode.g.dart';
 
 class DeclaredCreationMode extends EnumClass {
 
-  /// Public author disclosure. AI-generated public content is not accepted.
+  /// Public author disclosure. Use ai_assisted for partially or fully generated text under 250 characters.
   @BuiltValueEnumConst(wireName: r'human')
   static const DeclaredCreationMode human = _$human;
-  /// Public author disclosure. AI-generated public content is not accepted.
+  /// Public author disclosure. Use ai_assisted for partially or fully generated text under 250 characters.
   @BuiltValueEnumConst(wireName: r'ai_assisted')
   static const DeclaredCreationMode aiAssisted = _$aiAssisted;
 

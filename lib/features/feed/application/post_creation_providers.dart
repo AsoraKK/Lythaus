@@ -47,7 +47,7 @@ class PostCreationState {
     this.validationError,
     this.isNews = false,
     this.contentType = 'text',
-    this.aiLabel = 'human',
+    this.aiLabel,
     this.proofSignals = const ProofSignals(),
     this.isRestoring = false,
     this.draftStatus,
@@ -203,7 +203,7 @@ class PostCreationNotifier extends StateNotifier<PostCreationState> {
       text: restoredText,
       aiLabel: restoredMode == 'ai_assisted'
           ? 'assisted'
-          : restoredMode == 'human' || (restoredMode == null && pending == null)
+          : restoredMode == 'human'
           ? 'human'
           : null,
       result: pending != null && !pending.needsReentry
@@ -295,7 +295,7 @@ class PostCreationNotifier extends StateNotifier<PostCreationState> {
     if (!isSupportedPublicAuthorshipLabel(normalizedValue)) {
       state = state.copyWith(
         clearResult: true,
-        validationError: 'AI-generated public content cannot be posted',
+        validationError: 'Choose how you wrote this text.',
       );
       return;
     }
