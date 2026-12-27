@@ -531,6 +531,49 @@ test('APP-13: changed, deleted, independently held and generated content are not
   }
 });
 
+test('changed evidence or an unverified attachment keeps a successful text appeal private', async () => {
+  const fixtures = [];
+  for (const scenario of ['unreadable', 'current', 'stale', 'changed evidence', 'text only']) {
+    const appeal = await opened();
+    await majority(appeal.appealId);
+    await due(appeal.appealId);
+    fixtures.push({ ...appeal, scenario });
+  }
+  // Transaction-local synthetic stand-in for the optional, unapplied attachment proposal.
+  await tx(async client => {
+    await client.query(`CREATE TABLE content.post_media_attachments (
+      post_id uuid NOT NULL, expected_post_revision_event_id uuid NOT NULL, publication_eligible boolean DEFAULT false)`);
+    await client.query('REVOKE ALL ON content.post_media_attachments FROM PUBLIC, lythaus_jobs');
+    const detector = uuidv7();
+    for (const fixture of fixtures) {
+      const { scenario, id, source, appealId } = fixture;
+      if (scenario === 'changed evidence') {
+        await client.query(`INSERT INTO moderation.detector_runs (id, content_type, content_id, provider, model_version, signal, source_event_id)
+          VALUES ($1, 'post', $2, 'synthetic-new-evidence', 'test-v2', '{"newEvidence":true}', $3)`, [detector, id, source]);
+      }
+      if (scenario === 'current') await client.query('GRANT SELECT (post_id) ON content.post_media_attachments TO lythaus_jobs');
+      if (scenario === 'current' || scenario === 'stale') {
+        await client.query('INSERT INTO content.post_media_attachments (post_id, expected_post_revision_event_id) VALUES ($1, $2)',
+          [id, scenario === 'current' ? source : uuidv7()]);
+      }
+      await client.query('SET LOCAL ROLE lythaus_jobs');
+      const result = await closeCommunityAppeal(client, appealId);
+      await client.query('RESET ROLE');
+      assert.equal(result.result.status, 'resolved_allow', scenario);
+      if (scenario === 'text only') {
+        assert.equal(result.restoration, 'restored');
+        continue;
+      }
+      assert.equal(result.restoration, 'publication_rule_hold', scenario);
+      assert.equal((await client.query('SELECT moderation_state FROM content.posts WHERE id = $1', [id])).rows[0].moderation_state, 'blocked', scenario);
+      assert.equal((await client.query('SELECT 1 FROM moderation.community_appeal_overrides WHERE appeal_id = $1', [appealId])).rowCount, 0, scenario);
+      assert.equal((await client.query("SELECT 1 FROM system.outbox_events WHERE aggregate_id = $1 AND event_type = 'content.post.published'", [id])).rowCount, 0, scenario);
+    }
+    await client.query('DELETE FROM moderation.detector_runs WHERE id = $1', [detector]);
+    await client.query('DROP TABLE content.post_media_attachments');
+  }, null);
+});
+
 test('APP-04/14: established restrictions are rechecked at closure; recusal replaces a prior choice without penalty', async () => {
   const appeal = await opened(); await majority(appeal.appealId, 4, 2);
   await cast(voteInput(appeal.appealId, voters[0].id, 'recuse', { expectedRevision: 1 }));

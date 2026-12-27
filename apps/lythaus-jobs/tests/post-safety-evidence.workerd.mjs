@@ -372,7 +372,9 @@ test('provider receives canonical server body, including private scope; delivery
 });
 
 test('ordinary rows with synthetic subject-lock support remain unchanged and do not count as safety completion', async () => {
-  const post = await created(), ordinary = await postModerationFixture(connectionString, {
+  // Exercise the first length at which the authorship model runs. Its result
+  // still cannot stand in for safety evidence.
+  const post = await created('s'.repeat(250)), ordinary = await postModerationFixture(connectionString, {
     ENVIRONMENT: 'local', EXPECTED_HOSTNAMES: 'api.lythaus.test',
   }, { simulateSubjectLock: true });
   try {

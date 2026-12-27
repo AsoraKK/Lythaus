@@ -75,7 +75,7 @@ test('Authorship, appeals, Discovery, recovery and focus changes stay outside th
     const beforeAuthorship = '4d5302aa62bb380937d15d782a2c4b2ca54f815b';
     for (const [name, expected] of Object.entries({
       lib: '3cc6f39a0aa33dfa90f1b634785c526a6ce30f65',
-      test: '08158adcf3ecd0901c8ab905f125de84e1f85a25',
+      test: 'e448b02d439951ed013704f8f06b97d3feb680c9',
     })) assert.equal(git('rev-parse', `${candidateTree}:${name}`), expected, name);
     git('restore', '--staged', '--source=' + beforeAuthorship, '--', 'lib', 'test');
     const discoveryTree = git('write-tree');

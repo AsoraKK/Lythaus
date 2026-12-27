@@ -110,7 +110,10 @@ void main() {
         ),
       );
       Future<void> tap(Finder target) async {
+        // Settle text entry and scroll the expanded card before tapping.
+        await tester.pumpAndSettle();
         await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
         await tester.tap(target);
         await tester.pumpAndSettle();
       }

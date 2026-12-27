@@ -39,6 +39,9 @@ Audio is a future milestone. Do not promise perfect detection.
 5. Notify the author. An overturned decision clears only the challenged
    obstacle. Release still requires the exact revision, evidence, visibility,
    safety and independent hold checks. A publication hold is visible separately.
+   The current restoration path handles text only. Changed detector evidence,
+   any attachment link or unreadable attachment records keep the post private.
+   Screened text cannot establish the authenticity of a photograph or video.
 6. A valid final allow or retain vote can contribute towards trial reputation
    regardless of the majority. The current synthetic fixture caps participation
    at 250 points per week. There is no payment or guaranteed award. Keep
