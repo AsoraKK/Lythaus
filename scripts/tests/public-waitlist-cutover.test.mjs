@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import test from 'node:test';
+import { checkWaitlistPreflight } from '../ci/check-waitlist-preflight.mjs';
 import { REQUIRED_RELEASE_SCHEMA_VERSION } from '../ci/product-integrity-schema-contract.mjs';
 
 const turnstile = fs.readFileSync('scripts/cloudflare/waitlist-turnstile.mjs', 'utf8');
@@ -38,6 +39,45 @@ test('public materializer keeps full authenticated acceptance fail closed', () =
   assert.match(materializer, /lythaus\.co,www\.lythaus\.co/);
   assert.match(materializer, /AUTHENTICATED_ACCEPTANCE_PROVEN/);
   assert.match(materializer, /must not falsely assert full authenticated acceptance/);
+});
+
+const preflightHeaders = {
+  'access-control-allow-origin': 'https://lythaus.co',
+  'access-control-allow-methods': 'GET, POST, OPTIONS',
+  'access-control-allow-headers': 'Authorization, Content-Type',
+};
+
+test('public waitlist preflight sends only the browser permission request', async () => {
+  const calls = [];
+  const result = await checkWaitlistPreflight(async (url, init) => {
+    calls.push([url, init.method]);
+    assert.equal(init.body, undefined);
+    assert.equal(init.credentials, 'omit');
+    assert.equal(init.redirect, 'manual');
+    assert.deepEqual(init.headers, {
+      origin: 'https://lythaus.co',
+      'access-control-request-method': 'POST',
+      'access-control-request-headers': 'content-type',
+    });
+    return new Response(null, { status: 204, headers: preflightHeaders });
+  });
+  assert.deepEqual(calls, [['https://api.lythaus.co/api/waitlist', 'OPTIONS']]);
+  assert.equal(result.passed, true);
+});
+
+test('waitlist preflight rejects denied, redirected or incomplete replies and omits response data', async () => {
+  for (const [status, headers] of [
+    [403, {}], [403, preflightHeaders], [302, preflightHeaders], [204, {}],
+    [204, { ...preflightHeaders, 'access-control-allow-origin': '*' }],
+    [204, { ...preflightHeaders, 'access-control-allow-methods': 'GET, POSTPONE' }],
+    [204, { ...preflightHeaders, 'access-control-allow-headers': 'x-content-type' }],
+  ]) {
+    const result = await checkWaitlistPreflight(async () =>
+      new Response(null, { status, headers: { ...headers, 'set-cookie': 'fixture_cookie' } }));
+    assert.equal(result.passed, false);
+    assert.equal(result.status, status);
+    assert.ok(!JSON.stringify(result).includes('fixture_cookie'));
+  }
 });
 
 test('candidate probe proves the route exists without writing a signup', () => {
