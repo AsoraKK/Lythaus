@@ -139,6 +139,100 @@ RewardRedemptionRequest _redemptionRequest(
 );
 
 void main() {
+  test(
+    'empty authenticated reward responses never report successful reads or redemptions',
+    () async {
+      final adapter = _Adapter((_) async => ResponseBody.fromString('', 204));
+      final container = _container(adapter, user: _user('account-a'));
+      addTearDown(container.dispose);
+      final dio = container.read(secureDioProvider);
+      // A transport can complete a request without providing a decoded body,
+      // including for downloads whose wire representation is bytes.
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onResponse: (response, handler) {
+            response.data = null;
+            handler.next(response);
+          },
+        ),
+      );
+      final revision = container.read(authSessionRevisionProvider);
+      Future<void> expectFailure<T>(
+        AutoDisposeFutureProvider<T> provider,
+        String message,
+      ) async {
+        final subscription = container.listen(provider, (_, _) {});
+        try {
+          await expectLater(
+            container.read(provider.future),
+            throwsA(
+              isA<StateError>().having((e) => e.message, 'message', message),
+            ),
+          );
+        } finally {
+          subscription.close();
+        }
+      }
+
+      await expectFailure(
+        rewardsSnapshotProvider(revision),
+        'Empty response from rewards endpoint',
+      );
+      await expectFailure(
+        monthlyRewardsViewProvider,
+        'Empty monthly rewards response',
+      );
+      await expectFailure(
+        monthlyReputationReportProvider('2026-09'),
+        'Empty monthly reputation report',
+      );
+      await expectFailure(
+        monthlyReputationCsvProvider('2026-09'),
+        'Empty monthly CSV report',
+      );
+      await expectFailure(
+        redeemRewardProvider(_redemptionRequest(container, 'offer')),
+        'Empty response from reward redemption endpoint',
+      );
+      expect(
+        adapter.requests.where((request) => request.method == 'POST'),
+        hasLength(1),
+      );
+    },
+  );
+
+  test(
+    'a pending benefit selection cannot be shown as confirmed or automatically retried',
+    () async {
+      final adapter = _Adapter(
+        (_) async => _jsonResponse({'state': 'pending'}),
+      );
+      final container = _container(adapter, user: _user('account-a'));
+      addTearDown(container.dispose);
+      final provider = selectBenefitProvider((
+        sessionRevision: container.read(authSessionRevisionProvider),
+        variant: 'gallery',
+        terms: '2026-09',
+        revision: 3,
+        key: IdempotencyKey.create('reward.select'),
+      ));
+      final subscription = container.listen(provider, (_, _) {});
+      addTearDown(subscription.close);
+      await expectLater(
+        container.read(provider.future),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            'Selection is pending',
+          ),
+        ),
+      );
+      expect(adapter.requests.single.path, '/rewards/me/benefits');
+      expect(adapter.requests.single.data['expectedRevision'], 3);
+    },
+  );
+
   group('rewardsSnapshotProvider', () {
     test('parses the authenticated rewards snapshot', () async {
       final adapter = _Adapter((_) async => _jsonResponse(_snapshotPayload()));

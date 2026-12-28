@@ -514,6 +514,77 @@ void main() {
   }
 
   testWidgets(
+    'failure on the initial history load can recover and leave without a draft',
+    (tester) async {
+      final client = _FakeSupportFeedbackClient('Reader')..failNextList = true;
+      await open(tester, client);
+      expect(find.text('No requests in this history yet.'), findsNothing);
+      await tester.tap(find.text('Retry history'));
+      await tester.pumpAndSettle();
+      expect(find.text('Reader problem'), findsOneWidget);
+      expect(client.listedKinds, ['problem', 'problem']);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Leave support?'), findsNothing);
+      expect(find.text('Open support'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'reply limits protect the draft and prevent sending oversized messages',
+    (tester) async {
+      final client = _FakeSupportFeedbackClient('Reader', approvedLimits: true);
+      await open(tester, client);
+      await tester.tap(find.text('Reader problem'));
+      await tester.pumpAndSettle();
+      final draft = 'a' * 2001;
+      await tester.enterText(find.byType(TextField).last, draft);
+      await tester.tap(find.text('Send reply'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Shorten your reply to the limit shown.'),
+        findsOneWidget,
+      );
+      expect(client.replies, isEmpty);
+      expect(
+        tester.widget<TextField>(find.byType(TextField).last).controller!.text,
+        draft,
+      );
+    },
+  );
+
+  testWidgets(
+    'stopping a reply after changing requests protects the current draft',
+    (tester) async {
+      final client = _TwoRequestReplyClient();
+      await _startDeferredReplyAndSwitchToSecond(tester, client);
+      await tester.scrollUntilVisible(
+        find.text('Reply privately'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.enterText(
+        find.byType(TextField).last,
+        'For the second request',
+      );
+      client.cancelPending();
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(find.byType(TextField).last).controller!.text,
+        'For the second request',
+      );
+      await tester.scrollUntilVisible(
+        find.text(
+          'Sending stopped for a reply to another request. Check its history before trying again.',
+        ),
+        -250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(client.replyRequestIds, [_requestId]);
+    },
+  );
+
+  testWidgets(
     'pagination retries preserve rows, cursors and private message order',
     (tester) async {
       final client = _PagedHistory();

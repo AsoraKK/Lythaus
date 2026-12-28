@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:lythaus/design_system/components/lyth_icon.dart';
 import 'package:lythaus/design_system/components/lyth_icon_button.dart';
 import 'package:lythaus/design_system/components/lyth_slider.dart';
 import 'package:lythaus/design_system/index.dart';
@@ -15,6 +16,40 @@ void main() {
   }
 
   for (final themeMode in [ThemeMode.light, ThemeMode.dark]) {
+    testWidgets('semantic icons use the active $themeMode palette and size', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: LythausTheme.light(),
+          darkTheme: LythausTheme.dark(),
+          themeMode: themeMode,
+          home: const Scaffold(
+            body: Row(
+              children: [
+                LythIcon.primary(Icons.person, size: LythIconSize.small),
+                LythIcon.error(Icons.error),
+                LythIcon.muted(Icons.settings, size: LythIconSize.large),
+                LythIcon(
+                  Icons.link,
+                  color: Colors.amber,
+                  size: LythIconSize.xlarge,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      final scheme = Theme.of(tester.element(find.byType(Row))).colorScheme;
+      final icons = tester.widgetList<Icon>(find.byType(Icon));
+      expect(icons.map((i) => i.size), [16, 24, 32, 48]);
+      expect(icons.map((i) => i.color), [
+        scheme.primary,
+        scheme.error,
+        scheme.onSurface,
+        Colors.amber,
+      ]);
+    });
     for (final variant in ['plain', 'outlined', 'filled']) {
       testWidgets('$themeMode $variant icon keyboard focus has contrast', (
         tester,
