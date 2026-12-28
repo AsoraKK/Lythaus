@@ -22,7 +22,6 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
-      issues: write
       pull-requests: read
     env:
       GH_TOKEN: ${{ github.token }}
@@ -152,7 +151,7 @@ jobs:
             '{before:$before[0],remaining:$remaining[0],deletedTsv:$deleted,safeDeleteCandidatesTsv:$candidates}' \
             > "$report_dir/final-report.json"
 
-      - name: Persist branch-disposition evidence as a GitHub issue
+      - name: Summarize branch inventory in GitHub Actions
         shell: bash
         run: |
           set -euo pipefail
@@ -166,29 +165,22 @@ jobs:
           deleted="$(awk 'NF{n++} END{print n+0}' "$report_dir/deleted.tsv")"
 
           {
-            echo 'Controlled Lythaus branch-disposition evidence.'
+            echo '## Branch inventory'
             echo
-            echo "Main SHA: $(jq -r '.before.mainSha' "$report_dir/final-report.json")"
-            echo "Branches inventoried: ${total}"
-            echo "Active PR branches preserved: ${active}"
-            echo "Objectively safe deletion candidates: ${safe}"
-            echo "Branches deleted this run: ${deleted}"
-            echo "Patch-equivalent branches requiring review: ${patch_review}"
-            echo "Branches with unique work requiring review: ${unique_review}"
-            echo "Branches remaining after run: ${remaining}"
+            printf 'Compared against `main` at `%s`.\n\n' "$(jq -r '.before.mainSha' "$report_dir/final-report.json")"
+            echo '| Branches | Count |'
+            echo '| --- | ---: |'
+            echo "| Inventoried | $total |"
+            echo "| Preserved for open pull requests | $active |"
+            echo "| Eligible for separate deletion review | $safe |"
+            echo "| Equivalent patches requiring review | $patch_review |"
+            echo "| Potentially unique work requiring review | $unique_review |"
+            echo "| Deleted during this run | $deleted |"
+            echo "| Remaining | $remaining |"
             echo
-            echo 'Deleted branch refs and recovery SHAs:'
-            echo '```text'
-            cat "$report_dir/deleted.tsv"
-            echo '```'
-            echo
-            echo 'Full machine-readable evidence is attached to the corresponding Actions run artifact.'
-          } > "$report_dir/issue.md"
-
-          gh issue create \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "Controlled branch disposition ${GITHUB_SHA:0:12}" \
-            --body-file "$report_dir/issue.md"
+            printf 'See the `branch-disposition-%s` artifact on this run for the full report.\n' "$GITHUB_SHA"
+          } > "$report_dir/summary.md"
+          cat "$report_dir/summary.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload branch-disposition evidence
         if: always()
