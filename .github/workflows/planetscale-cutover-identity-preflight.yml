@@ -71,7 +71,7 @@ jobs:
           test "$(git rev-parse FETCH_HEAD)" = "$RELEASE_SHA"
           test -z "$MIGRATION_PROBE_APPROVAL_JSON"
           test "${ADMIN_REBIND_CONNECTION:-existing}" = existing
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '22'
       - name: Install locked dependencies without protected inputs
@@ -141,7 +141,7 @@ jobs:
           else
             test -z "$MIGRATION_PROBE_APPROVAL_JSON"
           fi
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '22'
       - name: Install locked dependencies without protected inputs
@@ -224,7 +224,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
           git fetch --no-tags --depth=1 origin main
           test "$(git rev-parse FETCH_HEAD)" = "$RELEASE_SHA"
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '22'
       - name: Validate comparison without protected inputs
@@ -295,7 +295,7 @@ jobs:
           [[ "$RELEASE_SHA" == "$(git rev-parse HEAD)" ]]
           [[ "$RELEASE_SHA" == "$(git rev-parse origin/main)" ]]
 
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 22
           cache: npm
@@ -380,7 +380,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
           git fetch --no-tags --depth=1 origin main
           test "$(git rev-parse FETCH_HEAD)" = "$RELEASE_SHA"
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '22'
           cache: npm
