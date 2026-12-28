@@ -17,8 +17,12 @@ const developingStoriesEnabled = bool.fromEnvironment('LYTHAUS_DEVELOPING');
 
 enum DiscoveryMode { balanced, strict, newest }
 
+final _whitespace = RegExp(r'\s+');
+
 String normalTerm(String s) =>
-    s.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    s.trim().toLowerCase().replaceAll(_whitespace, ' ');
+
+String _withoutAt(String s) => s.startsWith('@') ? s.substring(1) : s;
 
 class DiscoverySettings {
   const DiscoverySettings({
@@ -93,26 +97,28 @@ class DiscoverySettings {
   );
 
   String? match(FeedItem item) {
-    final text = _text(item);
-    for (final t in [...favourites, ...interests]) {
+    if (favourites.isEmpty && interests.isEmpty) return null;
+    return _matchText(_text(item));
+  }
+
+  String? _matchText(String text) {
+    for (final t in favourites) {
+      if (text.contains(t)) return t;
+    }
+    for (final t in interests) {
       if (text.contains(t)) return t;
     }
     return null;
   }
 
-  bool allows(FeedItem item) {
+  bool _allowsMetadata(FeedItem item, Set<String> hidden) {
     final data = item.discovery;
-    final author = normalTerm(item.author).replaceFirst(RegExp('^@'), '');
-    if (hiddenAuthors.any(
-      (e) => [
-        author,
-        item.authorId,
-        data?.handle?.toLowerCase(),
-      ].contains(e.replaceFirst(RegExp('^@'), '')),
-    )) {
+    if (hidden.isNotEmpty &&
+        (hidden.contains(item.authorId) ||
+            hidden.contains(data?.handle?.toLowerCase()) ||
+            hidden.contains(_withoutAt(normalTerm(item.author))))) {
       return false;
     }
-    if (excluded.any(_text(item).contains)) return false;
     if (formats.isNotEmpty &&
         !formats.contains(data?.format ?? item.contentType.name)) {
       return false;
@@ -124,31 +130,50 @@ class DiscoverySettings {
     if (regions.isNotEmpty && !regions.contains(data?.region?.toLowerCase())) {
       return false;
     }
-    return mode != DiscoveryMode.strict || match(item) != null;
+    return true;
   }
 
   // Stable partitions keep the relative order of works selected by the server.
   List<FeedItem> select(List<FeedItem> posts, {bool preview = false}) {
-    final eligible = posts.where(allows).toList();
+    if (!filtered &&
+        mode == DiscoveryMode.balanced &&
+        (interests.isEmpty ||
+            (!preview &&
+                posts.any((item) => item.discovery?.receipt != null)))) {
+      return List.of(posts);
+    }
+    if (mode == DiscoveryMode.strict &&
+        interests.isEmpty &&
+        favourites.isEmpty) {
+      return [];
+    }
+    final hidden = hiddenAuthors.map(_withoutAt).toSet();
+    final eligible = <FeedItem>[];
+    final preferred = <FeedItem>[];
+    final related = <FeedItem>[];
+    final other = <FeedItem>[];
+    var prioritise = mode != DiscoveryMode.newest && interests.isNotEmpty;
+    for (final item in posts) {
+      if (!_allowsMetadata(item, hidden)) continue;
+      late final text = _text(item);
+      if (excluded.isNotEmpty && excluded.any(text.contains)) continue;
+      late final term = _matchText(text);
+      if (mode == DiscoveryMode.strict && term == null) continue;
+      eligible.add(item);
+      if (!preview && item.discovery?.receipt != null) prioritise = false;
+      if (!prioritise) continue;
+      if (term == null) {
+        other.add(item);
+      } else if (favourites.contains(term)) {
+        preferred.add(item);
+      } else {
+        related.add(item);
+      }
+    }
     if (mode == DiscoveryMode.newest) {
       eligible.sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
-      return eligible;
     }
-    if (interests.isEmpty ||
-        (!preview && eligible.any((i) => i.discovery?.receipt != null))) {
-      return eligible;
-    }
-    final buckets = [<FeedItem>[], <FeedItem>[], <FeedItem>[]];
-    for (final item in eligible) {
-      final m = match(item);
-      buckets[m == null
-              ? 2
-              : favourites.contains(m)
-              ? 0
-              : 1]
-          .add(item);
-    }
-    return buckets.expand((b) => b).toList();
+    return prioritise ? [...preferred, ...related, ...other] : eligible;
   }
 }
 
