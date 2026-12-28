@@ -109,6 +109,139 @@ Map<String, dynamic> _activity({
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  testWidgets(
+    'retry reloads the server snapshot and pull-to-refresh asks again',
+    (tester) async {
+      var requests = 0;
+      final adapter = _ScenarioAdapter((r) {
+        if (r.path != '/api/reputation/me') {
+          return _jsonResponse({'items': <Object?>[]});
+        }
+        if (++requests == 1) return ResponseBody.fromString('offline', 503);
+        return _jsonResponse({
+          'level': 4,
+          'levelName': 'Observed',
+          'reputationLevel': 4,
+          'reputationStatus': 'active',
+          'reputationBand': 'established',
+          'policyVersion': 'v2',
+          'pillars': _reputation.pillars,
+          'userId': 'a',
+          'promotionBlockers': <String>[],
+          'evaluatedAt': '2026-01-01T00:00:00Z',
+        });
+      });
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            jwtProvider.overrideWith((ref) async => 'test-only'),
+            secureDioProvider.overrideWithValue(_dioWith(adapter)),
+          ],
+          child: const MaterialApp(home: ReputationLedgerScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Could not load reputation status.'), findsOneWidget);
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Observed'), findsOneWidget);
+      await tester.drag(find.byType(ListView).first, const Offset(0, 450));
+      await tester.pumpAndSettle();
+      expect(requests, 3);
+    },
+  );
+  testWidgets(
+    'activity recovers first and later pages without losing or duplicating rows',
+    (tester) async {
+      var first = 0, more = 0;
+      final adapter = _ScenarioAdapter((r) {
+        if (r.queryParameters['category'] == 'content') {
+          return _jsonResponse({'items': <Object?>[]});
+        }
+        if (r.queryParameters['cursor'] == 'next') {
+          if (++more == 1) return ResponseBody.fromString('offline', 503);
+          return _jsonResponse({
+            'items': [
+              _activity(id: 'newest', title: 'First'),
+              _activity(id: 'second', title: 'Second'),
+            ],
+          });
+        }
+        if (++first == 1) return ResponseBody.fromString('offline', 503);
+        return _jsonResponse({
+          'items': [_activity(id: 'newest', title: 'First')],
+          'nextCursor': 'next',
+        });
+      });
+      await tester.pumpWidget(_hostedScreen(dio: _dioWith(adapter)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Account activity'));
+      await tester.pumpAndSettle();
+      expect(find.text('Could not load account activity.'), findsOneWidget);
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Load older activity'));
+      await tester.pumpAndSettle();
+      expect(find.text('First'), findsOneWidget);
+      await tester.tap(find.text('Retry loading more'));
+      await tester.pumpAndSettle();
+      expect(find.text('First'), findsOneWidget);
+      expect(find.text('Second'), findsOneWidget);
+      expect(more, 2);
+      await tester.drag(find.byType(ListView).last, const Offset(0, 450));
+      await tester.pumpAndSettle();
+      expect(find.text('Second'), findsNothing);
+      await tester.tap(find.text('Content'));
+      await tester.pumpAndSettle();
+      expect(find.text('No content activity yet.'), findsOneWidget);
+    },
+  );
+  for (final entry in {
+    'privacy': 'Lythaus Privacy Policy',
+    'rewards': 'Lythaus Terms of Service',
+    'appeals': 'Lythaus Community Guidelines',
+    'social': null,
+    'account': null,
+    'content': null,
+    'reputation': null,
+  }.entries) {
+    testWidgets(
+      'activity details expose only the applicable policy for ${entry.key}',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(850, 1600));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        final adapter = _ScenarioAdapter(
+          (_) => _jsonResponse({
+            'items': [
+              _activity(
+                id: 'event',
+                title: 'Private event',
+                category: entry.key,
+              ),
+            ],
+          }),
+        );
+        await tester.pumpWidget(_hostedScreen(dio: _dioWith(adapter)));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Account activity'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Private event'));
+        await tester.pumpAndSettle();
+        expect(find.text('Policy version'), findsOneWidget);
+        for (final title in [
+          'Lythaus Privacy Policy',
+          'Lythaus Terms of Service',
+          'Lythaus Community Guidelines',
+        ]) {
+          expect(
+            find.text(title),
+            title == entry.value ? findsOneWidget : findsNothing,
+          );
+        }
+      },
+    );
+  }
+
   testWidgets('renders only server-issued reputation values', (tester) async {
     final adapter = _ScenarioAdapter(
       (_) => _jsonResponse({'items': <Map<String, dynamic>>[]}),

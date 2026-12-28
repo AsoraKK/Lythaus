@@ -145,6 +145,199 @@ Widget _app(
 
 void main() {
   setUpAll(() => registerFallbackValue(Options()));
+  testWidgets(
+    'after switching accounts, recovery accepts only the same emotion',
+    (tester) async {
+      final auth = FeedTestAuth(feedTestUser('alice'));
+      final service = _FeedbackService()..failAfterCommit = true;
+      await tester.pumpWidget(_app(service, auth));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('React to content'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('😠 0'));
+      await tester.pumpAndSettle();
+      expect(find.text('Retry saved change'), findsOneWidget);
+      auth.setUser(feedTestUser('bob'));
+      await tester.pumpAndSettle();
+      expect(find.text('Retry saved change'), findsNothing);
+      auth.setUser(feedTestUser('alice'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Select the previous emotion choice'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Remove previous choice'));
+      await tester.pumpAndSettle();
+      expect(service.keys, hasLength(1));
+      await tester.tap(find.text('Angry'));
+      await tester.pumpAndSettle();
+      expect(service.keys, hasLength(2));
+      expect(service.keys.first, service.keys.last);
+      expect(find.textContaining('previous emotion choice'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'server feedback distinguishes a failed read from an unconfirmed vote',
+    (tester) async {
+      final dio = Dio();
+      final requests = <RequestOptions>[];
+      var readError = true;
+      var confirmed = false;
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (request, handler) {
+            requests.add(request);
+            final read = request.method == 'GET';
+            if (read && readError) {
+              handler.reject(
+                DioException(
+                  requestOptions: request,
+                  type: DioExceptionType.receiveTimeout,
+                ),
+              );
+              return;
+            }
+            final response = <String, dynamic>{
+              'target': {'type': 'comment', 'id': 'COMMENT/1'},
+              if (read) ...{
+                'quality': {
+                  'counts': {'like': 1, 'dislike': 0},
+                  'myValue': 'like',
+                },
+                'emotion': {
+                  'counts': {for (final e in ContentEmotion.values) e.name: 0},
+                  'myValue': null,
+                },
+              } else ...{
+                'value': 'dislike',
+                'channel': confirmed ? 'quality' : 'emotion',
+                'changed': true,
+              },
+            };
+            if (!read && confirmed) readError = true;
+            handler.resolve(
+              Response<Map<String, dynamic>>(
+                requestOptions: request,
+                statusCode: 200,
+                data: response,
+              ),
+            );
+          },
+        ),
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authStateProvider.overrideWith(
+              (_) => FeedTestAuth(feedTestUser('reader')),
+            ),
+            jwtProvider.overrideWith((_) async => 'synthetic'),
+            secureDioProvider.overrideWithValue(dio),
+            contentRecoveryStorageProvider.overrideWithValue(
+              MemoryContentRecoveryStorage(),
+            ),
+            contributionFeedbackCandidateProvider.overrideWithValue(true),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: ContributionFeedbackControls(
+                  target: FeedbackTarget(
+                    FeedbackTargetType.comment,
+                    'comment/1',
+                  ),
+                  authorId: 'writer',
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Feedback state is unavailable'),
+        findsOneWidget,
+      );
+      readError = false;
+      await tester.tap(find.text('Check current state'));
+      await tester.pumpAndSettle();
+      expect(find.text('Like 1'), findsOneWidget);
+      expect(requests.last.path, '/feedback/comment/comment%2F1');
+      await tester.tap(find.text('Dislike 0'));
+      await tester.pumpAndSettle();
+      expect(find.text('Retry saved change'), findsOneWidget);
+      final mutation = requests.last;
+      expect(mutation.path, '/feedback/comment/comment%2F1/quality');
+      expect(mutation.headers['Authorization'], 'Bearer synthetic');
+      expect(mutation.data, {'value': 'dislike'});
+      confirmed = true;
+      await tester.tap(find.text('Retry saved change'));
+      await tester.pumpAndSettle();
+      expect(
+        requests
+            .where((r) => r.method == 'PUT')
+            .last
+            .headers['Idempotency-Key'],
+        mutation.headers['Idempotency-Key'],
+      );
+      expect(find.textContaining('Feedback was saved'), findsOneWidget);
+      expect(find.text('Retry saved change'), findsNothing);
+    },
+  );
+
+  test(
+    'feedback rejects missing and unexpected emotion counts and unknown choices',
+    () {
+      const target = FeedbackTarget(FeedbackTargetType.comment, 'x');
+      final json = <String, dynamic>{
+        'target': {'type': 'comment', 'id': 'x'},
+        'quality': {
+          'counts': {'like': 2, 'dislike': 1},
+          'myValue': null,
+        },
+        'emotion': {
+          'counts': {for (final e in ContentEmotion.values) e.name: 2},
+          'myValue': 'angry',
+        },
+      };
+      final summary = ContributionFeedbackSummary.fromJson(json, target);
+      expect(summary.myEmotion, ContentEmotion.angry);
+      expect(summary.emotionCounts[ContentEmotion.angry], 2);
+      (json['emotion'] as Map)['myValue'] = 'unknown';
+      expect(
+        () => ContributionFeedbackSummary.fromJson(json, target),
+        throwsFormatException,
+      );
+      (json['emotion'] as Map).remove('counts');
+      expect(
+        () => ContributionFeedbackSummary.fromJson(json, target),
+        throwsFormatException,
+      );
+    },
+  );
+
+  testWidgets(
+    'a guest can learn about quality and inspect totals without writing',
+    (tester) async {
+      final service = _FeedbackService();
+      await tester.pumpWidget(
+        _app(
+          service,
+          FeedTestAuth(null),
+          extra: [guestModeProvider.overrideWith((_) => true)],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Sign in to rate or react.'), findsOneWidget);
+      await tester.tap(find.byTooltip('About quality feedback'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('whether you agree'), findsOneWidget);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      expect(service.keys, isEmpty);
+    },
+  );
   test('parser rejects missing or mismatched server state', () {
     const target = FeedbackTarget(FeedbackTargetType.post, 'post-a');
     expect(

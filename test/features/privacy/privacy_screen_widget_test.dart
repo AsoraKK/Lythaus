@@ -12,11 +12,133 @@ import 'package:lythaus/design_system/components/lyth_button.dart';
 import 'package:lythaus/design_system/components/lyth_text_field.dart';
 import 'test_doubles.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
+import 'package:lythaus/ui/components/sign_in_required.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('PrivacySettingsScreen', () {
+    testWidgets(
+      'guest privacy requests require sign-in and preserve the supplied route',
+      (tester) async {
+        final router = GoRouter(
+          initialLocation: '/settings/privacy?from=profile',
+          routes: [
+            GoRoute(
+              path: '/settings/privacy',
+              builder: (_, __) => const PrivacySettingsScreen(),
+            ),
+          ],
+        );
+        addTearDown(router.dispose);
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              currentUserProvider.overrideWithValue(null),
+              guestModeProvider.overrideWith((_) => true),
+            ],
+            child: MaterialApp.router(routerConfig: router),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<SignInRequired>(find.byType(SignInRequired)).returnTo,
+          '/settings/privacy?from=profile',
+        );
+        expect(find.text('Request export'), findsNothing);
+      },
+    );
+    testWidgets('privacy refresh and request each read the owner snapshot', (
+      tester,
+    ) async {
+      final harness = _buildHarness(
+        state: const PrivacyState(exportStatus: ExportStatus.idle),
+      );
+      await tester.pumpWidget(harness.widget);
+      await tester.pumpAndSettle();
+      final scope = ProviderScope.containerOf(
+        tester.element(find.byType(PrivacySettingsScreen)),
+      );
+      final repository =
+          scope.read(privacyRepositoryProvider) as _TestRepository;
+      final before = repository.statusReads;
+      await tester.tap(find.text('Refresh status').first);
+      await tester.pumpAndSettle();
+      expect(repository.statusReads, greaterThan(before));
+      await tester.tap(find.text('Request export'));
+      await tester.pumpAndSettle();
+      expect(repository.requests, 1);
+    });
+    testWidgets(
+      'privacy download errors preserve the completed export for another attempt',
+      (tester) async {
+        const path = MethodChannel('plugins.flutter.io/path_provider');
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          path,
+          (_) async => throw PlatformException(code: 'unavailable'),
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            path,
+            null,
+          ),
+        );
+        final harness = _buildHarness(
+          state: PrivacyState(
+            exportStatus: ExportStatus.completed,
+            requestId: 'request/123',
+            completedAt: DateTime.utc(2024, 1, 1),
+          ),
+        );
+        await tester.pumpWidget(harness.widget);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Completed:'), findsOneWidget);
+        await tester.tap(find.text('Download export'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('The export could not be saved. Please try again.'),
+          findsOneWidget,
+        );
+        expect(find.text('Download export'), findsOneWidget);
+      },
+    );
+    testWidgets(
+      'privacy deletion requires a fresh confirmation after cancellation',
+      (tester) async {
+        final harness = _buildHarness(state: const PrivacyState());
+        await tester.binding.setSurfaceSize(const Size(800, 1600));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        await tester.pumpWidget(harness.widget);
+        await tester.pumpAndSettle();
+        final scope = ProviderScope.containerOf(
+          tester.element(find.byType(PrivacySettingsScreen)),
+        );
+        await tester.tap(find.text('Request account deletion'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(
+          scope.read(privacyControllerProvider).deleteStatus,
+          DeleteStatus.idle,
+        );
+        await tester.tap(find.text('Request account deletion'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(LythTextField), 'DELETE');
+        await tester.pump();
+        await tester.tap(find.text('Delete'));
+        await tester.pumpAndSettle();
+        expect(
+          scope.read(privacyControllerProvider).deleteRequestId,
+          'delete-1',
+        );
+        expect(
+          find.textContaining('Deletion request submitted.'),
+          findsOneWidget,
+        );
+      },
+    );
     testWidgets('disables export button during cooldown', (tester) async {
       final harness = _buildHarness(
         state: PrivacyState(
@@ -257,17 +379,23 @@ class _TestRepository extends PrivacyRepository {
       );
 
   final ExportSnapshot snapshot;
+  int statusReads = 0;
+  int requests = 0;
 
   @override
   Future<ExportSnapshot> loadPersistedSnapshot() async => snapshot;
 
   @override
-  Future<ExportSnapshot> fetchRemoteStatus({required String authToken}) async =>
-      snapshot;
+  Future<ExportSnapshot> fetchRemoteStatus({required String authToken}) async {
+    statusReads++;
+    return snapshot;
+  }
 
   @override
-  Future<ExportSnapshot> requestExport({required String authToken}) async =>
-      snapshot;
+  Future<ExportSnapshot> requestExport({required String authToken}) async {
+    requests++;
+    return snapshot;
+  }
 
   @override
   Future<ExportStatusDTO> deleteAccount({required String authToken}) async =>

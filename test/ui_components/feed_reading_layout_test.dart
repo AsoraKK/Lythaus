@@ -100,6 +100,52 @@ Future<void> _render(
 }
 
 void main() {
+  testWidgets('the full timeline separates a restriction from an open appeal', (
+    tester,
+  ) async {
+    var taps = 0;
+    await _render(
+      tester,
+      theme: LythausTheme.light(),
+      body: TrustStripRow(
+        summary: const FeedTrustSummary(
+          trustStatus: 'pending_review',
+          timeline: FeedTrustTimeline(moderation: 'actioned', appeal: 'open'),
+          hasAppeal: true,
+        ),
+        onTap: () => taps++,
+      ),
+    );
+    expect(find.text('Moderation: actioned'), findsOneWidget);
+    expect(find.text('pending review'), findsOneWidget);
+    await tester.tap(find.text('Appeal: open'));
+    expect(taps, 1);
+  });
+  testWidgets(
+    'compact disclosure retains its leading content and keyboard target',
+    (tester) async {
+      await _render(
+        tester,
+        theme: LythausTheme.light(),
+        body: TrustStripRow(
+          compact: true,
+          leading: const Text('Author'),
+          summary: const FeedTrustSummary(),
+          onTap: () {},
+        ),
+      );
+      final details = find.text('Trust details');
+      expect(
+        tester.getCenter(find.text('Author')).dx,
+        lessThan(tester.getCenter(details).dx),
+      );
+      await tester.tap(details);
+      await tester.pumpAndSettle();
+      expect(find.text('Author'), findsOneWidget);
+      expect(find.byIcon(Icons.expand_less), findsOneWidget);
+    },
+  );
+
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
     final fonts = FontLoader('Manrope');

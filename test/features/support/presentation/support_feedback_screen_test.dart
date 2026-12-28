@@ -431,7 +431,189 @@ class _RacingDetailClient extends _FakeSupportFeedbackClient {
   }
 }
 
+class _PagedHistory extends _FakeSupportFeedbackClient {
+  _PagedHistory() : super('Reader');
+  final cursors = <String?>[];
+  final before = <int?>[];
+  @override
+  Future<Map<String, dynamic>> list({
+    required String kind,
+    required int limit,
+    String? cursor,
+  }) async {
+    cursors.add(cursor);
+    final page = await super.list(kind: kind, limit: limit, cursor: cursor);
+    if (cursor == null) return {...page, 'nextCursor': 'second'};
+    if (cursors.length == 2) throw const SupportFeedbackCancelled();
+    return {
+      ...page,
+      'items': [_request(kind, id: _secondRequestId, title: 'Earlier report')],
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>> detail({
+    required String kind,
+    required String requestId,
+    int? messageBefore,
+  }) async {
+    before.add(messageBefore);
+    if (before.length == 1 || before.length == 4) {
+      throw const SupportFeedbackCancelled();
+    }
+    if (before.length == 2 || before.length == 5) {
+      throw const SupportFeedbackApiException(503, 'support_unavailable');
+    }
+    return {
+      'request': _request(kind, revision: 4),
+      'messages': [
+        for (final revision in messageBefore == null ? [4, 3] : [2, 1])
+          {
+            'id': 'message-$revision',
+            'from': 'owner',
+            'text': 'Private response $revision',
+            'revision': revision,
+          },
+      ],
+      'nextMessageCursor': messageBefore == null ? 3 : null,
+    };
+  }
+}
+
 void main() {
+  Future<void> open(
+    WidgetTester tester,
+    _FakeSupportFeedbackClient client, {
+    String kind = 'problem',
+  }) async {
+    tester.view.physicalSize = const Size(860, 2500);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [supportFeedbackClientProvider.overrideWithValue(client)],
+        child: MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => SupportFeedbackScreen(initialKind: kind),
+                  ),
+                ),
+                child: const Text('Open support'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open support'));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'pagination retries preserve rows, cursors and private message order',
+    (tester) async {
+      final client = _PagedHistory();
+      await open(tester, client);
+      Future<void> tap(String label) async {
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+      }
+
+      await tap('Load more history');
+      expect(find.text('Reader problem'), findsOneWidget);
+      await tap('Retry loading history');
+      expect(client.cursors, [null, 'second', 'second']);
+      expect(find.text('Earlier report'), findsOneWidget);
+      await tap('Reader problem');
+      await tap('Retry request details');
+      await tap('Retry request details');
+      await tap('Load older messages');
+      await tap('Retry older messages');
+      expect(find.text('Private response 3'), findsOneWidget);
+      await tap('Retry older messages');
+      expect(client.before, [null, null, null, 3, 3, 3]);
+      expect(find.text('Load older messages'), findsNothing);
+      for (var i = 1; i < 4; i++) {
+        expect(
+          tester.getTopLeft(find.text('Private response $i')).dy,
+          lessThan(
+            tester.getTopLeft(find.text('Private response ${i + 1}')).dy,
+          ),
+        );
+      }
+      await tap('Send reply');
+      expect(find.text('Write a reply before sending.'), findsOneWidget);
+      await tester.enterText(
+        find.byType(TextField).last,
+        'Please keep this reply.',
+      );
+      await tap('Earlier report');
+      await tap('Keep reply draft');
+      expect(find.text('Please keep this reply.'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tap('Leave');
+      expect(find.text('Open support'), findsOneWidget);
+    },
+  );
+  testWidgets(
+    'a cancelled suggestion stays editable and never claims success',
+    (tester) async {
+      final client = _FakeSupportFeedbackClient(
+        'Reader',
+        deferNextSubmit: true,
+      );
+      await open(tester, client, kind: 'suggestion');
+      await tester.tap(find.text('Send suggestion'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Complete the required fields before sending.'),
+        findsOneWidget,
+      );
+      for (final (i, value) in [
+        'Easier reading',
+        'Wider margins',
+        'Readers on tablets',
+      ].indexed) {
+        await tester.enterText(find.byType(TextField).at(i), value);
+      }
+      await tester.tap(find.text('Send suggestion'));
+      await tester.pump();
+      expect(client.submissions.single['benefit'], 'Readers on tablets');
+      client.cancelPending();
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Sending stopped. Check your history before trying again.'),
+        findsOneWidget,
+      );
+      expect(find.text('Wider margins'), findsOneWidget);
+    },
+  );
+  testWidgets('cancelled replies can be retried without losing a draft', (
+    tester,
+  ) async {
+    final client = _FakeSupportFeedbackClient('Reader')..deferNextReply = true;
+    await open(tester, client);
+    await tester.tap(find.text('Reader problem'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'New detail');
+    await tester.tap(find.text('Send reply'));
+    await tester.pump();
+    client.cancelPending();
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Sending stopped. Check this history before trying again.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Send reply'));
+    await tester.pumpAndSettle();
+    expect(client.replies, ['New detail', 'New detail']);
+    expect(client.replyKeys.toSet(), hasLength(1));
+  });
   testWidgets(
     'approved Unicode title limits reject oversize text before invoking the API and respect configured pages',
     (tester) async {

@@ -257,10 +257,46 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Type in content ID field
     await tester.enterText(find.widgetWithText(TextField, 'Content ID'), 'c-1');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'User ID'),
+      ' reader ',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Moderator ID'),
+      ' reviewer ',
+    );
+    await tester.tap(
+      find.byType(DropdownButtonFormField<ModerationAuditActionFilter>),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('appeal').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Any date range'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DateRangePickerDialog), findsOneWidget);
+    final start = DateTime.now().subtract(const Duration(days: 3));
+    final end = start.add(const Duration(days: 1));
+    Navigator.of(
+      tester.element(find.byType(DateRangePickerDialog)),
+    ).pop(DateTimeRange(start: start, end: end));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Search'));
     await tester.pumpAndSettle();
+    final filters =
+        verify(
+              () => repo.searchAudit(
+                filters: captureAny(named: 'filters'),
+                token: 'tok',
+              ),
+            ).captured.last
+            as ModerationAuditSearchFilters;
+    expect(filters.contentId, 'c-1');
+    expect(filters.userId, 'reader');
+    expect(filters.moderatorId, 'reviewer');
+    expect(filters.action, ModerationAuditActionFilter.appeal);
+    expect(filters.from, start);
+    expect(filters.to, end);
   });
 
   testWidgets('reset button clears fields', (tester) async {

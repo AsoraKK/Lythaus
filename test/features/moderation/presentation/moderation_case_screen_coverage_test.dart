@@ -195,6 +195,48 @@ void main() {
     expect(find.text('Uphold: 3'), findsOneWidget);
   });
 
+  testWidgets(
+    'a rejected decision keeps the case visible with the server feedback',
+    (tester) async {
+      final repo = _MockRepo();
+      when(
+        () => repo.fetchModerationCase(caseId: 'case-1', token: 'test-token'),
+      ).thenAnswer((_) async => _buildCase());
+      when(
+        () => repo.submitModerationDecision(
+          caseId: 'case-1',
+          token: 'test-token',
+          input: any(named: 'input'),
+        ),
+      ).thenThrow(const ModerationException('This case has changed.'));
+      tester.view.physicalSize = const Size(1200, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(buildWidget(repo));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(Radio<ModerationDecisionAction>).first);
+      await tester.enterText(
+        find.byType(TextFormField),
+        '  Reviewed original evidence.  ',
+      );
+      await tester.tap(find.text('Submit decision'));
+      await tester.pumpAndSettle();
+      expect(find.text('This case has changed.'), findsOneWidget);
+      expect(find.text('Sample content text'), findsOneWidget);
+      final input =
+          verify(
+                () => repo.submitModerationDecision(
+                  caseId: 'case-1',
+                  token: 'test-token',
+                  input: captureAny(named: 'input'),
+                ),
+              ).captured.single
+              as ModerationDecisionInput;
+      expect(input.rationale, 'Reviewed original evidence.');
+      expect(input.action, ModerationDecisionAction.allow);
+    },
+  );
+
   testWidgets('escalation dialog validates empty reason', (tester) async {
     final repo = _MockRepo();
     when(
@@ -216,6 +258,12 @@ void main() {
     await tester.ensureVisible(escalateBtn);
     await tester.tap(escalateBtn);
     await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Trust & Safety'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Policy QA').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Policy QA'), findsOneWidget);
 
     // Tap Escalate without entering reason
     await tester.tap(find.text('Escalate'));
