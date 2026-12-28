@@ -1,0 +1,10 @@
+# Wrangler compares the runtime header exactly. Inherit the root whitespace policy.
+lythaus-*/src/worker-configuration.d.ts text eol=lf
+
+# Homepage protection compares exact waitlist and feedback code, and hashes these assets.
+lythaus-public-api/src/index.ts text eol=lf
+marketing-site/public/site.webmanifest text eol=lf
+marketing-site/public/brand/lythaus-v1/lythaus-symbol-white.8e20f9650ccb.svg text eol=lf
+marketing-site/public/brand/lythaus-v1/lythaus-wordmark-black.e450176663e0.svg text eol=lf
+marketing-site/public/brand/lythaus-v1/lythaus-wordmark-white.5ba0451347e2.svg text eol=lf
+marketing-site/public/icons/lythaus-v1/favicon.116ff3e020c6.svg text eol=lf

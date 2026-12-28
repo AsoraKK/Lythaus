@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -21,6 +22,31 @@ const schemaVersionWorkflows = [
   '.github/workflows/native-worker-readiness-diagnostic.yml',
   '.github/workflows/native-workers-deploy.yml',
 ];
+
+test('native release and homepage protection inputs retain LF on CRLF checkouts', () => {
+  const inputs = [
+    '.github/workflows/production-release.yml',
+    '.github/workflows/native-workers-deploy.yml',
+    '.github/workflows/native-planetscale-ci.yml',
+    '.github/workflows/cloudflare-billing-diagnostic.yml',
+    '.github/workflows/product-privilege-grants.yml',
+    '.github/workflows/product-privilege-preflight.yml',
+    ...configs.map(config => config.replace('wrangler.jsonc', 'src/worker-configuration.d.ts')),
+    'apps/lythaus-public-api/src/index.ts',
+    'apps/marketing-site/public/site.webmanifest',
+    'apps/marketing-site/public/brand/lythaus-v1/lythaus-symbol-white.8e20f9650ccb.svg',
+    'apps/marketing-site/public/brand/lythaus-v1/lythaus-wordmark-black.e450176663e0.svg',
+    'apps/marketing-site/public/brand/lythaus-v1/lythaus-wordmark-white.5ba0451347e2.svg',
+    'apps/marketing-site/public/icons/lythaus-v1/favicon.116ff3e020c6.svg',
+  ];
+  for (const file of inputs) {
+    // Apply the real checkout filters to the index without rewriting the working tree.
+    const bytes = execFileSync('git', ['-c', 'core.autocrlf=true', 'cat-file', '--filters', ':' + file], {
+      cwd: root, maxBuffer: 4 * 1024 * 1024,
+    });
+    assert.ok(bytes.includes('\n') && !bytes.includes('\r'), `${file} must use LF on checkout`);
+  }
+});
 
 test('native readiness workflows require the exact manifest release schema version', () => {
   for (const relative of schemaVersionWorkflows) {
