@@ -129,8 +129,16 @@ test('the archived app-only lock changes only follow-redirects and the full-stac
 
   const current = readFileSync('package-lock.json', 'utf8');
   assert.deepEqual(JSON.parse(current).packages[path], entry);
-  const currentBlob = execFileSync('git', ['hash-object', '--stdin'], { input: current, encoding: 'utf8' }).trim();
+  // Pin the indexed blob even on Git checkouts that expand LF to CRLF. Verify
+  // the working copy separately so neither staged nor local edits are hidden.
+  const currentBlob = execFileSync('git', ['rev-parse', ':package-lock.json'], { encoding: 'utf8' }).trim();
   assert.equal(currentBlob, 'cf5e604ef2643190f0db52304bf5059027f5bcdd', 'exact reviewed full-stack lock');
+  const checkout = execFileSync('git', ['cat-file', '--filters', ':package-lock.json'], { encoding: 'utf8' });
+  assert.ok(current === checkout, 'working lock must match the exact Git checkout');
+  const canonical = execFileSync('git', ['hash-object', '--stdin'], {
+    input: current.replaceAll('\r\n', '\n'), encoding: 'utf8',
+  }).trim();
+  assert.equal(canonical, currentBlob, 'only Git checkout line endings may differ');
   const entries = structuredClone(REVIEWED_APP_INPUTS);
   entries['package-lock.json'][2] = currentBlob;
   assert.throws(() => assertReviewedEntries(entries), /reviewed app input changed: package-lock\.json/);

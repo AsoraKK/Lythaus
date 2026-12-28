@@ -1,6 +1,6 @@
 # Native checkout line endings
 
-[Issue #778](https://github.com/AsoraKK/Lythaus/issues/778) reported two failures during the WP004A baseline comparison. Both reproduced on Linux by changing only Git’s checkout line endings. This patch leaves the research branch, release workflows, validation logic and generated declarations unchanged.
+[Issue #778](https://github.com/AsoraKK/Lythaus/issues/778) reported two failures during the WP004A baseline comparison. Both reproduced on Linux by changing only Git’s checkout line endings. The checkout fix leaves the research branch, release workflows, Worker validators and generated declarations unchanged.
 
 ## Reproduction on 28 December 2026
 
@@ -40,6 +40,14 @@ On full clones, homepage protection passed all 62 tests, the isolated credential
 node --test apps/marketing-site/tests/homepage-protection.test.mjs scripts/tests/isolated-credential-switch-repair.test.mjs
 node --experimental-strip-types --test apps/marketing-site/tests/{brand-assets,homepage-waitlist,four-colour-contract,home-opening-raster,home-opening-state}.test.mjs
 ```
+
+## Additional check on the reviewed tooling lock
+
+The wider CI test selection exposed a separate CRLF failure in `scripts/tests/app-only-eligibility.test.mjs`. It computed a Git blob ID from the checkout bytes. On the same clean revision, the actual indexed lock ID was `cf5e604ef2643190f0db52304bf5059027f5bcdd` in both modes, while hashing the CRLF bytes produced `c1d4cb4267d74d7f097a08adb8f60f84ec886a68`.
+
+The test now verifies the original pinned index object, the exact bytes Git should check out and the hash after mapping CRLF to LF. It still requires the full-stack lock to fail the app-only eligibility check. No eligibility rule or lock pin changed.
+
+In disposable LF and CRLF clones, applying the actual PostgreSQL lock change from #1252 failed the working-copy check. Staging it failed the pinned index check. After restoring the original file, all 19 eligibility tests passed in both modes.
 
 ## Repeat locally
 
