@@ -201,6 +201,7 @@ try {
     await open(page,'Open comments','Synthetic owner comment');
     await enterText(page,page.getByRole('textbox',{name:/Write a reply/}),'Delayed single comment');
     await content(page,'My own words').click();
+    await until(()=>button(page,/Send reply/).isEnabled(),'Send reply did not enable');
     await button(page,/Send reply/).evaluate(node=>{node.click();node.click();});
     await until(()=>Promise.resolve(result.writes.length===1),'Comment request not sent');
     await button(page,'Back').click();
