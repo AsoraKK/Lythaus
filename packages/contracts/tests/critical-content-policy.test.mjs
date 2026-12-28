@@ -7,7 +7,7 @@ import {
   enforceContentDeclaration,
 } from '../src/content-policy.ts';
 
-test('public declaration policy normalizes graphemes and blocks generated content', () => {
+test('stored declaration checks keep legacy generated rows private and enforce the grapheme limit', () => {
   assert.equal(countUserPerceivedCharacters('  e\u0301  '), 1);
   assert.equal(countUserPerceivedCharacters('👩‍💻'), 1);
   assert.deepEqual(enforceContentDeclaration({ body: '  human post  ', declaredCreationMode: 'human' }), {
@@ -61,6 +61,7 @@ test('grapheme counting explicitly rejects an unsupported runtime without miscou
       assert.throws(() => countUserPerceivedCharacters(body), /grapheme_segmentation_unavailable/);
       for (const declaredCreationMode of ['human', 'ai_assisted', 'ai_generated']) {
         assert.throws(() => enforceContentDeclaration({ body, declaredCreationMode }), /grapheme_segmentation_unavailable/);
+        assert.throws(() => enforceContentDeclaration({ body, declaredCreationMode }, 'text_submission'), /grapheme_segmentation_unavailable/);
         assert.throws(() => enforceAdminAllowPublication({ body, declaredCreationMode }), /grapheme_segmentation_unavailable/);
       }
     }
@@ -75,6 +76,12 @@ for (const cluster of ['a', 'e\u0301', '👩‍💻', '🇿🇦', '👍🏽']) {
     const decision = enforceContentDeclaration({ body, declaredCreationMode: 'ai_assisted' });
     assert.equal(decision.body, cluster.repeat(249).normalize('NFC'));
     assert.equal(decision.characterCount, 249);
+    const generated = enforceContentDeclaration({ body, declaredCreationMode: 'ai_generated' }, 'text_submission');
+    assert.deepEqual(generated, decision);
+    assert.equal(enforceAdminAllowPublication(generated).declaredAuthorship, 'assisted');
+    assert.throws(() => enforceAdminAllowPublication({ ...generated, publicLabel: 'Human-authored' }), /admin_public_label_declaration_mismatch/);
+    assert.throws(() => enforceContentDeclaration({ body: cluster.repeat(250), declaredCreationMode: 'ai_generated' }, 'text_submission'),
+      /ai_generated_public_content_blocked/);
     assert.throws(() => enforceContentDeclaration({ body: cluster.repeat(250), declaredCreationMode: 'ai_assisted' }), /ai_assisted_character_limit_exceeded/);
     assert.equal(enforceContentDeclaration({ body: cluster.repeat(250), declaredCreationMode: 'human' }).characterCount, 250);
   });

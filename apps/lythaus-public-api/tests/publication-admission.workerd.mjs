@@ -74,7 +74,7 @@ async function create(owner, kind, input, key = uuidv7()) {
   assert.equal(kind === 'post' ? result.content : result.body, input.body.normalize('NFC').trim());
   const table = kind === 'post' ? 'posts' : 'comments';
   const stored = (await client.query(`SELECT body,declared_creation_mode,moderation_state FROM content.${table} WHERE id=$1`, [result.id])).rows[0];
-  assert.equal(stored.declared_creation_mode, input.declaredCreationMode);
+  assert.equal(stored.declared_creation_mode, input.declaredCreationMode === 'ai_generated' ? 'ai_assisted' : input.declaredCreationMode);
   assert.equal(stored.moderation_state, 'under_review');
   const publicPath = kind === 'post' ? `/api/posts/${result.id}` : `/api/posts/${parentPost.id}/comments?limit=100`;
   const pending = await call(null, 'GET', publicPath);
@@ -167,6 +167,19 @@ test('native admin limiter rejects a full owned window without publication effec
 });
 
 for (const kind of ['post', 'comment', 'reply']) {
+  test(`${kind} short generated text stays held under the neutral disclosure through revision and review`, async () => {
+    const owner = await actor();
+    const item = await create(owner, kind, { body: clusters.ZWJ.repeat(249), declaredCreationMode: 'ai_generated' });
+    const revised = await call(owner, 'PUT', itemPath(item), { body: 'Edited short text', declaredCreationMode: 'ai_generated' });
+    assert.equal(revised.status, 200, await revised.clone().text());
+    const result = await revised.json(), current = kind === 'post' ? result.post : result;
+    assert.equal(current.declaredCreationMode, 'ai_assisted');
+    assert.equal(current.moderationState, 'under_review');
+    const review = await reviewCase(item);
+    await rejected(() => admin(review, { publicLabel: 'Human-authored' }), 400, 'admin_public_label_declaration_mismatch');
+    await allow(review, 'AI-assisted');
+  });
+
   for (const [name, cluster] of Object.entries(clusters)) test(`${kind} create/revise/admin allow enforces 249/250 ${name} graphemes atomically`, async () => {
     const owner = await actor(), body = `  ${cluster.repeat(249)}  `;
     const item = await create(owner, kind, { body, declaredCreationMode: 'ai_assisted' });
@@ -190,16 +203,16 @@ for (const kind of ['post', 'comment', 'reply']) {
     await allow(await reviewCase(human), 'Human-authored');
   });
 
-  test(`${kind} rejects missing/invalid/generated declarations and preserves revision disclosure semantics`, async () => {
+  test(`${kind} rejects missing, invalid and over-limit declarations and preserves revision disclosures`, async () => {
     const owner = await actor();
     for (const declaredCreationMode of [undefined, null, '', 'model_output', 'ai_generated']) {
       const invalidOwner = await actor();
-      await rejected(() => call(invalidOwner, 'POST', createPath(kind), payload(kind, { body: 'Synthetic invalid disclosure', declaredCreationMode })),
+      await rejected(() => call(invalidOwner, 'POST', createPath(kind), payload(kind, { body: 'x'.repeat(250), declaredCreationMode })),
         400, declaredCreationMode === 'ai_generated' ? 'ai_generated_public_content_blocked' : 'invalid_post');
     }
     const item = await create(owner, kind, { body: 'Synthetic original assisted item', declaredCreationMode: 'ai_assisted' });
     for (const declaredCreationMode of [null, false, 1, {}, ['human'], '', 'model_output', 'ai_generated']) {
-      await rejected(() => call(owner, 'PUT', itemPath(item), { body: 'Synthetic invalid revision', declaredCreationMode }),
+      await rejected(() => call(owner, 'PUT', itemPath(item), { body: 'x'.repeat(250), declaredCreationMode }),
         400, declaredCreationMode === 'ai_generated' ? 'ai_generated_public_content_blocked' : kind === 'post' ? 'invalid_post' : 'invalid_comment');
     }
     if (kind === 'post') {

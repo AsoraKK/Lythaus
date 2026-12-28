@@ -48,7 +48,7 @@ void main() {
 
     // Create a post with moderation and AI authenticity checks
     //
-    // Create a post for the authenticated user. An authorship disclosure is required. Human-authored text may publish after review. AI-assisted text may publish only when its normalised, trimmed body is at most 249 user-perceived Unicode characters and receives the categorical `AI-assisted` label. AI-generated public content is blocked and may exist only in an author-private feedback or appeal state where supported.
+    // Create a post for the authenticated user. An authorship disclosure is required. Human-authored text may publish after review. AI-assisted text may publish only when its normalised, trimmed body is at most 249 user-perceived Unicode characters and receives the categorical `AI-assisted` label. Use ai_assisted for any amount of generated text within that limit. AI-generated images and videos are prohibited.
     //
     //Future<Post> postsCreate(CreatePostRequest createPostRequest, { String idempotencyKey }) async
     test('test postsCreate', () async {

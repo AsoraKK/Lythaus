@@ -61,7 +61,7 @@ try {
       await button(page, 'Posting policy').click();
       const policy = page.getByRole('alertdialog');
       for (const rule of ['AI-generated or AI-edited media are not permitted.',
-        'AI-generated text may contain up to 250 characters.', 'Ordinary text may contain up to 5,000 characters.',
+        'Disclose AI-written text. The limit is 249 characters.', 'Ordinary text may contain up to 5,000 characters.',
         'Posting remains unavailable while publication checks are being validated.']) {
         await policy.getByText(rule, { exact: false }).or(policy.getByLabel(rule, { exact: false })).first().waitFor();
       }

@@ -70,7 +70,7 @@ test('every secondary route opts into its isolated layout without local styling'
   assert.match(layout, /noindex, nofollow, noarchive/);
 });
 
-test('marketing distinguishes plans, authorship, safety and staff appeals without rollout promises', () => {
+test('marketing distinguishes plans, authorship, safety and peer appeals without rollout promises', () => {
   const pages = ['index.astro', 'features/index.astro', 'about/index.astro', 'pricing/index.astro'];
   for (const file of pages) {
     const source = read('src/pages/' + file);
@@ -80,10 +80,23 @@ test('marketing distinguishes plans, authorship, safety and staff appeals withou
   }
   for (const file of pages.slice(0, 3)) {
     const source = read('src/pages/' + file);
-    assert.match(source, /authorised staff review appeals/);
-    assert.match(source, /rollout|development work/);
+    assert.match(source, /appeal/i);
+    assert.match(source, /rollout|development/);
     assert.match(source, /authorship/i);
-    assert.match(source, /harmful[- ]content/i);
+    assert.match(source, /href="\/ai-moderation/);
+    assert.doesNotMatch(source, /discovery-mix|share-bar|target share|earned reputation helps balance|\d+%/i);
+  }
+  for (const file of ['guidelines', 'terms', 'ai-moderation']) {
+    const source = read('src/pages/' + file + '/index.astro');
+    assert.match(source, /under 250 characters/i);
+    assert.match(source, /Level[s]? 3, 4 and 5/);
+    if (file === 'ai-moderation') {
+      assert.doesNotMatch(source, /no community vot|always appeal|automated decisions can/i);
+    } else {
+      const notice = source.match(/<aside class="section" aria-label="Upcoming publishing rules">[\s\S]*?<\/aside>/)?.[0];
+      assert.match(notice, /Publishing changes for launch/);
+      assert.match(notice, /href="\/ai-moderation#appeals"/);
+    }
   }
 });
 
@@ -101,7 +114,7 @@ test('planned Discovery, Following and Fellowship stay consistent on supporting 
   assert.match(features, /Discovery matches your subjects, languages, regions, formats and exclusions first/);
   assert.match(features, /Following shows posts from people you follow, newest first/);
   assert.match(features, /Custom feeds use rules you set/);
-  assert.match(features, /moved, angry, sad, happy or surprised/);
+  assert.match(features, /sad, angry, surprised, appreciative or amused/);
   assert.match(features, /Fellowship is independent of your subscription/);
   for (const route of ['about', 'features']) {
     const page = read('src/pages/' + route + '/index.astro');

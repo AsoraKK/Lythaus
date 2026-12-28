@@ -381,7 +381,18 @@ class _ContentEditorScreenState extends ConsumerState<ContentEditorScreen> {
             if (_restoring) const Text('Restoring draft…'),
             if (_draftStatus != null) Text(_draftStatus!),
             if (!submissionsEnabled)
-              const Text(contentSubmissionUnavailableMessage),
+              const Text(contentSubmissionUnavailableMessage)
+            else if (_successMessage == null)
+              TextDisclosure(
+                text: _controller.text,
+                value: _aiLabel,
+                onChanged: _busy || _restoring || _locked || !_sessionValid
+                    ? null
+                    : (value) {
+                        _aiLabel = value;
+                        _saveDraft();
+                      },
+              ),
             TextButton(
               onPressed: () => showContentPostingPolicy(context),
               child: const Text('Posting policy'),
@@ -392,7 +403,7 @@ class _ContentEditorScreenState extends ConsumerState<ContentEditorScreen> {
                   ? null
                   : _successMessage != null
                   ? _closeCompletedEdit
-                  : !submissionsEnabled
+                  : !submissionsEnabled || _aiLabel == null
                   ? null
                   : _submit,
               child: Text(

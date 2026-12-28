@@ -101,11 +101,10 @@ User createTestUser() {
 }
 
 Future<void> chooseHumanAuthorship(WidgetTester tester) async {
-  // Historical submission tests use an explicit stored-contract declaration.
-  // The production presentation exposes no authorship controls.
-  ProviderScope.containerOf(
-    tester.element(find.byType(CreatePostScreen)),
-  ).read(postCreationProvider.notifier).setAiLabel('human');
+  await tester.pump();
+  final label = find.text('My own words');
+  await tester.ensureVisible(label);
+  await tester.tap(label);
   await tester.pump();
   expect(find.text('Human-authored'), findsNothing);
   expect(find.text('AI-assisted'), findsNothing);
@@ -186,6 +185,30 @@ void main() {
 
         // Button should be disabled when text is empty
         expect(button.onPressed, isNull);
+      });
+
+      testWidgets('AI disclosure applies to the complete trimmed post', (
+        tester,
+      ) async {
+        await tester.pumpWidget(createTestWidget(user: createTestUser()));
+        await tester.pumpAndSettle();
+        final field = find.byType(TextField).first;
+        final post = find.widgetWithText(FilledButton, 'Post');
+        await tester.enterText(field, 'é' * 249);
+        await tester.pumpAndSettle();
+        expect(tester.widget<FilledButton>(post).onPressed, isNull);
+        await tester.ensureVisible(find.text('I used AI'));
+        await tester.tap(find.text('I used AI'));
+        await tester.pumpAndSettle();
+        expect(tester.widget<FilledButton>(post).onPressed, isNotNull);
+        expect(
+          find.textContaining('earns no authorship points'),
+          findsOneWidget,
+        );
+        await tester.enterText(field, 'é' * 250);
+        await tester.pumpAndSettle();
+        expect(tester.widget<FilledButton>(post).onPressed, isNull);
+        expect(find.textContaining('cannot exceed 249'), findsOneWidget);
       });
 
       testWidgets('Post button is enabled with text and disclosure', (

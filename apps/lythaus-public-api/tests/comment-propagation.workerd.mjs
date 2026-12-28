@@ -123,7 +123,7 @@ test('reply producers preserve disclosure, ownership, parent visibility and revi
   const { owner, author, postId, root } = await setup();
   const target = await submit(author, postId, root);
   for (const payload of [
-    { body: 'Generated', declaredCreationMode: 'ai_generated', parentId: root },
+    { body: 'x'.repeat(250), declaredCreationMode: 'ai_generated', parentId: root },
     { body: 'x'.repeat(250), declaredCreationMode: 'ai_assisted', parentId: root },
   ]) assert.equal((await call(author, 'POST', path(postId), payload, uuidv7())).status, 400);
   const nestedPending = await call(owner, 'POST', path(postId), { body: 'Unavailable target', declaredCreationMode: 'human', parentId: target.result.id }, uuidv7());

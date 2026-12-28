@@ -42,7 +42,7 @@ test('reviewed input inventory accepts exact blob, tree, and mode identities', (
   assert.ok(Object.isFrozen(REVIEWED_APP_INPUTS.lib));
 });
 
-test('Discovery, recovery and focus changes stay outside the reviewed app-only input trees', () => {
+test('Authorship, appeals, Discovery, recovery and focus changes stay outside the reviewed app-only input trees', () => {
   const directory = mkdtempSync(path.join(tmpdir(), 'lythaus-app-only-pins-'));
   const env = { ...process.env, GIT_INDEX_FILE: path.join(directory, 'index') };
   const git = (...args) => execFileSync('git', args, { env, encoding: 'utf8' }).trim();
@@ -70,6 +70,15 @@ test('Discovery, recovery and focus changes stay outside the reviewed app-only i
       entries[name][2] = git('rev-parse', `${candidateTree}:${name}`);
       assert.throws(() => assertReviewedEntries(entries), /reviewed app input/, name);
     }
+    // The full-stack authorship and appeals change is outside the app-only release.
+    // Check both exact trees, then replay the prior checks in this private index.
+    const beforeAuthorship = '4d5302aa62bb380937d15d782a2c4b2ca54f815b';
+    for (const [name, expected] of Object.entries({
+      lib: '3cc6f39a0aa33dfa90f1b634785c526a6ce30f65',
+      test: 'e448b02d439951ed013704f8f06b97d3feb680c9',
+    })) assert.equal(git('rev-parse', `${candidateTree}:${name}`), expected, name);
+    git('restore', '--staged', '--source=' + beforeAuthorship, '--', 'lib', 'test');
+    const discoveryTree = git('write-tree');
     // Discovery and its generated API client belong to the full-stack release.
     // Verify both new trees before restoring their exact pre-Discovery versions
     // in this test's private index. The production allowlist remains unchanged.
@@ -77,7 +86,7 @@ test('Discovery, recovery and focus changes stay outside the reviewed app-only i
     for (const [name, expected] of Object.entries({
       lib: 'cf3e96677933b903e38f31ef042d7a9f6a574a89',
       test: '5c80367d399882ca690c8f5a2f7f37a7f611169b',
-    })) assert.equal(git('rev-parse', `${candidateTree}:${name}`), expected, name);
+    })) assert.equal(git('rev-parse', `${discoveryTree}:${name}`), expected, name);
     git('restore', '--staged', '--source=' + beforeDiscovery, '--', 'lib', 'test');
     // Restore only the exact prior identities in the temporary index.
     // A fresh squash checkout may lack their contents, but a Git tree records hashes.

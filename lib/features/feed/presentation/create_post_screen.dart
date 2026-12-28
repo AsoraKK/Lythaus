@@ -25,6 +25,8 @@ import 'package:lythaus/core/analytics/analytics_events.dart';
 import 'package:lythaus/core/analytics/analytics_providers.dart';
 import 'package:lythaus/features/auth/application/auth_providers.dart';
 import 'package:lythaus/services/appeal_provider.dart';
+import 'package:lythaus/features/moderation/application/community_review.dart';
+import 'package:lythaus/features/moderation/presentation/screens/community_review_screen.dart';
 import 'package:lythaus/features/media/application/private_image_upload.dart';
 import 'package:lythaus/features/media/presentation/private_image_upload_card.dart';
 
@@ -124,8 +126,13 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
         !state.isRestoring &&
         !state.isSubmitting &&
         state.errorResult?.outcomeUncertain != true;
-    final characterCount = state.text.length;
-    const characterLimit = postTextMaxLength;
+    final aiText = submissionsEnabled && state.aiLabel == 'assisted';
+    final characterCount = aiText
+        ? state.userPerceivedTextLength
+        : state.text.length;
+    final characterLimit = aiText
+        ? aiAssistedPublicTextMaxGraphemes
+        : postTextMaxLength;
     final remainingCharacters = (characterLimit - characterCount).clamp(
       0,
       characterLimit,
@@ -319,6 +326,16 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
                             },
                           ),
                           const Divider(height: 24),
+                          if (submissionsEnabled && canCreate)
+                            TextDisclosure(
+                              text: state.text,
+                              value: state.aiLabel,
+                              onChanged: canEdit
+                                  ? ref
+                                        .read(postCreationProvider.notifier)
+                                        .setAiLabel
+                                  : null,
+                            ),
                           TextButton(
                             onPressed: _showPostingPolicy,
                             style: TextButton.styleFrom(
@@ -644,6 +661,14 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
       return;
     }
 
+    if (communityReviewEnabled) {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => CommunityReviewScreen(initialCaseId: caseId),
+        ),
+      );
+      return;
+    }
     final owner = _claimMemberDialog();
     if (owner == null) return;
     _appealDialogOwner = owner;
@@ -675,6 +700,8 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
                 border: OutlineInputBorder(),
                 hintText:
                     'Briefly explain why this moderation case should be reviewed.',
+                helperText: 'Keep private sources and contact details out.',
+                helperMaxLines: 3,
               ),
             ),
             actions: [
@@ -755,8 +782,7 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
         SnackBar(
           content: Text(
             success
-                ? 'Appeal submitted for independent trained-reviewer and '
-                      'adjudicator review. We will notify you when there is an update.'
+                ? 'Appeal submitted. Follow the decision in account activity.'
                 : 'Failed to submit appeal. Please try again.',
             style: context.textTheme.bodyMedium,
           ),

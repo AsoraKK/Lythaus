@@ -28,28 +28,37 @@ export function countUserPerceivedCharacters(input: string): number {
   return Array.from(new Segmenter(undefined, { granularity: 'grapheme' }).segment(normalized)).length;
 }
 
+// Only a fresh text declaration can use the under-250 exception. Do not reinterpret
+// persisted ai_generated records on review, appeal, publication or credit replay.
 export function enforceContentDeclaration(input: {
   body: unknown;
   declaredCreationMode: unknown;
-}): ContentDeclarationDecision {
+}, source: 'stored' | 'text_submission' = 'stored'): ContentDeclarationDecision {
   if (typeof input.body !== 'string') throw new Error('invalid_post');
   const body = input.body.normalize('NFC').trim();
   if (!body) throw new Error('invalid_post');
   const characterCount = countUserPerceivedCharacters(body);
   if (characterCount > MAX_PUBLIC_CONTENT_GRAPHEMES) throw new Error('invalid_post');
-  if (input.declaredCreationMode === 'ai_generated') throw new Error('ai_generated_public_content_blocked');
-  if (input.declaredCreationMode !== 'human' && input.declaredCreationMode !== 'ai_assisted') {
+  let mode = input.declaredCreationMode;
+  if (mode === 'ai_generated') {
+    if (source !== 'text_submission' || characterCount > MAX_AI_ASSISTED_PUBLIC_GRAPHEMES) {
+      throw new Error('ai_generated_public_content_blocked');
+    }
+    // One public AI disclosure category covers both partial and full generation.
+    mode = 'ai_assisted';
+  }
+  if (mode !== 'human' && mode !== 'ai_assisted') {
     throw new Error('invalid_post');
   }
 
-  if (input.declaredCreationMode === 'ai_assisted' && characterCount > MAX_AI_ASSISTED_PUBLIC_GRAPHEMES) {
+  if (mode === 'ai_assisted' && characterCount > MAX_AI_ASSISTED_PUBLIC_GRAPHEMES) {
     throw new Error('ai_assisted_character_limit_exceeded');
   }
   return {
     body,
-    declaredCreationMode: input.declaredCreationMode,
-    declaredAuthorship: input.declaredCreationMode === 'ai_assisted' ? 'assisted' : 'human',
-    publicLabel: input.declaredCreationMode === 'ai_assisted' ? 'AI-assisted' : 'Human-authored',
+    declaredCreationMode: mode,
+    declaredAuthorship: mode === 'ai_assisted' ? 'assisted' : 'human',
+    publicLabel: mode === 'ai_assisted' ? 'AI-assisted' : 'Human-authored',
     characterCount,
   };
 }

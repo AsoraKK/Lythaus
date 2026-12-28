@@ -1,7 +1,7 @@
 import { MONTHLY_REPUTATION_POLICY_VERSION, reputationInstant } from './monthly-reputation-policy.ts';
 
 export const PROPOSED_COMMUNITY_APPEAL_RULES = Object.freeze({
-  version: 'community-appeal-defaults-proposal-v1',
+  version: 'community-appeal-levels-3-5-proposal-v2',
   status: 'pending_owner_approval' as const,
   initialHours: 48,
   quorum: 5,
@@ -11,6 +11,8 @@ export const PROPOSED_COMMUNITY_APPEAL_RULES = Object.freeze({
 });
 
 export interface CommunityVoterEligibility {
+  /** Active, server-maintained profile only. A missing profile grants no access. */
+  reputationLevel: number | null;
   registered: boolean;
   emailVerified: boolean;
   activeVotingRestriction: boolean;
@@ -20,7 +22,9 @@ export interface CommunityVoterEligibility {
 }
 
 export function isEligibleCommunityVoter(eligibility: CommunityVoterEligibility): boolean {
-  return eligibility.registered === true && eligibility.emailVerified === true
+  const level = eligibility.reputationLevel;
+  return (level === 3 || level === 4 || level === 5)
+    && eligibility.registered === true && eligibility.emailVerified === true
     && eligibility.activeVotingRestriction === false && eligibility.appellant === false
     && eligibility.relevantConflict === false && eligibility.establishedControlledDuplicate === false;
 }

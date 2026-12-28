@@ -27,11 +27,13 @@ class InteractiveFeedCard extends ConsumerWidget {
     this.onTap,
     this.canEdit = false,
     this.onEdit,
+    this.feedExplanation,
   });
   final FeedItem item;
   final VoidCallback? onTap;
   final bool canEdit;
   final VoidCallback? onEdit;
+  final String? feedExplanation;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) =>
@@ -48,6 +50,7 @@ class InteractiveFeedCard extends ConsumerWidget {
           onTap: onTap,
           canEdit: canEdit,
           onEdit: onEdit,
+          feedExplanation: feedExplanation,
         );
 }
 
@@ -58,11 +61,13 @@ class _FeedActions extends ConsumerStatefulWidget {
     this.onTap,
     required this.canEdit,
     this.onEdit,
+    this.feedExplanation,
   });
   final FeedItem item;
   final VoidCallback? onTap;
   final bool canEdit;
   final VoidCallback? onEdit;
+  final String? feedExplanation;
   @override
   ConsumerState<_FeedActions> createState() => _FeedActionsState();
 }
@@ -485,8 +490,10 @@ class _FeedActionsState extends ConsumerState<_FeedActions> {
                 _sources();
               case 'why':
                 _sheet('Why this post is shown', [
-                  const Text(
-                    'This post was returned by the selected feed. Lythaus does not provide a post-specific recommendation explanation yet.',
+                  Text(
+                    widget.feedExplanation ??
+                        'This post came from your selected feed. No further '
+                            'details are available for this post.',
                   ),
                 ]);
               case 'mute':

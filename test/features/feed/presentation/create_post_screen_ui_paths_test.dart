@@ -425,7 +425,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         find.textContaining(
-          'Appeal submitted for independent trained-reviewer',
+          'Appeal submitted. Follow the decision in account activity.',
         ),
         findsOneWidget,
       );
@@ -477,7 +477,7 @@ void main() {
       expect(attempts, 2);
       expect(
         find.textContaining(
-          'Appeal submitted for independent trained-reviewer',
+          'Appeal submitted. Follow the decision in account activity.',
         ),
         findsOneWidget,
       );
@@ -518,7 +518,7 @@ void main() {
 
       expect(
         find.textContaining(
-          'Appeal submitted for independent trained-reviewer',
+          'Appeal submitted. Follow the decision in account activity.',
         ),
         findsNothing,
       );
@@ -949,7 +949,7 @@ void main() {
     );
     expect(
       find.textContaining(
-        'AI-generated text may contain up to 250 characters.',
+        'Disclose AI-written text. The limit is 249 characters.',
       ),
       findsOneWidget,
     );
@@ -982,7 +982,7 @@ void main() {
 
         expect(
           find.textContaining(
-            'AI-generated text may contain up to 250 characters.',
+            'Disclose AI-written text. The limit is 249 characters.',
           ),
           findsOneWidget,
         );

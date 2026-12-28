@@ -226,7 +226,7 @@ void main() {
       );
       expect(
         find.textContaining(
-          'AI-generated text may contain up to 250 characters.',
+          'Disclose AI-written text. The limit is 249 characters.',
         ),
         findsOneWidget,
       );

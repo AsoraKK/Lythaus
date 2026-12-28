@@ -16,18 +16,34 @@ async function notifyCommunityParticipants(client: Client, session: CommunitySes
     VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`, [uuidv7(), recipient.id, type, session.appeal_id, eventId, session.policy_version]);
 }
 
+// The approved schema is text-only. The optional attachment proposal locks the
+// parent post on insert and cannot certify publication, even for approved uploads.
+// Check after locking that post. A stale link or an unreadable relation is a hold.
+async function textOnlyPost(client: Client, postId: string): Promise<boolean> {
+  const state = (await client.query<{ absent: boolean; readable: boolean | null }>(
+    `SELECT relation IS NULL AS absent,
+      has_column_privilege(relation, 'post_id', 'SELECT') AND NOT row_security_active(relation) AS readable
+     FROM (SELECT to_regclass('content.post_media_attachments')::oid AS relation) AS attachments`,
+  )).rows[0];
+  if (state?.absent === true) return true;
+  if (state?.readable !== true) return false;
+  const links = await client.query('SELECT 1 FROM content.post_media_attachments WHERE post_id = $1 LIMIT 1', [postId]);
+  return links.rowCount === 0;
+}
+
 async function restoreChallengedContent(client: Client, session: CommunitySession, now: string) {
-  await client.query(`INSERT INTO moderation.community_appeal_overrides
-    (appeal_id, decision_id, content_type, content_id, source_event_id, content_hash, evidence_hash, recorded_at)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, [session.appeal_id, session.challenged_decision_id, session.content_type,
-    session.content_id, session.source_event_id, session.content_hash, session.evidence_hash, now]);
+  // Authorising peer review alone must never switch on publication or override a hold.
+  const release = await client.query(`SELECT 1 FROM system.feature_flags
+    WHERE flag_key = 'moderation.community_appeal_restoration' AND enabled AND policy_version = $1`,
+    [session.rules_version]);
+  if (!release.rowCount) return 'publication_rule_hold';
   const table = session.content_type === 'post' ? 'content.posts' : 'content.comments';
   const content = (await client.query<{ body: string; declared_creation_mode: string; author_id: string; post_id: string | null; parent_id: string | null;
     moderation_source_event_id: string; deleted_at: Date | null }>(
     `SELECT body, declared_creation_mode, author_id, moderation_source_event_id, deleted_at,
       ${session.content_type === 'post' ? 'NULL::uuid AS post_id, NULL::uuid AS parent_id' : 'post_id, parent_id'}
      FROM ${table} WHERE id = $1 FOR UPDATE`, [session.content_id])).rows[0];
-  if (!content || content.deleted_at || content.moderation_source_event_id !== session.source_event_id
+  if (!content || content.deleted_at || content.author_id !== session.appellant_id || content.moderation_source_event_id !== session.source_event_id
     || await communityDigest({ body: content.body, declaration: content.declared_creation_mode }) !== session.content_hash) return 'content_changed_or_deleted';
   const hold = await client.query(`SELECT 1 FROM moderation.cases c
     JOIN LATERAL (SELECT id, outcome FROM moderation.decisions WHERE case_id = c.id ORDER BY created_at DESC, id DESC LIMIT 1) d ON true
@@ -35,9 +51,18 @@ async function restoreChallengedContent(client: Client, session: CommunitySessio
       AND d.outcome IN ('block', 'queue') AND d.id <> $4 LIMIT 1`,
     [session.content_type, session.content_id, session.source_event_id, session.challenged_decision_id]);
   if (hold.rowCount) return 'independent_hold';
+  const currentEvidence = await communityClassifierEvidence(client, session.content_type, session.content_id, session.source_event_id);
+  if (await communityDigest(currentEvidence) !== session.evidence_hash) return 'publication_rule_hold';
+  if (session.content_type === 'post' && !(await textOnlyPost(client, session.content_id))) return 'publication_rule_hold';
+  // Legacy author-private generated drafts cannot be made public by peer vote.
+  if (content.declared_creation_mode === 'ai_generated') return 'publication_rule_hold';
   let label: string;
   try { label = enforceContentDeclaration({ body: content.body, declaredCreationMode: content.declared_creation_mode }).publicLabel; }
   catch { return 'publication_rule_hold'; }
+  await client.query(`INSERT INTO moderation.community_appeal_overrides
+    (appeal_id, decision_id, content_type, content_id, source_event_id, content_hash, evidence_hash, recorded_at)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, [session.appeal_id, session.challenged_decision_id, session.content_type,
+    session.content_id, session.source_event_id, session.content_hash, session.evidence_hash, now]);
   if (session.content_type === 'post') {
     const declaration = await client.query(`UPDATE content.content_declarations SET public_label = $2, review_required = false, updated_at = $3 WHERE post_id = $1`, [session.content_id, label, now]);
     if (declaration.rowCount !== 1) throw new Error('moderation_declaration_missing');

@@ -1,4 +1,5 @@
 // ignore_for_file: public_member_api_docs
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lythaus/features/feed/application/feed_read_session.dart';
@@ -7,7 +8,8 @@ import 'package:lythaus/ui/components/reading_pane.dart';
 import 'package:lythaus/ui/screens/profile/reputation_ledger_screen.dart';
 
 class CommunityReviewScreen extends ConsumerWidget {
-  const CommunityReviewScreen({super.key});
+  const CommunityReviewScreen({super.key, this.initialCaseId});
+  final String? initialCaseId;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -40,8 +42,11 @@ class CommunityReviewScreen extends ConsumerWidget {
               ],
             ),
           ),
-          body: const TabBarView(
-            children: [_CaseList(review: false), _CaseList(review: true)],
+          body: TabBarView(
+            children: [
+              _CaseList(review: false, initialCaseId: initialCaseId),
+              const _CaseList(review: true),
+            ],
           ),
         ),
       ),
@@ -50,7 +55,8 @@ class CommunityReviewScreen extends ConsumerWidget {
 }
 
 class _CaseList extends ConsumerWidget {
-  const _CaseList({required this.review});
+  const _CaseList({required this.review, this.initialCaseId});
+  final String? initialCaseId;
   final bool review;
 
   @override
@@ -61,10 +67,27 @@ class _CaseList extends ConsumerWidget {
       padding: const EdgeInsets.all(16),
       children: [
         Text(
-          review
-              ? 'Review the rule and the evidence. Each eligible member has one equal vote. Keep this material private.'
-              : 'Your most recent decisions and appeals. Earlier notices remain in account activity.',
+          review ? 'Private peer review' : 'Your decisions and appeals',
+          style: Theme.of(context).textTheme.titleMedium,
         ),
+        const SizedBox(height: 6),
+        Text(
+          review
+              ? 'Eligible members at Levels 3, 4 and 5 each have one equal '
+                    'vote. Keep the excerpt private. Judge the rule and the '
+                    'evidence, even when you disagree with the author.'
+              : 'You can challenge an incorrect AI flag at any reputation '
+                    'level. Open an eligible decision to explain how you made '
+                    'the work. Find earlier notices in account activity.',
+        ),
+        if (review) ...[
+          const SizedBox(height: 8),
+          Text(
+            'Trial points may apply to valid final votes on either side. '
+            'If you have a conflict or lack evidence, say so.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
         Align(
           alignment: Alignment.centerLeft,
           child: TextButton.icon(
@@ -76,27 +99,86 @@ class _CaseList extends ConsumerWidget {
         ...state.when<List<Widget>>(
           skipLoadingOnRefresh: false,
           loading: () => [const LinearProgressIndicator()],
-          error: (_, _) => [
-            Text(
-              review
-                  ? 'Review is unavailable. You may be ineligible for current cases.'
-                  : 'Your cases could not be loaded. Try refreshing.',
-            ),
+          error: (error, _) => [
+            if (review &&
+                error is DioException &&
+                error.response?.statusCode == 403)
+              const Text(
+                'This account cannot review cases right now. You can still '
+                'appeal your own decisions in My cases.',
+              )
+            else
+              Text(
+                review
+                    ? 'Couldn’t load the review feed. Try refreshing.'
+                    : 'Your cases could not be loaded. Try refreshing.',
+              ),
           ],
-          data: (items) => items.isEmpty
-              ? [Text(review ? 'No reviews available.' : 'No recent cases.')]
-              : [
-                  for (final item in items)
-                    _CaseCard(key: ValueKey(item), item: item, review: review),
-                ],
+          data: (items) {
+            final focus = initialCaseId;
+            final ordered = [
+              if (focus != null) ...items.where((e) => e['caseId'] == focus),
+              ...items.where((e) => focus == null || e['caseId'] != focus),
+            ];
+            return [
+              if (focus != null && !items.any((e) => e['caseId'] == focus))
+                const Text(
+                  'That decision is not listed. Check account activity for '
+                  'its current status before appealing.',
+                )
+              else if (items.isEmpty)
+                Text(review ? 'No reviews available.' : 'No recent cases.'),
+              for (final item in ordered)
+                _CaseCard(
+                  key: ValueKey(item),
+                  item: item,
+                  review: review,
+                  initiallyExpanded: focus != null && item['caseId'] == focus,
+                ),
+            ];
+          },
         ),
       ],
     );
   }
 }
 
+String _caseStatus(ReviewData row) => switch (row['state']) {
+  'eligible' => 'Available to appeal',
+  'submitted' => 'Submitted for screening',
+  'triaged' => 'Screening complete',
+  'open' => 'Peer review in progress',
+  'extended' => 'More time for peer review',
+  'closing' => 'Checking the outcome',
+  'restricted_review' => 'Private specialist review',
+  'resolved_allow' => 'Appeal successful',
+  'resolved_retain' => 'Original decision stands',
+  'unresolved' => 'Further review needed',
+  'withdrawn' => 'Appeal withdrawn',
+  _ => 'Check account activity',
+};
+
+const _publicationHold =
+    'Your appeal succeeded. Publication checks still apply. '
+    'The work remains private.';
+
+String? _caseNote(ReviewData row) => switch (row['restoration']) {
+  'publication_rule_hold' => _publicationHold,
+  'independent_hold' => 'A separate restriction still applies.',
+  'content_changed_or_deleted' => 'The original work changed or was deleted.',
+  'restored' => 'The original contribution was restored.',
+  _ => null,
+};
+
 class _CaseCard extends ConsumerStatefulWidget {
-  const _CaseCard({super.key, required this.item, required this.review});
+  const _CaseCard({
+    super.key,
+    required this.item,
+    required this.review,
+    required this.initiallyExpanded,
+  });
+
+  final bool initiallyExpanded;
   final ReviewData item;
   final bool review;
 
@@ -164,6 +246,7 @@ class _CaseCardState extends ConsumerState<_CaseCard> {
         (review ? _choice != null : !eligible || _statement.trim().isNotEmpty);
     return Card(
       child: ExpansionTile(
+        initiallyExpanded: widget.initiallyExpanded,
         title: Text(
           review
               ? 'Review by $description'
@@ -174,7 +257,7 @@ class _CaseCardState extends ConsumerState<_CaseCard> {
               ? previous == null
                     ? 'Awaiting your review'
                     : 'Response recorded'
-              : (row['state'] as String).replaceAll('_', ' '),
+              : _caseStatus(row),
         ),
         childrenPadding: const EdgeInsets.all(16),
         expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
@@ -185,8 +268,13 @@ class _CaseCardState extends ConsumerState<_CaseCard> {
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 12),
+            Text('Rule', style: Theme.of(context).textTheme.labelLarge),
             Text(row['evidence']['ruleContext'] as String),
             const Divider(),
+            Text(
+              'Screened excerpt',
+              style: Theme.of(context).textTheme.labelLarge,
+            ),
             Text(row['evidence']['preview'] as String),
             const Divider(),
             if (previous == null)
@@ -197,7 +285,7 @@ class _CaseCardState extends ConsumerState<_CaseCard> {
                     ChoiceChip(
                       label: Text(option.label),
                       selected: _choice == option,
-                      onSelected: _saving
+                      onSelected: _saving || _unknown
                           ? null
                           : (_) => setState(() {
                               _choice = option;
@@ -212,7 +300,14 @@ class _CaseCardState extends ConsumerState<_CaseCard> {
                   Text('Your response · ${item.label}'),
           ] else ...[
             Text('Case ${row['caseId']}'),
-            if (eligible)
+            if (eligible) ...[
+              const SizedBox(height: 12),
+              const Text(
+                'For standard appeals, eligible peers see a screened excerpt '
+                'and the rule. Sensitive cases stay restricted. A successful '
+                'appeal does not bypass other publication checks.',
+              ),
+              const SizedBox(height: 12),
               TextField(
                 enabled: !_saving && !_unknown,
                 maxLength: 2000,
@@ -229,10 +324,8 @@ class _CaseCardState extends ConsumerState<_CaseCard> {
                   _confirmed = false;
                 }),
               ),
-            if (row['restoration'] != null)
-              Text(
-                'Restoration · ${(row['restoration'] as String).replaceAll('_', ' ')}',
-              ),
+            ],
+            if (_caseNote(row) case final note?) Text(note),
           ],
           if (canAct) ...[
             CheckboxListTile(

@@ -67,7 +67,7 @@ async function counts(id) {
 }
 
 test('native API -> transactional outbox -> jobs evidence -> private pending -> final public read', async () => {
-  const createdPost = await created();
+  const createdPost = await created('Synthetic long human post'.padEnd(250, 'x'));
   const replay = await call(owner, 'POST', '/api/posts', createdPost.payload, createdPost.key);
   assert.equal(replay.status, 201);
   assert.deepEqual(await replay.json(), createdPost.post);
@@ -119,7 +119,7 @@ test('native API -> transactional outbox -> jobs evidence -> private pending -> 
 });
 
 test('missing and malformed revision evidence retries without detector or publication writes; valid-hash stale evidence is acknowledged withheld', async () => {
-  const malformed = await created('Synthetic malformed revision evidence', await actor());
+  const malformed = await created('Synthetic malformed revision evidence'.padEnd(250, 'x'), await actor());
   const modelCalls = await fixture.modelCallCount();
   const invalidDeliveries = [
     { ...malformed.event, payload: undefined },
@@ -193,7 +193,7 @@ test('concurrent duplicate queue deliveries persist one detector and one review 
 test('provider outage yields manual review and keeps content withheld without automatic guilt or allow', async () => {
   fixture.failModel = true;
   try {
-    const { post, event } = await created('Synthetic provider outage');
+    const { post, event } = await created('Synthetic provider outage'.padEnd(250, 'x'));
     assert.deepEqual(await deliver(event), { ack: 1, retry: 0 });
     assert.deepEqual(await counts(post.id), { detectors: 1, cases: 1, state: 'under_review' });
     const evidence = (await client.query('SELECT signal FROM moderation.detector_runs WHERE content_id=$1', [post.id])).rows[0].signal;

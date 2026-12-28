@@ -48,7 +48,8 @@ class AppealDialog extends StatelessWidget {
               if (communityReviewEnabled)
                 const Text(
                   'Open My cases to check which decisions you can appeal. '
-                  'Members review a screened excerpt and the relevant rule. '
+                  'For standard cases, eligible members at Levels 3, 4 and 5 '
+                  'review a screened excerpt and the relevant rule. '
                   'Sensitive evidence stays private.',
                 )
               else ...[

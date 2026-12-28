@@ -12,8 +12,9 @@ export async function submitCommunityAppeal(client: Client, input: {
   if (typeof input.statement !== 'string' || !input.statement.trim() || input.statement.length > 2000) throw new Error('appeal_statement_required');
   const row = (await client.query<{ content_type: 'post' | 'comment'; content_id: string; source_event_id: string; decision_id: string }>(
     `SELECT c.content_type, c.content_id, c.source_event_id, d.id AS decision_id FROM moderation.cases c
-     JOIN LATERAL (SELECT id, outcome FROM moderation.decisions WHERE case_id = c.id ORDER BY created_at DESC, id DESC LIMIT 1) d ON true
-     WHERE c.id = $1 AND c.content_type IN ('post', 'comment') AND c.state IN ('open', 'resolved') AND d.outcome IN ('block', 'queue')
+     JOIN LATERAL (SELECT id, outcome, decided_by FROM moderation.decisions WHERE case_id = c.id ORDER BY created_at DESC, id DESC LIMIT 1) d ON true
+     WHERE c.id = $1 AND c.content_type IN ('post', 'comment') AND c.state IN ('open', 'resolved')
+       AND (d.outcome = 'block' OR (d.outcome = 'queue' AND d.decided_by IS NOT NULL))
      FOR UPDATE OF c`, [input.caseId])).rows[0];
   if (!row) throw new Error('appeal_not_allowed');
   if (input.expectedDecisionId !== undefined && row.decision_id !== input.expectedDecisionId) {
@@ -81,6 +82,8 @@ export async function castCommunityBallot(client: Client, input: CommunityBallot
   if (typeof input.idempotencyKey !== 'string' || !input.idempotencyKey.trim() || input.idempotencyKey.length > 200) throw new Error('idempotency_key_required');
   const session = await communitySession(client, input.appealId, true);
   const configuration = await communityConfiguration(client, session.rules_version);
+  // Recheck reviewer access even on retries and changes to an existing vote.
+  if (!isEligibleCommunityVoter(await communityEligibility(client, input.userId, session))) throw new Error('appeal_vote_not_allowed');
   const existing = (await client.query<{ id: string; ballot_id: string; revision: number; choice: string; reason_code: string; idempotency_key: string; cast_at: Date }>(
     `SELECT r.* FROM moderation.community_appeal_ballots b JOIN moderation.community_appeal_ballot_revisions r ON r.ballot_id = b.id
       WHERE b.appeal_id = $1 AND b.voter_user_id = $2 ORDER BY r.revision DESC`, [input.appealId, input.userId])).rows;
@@ -92,7 +95,6 @@ export async function castCommunityBallot(client: Client, input: CommunityBallot
   const now = await communityNow(client);
   if (session.review_class !== 'standard' || !['open', 'extended'].includes(session.state) || !session.closes_at || !session.opens_at
     || now >= communityIso(session.closes_at) || now < communityIso(session.opens_at)) throw new Error('community_appeal_closed');
-  if (!isEligibleCommunityVoter(await communityEligibility(client, input.userId, session))) throw new Error('appeal_vote_not_allowed');
   const previous = existing[0];
   if ((previous?.revision ?? 0) !== input.expectedRevision) throw new Error('community_appeal_revision_conflict');
   if (previous && !configuration.ballotChangesAllowed) throw new Error('appeal_vote_locked');

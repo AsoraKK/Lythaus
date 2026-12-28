@@ -13,14 +13,14 @@ part 'update_post_request.g.dart';
 ///
 /// Properties:
 /// * [body]
-/// * [declaredCreationMode] - Required with body changes. AI-generated public content is rejected.
+/// * [declaredCreationMode] - Required with body changes. Use ai_assisted for any amount of generated text, up to 249 characters in total.
 /// * [visibility]
 @BuiltValue()
 abstract class UpdatePostRequest implements Built<UpdatePostRequest, UpdatePostRequestBuilder> {
   @BuiltValueField(wireName: r'body')
   String? get body;
 
-  /// Required with body changes. AI-generated public content is rejected.
+  /// Required with body changes. Use ai_assisted for any amount of generated text, up to 249 characters in total.
   @BuiltValueField(wireName: r'declaredCreationMode')
   UpdatePostRequestDeclaredCreationModeEnum? get declaredCreationMode;
   // enum declaredCreationModeEnum {  human,  ai_assisted,  };
@@ -148,10 +148,10 @@ class _$UpdatePostRequestSerializer implements PrimitiveSerializer<UpdatePostReq
 
 class UpdatePostRequestDeclaredCreationModeEnum extends EnumClass {
 
-  /// Required with body changes. AI-generated public content is rejected.
+  /// Required with body changes. Use ai_assisted for any amount of generated text, up to 249 characters in total.
   @BuiltValueEnumConst(wireName: r'human')
   static const UpdatePostRequestDeclaredCreationModeEnum human = _$updatePostRequestDeclaredCreationModeEnum_human;
-  /// Required with body changes. AI-generated public content is rejected.
+  /// Required with body changes. Use ai_assisted for any amount of generated text, up to 249 characters in total.
   @BuiltValueEnumConst(wireName: r'ai_assisted')
   static const UpdatePostRequestDeclaredCreationModeEnum aiAssisted = _$updatePostRequestDeclaredCreationModeEnum_aiAssisted;
 
