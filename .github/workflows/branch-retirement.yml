@@ -167,7 +167,7 @@ jobs:
           {
             echo '## Branch inventory'
             echo
-            printf 'Compared against `main` at `%s`.\n\n' "$(jq -r '.before.mainSha' "$report_dir/final-report.json")"
+            printf 'Compared against main at %s.\n\n' "$(jq -r '.before.mainSha' "$report_dir/final-report.json")"
             echo '| Branches | Count |'
             echo '| --- | ---: |'
             echo "| Inventoried | $total |"
@@ -178,7 +178,7 @@ jobs:
             echo "| Deleted during this run | $deleted |"
             echo "| Remaining | $remaining |"
             echo
-            printf 'See the `branch-disposition-%s` artifact on this run for the full report.\n' "$GITHUB_SHA"
+            printf 'See the branch-disposition-%s artifact on this run for the full report.\n' "$GITHUB_SHA"
           } > "$report_dir/summary.md"
           cat "$report_dir/summary.md" >> "$GITHUB_STEP_SUMMARY"
 
