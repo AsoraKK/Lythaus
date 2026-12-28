@@ -17,6 +17,17 @@ test('all repository workflows use immutable action references', () => {
   assert.deepEqual(collectWorkflowActionPinFailures(), []);
 });
 
+test('CodeQL setup and analysis share one action revision', () => {
+  const workflow = parseDocument(readFileSync('.github/workflows/codeql.yml', 'utf8')).toJS();
+  const actions = workflow.jobs.analyze.steps
+    .map(step => step.uses)
+    .filter(action => action?.startsWith('github/codeql-action/'));
+  assert.ok(actions.some(action => action.startsWith('github/codeql-action/init@')));
+  assert.ok(actions.some(action => action.startsWith('github/codeql-action/analyze@')));
+  assert.equal(new Set(actions.map(action => action.split('@')[1])).size, 1,
+    'Update all CodeQL steps together so the configuration stays compatible.');
+});
+
 test('pinned Gitleaks download keeps its scan and fallback with bounded retries', () => {
   const secretScan = readFileSync('scripts/secret-scan.sh', 'utf8');
   assert.match(secretScan, /VERSION="\$\{GITLEAKS_VERSION:-8\.18\.0\}"/);
