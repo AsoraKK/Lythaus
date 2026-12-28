@@ -53,6 +53,52 @@ export async function inspectConnectorSession(client, pin, stage) {
   return inspectPrivileges(client,pin,true,stage);
 }
 
+// Read-only evidence after the coordinator views and ledger reads. Never use
+// this result to qualify a connector or to replace the original login pins.
+export async function inspectReviewedServiceAccess(client, pin, stage=()=>{}) {
+  const {matchesReviewedChanges} = await import('./new-core-service-acl-diagnostic.mjs');
+  const {deletesMatchReviewedGroup} = await import('./new-core-service-hyperdrive-permissions.mjs');
+  stage('effective_identity_and_membership');
+  await verifyServiceIdentity(client,pin);
+  stage('session_boundary');
+  const {rowCount,rows:[boundary]} = await client.query(contract,['pscale_api_'+pin.roleId,pin.group,branch]);
+  requireCheck(rowCount===1 && boundary?.primary_session===true && boundary.candidate_boundary===true
+    && boundary.class_boundary===true,'session_or_fingerprint_boundary');
+  stage('graph_fingerprint');
+  requireCheck(boundary.graph_sha256===pin.forecastGraphSha256,'session_or_fingerprint_graph');
+  stage('reviewed_acl_history');
+  requireCheck(await matchesReviewedChanges(client,pin,boundary.grant_sha256),'unverified_acl_history');
+  const {checks,monthlyJobs} = await inspectEffectivePermissions(client,pin,true,stage);
+  if (pin.group==='lythaus_runtime') {
+    stage('ledger_read');
+    const {ledgerReads} = await import('./new-core-admin-actions-sql.mjs');
+    checks.push({category:'application read',kind:'query',object:'trust.reputation_events',privilege:'projected SELECT',
+      expected:true,actual:await canReadZeroRows(client,'SELECT '+ledgerReads.join(',')+' FROM trust.reputation_events LIMIT 0')});
+  }
+  stage('access_audit');
+  // Compare DELETE inventory against the authenticated group, including
+  // Privacy. Check protected DELETE and every TRUNCATE independently.
+  const inventory = c=>c.category==='deletion inventory' && c.privilege==='DELETE';
+  const truncates = checks.filter(c=>c.category==='deletion inventory' && c.privilege==='TRUNCATE');
+  const relations = new Set(truncates.map(c=>c.object));
+  requireCheck(truncates.length===relations.size && relations.size===checks.filter(inventory).length
+    && checks.filter(inventory).every(c=>relations.has(c.object))
+    && truncates.every(c=>c.expected===false)
+    && ['credential boundary','hold boundary'].every(category=>checks.filter(c=>c.category===category).length===1),
+  'incomplete_audit');
+  const groupDeletesMatch = deletesMatchReviewedGroup(checks);
+  const failures = checks.filter(c=>!inventory(c) && (typeof c.expected!=='boolean' || c.actual!==c.expected));
+  const monthlyReads = checks.filter(c=>c.category==='monthly jobs');
+  const boundaryFailures = failures.filter(c=>['protected data','protected read','hold boundary','credential boundary',
+    'deletion inventory'].includes(c.category)).length;
+  const monthly = monthlyJobs && {schemaInstalled:monthlyJobs.schemaInstalled,
+    flagReadsAllowed:monthlyReads.filter(c=>c.actual===true).length,flagReadsChecked:monthlyReads.length};
+  return {auditOnly:true,releaseAuthorized:false,reviewedHistoryMatched:true,individualChecks:checks.length,
+    effectiveDeleteRelations:checks.filter(c=>inventory(c) && c.actual===true).length,groupDeletesMatch,
+    boundaryFailures,permissionMismatches:failures.length,monthly,
+    accessMatches:groupDeletesMatch && failures.length===0};
+}
+
 async function inspectPrivileges(client, pin, cleanCutover, stage=()=>{}) {
   const login = 'pscale_api_' + pin.roleId;
   stage('effective_identity_and_membership');
@@ -78,6 +124,11 @@ async function inspectPrivileges(client, pin, cleanCutover, stage=()=>{}) {
         && boundary.packet_entries===connectorEntries.length && boundary.distinct_entries===connectorEntries.length
       : boundary.grant_sha256===pin.classAclSha256,
   'session_or_fingerprint_acl');
+  return inspectEffectivePermissions(client,pin,cleanCutover,stage);
+}
+
+async function inspectEffectivePermissions(client, pin, cleanCutover, stage) {
+  const runtimeConnector = cleanCutover && pin.group==='lythaus_runtime';
   stage('permission_catalog');
   const {rows:checks} = await client.query(permissions, [pin.group]);
   requireCheck(checks.filter(c => c.category === 'protected data').length === 8

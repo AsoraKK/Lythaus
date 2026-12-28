@@ -7,7 +7,7 @@ import {forecastDigest} from './new-core-coordinator-view-readback.mjs';
 import {branch, contract} from './new-core-service-session-inputs.mjs';
 import {connectorEntries, runtimeCatalog} from './new-core-service-session-runtime.mjs';
 
-// Evidence for a failed preflight only. Never authorize a grant or replace the original pin.
+// Evidence for read-only inspections. Never authorize a grant or replace the original pin.
 // Reuse the read-only snapshot and exclude only exact entries from the digest calculation.
 export async function matchesReviewedChanges(client, pin, current) {
   const {group, roleId, classAclSha256, forecastGraphSha256} = pin;

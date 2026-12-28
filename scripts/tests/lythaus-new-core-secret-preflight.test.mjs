@@ -5,6 +5,7 @@ import './new-core-runtime-get-apply.test.mjs';
 import './new-core-runtime-redemption.test.mjs';
 import './new-core-admin-hyperdrive.test.mjs';
 import fs from 'node:fs';
+import { tmpdir } from 'node:os';
 import test from 'node:test';
 import YAML from 'yaml';
 import { inspectServiceLogin, inspectSession, runServiceLoginCheck } from '../ci/new-core-service-login-check.mjs';
@@ -259,13 +260,14 @@ test('Runtime GET readback rejects a different login, workflow, main revision or
   github.approvals.length=0;
   await assert.rejects(inspectServiceLogin('lythaus_runtime',env,deps),/owner_review_not_recorded/);
 });
-function serviceLoginFixture() {
-  const host='aws-eu-central-1-2.pg.psdb.cloud', branch='xwkb9quljkzd', id='hmrt4jathnoj';
+function serviceLoginFixture(role='jobs') {
+  const host='aws-eu-central-1-2.pg.psdb.cloud', branch='xwkb9quljkzd';
+  const id={jobs:'hmrt4jathnoj',runtime:'ewk14m4mlqyx',privacy:'vh7k6gc2ep8n'}[role];
   const username='pscale_api_'+id+'.'+branch;
   const env={...context(),GITHUB_JOB:'inspect-service-logins',REQUESTED_INSPECTION:'production-service-logins',
     GITHUB_WORKFLOW_REF:repository+'/.github/workflows/lythaus-new-core-secret-preflight.yml@refs/heads/main',
     PLANETSCALE_API_TOKEN:'fixture:id',SERVICE_DATABASE_URL:'postgresql://'+username+':fixture@'+host+'/postgres?sslmode=verify-full'};
-  const record={id,name:'lythaus-production-jobs',base_username:'pscale_api_'+id,username,database_name:'postgres',
+  const record={id,name:'lythaus-production-'+role,base_username:'pscale_api_'+id,username,database_name:'postgres',
     branch:{name:'main',id:branch},ready:true,default:false,expired:false,with_replication:false,ttl:0,inherited_roles:[],
     expires_at:null,disabled_at:null,dropped_at:null,drop_failed:null,deleted_at:null};
   const gate=githubFixture(), seen=[];
@@ -378,6 +380,104 @@ test('reviewed ACL changes explain a mismatch without qualifying any service',as
     }
   }
 });
+test('current access audit requires owner approval, the original workflow and live main before SQL',async()=>{
+  for(const fault of ['approval','main','job','workflow','inspection']) {
+    const {env,deps,seen,gate}=serviceLoginFixture();
+    env.REQUESTED_INSPECTION='production-service-access-audit';
+    env.GITHUB_WORKFLOW_SHA=env.GITHUB_SHA;
+    if(fault==='approval')gate.approvals.length=0;
+    if(fault==='job')env.GITHUB_JOB='inspect-runtime-get-readback';
+    if(fault==='workflow')env.GITHUB_WORKFLOW_SHA='b'.repeat(40);
+    if(fault==='inspection')env.REQUESTED_INSPECTION='unknown';
+    await assert.rejects(inspectServiceLogin('lythaus_jobs',env,deps),
+      fault==='approval'?/owner_review_not_recorded/:fault==='main'?/protected_main_changed/:/job_context/);
+    assert.deepEqual(seen,[]);
+  }
+});
+
+test('access audit reports only aggregates after reviewed changes, read probes and rollback',async t=>{
+  const dir=fs.mkdtempSync(tmpdir()+'/lythaus-access-');
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const pins=JSON.parse(fs.readFileSync('database/planetscale/verification/new-core-production-service-memberships.json'));
+  const logs=[];
+  for(const method of ['error','log'])t.mock.method(console,method,message=>logs.push(message));
+  for(const pin of pins) {
+    const role=pin.group.slice('lythaus_'.length);
+    const prior=coordinatorForecast.roles[role];
+    for(const fault of ['ok','history','protected','delete','truncate','incomplete','rollback',
+      ...(role==='jobs'?['monthly','flag']:role==='runtime'?['ledger']:[])]) {
+      const {env,deps,seen}=serviceLoginFixture(role);
+      env.REQUESTED_INSPECTION='production-service-access-audit';
+      env.GITHUB_WORKFLOW_SHA=env.GITHUB_SHA;
+      env.GITHUB_STEP_SUMMARY=dir+'/'+role+'-'+fault;
+      const fetch=deps.fetchImpl,create=deps.createClient;
+      deps.fetchImpl=(address,init)=>address.endsWith('/git/ref/heads/main')
+        ?Response.json({ref:'refs/heads/main',object:{sha:env.GITHUB_SHA}}):fetch(address,init);
+      const boundary={primary_session:true,candidate_boundary:true,class_boundary:true,
+        graph_sha256:pin.forecastGraphSha256,grant_sha256:role==='runtime'?'a'.repeat(64):prior.projected};
+      const untrusted='untrusted-name\n::error::'+env.SERVICE_DATABASE_URL;
+      const stmt=[];
+      deps.createClient=config=>{
+        const client=create(config);
+        client.query=async(sql,args)=>{
+          stmt.push(sql);
+          if(sql==='ROLLBACK' && fault==='rollback')throw Error(untrusted);
+          if(/^(BEGIN|ROLLBACK|SAVEPOINT|RELEASE)/.test(sql))return {};
+          if(sql.includes('AS identity_matches'))return {rows:[{verified:true}]};
+          if(sql.includes('FROM effective_acl')) {
+            if(args.length===3)return {rows:[boundary],rowCount:1};
+            const length=JSON.parse(args[3]).length;
+            return {rows:[{...boundary,packet_entries:length,distinct_entries:length,
+              original_acl_sha256:fault==='history'?'extra':role!=='runtime'?pin.classAclSha256:
+                length===12?prior.projected:length===24?prior.before:pin.classAclSha256}]};
+          }
+          if(sql.includes('WITH relations AS'))return {rows:[
+            ...Array.from({length:8},(_,i)=>({category:'protected data',expected:false,actual:i===0 && fault==='protected'})),
+            ...['credential boundary','hold boundary'].map(category=>({category,expected:false,actual:false})),
+            {category:'reviewed grant',kind:'table',object:untrusted,privilege:'DELETE',expected:true,actual:true},
+            {category:'deletion inventory',object:untrusted,privilege:'DELETE',expected:false,actual:fault!=='delete'},
+            ...fault==='incomplete'?[]:[{category:'deletion inventory',object:untrusted,privilege:'TRUNCATE',expected:false,actual:fault==='truncate'}],
+          ]};
+          if(sql.includes('AS installed'))return {rows:[{installed:fault==='monthly',absent:fault!=='monthly'}]};
+          if(sql.includes('jsonb_to_recordset')) {
+            const rows=JSON.parse(args[0]).map(()=>({category:'product',expected:true,actual:true}));
+            return {rows,rowCount:rows.length};
+          }
+          if(sql.endsWith('LIMIT 0')) {
+            if((sql.includes('feature_flags') && fault!=='flag') || (role==='privacy' && sql.includes('password_hash'))
+              || (fault==='ledger' && sql.includes('trust.reputation_events')))throw Object.assign(Error(untrusted),{code:'42501'});
+            return {rows:[],rowCount:0};
+          }
+          throw Error(untrusted);
+        };
+        return client;
+      };
+      assert.equal(await runServiceLoginCheck(pin.group,env,deps),fault==='ok'?0:1,role+' '+fault+' '+logs[0]);
+      assert.equal(seen.at(-1),'end');
+      assert.equal(stmt[0],'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const [line]=logs.splice(0);
+      assert.doesNotMatch(line,/untrusted|fixture|postgresql|::error::/);
+      if(['history','rollback','monthly','incomplete'].includes(fault)) {
+        assert.match(line,/^Service access audit stopped at (reviewed_acl_history|read_only_rollback|monthly_jobs_permissions|access_audit)\.$/);
+        if(fault==='history')assert.ok(!stmt.some(s=>s.includes('WITH relations AS')));
+        assert.ok(!fs.existsSync(env.GITHUB_STEP_SUMMARY));
+        continue;
+      }
+      assert.equal(stmt.at(-1),'ROLLBACK');
+      const result=JSON.parse(line);
+      assert.equal(result.accessMatches,fault==='ok');
+      assert.equal(result.releaseAuthorized,false);
+      assert.equal(result.auditOnly,true);
+      assert.equal(result.groupDeletesMatch,fault!=='delete');
+      assert.equal(result.boundaryFailures,['protected','truncate'].includes(fault)?1:0);
+      if(role==='jobs')assert.deepEqual(result.monthly,{schemaInstalled:false,flagReadsAllowed:fault==='flag'?3:0,flagReadsChecked:3});
+      const summary=fs.readFileSync(env.GITHUB_STEP_SUMMARY,'utf8');
+      assert.ok(summary.includes(line));
+      assert.doesNotMatch(summary,/untrusted|fixture|postgresql|::error::/);
+    }
+  }
+});
+
 function sqlFixture({ fail=false, readOnly=true, identityChange={} }={}) {
   const calls=[];
   let config;
@@ -479,7 +579,7 @@ test('workflow is dispatch-only, gated, limited to read permissions and injects 
   const delivery = workflow.jobs['inspect-initial-production-admin'];
   assert.deepEqual(Object.keys(workflow.jobs),['verify-gate','inspect-existing-inputs','inspect-service-logins','inspect-runtime-get-grantor','inspect-runtime-get-readback','inspect-coordinator-owner','inspect-coordinator-views','inspect-coordinator-delivery','inspect-initial-production-admin']);
   assert.deepEqual(workflow.on.workflow_dispatch.inputs.inspection.options,
-    ['schema-preflight','initial-production-admin-delivery','initial-production-admin-forecast','initial-production-admin-migration-grantor','post-stage-3-direct-admin','production-service-logins','runtime-get-grantor-forecast','runtime-get-readback','coordinator-owner-inventory','coordinator-view-forecast','coordinator-private-delivery']);
+    ['schema-preflight','initial-production-admin-delivery','initial-production-admin-forecast','initial-production-admin-migration-grantor','post-stage-3-direct-admin','production-service-logins','production-service-access-audit','runtime-get-grantor-forecast','runtime-get-readback','coordinator-owner-inventory','coordinator-view-forecast','coordinator-private-delivery']);
   const views=workflow.jobs['inspect-coordinator-views'];
   assert.equal(views.if,"inputs.inspection == 'coordinator-view-forecast'");
   assert.equal(views.needs,'verify-gate');
@@ -537,7 +637,7 @@ test('workflow is dispatch-only, gated, limited to read permissions and injects 
   const serviceJob=workflow.jobs['inspect-service-logins'];
   assert.equal(serviceJob.environment,'production');
   assert.equal(serviceJob.needs,'verify-gate');
-  assert.equal(serviceJob.if,"inputs.inspection == 'production-service-logins'");
+  assert.equal(serviceJob.if,"inputs.inspection == 'production-service-logins' || inputs.inspection == 'production-service-access-audit'");
   const scopedSteps=serviceJob.steps.filter(step=>secretRefs(step).length);
   assert.deepEqual(scopedSteps.map(step=>step.id),['runtime','jobs','privacy']);
   for (const step of scopedSteps) {
