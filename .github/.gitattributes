@@ -1,0 +1,2 @@
+# Release checks read literal workflow lines and execute embedded jq filters.
+workflows/*.yml text eol=lf

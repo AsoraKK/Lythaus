@@ -1,5 +1,23 @@
 # Lythaus waitlist release runbook
 
+## Read-only browser readiness check
+
+Use `node scripts/ci/check-waitlist-preflight.mjs` to check the public API
+from the homepage's origin. This manual check sends one OPTIONS request
+without an email, cookies, credentials or a Turnstile token. It follows no
+redirects and prints only the response status and permission checks.
+
+An exit code of 1 means the check could not verify the expected 2xx response,
+exact origin, POST method and Content-Type request header. An HTTP 403 stops
+the browser before it submits the form. Review the active routing and access
+rules under the [New-Core release guard](new-core-release-guard.md). Preserve
+the existing restrictions while investigating.
+
+A pass covers this preflight only. Acceptance still needs a reviewed live
+release, Turnstile verification, duplicate handling, storage and Admin audit
+evidence. A simulated browser submission cannot prove delivery. The historical
+deployment and migration procedures below do not authorize changing New-Core.
+
 ## Architecture
 
 The public Astro site submits to `POST https://api.lythaus.co/api/waitlist` on

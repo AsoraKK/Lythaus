@@ -19,6 +19,12 @@ updates:
   # GitHub Actions
   - package-ecosystem: "github-actions"
     directory: "/"
+    # The setup and analysis steps share a versioned CodeQL configuration.
+    groups:
+      codeql-action:
+        patterns:
+          - "github/codeql-action"
+          - "github/codeql-action/*"
     schedule:
       interval: "weekly"
       day: "monday"
