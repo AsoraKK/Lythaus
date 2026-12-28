@@ -11,6 +11,23 @@ updates:
   # Native Workers and shared packages
   - package-ecosystem: "npm"
     directory: "/"
+    # These tools share one reviewed root lock. Keep major releases,
+    # application dependencies and security updates separate.
+    groups:
+      validation-tools:
+        applies-to: "version-updates"
+        patterns:
+          - "@openapitools/openapi-generator-cli"
+          - "@redocly/cli"
+          - "@stoplight/spectral-cli"
+          - "openapi-client-axios"
+          - "playwright"
+        update-types: ["minor", "patch"]
+    # Run 52295200709 hit ETARGET. This release requires the unpublished
+    # @c4312/blake3-internal@2.1.7. Keep all later releases eligible.
+    ignore:
+      - dependency-name: "blake3-wasm"
+        versions: ["3.0.0"]
     schedule:
       interval: "weekly"
       day: "monday"
