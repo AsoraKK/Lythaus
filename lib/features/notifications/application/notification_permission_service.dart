@@ -6,7 +6,11 @@
 library;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:permission_handler/permission_handler.dart';
+import 'package:permission_handler/permission_handler.dart'
+    hide openAppSettings;
+import 'package:permission_handler/permission_handler.dart'
+    as permissions
+    show openAppSettings;
 import 'package:lythaus/features/notifications/domain/notification_models.dart';
 
 class NotificationPermissionService {
@@ -43,7 +47,8 @@ class NotificationPermissionService {
 
   /// Open app settings (for when permission is permanently denied)
   Future<bool> openAppSettings() async {
-    return await openAppSettings();
+    if (kIsWeb) return false;
+    return permissions.openAppSettings();
   }
 
   /// Check if we should show the pre-prompt

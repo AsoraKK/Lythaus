@@ -44,6 +44,67 @@ ResponseBody _jsonResponse(Map<String, dynamic> payload) =>
     );
 
 void main() {
+  test(
+    'private reputation rejects conflicting levels and parses ledger continuation',
+    () async {
+      final adapter = _CapturingAdapter(
+        (request) => _jsonResponse({
+          'data': request.path.endsWith('/ledger')
+              ? {
+                  'entries': [
+                    {'id': 'e', 'impact': '3', 'appealId': 'appeal-1'},
+                  ],
+                  'pageInfo': {'endCursor': 'next-page'},
+                }
+              : {'level': 3, 'reputationLevel': 5},
+        }),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          secureDioProvider.overrideWithValue(_dioWith(adapter)),
+          jwtProvider.overrideWith((ref) async => 'session-token'),
+        ],
+      );
+      addTearDown(container.dispose);
+      await expectLater(
+        container.read(reputationProvider.future),
+        throwsFormatException,
+      );
+      final ledger = await container.read(
+        reputationLedgerPageProvider('start').future,
+      );
+      expect(ledger.items.single.appealId, 'appeal-1');
+      expect(ledger.nextCursor, 'next-page');
+      expect(adapter.requests.last.uri.queryParameters['cursor'], 'start');
+      expect(adapter.requests.map((r) => r.path), [
+        '/api/reputation/me',
+        '/api/reputation/me/ledger',
+      ]);
+      expect(
+        adapter.requests.map((r) => r.headers['Authorization']),
+        everyElement('Bearer session-token'),
+      );
+    },
+  );
+  test('empty account records cannot be mistaken for a new member', () async {
+    final adapter = _CapturingAdapter((_) => ResponseBody.fromString('', 204));
+    final container = ProviderContainer(
+      overrides: [
+        secureDioProvider.overrideWithValue(_dioWith(adapter)),
+        jwtProvider.overrideWith((ref) async => 'session-token'),
+      ],
+    );
+    addTearDown(container.dispose);
+    await expectLater(
+      container.read(reputationProvider.future),
+      throwsStateError,
+    );
+    await expectLater(
+      container.read(reputationLedgerPageProvider(null).future),
+      throwsStateError,
+    );
+  });
+
   test('private reputation state fails clearly without a session', () async {
     final container = ProviderContainer(
       overrides: [jwtProvider.overrideWith((ref) async => null)],

@@ -2,7 +2,7 @@ import { commentNotificationRecipientQuery, commentNotificationRevisionLockQuery
 import { applyApprovedSupportCompletionLimits, databaseExpectationsFromEnv, databaseReadinessResponse, inspectDatabaseIdentity, query, reconcileBudgetReservation, recordReputationSignal, recordUserActivity, refreshReputationProfile, reserveBudget, settleBudgetReservation, transaction, supportFeedbackPrivacyIsReady, exportSupportForPrivacy, exportSupportMessagesForPrivacy, purgeSupportForPrivacy, retainSupportBatch, type BudgetConfig, type DatabaseClient, type HyperdriveBinding, type ReputationMutationResult } from '@lythaus/db';
 import type { EnvBindings } from '@lythaus/cloudflare-env';
 import { evaluateAuthenticity, type AuthenticityEvaluation } from '@lythaus/authenticity';
-import { ACTIVITY_POLICY_VERSION, APPEAL_POLICY, evaluateAppeal, selectAppealReviewers, type ActivityEventInput, type AppealReviewerCandidate, type AppealRiskClass, type AppealVote, type ReputationSignalType } from '@lythaus/contracts';
+import { ACTIVITY_POLICY_VERSION, APPEAL_POLICY, countUserPerceivedCharacters, MAX_AI_ASSISTED_PUBLIC_GRAPHEMES, evaluateAppeal, selectAppealReviewers, type ActivityEventInput, type AppealReviewerCandidate, type AppealRiskClass, type AppealVote, type ReputationSignalType } from '@lythaus/contracts';
 import { checkTransactionHealth } from '@lythaus/db';
 import { verifyStandardUploadBytes, UploadIntegrityError, readStandardDerivative, standardDerivativeMetadata, validStandardImageDimensions, type StandardDerivative } from '../../../packages/media/src/standard-upload.ts';
 import { detectMediaMime, readBoundedRequestBody } from '../../../packages/authenticity/src/media-intake.ts';
@@ -888,12 +888,20 @@ async function processPostModeration(message: QueueMessage, env: Env): Promise<v
     throw new Error('text_review_account_fence_unavailable');
   }
   if (readiness !== 'locked') return;
-  const { evaluation, modelExecuted, latencyMs } = await runAuthenticityEvaluation(env, {
-    kind: 'text', content: post.body, contentId: revision.contentId, declaredCreationMode: post.declared_creation_mode,
-    textSourceEventId: revision.sourceEventId,
-  });
+  // Skip only optional authorship inference. The revision, safety and review
+  // checks below still apply and an unscored post stays private.
+  const shortText = countUserPerceivedCharacters(post.body) <= MAX_AI_ASSISTED_PUBLIC_GRAPHEMES;
+  const { evaluation, modelExecuted, latencyMs } = shortText
+    ? {
+        evaluation: manualReviewEvaluation('text', 'not-executed', 'Short text is exempt from authorship inference. Safety review is required.'),
+        modelExecuted: false, latencyMs: 0,
+      }
+    : await runAuthenticityEvaluation(env, {
+        kind: 'text', content: post.body, contentId: revision.contentId, declaredCreationMode: post.declared_creation_mode,
+        textSourceEventId: revision.sourceEventId,
+      });
   const textReviewEvidence = await createTextReviewEvidence({ contentType: 'post', revision,
-    observation: { evaluation, modelExecuted } });
+    ...(shortText ? {} : { observation: { evaluation, modelExecuted } }) });
   logEvent({ service: 'lythaus-jobs', event: 'post_publishing_withheld', eventId: revision.sourceEventId,
     publicationEligible: false, reasonCodes: ['SAFETY_NOT_EVALUATED', 'NO_QUALIFIED_TEXT_AUTHORSHIP_DETECTOR'] });
   const modelVersion = evaluation.modelId;

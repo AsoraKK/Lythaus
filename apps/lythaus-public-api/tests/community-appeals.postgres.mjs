@@ -76,11 +76,13 @@ mock.method(globalThis, 'fetch', async url => {
 });
 const users = [], cases = [], posts = [], grantRestores = [], priorSelectGrants = [];
 let owner, decider, triager, voters, unverified;
-async function person(verified = true) {
+async function person(verified = true, level = 3) {
   const id = uuidv7(); users.push(id);
   await sql("INSERT INTO identity.users (id, display_name) VALUES ($1, 'Synthetic appeal fixture')", [id]);
   await sql(`INSERT INTO identity.email_credentials (user_id, email_ciphertext, email_lookup_hmac, encryption_key_version, hmac_key_version, password_hash, verified_at)
     VALUES ($1, decode('00', 'hex'), decode($2, 'hex'), 'synthetic', 'synthetic', '{}'::jsonb, CASE WHEN $3 THEN now() ELSE NULL END)`, [id, id.replaceAll('-', ''), verified]);
+  if (level !== null) await sql(`INSERT INTO trust.reputation_profiles (user_id, policy_version, current_level)
+    VALUES ($1, 'synthetic-review-profile', $2)`, [id, level]);
   return { id, token: await signAccessToken({ userId: id, privateKeyPem, keyId }) };
 }
 async function call(actor, method, path, body, key = uuidv7(), configuration = env) {
@@ -137,8 +139,8 @@ before(async () => {
   }
   if (!(await sql("SELECT has_column_privilege('lythaus_runtime', 'moderation.appeals', 'state', 'UPDATE') AS allowed")).rows[0].allowed) grantRestores.push('REVOKE UPDATE (state) ON moderation.appeals FROM lythaus_runtime');
   await sql(readFileSync(new URL('../../../database/planetscale/proposals/community_appeals.sql', import.meta.url), 'utf8'));
-  owner = await person(); decider = await person(); triager = await person(); unverified = await person(false); voters = [];
-  for (let i = 0; i < 12; i++) voters.push(await person());
+  owner = await person(true, 1); decider = await person(); triager = await person(); unverified = await person(false); voters = [];
+  for (let i = 0; i < 12; i++) voters.push(await person(true, 3 + i % 3));
   await sql("INSERT INTO identity.admin_memberships (user_id, access_subject_hmac, role) VALUES ($1, decode($2, 'base64'), 'moderator')", [triager.id, hmacLookup(triager.id, adminEnv.ACCESS_SUBJECT_HMAC_KEY)]);
 });
 after(async () => {
@@ -187,6 +189,8 @@ after(async () => {
   await sql('DELETE FROM feed.notifications WHERE recipient_id = ANY($1::uuid[])', [users]);
   await sql('DELETE FROM identity.admin_memberships WHERE user_id = ANY($1::uuid[])', [users]);
   await sql('DELETE FROM trust.user_activity_events WHERE user_id = ANY($1::uuid[]) OR actor_user_id = ANY($1::uuid[])', [users]);
+  await sql('DELETE FROM trust.reputation_profiles WHERE user_id = ANY($1::uuid[])', [users]);
+  await sql("DELETE FROM system.feature_flags WHERE flag_key = 'moderation.community_appeal_restoration'");
   await sql('DELETE FROM identity.email_credentials WHERE user_id = ANY($1::uuid[])', [users]);
   await sql('DELETE FROM identity.users WHERE id = ANY($1::uuid[])', [users]);
   for (const statement of grantRestores) await sql(statement);
@@ -215,6 +219,63 @@ test('APP-01: pending defaults, missing approval and disabled flag cannot activa
   await assert.rejects(submit(fixture), /unavailable/);
   await sql('UPDATE system.feature_flags SET enabled = true WHERE flag_key = $1', [flag]);
   assert.deepEqual(await tx(client => communityReviewQueue(client, voters[0].id, rules)), { state: 'no_case_available', items: [] });
+});
+
+test('an author at Level 1 can appeal, but a majority alone cannot bypass a publication hold', async () => {
+  const fixture = await opened();
+  await majority(fixture.appealId);
+  await due(fixture.appealId);
+  const result = await close(fixture.appealId);
+  assert.equal(result.result.status, 'resolved_allow');
+  assert.equal(result.restoration, 'publication_rule_hold');
+  const own = await tx(client => readCommunityAppeal(client, owner.id, fixture.appealId));
+  assert.equal(own.outcome.restoration, 'publication_rule_hold');
+  assert.equal((await sql('SELECT moderation_state FROM content.posts WHERE id = $1', [fixture.id])).rows[0].moderation_state, 'blocked');
+  assert.equal((await sql('SELECT 1 FROM moderation.community_appeal_overrides WHERE appeal_id = $1', [fixture.appealId])).rowCount, 0);
+  assert.equal((await sql("SELECT 1 FROM system.outbox_events WHERE aggregate_id = $1 AND event_type = 'content.post.published'", [fixture.id])).rowCount, 0);
+  // Explicit local-only permission for the subsequent restoration fixtures.
+  await sql(`INSERT INTO system.feature_flags (flag_key, enabled, policy_version)
+    VALUES ('moderation.community_appeal_restoration', true, $1)`, [rules]);
+});
+
+test('the review feed and ballots require a current active Level 3, 4 or 5 profile, including at closure', async () => {
+  const fixture = await opened();
+  const path = `/api/appeals/${fixture.appealId}`;
+  for (const level of [null, 0, 1, 2, 5]) {
+    const actor = await person(true, level);
+    if (level === 5) await sql("UPDATE trust.reputation_profiles SET status = 'restricted' WHERE user_id = $1", [actor.id]);
+    assert.equal((await call(actor, 'GET', '/api/appeals/review/queue')).status, 403);
+    assert.equal((await call(actor, 'GET', path)).status, 404);
+    const { appealId, userId, idempotencyKey, ...body } = voteInput(fixture.appealId, actor.id);
+    assert.equal((await call(actor, 'POST', path + '/vote', { ...body, reputationLevel: 5 }, idempotencyKey)).status, 403);
+  }
+  for (const actor of voters.slice(0, 3)) {
+    const queue = await call(actor, 'GET', '/api/appeals/review/queue');
+    assert.equal(queue.status, 200);
+    assert.ok((await queue.json()).items.some(item => item.appealId === fixture.appealId));
+  }
+  await majority(fixture.appealId);
+  const demoted = await person(true, 5);
+  const ballot = voteInput(fixture.appealId, demoted.id, 'retain');
+  await cast(ballot);
+  await sql('UPDATE trust.reputation_profiles SET current_level = 2 WHERE user_id = $1', [demoted.id]);
+  await assert.rejects(cast(ballot), /vote_not_allowed/);
+  await assert.rejects(cast(voteInput(fixture.appealId, demoted.id, 'allow', { expectedRevision: 1 })), /vote_not_allowed/);
+  assert.equal((await call(demoted, 'GET', path)).status, 404);
+  await due(fixture.appealId);
+  const result = await close(fixture.appealId);
+  assert.equal(result.result.validBallots, 5);
+  assert.equal(result.result.status, 'resolved_allow');
+  assert.equal((await sql(`SELECT 1 FROM moderation.community_appeal_valid_participation p
+    JOIN moderation.community_appeal_ballots b ON b.id = p.ballot_id
+    WHERE b.appeal_id = $1 AND b.voter_user_id = $2`, [fixture.appealId, demoted.id])).rowCount, 0);
+});
+
+test('an automated pending queue record is not an adverse ruling and cannot skip review', async () => {
+  const fixture = await blocked();
+  await sql(`INSERT INTO moderation.decisions (id, case_id, outcome, policy_version)
+    VALUES ($1, $2, 'queue', 'synthetic-automated-prehold')`, [uuidv7(), fixture.caseId]);
+  await assert.rejects(submit(fixture), /appeal_not_allowed/);
 });
 
 test('multiple complaints and dismissal leave a legitimate post visible', async () => {
@@ -468,6 +529,49 @@ test('APP-13: changed, deleted, independently held and generated content are not
     assert.equal(result.restoration, type === 'independent' ? 'independent_hold' : type === 'generated' ? 'publication_rule_hold' : 'content_changed_or_deleted');
     assert.equal((await sql('SELECT moderation_state FROM content.posts WHERE id = $1', [appeal.id])).rows[0].moderation_state, 'blocked');
   }
+});
+
+test('changed evidence or an unverified attachment keeps a successful text appeal private', async () => {
+  const fixtures = [];
+  for (const scenario of ['unreadable', 'current', 'stale', 'changed evidence', 'text only']) {
+    const appeal = await opened();
+    await majority(appeal.appealId);
+    await due(appeal.appealId);
+    fixtures.push({ ...appeal, scenario });
+  }
+  // Transaction-local synthetic stand-in for the optional, unapplied attachment proposal.
+  await tx(async client => {
+    await client.query(`CREATE TABLE content.post_media_attachments (
+      post_id uuid NOT NULL, expected_post_revision_event_id uuid NOT NULL, publication_eligible boolean DEFAULT false)`);
+    await client.query('REVOKE ALL ON content.post_media_attachments FROM PUBLIC, lythaus_jobs');
+    const detector = uuidv7();
+    for (const fixture of fixtures) {
+      const { scenario, id, source, appealId } = fixture;
+      if (scenario === 'changed evidence') {
+        await client.query(`INSERT INTO moderation.detector_runs (id, content_type, content_id, provider, model_version, signal, source_event_id)
+          VALUES ($1, 'post', $2, 'synthetic-new-evidence', 'test-v2', '{"newEvidence":true}', $3)`, [detector, id, source]);
+      }
+      if (scenario === 'current') await client.query('GRANT SELECT (post_id) ON content.post_media_attachments TO lythaus_jobs');
+      if (scenario === 'current' || scenario === 'stale') {
+        await client.query('INSERT INTO content.post_media_attachments (post_id, expected_post_revision_event_id) VALUES ($1, $2)',
+          [id, scenario === 'current' ? source : uuidv7()]);
+      }
+      await client.query('SET LOCAL ROLE lythaus_jobs');
+      const result = await closeCommunityAppeal(client, appealId);
+      await client.query('RESET ROLE');
+      assert.equal(result.result.status, 'resolved_allow', scenario);
+      if (scenario === 'text only') {
+        assert.equal(result.restoration, 'restored');
+        continue;
+      }
+      assert.equal(result.restoration, 'publication_rule_hold', scenario);
+      assert.equal((await client.query('SELECT moderation_state FROM content.posts WHERE id = $1', [id])).rows[0].moderation_state, 'blocked', scenario);
+      assert.equal((await client.query('SELECT 1 FROM moderation.community_appeal_overrides WHERE appeal_id = $1', [appealId])).rowCount, 0, scenario);
+      assert.equal((await client.query("SELECT 1 FROM system.outbox_events WHERE aggregate_id = $1 AND event_type = 'content.post.published'", [id])).rowCount, 0, scenario);
+    }
+    await client.query('DELETE FROM moderation.detector_runs WHERE id = $1', [detector]);
+    await client.query('DROP TABLE content.post_media_attachments');
+  }, null);
 });
 
 test('APP-04/14: established restrictions are rechecked at closure; recusal replaces a prior choice without penalty', async () => {

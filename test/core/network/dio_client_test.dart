@@ -1,9 +1,15 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lythaus/core/config/environment_config.dart';
+import 'package:lythaus/core/error/error_codes.dart';
 import 'package:lythaus/core/network/dio_client.dart';
+import 'package:lythaus/core/network/dio_client_adapter_stub.dart' as fallback;
+import 'package:lythaus/core/network/pending_authenticated_operations.dart';
 import 'package:lythaus/core/security/device_integrity.dart';
 import 'package:lythaus/core/security/device_security_service.dart';
+import 'package:lythaus/core/security/security_overrides.dart';
 import 'package:mocktail/mocktail.dart';
 
 class _MockDeviceIntegrityService extends Mock
@@ -14,6 +20,23 @@ class _MockDeviceSecurityService extends Mock
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'the fallback adapter leaves platform transport and request settings intact',
+    () {
+      final config = EnvironmentConfig.configForEnvironment(
+        Environment.production,
+      );
+      final dio = Dio(
+        BaseOptions(baseUrl: config.apiBaseUrl, followRedirects: false),
+      );
+      addTearDown(dio.close);
+      final adapter = dio.httpClientAdapter;
+      fallback.configureSecureHttpClientAdapter(dio, config, config.apiBaseUrl);
+      expect(dio.httpClientAdapter, same(adapter));
+      expect(dio.options.baseUrl, config.apiBaseUrl);
+      expect(dio.options.followRedirects, isFalse);
+    },
+  );
 
   setUpAll(() {
     registerFallbackValue(RequestOptions(path: ''));
@@ -221,73 +244,126 @@ void main() {
       );
 
       dio = container.read(secureDioProvider);
+      dio.options.baseUrl = 'https://fixture.invalid';
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            handler.resolve(
+              Response<void>(requestOptions: options, statusCode: 204),
+              true,
+            );
+          },
+        ),
+      );
     });
 
     tearDown(() {
+      dio.close();
       container.dispose();
     });
 
-    test('attaches integrity header on request', () async {
+    void setIntegrity(DeviceIntegrityStatus status) {
       when(() => integrityService.checkIntegrity()).thenAnswer(
         (_) async => DeviceIntegrityInfo(
-          status: DeviceIntegrityStatus.secure,
-          reason: 'Device integrity verified',
-          checkedAt: DateTime.now(),
-          allowPosting: true,
+          status: status,
+          reason: 'Synthetic integrity state',
+          checkedAt: DateTime.utc(2026),
+          allowPosting: status == DeviceIntegrityStatus.secure,
           allowReading: true,
         ),
       );
+    }
 
-      try {
-        await dio.get<Map<String, dynamic>>('/test');
-      } catch (_) {
-        // Connection will fail, but we captured the request
-      }
+    test(
+      'secure writes include the integrity header and release the reload lock',
+      () async {
+        setIntegrity(DeviceIntegrityStatus.secure);
+        final response = await dio.post<void>('/test');
+        expect(response.requestOptions.headers['X-Device-Rooted'], 'false');
+        expect(
+          container.read(pendingAuthenticatedOperationsProvider).hasPending,
+          isFalse,
+        );
+        verify(() => integrityService.checkIntegrity()).called(1);
+      },
+    );
 
-      // The test verifies the interceptor is present
-      verify(() => integrityService.checkIntegrity()).called(greaterThan(0));
-    });
+    test(
+      'compromised writes are rejected in production with the correct error',
+      () async {
+        setIntegrity(DeviceIntegrityStatus.compromised);
+        final request = dio.post<void>('/test');
+        if (Environment.current.isProd) {
+          await expectLater(
+            request,
+            throwsA(
+              isA<DioException>()
+                  .having((e) => e.type, 'type', DioExceptionType.badResponse)
+                  .having((e) => e.response?.statusCode, 'status', 403)
+                  .having(
+                    (e) => e.response?.data,
+                    'payload',
+                    containsPair('code', ErrorCodes.deviceIntegrityBlocked),
+                  ),
+            ),
+          );
+        } else {
+          expect(
+            (await request).requestOptions.headers['X-Device-Rooted'],
+            'true',
+          );
+        }
+        expect(
+          container.read(pendingAuthenticatedOperationsProvider).hasPending,
+          isFalse,
+        );
+        verify(() => integrityService.checkIntegrity()).called(1);
+      },
+    );
 
-    test('blocks write operations when device is compromised', () async {
-      when(() => integrityService.checkIntegrity()).thenAnswer(
-        (_) async => DeviceIntegrityInfo(
-          status: DeviceIntegrityStatus.compromised,
-          reason: 'Device is rooted/jailbroken',
-          checkedAt: DateTime.now(),
-          allowPosting: false,
-          allowReading: true,
-        ),
-      );
+    test(
+      'compromised devices can still read and report their status',
+      () async {
+        setIntegrity(DeviceIntegrityStatus.compromised);
+        final response = await dio.get<void>('/test');
+        expect(response.statusCode, 204);
+        expect(response.requestOptions.headers['X-Device-Rooted'], 'true');
+        verify(() => integrityService.checkIntegrity()).called(1);
+      },
+    );
 
-      expect(
-        () => dio.post<void>('/test', data: {'test': 'data'}),
-        throwsA(isA<DioException>()),
-      );
-    });
+    test(
+      'a temporary QA exception preserves integrity headers and logs its reason without the payload',
+      () async {
+        setIntegrity(DeviceIntegrityStatus.compromised);
+        final original = SecurityOverridesProvider.current;
+        final printer = debugPrint;
+        addTearDown(() {
+          SecurityOverridesProvider.set(original);
+          debugPrint = printer;
+        });
+        final messages = <String>[];
+        debugPrint = (message, {wrapWidth}) => messages.add(message ?? '');
+        SecurityOverridesProvider.set(
+          SecurityOverrideConfig.forQa(
+            reason: 'synthetic integrity fixture',
+            relaxDeviceIntegrity: true,
+          ),
+        );
 
-    test('allows read operations when device is compromised', () async {
-      when(() => integrityService.checkIntegrity()).thenAnswer(
-        (_) async => DeviceIntegrityInfo(
-          status: DeviceIntegrityStatus.compromised,
-          reason: 'Device is rooted/jailbroken',
-          checkedAt: DateTime.now(),
-          allowPosting: false,
-          allowReading: true,
-        ),
-      );
-
-      // GET requests should be allowed to proceed (even if they fail due to network)
-      // The integrity interceptor should not block the request
-      try {
-        await dio.get<Map<String, dynamic>>('/test');
-      } on DioException catch (e) {
-        // Expect connection/network error, not a security block
-        expect(e.type, isNot(equals(DioExceptionType.cancel)));
-      }
-
-      // Verify integrity was checked
-      verify(() => integrityService.checkIntegrity()).called(greaterThan(0));
-    });
+        final response = await dio.post<void>(
+          '/test',
+          data: {'body': 'private-text'},
+        );
+        expect(response.requestOptions.headers['X-Device-Rooted'], 'true');
+        final audit = messages.singleWhere(
+          (line) => line.contains('override_applied'),
+        );
+        expect(audit, contains('synthetic integrity fixture'));
+        expect(audit, contains('device_integrity'));
+        expect(messages.join(), isNot(contains('private-text')));
+      },
+    );
   });
 
   group('getHttpClientConfig', () {
@@ -312,14 +388,21 @@ void main() {
       expect(json, containsPair('receiveTimeoutSeconds', 30));
     });
 
-    test('cert pinning enabled for HTTPS URLs', () {
-      final config = getHttpClientConfig();
-      if (config.baseUrl.startsWith('https')) {
-        expect(config.certPinningEnabled, isTrue);
-      } else {
-        expect(config.certPinningEnabled, isFalse);
-      }
-    });
+    test(
+      'certificate pinning follows the environment policy and requires HTTPS',
+      () {
+        final config = getHttpClientConfig();
+        final policy = EnvironmentConfig.configForEnvironment(
+          Environment.current,
+        );
+        expect(config.baseUrl, policy.apiBaseUrl);
+        expect(
+          config.certPinningEnabled,
+          Uri.parse(config.baseUrl).isScheme('https') &&
+              policy.security.tlsPins.enabled,
+        );
+      },
+    );
   });
 
   group('HttpClientConfig', () {

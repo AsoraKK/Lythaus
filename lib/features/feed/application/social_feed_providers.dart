@@ -70,11 +70,6 @@ final commentsProvider =
       CommentsParams
     >(() => CommentsNotifier());
 
-/// Provider for the current user's access token
-final authTokenProvider = FutureProvider<String?>((ref) async {
-  return ref.read(jwtProvider.future);
-});
-
 Future<void> _enforceWriteIntegrity(Ref ref, IntegrityUseCase useCase) async {
   final guard = ref.read(deviceIntegrityGuardProvider);
   final decision = await guard.evaluate(useCase);

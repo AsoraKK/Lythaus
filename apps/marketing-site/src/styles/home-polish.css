@@ -28,7 +28,7 @@
 }
 .home-page .brand img { width: 26px; height: 26px; }
 .home-page .site-nav { gap: clamp(18px, 2vw, 26px); font-size: 13px; }
-.home-page .header-cta { min-height: 40px; padding-inline: 14px; font-size: 13px; }
+.home-page .header-cta { min-height: 44px; padding-inline: 14px; font-size: 13px; }
 .home-page .button { min-height: 46px; padding-inline: 22px; font-size: 14px; }
 .home-page .pitch-intro {
   min-height: clamp(600px, 79svh, 880px);
@@ -114,20 +114,20 @@
   color: var(--ds-accent);
 }
 .reading .reading-link { color: var(--pitch-text); }
-.reading figure img { width: 100%; height: auto; display: block; }
-.reading figcaption,
 .home-page .pitch-section small {
   font-size: 13px;
   line-height: 1.5;
   text-wrap: pretty;
 }
-.reading figcaption { margin-top: 10px; }
-.home-page .lighthouse-plate {
-  width: min(100%, 370px);
-  justify-self: center;
-  text-align: center;
+.home-page .pitch-platform-grid > h2 { margin: 0; max-width: 14ch; }
+.home-page .pitch-platform .pitch-story-copy > p:first-child { margin-top: 0; }
+.home-page .pitch-reputation .pitch-story-copy > h3:first-child { margin-top: 0; }
+.home-page .post-example .example-summary {
+  margin: 12px 0 22px;
+  color: var(--ds-text);
+  font-size: 16px;
+  line-height: 1.55;
 }
-.lighthouse-plate img { mix-blend-mode: multiply; }
 
 /* Native radio groups let readers try both responses without sending data. */
 .post-example {
@@ -152,9 +152,7 @@
   font-size: 13px;
   font-weight: 600;
 }
-.home-page .post-example figure { margin: 20px 0; }
 .home-page .post-example h3 { font: normal clamp(25px, 2.4vw, 32px)/1.16 var(--display-face); }
-.post-example img { border-radius: 4px; }
 .post-controls {
   display: grid;
   gap: 15px;
@@ -190,25 +188,7 @@
 }
 .post-options .thumb { width: 18px; height: 18px; }
 .post-options .down { transform: rotate(180deg); }
-.discovery-mix { max-width: 540px; }
-.discovery-mix figcaption { line-height: 1.55; }
-.discovery-mix figcaption h3 { margin-bottom: 12px; }
-.discovery-mix ol {
-  display: grid;
-  gap: 22px;
-  margin: 28px 0;
-  padding: 0;
-  list-style: none;
-}
-.discovery-mix li {
-  display: grid;
-  grid-template-columns: 60px auto 42px;
-  align-items: center;
-  gap: 16px;
-  font-variant-numeric: tabular-nums;
-}
-.discovery-mix strong { color: var(--ds-accent); text-align: right; }
-.share-bar { width: var(--share); background: var(--ds-accent); height: 10px; }
+.post-options input:checked + span { box-shadow: inset 0 0 0 2px var(--ds-canvas); }
 .home-page .pitch-authorship-list { margin-top: 0; grid-template-columns: 1fr; }
 .home-page .pitch-authorship-list > div { padding: 24px 0; }
 .home-page .pitch-authorship-list dt { font-size: 17px; }
@@ -291,7 +271,6 @@
     gap: 38px;
     grid-template-columns: minmax(0, 1fr);
   }
-  .home-page .lighthouse-plate { width: min(80%, 300px); grid-row: 2; }
 }
 
 @media (max-width: 700px) {
@@ -305,7 +284,7 @@
     padding-block: clamp(135px, 24svh, 218px) 68px;
   }
   .home-page .pitch-intro-statement {
-    max-width: 17ch;
+    max-width: 21ch;
     font-size: clamp(29px, 8vw, 38px);
   }
   .home-page .pitch-intro-support .pitch-lede { font-size: 16px; }

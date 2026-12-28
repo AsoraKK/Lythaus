@@ -257,7 +257,8 @@ class _DeviceIntegrityInterceptor extends Interceptor {
         type: DioExceptionType.badResponse,
         message: payload['message'],
       );
-      handler.reject(error);
+      // Run error interceptors so a blocked write releases its pending-operation token.
+      handler.reject(error, true);
       return;
     }
 

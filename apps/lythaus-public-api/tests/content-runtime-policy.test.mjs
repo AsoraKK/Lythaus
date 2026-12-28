@@ -44,7 +44,11 @@ test('post revisions require a fresh declaration whenever body changes', () => {
   assert.deepEqual(enforceContentDeclaration({ body: 'a'.repeat(249), declaredCreationMode: 'ai_assisted' }).publicLabel, 'AI-assisted');
   assert.throws(() => planPostRevision({ visibility: 'public', bodyProvided: true, declaredCreationMode: undefined }), /invalid_post/);
   assert.throws(() => enforceContentDeclaration({ body: 'a'.repeat(250), declaredCreationMode: 'ai_assisted' }), /ai_assisted_character_limit_exceeded/);
-  assert.throws(() => enforceContentDeclaration({ body: 'generated', declaredCreationMode: 'ai_generated' }), /ai_generated_public_content_blocked/);
+  const generated = enforceContentDeclaration({ body: 'generated', declaredCreationMode: 'ai_generated' }, 'text_submission');
+  assert.equal(generated.publicLabel, 'AI-assisted');
+  assert.equal(generated.declaredCreationMode, 'ai_assisted');
+  assert.equal(generated.declaredAuthorship, 'assisted');
+  assert.throws(() => enforceContentDeclaration({ body: 'a'.repeat(250), declaredCreationMode: 'ai_generated' }, 'text_submission'), /ai_generated_public_content_blocked/);
   assert.throws(() => planPostRevision({ visibility: 'hidden', bodyProvided: false, declaredCreationMode: undefined }), /invalid_post_visibility/);
 });
 

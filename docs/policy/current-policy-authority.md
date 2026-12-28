@@ -1,7 +1,17 @@
 # Current policy authority
 
-Status: active documentation authority as of 11 October 2026; implementation,
+Status: active documentation authority updated 27 December 2026; implementation,
 deployment, certification and activation require separate evidence.
+
+## Founder amendment • 27 December 2026
+
+The founder explicitly authorised the short-text exception, the ban on AI
+images and videos and an appeal feed for reputation Levels 3, 4 and 5.
+These decisions supersede conflicting prospective wording. Keep recorded
+historical cases, signed catalogues and public legal baselines intact.
+The reputation points schedule remains a trial. Neither feed allocation
+percentages nor comparisons of reach by reputation level belong in public
+marketing. See [the decision and checks](short-text-and-peer-appeals.md).
 
 ## Sources and precedence
 
@@ -31,7 +41,7 @@ task provenance and authority links belong in technical review records only.
 | Historical reputation `reputation-v2.0.0` | Retained policy for records issued under this version; cumulative Level 0–5 and pillar gates | [Reputation Policy v1](reputation-policy-v1.md), [historical evaluator](../../packages/contracts/src/reputation-policy.ts) and [event catalogue](../contracts/reputation-event-catalogue-v2.json) | Preserve historical meaning; do not apply these gates to new monthly assessments by inference |
 | Historical appeals `appeals-v1.0.0` | Five trained reviewers, weighted majority and required adjudication belong to this version | [Historical appeal contract](../../packages/contracts/src/appeal-policy.ts); historical operations in [admin runbook](../runbooks/admin-ops.md) | Historical cases stay on this version; no automatic cutover |
 | Pinned historical monthly candidate `lythaus-monthly-rewards-2026-10-v1` | Dated v1 checkpoint, with a 13,500 source-month ceiling for this version only; operational defaults and activation remain separate | [Monthly implementation record](../architecture/monthly-reputation-2026-10.md), [calculator](../../packages/contracts/src/monthly-reputation-policy.ts), immutable [received catalogue](../../packages/contracts/policies/Lythaus_Monthly_Rewards_Action_Catalogue_v2.json) | Its rolling quarterly validity is superseded prospectively by the 7 October decision; this v1 record does not establish a prospective version's budget or current-quarter acceptance |
-| New standard community appeals | Owner 2 October: timed community review, one equal vote per eligible member, no fixed trained panel, no Level 5 weight and no routine Editorial confirmation | [Candidate evaluator](../../packages/contracts/src/monthly-peer-appeal-policy.ts), [versioned access](../../packages/db/src/community-appeal-access.ts), [closure](../../packages/db/src/community-appeal-closure.ts) and canonical [OpenAPI fragment](../../api/openapi/community-appeals.yaml) already exist | D09 duration, quorum, extension and ballot conventions require separate approval; restricted/unresolved operations and activation remain gated |
+| New standard community appeals | Owner 2 October and 27 December: timed private community review for eligible Level 3, 4 and 5 members, one equal vote each, no fixed trained panel, no Level 5 weight and no routine Editorial confirmation | [Candidate evaluator](../../packages/contracts/src/monthly-peer-appeal-policy.ts), [versioned access](../../packages/db/src/community-appeal-access.ts), [closure](../../packages/db/src/community-appeal-closure.ts) and canonical [OpenAPI fragment](../../api/openapi/community-appeals.yaml) already exist | D09 duration, quorum, extension and ballot conventions require separate approval; restricted/unresolved operations and activation remain gated |
 | All prospective quarterly awards | Owner 7 October: calendar-quarter-end expiry, remaining months only, no earlier retroactive credit | Baseline [maintenance calculator](../../packages/contracts/src/monthly-maintenance-policy.ts) still contains the earlier rolling candidate; prospective v2 work is reported by the parent | Coordinate with the existing policy lane; do not duplicate it, rewrite signed v1, or claim the new expiry is implemented here |
 | Pinned v1 accepted useful suggestion amendment | 150 points for one independently accepted useful suggestion per quarter; participation remains optional | [Pinned v1 suggestion amendment](../../packages/contracts/policies/Lythaus_Monthly_Rewards_Suggestion_Amendment_v1.json) leaves budget placement pending and retains the historical v1 ceiling of 13,500 | This is immutable v1 evidence only; the recovered prospective approval below does not amend it |
 | Prospective monthly v2 | Owner 7 October: approved 13,650 source-month maximum; preserve existing awards and add the optional 150-point suggestion award | Recovered parent-supplied approval provenance below; implementation and acceptance belong to the existing prospective policy lane | Approval does not activate features; exact version, implementation, acceptance and operational defaults remain separate |
@@ -42,7 +52,7 @@ task provenance and authority links belong in technical review records only.
 
 Dispatch by the server-recorded policy version, never by reputation level,
 subscription, client preference or a document's latest date. For new standard
-cases, the approved direction is timed community review with equal votes and
+cases, only eligible active Level 3, 4 or 5 members vote, with equal votes and
 no routine Editorial confirmation. Timing and quorum defaults are not settled
 by that direction. Community review is an authenticated, private workflow;
 equal voting does not make ballots, identities or raw evidence public.
@@ -108,10 +118,11 @@ UUIDv7 IDs and fresh server identity derived from `JWT.sub`. Registration,
 delivery acceptance, mailbox receipt and authenticated runtime acceptance are
 distinct evidence. Keep existing secrets, privacy controls and auth boundaries.
 
-Human/AI disclosure rules remain unchanged: human-authored contributions may
-qualify; honestly disclosed AI-assisted text is limited to 249 normalized,
-trimmed user-perceived Unicode characters and earns no authorship reputation;
-AI-generated public content is blocked. Model output alone cannot publish,
+Human-authored contributions may qualify for authorship reputation.
+For new submissions, partially or fully AI-written text is permitted with
+disclosure only below 250 normalised, trimmed user-perceived characters.
+It earns no human authorship credit. AI-generated and AI-edited images and
+video remain prohibited regardless of caption. Model output alone cannot publish,
 enforce, grant reputation or resolve appeals. Private evidence, scores, ballots,
 names, contact data and raw content must stay out of public surfaces and logs.
 

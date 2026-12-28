@@ -40,9 +40,9 @@ const allocatedJobsDiagnosticFiles = new Map([
   // Proposed PR1063 text allocation; subject-lock support remains separately gated.
   // Exact comment hooks independently reviewed at 211f0e064b501ec6ed680c891ee36bd3e38d8a41.
   // PR #1127 adds independently reviewed, default-off feedback and privacy hooks.
-  ['apps/lythaus-jobs/src/index.ts', 'f25486592d3c5aa8aa3a05fad5bc77e9431a8393'],
+  ['apps/lythaus-jobs/src/index.ts', '56f140d6831821b586e0d2ca254adeb0af6df5fd'],
   // Ordinary links retain their token/password form while invitations require the matching address.
-  ['apps/lythaus-public-api/src/index.ts', '872061840698b5c19b31e40d097bd8c951e08e32'],
+  ['apps/lythaus-public-api/src/index.ts', 'a90c20a2b7fceb0a07e0854f8f89f312843f59c7'],
   ['apps/lythaus-jobs/src/reputation-session-diagnostic.ts', '058811914e95c404369a31d696c834b4d43d77f8'],
   ['apps/lythaus-public-api/src/jobs-reputation-session-bridge.ts', 'be480beb3c083c9ce4c7edc9310781c42987db31'],
   ['packages/contracts/src/jobs-reputation-session.ts', 'eb501f6cfa74188b6b3a280507b2f17575893e27'],
@@ -509,11 +509,12 @@ function assertReviewedFeedReadFile(filename, blob) {
   assert.equal(blob, reviewedFeedReadFiles.get(filename), 'Feed reads must match the exact independently reviewed source and test bytes');
 }
 const allocatedDeclarationRepairFiles = new Map([
-  ['packages/contracts/src/content-policy.ts', '644bebca65503fa96bed03d9ba490b467c8defdd'],
-  ['packages/contracts/tests/critical-content-policy.test.mjs', 'a63ccaa4e21b8f16f61a2cde419f0221501ce7fe'],
+  ['apps/lythaus-public-api/tests/content-runtime-policy.test.mjs', '6314ffadb2b6b9171f60bba39c5d4f335075e212'],
+  ['packages/contracts/src/content-policy.ts', '83ff0ebf2318a95c4123666591b187b7fe257c5a'],
+  ['packages/contracts/tests/critical-content-policy.test.mjs', '8cace6b0592d784c5fd8a17ff169e03148809697'],
 ]);
 function assertAllocatedDeclarationRepair(filename, blob) {
-  assert.ok(allocatedDeclarationRepairFiles.has(filename), 'The publication exception covers only the two allocated declaration files');
+  assert.ok(allocatedDeclarationRepairFiles.has(filename), 'The publication exception covers only the allocated declaration source and tests');
   assert.equal(blob, allocatedDeclarationRepairFiles.get(filename), 'Declaration portability must match the exact allocated source/test bytes');
 }
 const reviewedReputationRepairFiles = new Map([
@@ -552,7 +553,7 @@ const approvedHomepageVisualEdits = new Map([
   ['apps/marketing-site/src/styles/home-opening.css', '860afd6c4871bee393886965964f238cbc416f4e'],
   ['apps/marketing-site/src/styles/home-pitch.css', 'fb6558c20c73daee20e1bf0d250031a5662bc2a1'],
   ['apps/marketing-site/src/styles/home-pitch-compact.css', 'bad9f0e9aa17860340f2bccb0fe169c68ee41da6'],
-  ['apps/marketing-site/src/styles/home-polish.css', 'b6ec8479b0360b7a27abe3cad395ac450232b390'],
+  ['apps/marketing-site/src/styles/home-polish.css', '8a77d2378a312b98b656d84d18c5a7a57b392a09'],
   ['apps/marketing-site/src/scripts/home-opening.js', '567c61b2f7bd3e72b35807668679d2ad16eaea55'],
 ]);
 const approvedMarketingBrandAssets = new Map([
@@ -693,7 +694,7 @@ export function assertHomepageFrozen() {
   return entries.length;
 }
 
-test('credited historical plates retain their original sources and exact artwork', () => {
+test('archived plates retain their credits and bytes but stay off the homepage', () => {
   const homepage = readFileSync(path.join(root, 'apps/marketing-site/src/pages/index.astro'), 'utf8');
   for (const [name, id, digest] of [
     ['eddystone', '198954208', '659df5032959babc0a6fc03449b329aa2069eb3c3810df66d98fe8ea8e338fc0'],
@@ -704,8 +705,7 @@ test('credited historical plates retain their original sources and exact artwork
     const source = readFileSync(path.join(root, 'apps/marketing-site/public', file), 'utf8').replaceAll('\r\n', '\n');
     assert.equal(createHash('sha256').update(source).digest('hex'), digest);
     assert.ok(source.includes(credit));
-    const plate = [...homepage.matchAll(/<figure\b[\s\S]*?<\/figure>/gu)].find(([figure]) => figure.includes(file));
-    assert.ok(plate?.[0].includes(credit));
+    assert.equal(homepage.includes(file), false, 'The homepage uses the text example only');
   }
 });
 
@@ -1397,8 +1397,9 @@ test('allocated Jobs pins reject altered historical and unrelated source paths',
         .replace('FROM privacy.retention_rules WHERE user_id = $1 AND content_type = $2`',
           'FROM privacy.retention_rules WHERE user_id = $1 AND content_type = $2 FOR UPDATE`');
       const revertedLockBlob = execFileSync('git', ['hash-object', '--stdin'], { cwd: root, encoding: 'utf8', input: original }).trim();
-      assert.equal(revertedLockBlob, '10f04efb95e2b05b6d84297fec125be7191efe10');
+      assert.equal(revertedLockBlob, 'bc1e0b06df1783e07296c161ad35b4f16becc5cd');
       for (const previousPublicApiBlob of [
+        '10f04efb95e2b05b6d84297fec125be7191efe10',
         revertedLockBlob,
         '9fc28f5402dc45f225cfad71c36980bf063d4d19',
         '36635cfd97bcedcb047bfed4f3c2de3b95a4e70d',

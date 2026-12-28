@@ -233,8 +233,23 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Tap the "High" severity filter chip
-    await tester.tap(find.text('High'));
-    await tester.pump();
+    for (final label in ['High', 'Appeals', '< 24h', 'Policy test']) {
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+    final filters =
+        verify(
+              () => repo.fetchModerationQueue(
+                page: 1,
+                pageSize: 20,
+                filters: captureAny(named: 'filters'),
+                token: 'tok',
+              ),
+            ).captured.last
+            as ModerationFilters;
+    expect(filters.severity, ModerationSeverityFilter.high);
+    expect(filters.itemType, ModerationItemFilter.appeal);
+    expect(filters.age, ModerationAgeFilter.underDay);
+    expect(filters.queue, ModerationQueueFilter.policyTest);
   });
 }

@@ -75,16 +75,6 @@ class FeedEntitlements {
   }
 }
 
-class CustomFeedCapacity {
-  const CustomFeedCapacity({required this.used, this.maximum});
-
-  final int used;
-  final int? maximum;
-
-  bool get isKnown => maximum != null;
-  bool get canCreate => maximum == null || used < maximum!;
-}
-
 /// Server-issued feed limits for the signed-in account.
 final feedEntitlementsProvider = FutureProvider<FeedEntitlements?>((ref) async {
   final session = ref.watch(feedReadSessionProvider);
@@ -149,21 +139,6 @@ final feedListProvider = Provider<List<FeedModel>>((ref) {
   }
 
   return merged;
-});
-
-final customFeedCapacityProvider = Provider<CustomFeedCapacity>((ref) {
-  final customState = ref.watch(customFeedsProvider);
-  final entitlementState = ref.watch(feedEntitlementsProvider);
-  final customFeeds = customState.isLoading
-      ? const <FeedModel>[]
-      : customState.asData?.value ?? const <FeedModel>[];
-  final entitlements = entitlementState.isLoading
-      ? null
-      : entitlementState.asData?.value;
-  return CustomFeedCapacity(
-    used: customFeeds.length,
-    maximum: entitlements?.maxCustomFeeds,
-  );
 });
 
 final liveFeedItemsProvider = FutureProvider.family<List<FeedItem>, FeedModel>((

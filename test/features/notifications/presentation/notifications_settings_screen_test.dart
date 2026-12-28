@@ -65,6 +65,69 @@ void main() {
   });
 
   group('NotificationsSettingsScreen', () {
+    testWidgets(
+      'device load can retry and failed revocation never confirms removal',
+      (tester) async {
+        final api = MockNotificationApiService();
+        var attempts = 0;
+        when(
+          () => api.getPreferences(),
+        ).thenAnswer((_) async => _samplePreferences());
+        when(() => api.getDevices(activeOnly: true)).thenAnswer((_) async {
+          if (++attempts == 1) throw StateError('offline');
+          return [_sampleDevice()];
+        });
+        when(() => api.revokeDevice('d1')).thenThrow(StateError('offline'));
+        await tester.binding.setSurfaceSize(const Size(800, 2000));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        await tester.pumpWidget(_buildTestWidget(api: api));
+        await tester.pumpAndSettle();
+        expect(find.text('Unable to load devices.'), findsOneWidget);
+        await tester.tap(find.text('Retry devices'));
+        await tester.pumpAndSettle();
+        expect(find.text('Pixel'), findsOneWidget);
+        await tester.tap(find.text('Remove'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Unable to remove this device. Try again.'),
+          findsOneWidget,
+        );
+        expect(find.text('Device removed'), findsNothing);
+        verify(() => api.revokeDevice('d1')).called(1);
+      },
+    );
+    for (final category in ['Social Updates', 'News & Updates']) {
+      testWidgets(
+        'category update keeps unrelated choices after a failed $category save',
+        (tester) async {
+          final api = MockNotificationApiService();
+          when(
+            () => api.getPreferences(),
+          ).thenAnswer((_) async => _samplePreferences());
+          when(
+            () => api.getDevices(activeOnly: true),
+          ).thenAnswer((_) async => []);
+          when(
+            () => api.updatePreferences(any()),
+          ).thenThrow(StateError('offline'));
+          await tester.pumpWidget(_buildTestWidget(api: api));
+          await tester.pumpAndSettle();
+          await tester.tap(find.widgetWithText(SwitchListTile, category));
+          await tester.pumpAndSettle();
+          final sent =
+              verify(() => api.updatePreferences(captureAny())).captured.single
+                  as UserNotificationPreferences;
+          expect(sent.categories.marketing, false);
+          expect(sent.categories.social, category != 'Social Updates');
+          expect(sent.categories.news, category == 'News & Updates');
+          expect(
+            find.text('Unable to save preferences. Try again.'),
+            findsOneWidget,
+          );
+          expect(find.text('Preferences updated'), findsNothing);
+        },
+      );
+    }
     for (final dark in [false, true]) {
       testWidgets('quiet hours reflow at 320px and 200% in $dark theme', (
         tester,
@@ -201,10 +264,20 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('01'));
-      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(find.widgetWithText(FilterChip, '01'));
+      await tester.pumpAndSettle();
 
-      verify(() => api.updatePreferences(any())).called(1);
+      final sent =
+          verify(() => api.updatePreferences(captureAny())).captured.single
+              as UserNotificationPreferences;
+      for (var hour = 0; hour < 24; hour++) {
+        final previous = prefs.quietHours.isQuietAt(hour);
+        expect(
+          sent.quietHours.isQuietAt(hour),
+          hour == 1 ? !previous : previous,
+          reason: 'hour $hour',
+        );
+      }
     });
 
     testWidgets('removes device and shows snackbar', (tester) async {

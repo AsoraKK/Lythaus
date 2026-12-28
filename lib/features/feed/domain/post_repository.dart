@@ -42,7 +42,7 @@ String? validatePublicPostAuthorship({
   }
   if (normalizedLabel == 'assisted' &&
       userPerceivedCharacterCount(text) > aiAssistedPublicTextMaxGraphemes) {
-    return 'Public text cannot exceed '
+    return 'AI text cannot exceed '
         '$aiAssistedPublicTextMaxGraphemes user-perceived characters';
   }
   return null;
@@ -189,7 +189,7 @@ class UpdatePostRequest {
       throw ArgumentError.value(
         aiLabel,
         'aiLabel',
-        'AI-generated public content cannot be posted',
+        'Choose how you wrote this text.',
       );
     }
     if (visibility != null &&

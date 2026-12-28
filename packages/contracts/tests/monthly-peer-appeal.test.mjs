@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { MONTHLY_REPUTATION_POLICY_VERSION } from '../src/monthly-reputation-policy.ts';
 import { evaluateProposedCommunityAppeal, isEligibleCommunityVoter, PROPOSED_COMMUNITY_APPEAL_RULES } from '../src/monthly-peer-appeal-policy.ts';
 
-const eligibility = { registered: true, emailVerified: true, activeVotingRestriction: false,
+const eligibility = { reputationLevel: 3, registered: true, emailVerified: true, activeVotingRestriction: false,
   appellant: false, relevantConflict: false, establishedControlledDuplicate: false };
 const ballot = (voterUserId, choice = 'allow', patch = {}) => ({ policyVersion: MONTHLY_REPUTATION_POLICY_VERSION,
   voterUserId, revision: 1, weight: 1, choice, castAt: '2026-09-01T01:00:00.000Z', valid: true,
@@ -24,9 +24,10 @@ test('proposed defaults match original catalogue, with explicit pending approval
   assert.equal(evaluate([ballot('a')], { rules: { ...PROPOSED_COMMUNITY_APPEAL_RULES, quorum: 1 } }).status, 'resolved_allow');
 });
 
-test('APP-01/02/03/05/10: all plans, levels and Editorial status have one vote, with no five-person ceiling or confirmation', () => {
+test('APP-01/02/03/05/10: Levels 3–5 have one vote regardless of plan or Editorial status, with no five-person ceiling or confirmation', () => {
   const ballots = Array.from({ length: 12 }, (_, index) => ballot(`member-${index}`, index < 7 ? 'allow' : 'retain', {
-    level: index < 7 ? 1 : 5, tier: index < 7 ? 'free' : 'black', editorial: index >= 7,
+    eligibility: { ...eligibility, reputationLevel: index < 7 ? 3 : 5 },
+    tier: index < 7 ? 'free' : 'black', editorial: index >= 7,
   }));
   const result = evaluate(ballots);
   assert.deepEqual(result, { policyVersion: MONTHLY_REPUTATION_POLICY_VERSION,
@@ -36,7 +37,14 @@ test('APP-01/02/03/05/10: all plans, levels and Editorial status have one vote, 
 });
 
 test('APP-04/05: only published eligibility predicates restrict voting; no account age, payment or training gate', () => {
-  assert.equal(isEligibleCommunityVoter({ ...eligibility, tier: 'free', level: 1, ageDays: 0, trained: false }), true);
+  for (const reputationLevel of [3, 4, 5]) {
+    assert.equal(isEligibleCommunityVoter({ ...eligibility, tier: 'free', reputationLevel, ageDays: 0, trained: false }), true);
+  }
+  for (const reputationLevel of [null, undefined, 0, 1, 2, 3.5, 6, '5', NaN]) {
+    const ineligible = { ...eligibility, reputationLevel, tier: 'black', editorial: true, trained: true };
+    assert.equal(isEligibleCommunityVoter(ineligible), false);
+    assert.equal(evaluate([ballot('member', 'allow', { eligibility: ineligible })]).validBallots, 0);
+  }
   for (const key of Object.keys(eligibility)) assert.equal(isEligibleCommunityVoter({ ...eligibility, [key]: !eligibility[key] }), false);
   assert.equal(evaluate([ballot('appellant', 'allow', { eligibility: { ...eligibility, appellant: true } })]).validBallots, 0);
 });

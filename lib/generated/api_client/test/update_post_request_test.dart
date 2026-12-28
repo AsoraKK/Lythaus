@@ -12,7 +12,7 @@ void main() {
       // TODO
     });
 
-    // Required with body changes. AI-generated public content is rejected.
+    // Required with body changes. Use ai_assisted for any amount of generated text, up to 249 characters in total.
     // String declaredCreationMode
     test('to test the property `declaredCreationMode`', () async {
       // TODO

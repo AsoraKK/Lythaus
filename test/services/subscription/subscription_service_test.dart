@@ -17,6 +17,42 @@ void main() {
       service = BackendSubscriptionService(dio: mockDio);
     });
 
+    for (final wrapped in [false, true]) {
+      test(
+        'checkStatus authenticates and reads entitlements (wrapped=$wrapped)',
+        () async {
+          const status = {
+            'tier': 'black',
+            'entitlements': {'maxCustomFeeds': 3, 'newsBoardAccess': 'full'},
+          };
+          const path = '/api/subscription/status';
+          when(
+            () => mockDio.get<Map<String, dynamic>>(
+              path,
+              options: any(named: 'options'),
+            ),
+          ).thenAnswer(
+            (_) async => Response<Map<String, dynamic>>(
+              requestOptions: RequestOptions(path: path),
+              data: wrapped ? {'data': status} : status,
+            ),
+          );
+          final result = await service.checkStatus(token: 'test-token');
+          expect(result.tier, 'black');
+          expect(result.entitlements.maxCustomFeeds, 3);
+          final sent =
+              verify(
+                    () => mockDio.get<Map<String, dynamic>>(
+                      path,
+                      options: captureAny(named: 'options'),
+                    ),
+                  ).captured.single
+                  as Options;
+          expect(sent.headers?['Authorization'], 'Bearer test-token');
+        },
+      );
+    }
+
     // ── Req 4: getProducts returns empty list ──────────────────────────────
 
     test(

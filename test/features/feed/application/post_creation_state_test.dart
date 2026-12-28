@@ -16,7 +16,7 @@ void main() {
       expect(state.validationError, isNull);
       expect(state.isNews, isFalse);
       expect(state.contentType, 'text');
-      expect(state.aiLabel, 'human');
+      expect(state.aiLabel, isNull);
     });
 
     test('reload safety requires a settled and recoverable text draft', () {

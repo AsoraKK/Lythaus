@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
@@ -23,6 +24,9 @@ class _Api extends BetaApi {
       failUpload = false;
   Uint8List? uploaded;
   Completer<String>? pendingUpload;
+  Completer<void>? pendingFeedback;
+  Uint8List? preview;
+  final reviews = <Map<String, dynamic>>[];
   @override
   Future<String> upload(
     Uint8List bytes,
@@ -40,7 +44,7 @@ class _Api extends BetaApi {
   }
 
   @override
-  Future<Uint8List?> image(String caseId) async => null;
+  Future<Uint8List?> image(String caseId) async => preview;
   Map<String, dynamic> get item => {
     'caseId': 'fixture-case',
     'status': status,
@@ -53,7 +57,7 @@ class _Api extends BetaApi {
     'detectorExecution': detectorExecution,
     'limitations': ['Private experimental analysis.'],
     'versions': {'analysis': betaConsentVersion},
-    'reviews': <Map<String, dynamic>>[],
+    'reviews': reviews,
   };
   @override
   Future<Map<String, dynamic>> request(
@@ -62,6 +66,7 @@ class _Api extends BetaApi {
     Map<String, dynamic>? data,
   }) async {
     calls.add('$method $suffix');
+    if (suffix.endsWith('/feedback')) await pendingFeedback?.future;
     if (unavailable ||
         (failAction && method != 'GET') ||
         (failDetail && suffix.isNotEmpty)) {
@@ -114,6 +119,84 @@ Future<void> _tapVisible(WidgetTester tester, String text) async {
 }
 
 void main() {
+  testWidgets(
+    'oversized image is rejected before uploading valid-looking bytes',
+    (tester) async {
+      final api = _Api()..empty = true;
+      await _openScreen(
+        tester,
+        api,
+        picker: () async => XFile.fromData(
+          Uint8List.fromList([255, 216, 255, 217]),
+          name: 'too-large.jpg',
+          length: 10 * 1024 * 1024 + 1,
+        ),
+      );
+      await tester.tap(find.byType(CheckboxListTile));
+      await tester.pumpAndSettle();
+      await _tapVisible(tester, 'Select and upload image');
+      expect(find.textContaining('Upload could not finish.'), findsOneWidget);
+      expect(api.uploaded, isNull);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'polling stops on completion and shows private image with versioned review',
+    (tester) async {
+      final api = _Api()..status = 'queued';
+      await _openScreen(tester, api);
+      await _tapVisible(tester, 'queued');
+      expect(find.byType(Image), findsNothing);
+      api
+        ..status = 'complete'
+        ..detectorExecution = 'no_usable_output'
+        ..preview = base64Decode(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+        )
+        ..reviews.add({
+          'policyVersion': 'v2',
+          'message': 'Further evidence requested.',
+        });
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      expect(find.text('SAFE-A did not return usable output.'), findsOneWidget);
+      expect(
+        find.bySemanticsLabel('Private display copy of your submitted image'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Review (v2): Further evidence requested.'),
+        findsOneWidget,
+      );
+      final calls = List<String>.of(api.calls);
+      expect(calls.every((call) => call.startsWith('GET')), isTrue);
+      await tester.pump(const Duration(seconds: 20));
+      expect(api.calls, calls);
+    },
+  );
+
+  testWidgets(
+    'feedback failure after leaving the beta releases its reload block',
+    (tester) async {
+      final api = _Api()..pendingFeedback = Completer<void>();
+      final container = await _openScreen(tester, api);
+      final registry = container.read(contentMutationRegistryProvider);
+      await registry.ready;
+      await _tapVisible(tester, 'complete');
+      await tester.ensureVisible(find.text('Send feedback'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Send feedback'));
+      await tester.pump();
+      expect(api.calls.last, 'POST /fixture-case/feedback');
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(registry.canSafelyReload, isFalse);
+      api.pendingFeedback!.completeError(StateError('offline'));
+      await tester.pump();
+      expect(registry.canSafelyReload, isTrue);
+    },
+  );
+
   testWidgets(
     'consent gates byte-preserving upload and exposes progress before returning to queued case',
     (tester) async {

@@ -39,10 +39,10 @@ User createTestUser() {
 }
 
 Future<void> chooseHumanAuthorship(WidgetTester tester) async {
-  // Explicit legacy fixture for repository outcome tests; no production selector.
-  ProviderScope.containerOf(
-    tester.element(find.byType(CreatePostScreen)),
-  ).read(postCreationProvider.notifier).setAiLabel('human');
+  await tester.pump();
+  final label = find.text('My own words');
+  await tester.ensureVisible(label);
+  await tester.tap(label);
   await tester.pump();
   expect(find.text('Human-authored'), findsNothing);
   expect(find.text('AI-assisted'), findsNothing);
@@ -426,11 +426,10 @@ void main() {
       await tester.enterText(textField, 'Valid content');
       await tester.pump();
 
-      // Text can use the default mode without showing a mode control.
-      final enabledButton = tester.widget<FilledButton>(postButton);
-      expect(enabledButton.onPressed, isNotNull);
-
+      // Text alone does not declare authorship.
+      expect(tester.widget<FilledButton>(postButton).onPressed, isNull);
       await chooseHumanAuthorship(tester);
+      expect(tester.widget<FilledButton>(postButton).onPressed, isNotNull);
 
       // Enter text exceeding max length
       await tester.enterText(textField, 'A' * 5001);

@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:lythaus/features/moderation/application/moderation_service.dart';
 import 'package:lythaus/features/moderation/domain/moderation_decision.dart';
+import 'package:lythaus/features/moderation/domain/moderation_filters.dart';
 import 'package:lythaus/features/moderation/domain/moderation_repository.dart';
 
 class _MockDio extends Mock implements Dio {}
@@ -52,6 +53,115 @@ void main() {
       contentType: 'post',
       reason: 'spam',
       token: 'token',
+    );
+  }
+
+  test('a rate limit can specify a retry delay without a header', () async {
+    stubFlagFailure(
+      _dioError(
+        '/api/flag',
+        statusCode: 429,
+        data: {'retry_after_seconds': 18},
+      ),
+    );
+    await expectLater(
+      flag(),
+      throwsA(
+        isA<ModerationException>().having(
+          (e) => e.retryAfter,
+          'delay',
+          const Duration(seconds: 18),
+        ),
+      ),
+    );
+  });
+
+  for (final networkFailure in [true, false]) {
+    test(
+      networkFailure
+          ? 'preserve transport failures across console requests'
+          : 'retain unexpected failures without classifying them as network errors',
+      () async {
+        final cause = networkFailure
+            ? _dioError('/moderation')
+            : const FormatException('invalid response');
+        when(
+          () => dio.get<Map<String, dynamic>>(
+            any(),
+            queryParameters: any(named: 'queryParameters'),
+            options: any(named: 'options'),
+          ),
+        ).thenThrow(cause);
+        when(
+          () => dio.get<Map<String, dynamic>>(
+            any(),
+            options: any(named: 'options'),
+          ),
+        ).thenThrow(cause);
+        when(
+          () => dio.post<Map<String, dynamic>>(
+            any(),
+            data: any(named: 'data'),
+            options: any(named: 'options'),
+          ),
+        ).thenThrow(cause);
+        final expected = throwsA(
+          isA<ModerationException>()
+              .having(
+                (e) => e.code,
+                'code',
+                networkFailure ? 'NETWORK_ERROR' : 'UNKNOWN_ERROR',
+              )
+              .having((e) => e.originalError, 'cause', same(cause)),
+        );
+        await expectLater(
+          service.fetchModerationQueue(
+            token: 't',
+            filters: const ModerationFilters(
+              itemType: ModerationItemFilter.appeal,
+            ),
+          ),
+          expected,
+        );
+        await expectLater(
+          service.fetchModerationCase(caseId: 'c', token: 't'),
+          expected,
+        );
+        await expectLater(
+          service.fetchCaseAudit(caseId: 'c', token: 't'),
+          expected,
+        );
+        await expectLater(
+          service.searchAudit(
+            filters: const ModerationAuditSearchFilters(),
+            token: 't',
+          ),
+          expected,
+        );
+        await expectLater(
+          service.escalateModerationCase(
+            caseId: 'c',
+            token: 't',
+            input: const ModerationEscalationInput(
+              reason: 'Review',
+              targetQueue: 'Policy',
+            ),
+          ),
+          expected,
+        );
+        await expectLater(
+          service.submitModerationDecision(
+            caseId: 'c',
+            token: 't',
+            input: const ModerationDecisionInput(
+              action: ModerationDecisionAction.allow,
+              rationale: 'Original record',
+            ),
+          ),
+          expected,
+        );
+        await expectLater(flag(), expected);
+      },
     );
   }
 

@@ -36,9 +36,85 @@ FeedItem item(
   ),
 );
 
+class _ObservedPost extends FeedItem {
+  _ObservedPost(this.onRead)
+    : super(
+        id: 'post',
+        feedId: 'discover',
+        author: 'Writer',
+        authorId: '42',
+        contentType: ContentType.text,
+        title: 'Field',
+        body: '  NOTES\nfrom a coast',
+        tags: const ['Forest'],
+        discovery: const DiscoveryMetadata(handle: 'Reporter', topic: 'Cities'),
+        publishedAt: DateTime.utc(2026),
+      );
+
+  final VoidCallback onRead;
+
+  @override
+  String get body {
+    onRead();
+    return super.body;
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+  test('filtering and prioritisation share a single body read', () {
+    var reads = 0;
+    final post = _ObservedPost(() => reads++);
+    const defaults = DiscoverySettings();
+    expect(defaults.select([post]), [post]);
+    expect(defaults.match(post), isNull);
+    for (final key in ['@writer', '42', 'reporter']) {
+      final blocked = DiscoverySettings(hiddenAuthors: [key], excluded: ['x']);
+      expect(blocked.select([post]), isEmpty);
+    }
+    expect(reads, 0);
+    const settings = DiscoverySettings(
+      mode: DiscoveryMode.strict,
+      interests: ['field notes'],
+      favourites: ['forest cities'],
+      excluded: ['spam'],
+    );
+    expect(settings.select([post]), [post]);
+    expect(reads, 1);
+    expect(settings.match(post), 'forest cities');
+    expect(
+      settings.withField('favourites', <String>[]).match(post),
+      'field notes',
+    );
+  });
+
+  test('only an eligible receipt preserves server order outside preview', () {
+    const settings = DiscoverySettings(
+      interests: ['ocean', 'forest'],
+      favourites: ['forest'],
+      excluded: ['spam'],
+    );
+    final city = item('city', 1);
+    final ocean = item('ocean', 2);
+    final forest = item('forest', 3);
+    final receipt = item('coast', 4, receipt: 'server');
+    final rows = [city, ocean, forest, receipt];
+    expect(settings.select(rows), rows);
+    expect(settings.select(rows, preview: true), [
+      forest,
+      ocean,
+      city,
+      receipt,
+    ]);
+    expect(
+      settings.select([city, ocean, forest, item('spam', 5, receipt: 'x')]),
+      [forest, ocean, city],
+    );
+    final strict = settings.withField('mode', 'strict');
+    expect(strict.select(rows), [forest, ocean]);
+    expect(rows, [city, ocean, forest, receipt]);
+  });
   testWidgets(
     'a view needs a second of continuous visibility and is sent once',
     (tester) async {

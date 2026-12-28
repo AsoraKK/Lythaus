@@ -168,8 +168,6 @@ class _CommentThreadScreenState extends ConsumerState<CommentThreadScreen> {
             ? 'assisted'
             : data['declaredCreationMode'] == 'human'
             ? 'human'
-            : pending == null && (data['body'] as String? ?? '').isNotEmpty
-            ? 'human'
             : null;
       }
       _locked = pending != null && !pending.needsReentry;
@@ -213,9 +211,6 @@ class _CommentThreadScreenState extends ConsumerState<CommentThreadScreen> {
   }
 
   void _saveDraft() {
-    if (_aiLabel == null && !_locked && _composerController.text.isNotEmpty) {
-      _aiLabel = 'human';
-    }
     final actor = _actor;
     final version = ++_draftVersion;
     setState(() => _draftStatus = 'Saving draft…');
@@ -882,7 +877,8 @@ class _CommentThreadScreenState extends ConsumerState<CommentThreadScreen> {
       return;
     }
 
-    final label = _aiLabel ?? (_locked ? null : 'human');
+    final label = _aiLabel;
+    if (label == null) return;
     final parentId = _pendingParentId ?? _replyTarget?.id;
     final registry = ref.read(contentMutationRegistryProvider);
     final dio = ref.read(secureDioProvider);
@@ -1506,6 +1502,11 @@ class _CommentThreadScreenState extends ConsumerState<CommentThreadScreen> {
                             _saveDraft();
                           }
                         }),
+                        aiLabel: _aiLabel,
+                        onDisclosure: (value) {
+                          _aiLabel = value;
+                          _saveDraft();
+                        },
                         onChanged: _saveDraft,
                         onSend: _submitComment,
                       ),
@@ -1739,6 +1740,8 @@ class _ComposerBar extends StatelessWidget {
     required this.controller,
     required this.enabled,
     required this.sendEnabled,
+    required this.aiLabel,
+    required this.onDisclosure,
     required this.replyTarget,
     required this.isSubmitting,
     required this.locked,
@@ -1751,6 +1754,8 @@ class _ComposerBar extends StatelessWidget {
   final TextEditingController controller;
   final bool enabled;
   final bool sendEnabled;
+  final String? aiLabel;
+  final ValueChanged<String> onDisclosure;
   final _ThreadComment? replyTarget;
   final bool isSubmitting;
   final bool locked;
@@ -1762,6 +1767,7 @@ class _ComposerBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final canSend = sendEnabled && !isSubmitting && aiLabel != null;
 
     return SafeArea(
       top: false,
@@ -1801,7 +1807,7 @@ class _ComposerBar extends StatelessWidget {
                     enabled: enabled && !isSubmitting && !locked,
                     onChanged: (_) => onChanged(),
                     textInputAction: TextInputAction.send,
-                    onSubmitted: sendEnabled ? (_) => onSend() : null,
+                    onSubmitted: canSend ? (_) => onSend() : null,
                     decoration: const InputDecoration(
                       labelText: 'Write a reply',
                       border: OutlineInputBorder(),
@@ -1812,7 +1818,7 @@ class _ComposerBar extends StatelessWidget {
                 Tooltip(
                   message: locked ? 'Retry same comment' : 'Send reply',
                   child: FilledButton(
-                    onPressed: !sendEnabled || isSubmitting ? null : onSend,
+                    onPressed: canSend ? onSend : null,
                     child: isSubmitting
                         ? const SizedBox(
                             width: 14,
@@ -1838,7 +1844,13 @@ class _ComposerBar extends StatelessWidget {
                     : contentSubmissionPendingMessage,
               ),
             if (enabled && !sendEnabled)
-              const Text(contentSubmissionUnavailableMessage),
+              const Text(contentSubmissionUnavailableMessage)
+            else if (sendEnabled && controller.text.isNotEmpty && !locked)
+              TextDisclosure(
+                text: controller.text,
+                value: aiLabel,
+                onChanged: isSubmitting ? null : onDisclosure,
+              ),
             TextButton(
               onPressed: () => showContentPostingPolicy(context),
               child: const Text('Posting policy'),

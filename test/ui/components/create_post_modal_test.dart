@@ -134,6 +134,10 @@ void main() {
     await tester.pumpWidget(harness.widget);
 
     await tester.enterText(find.byType(TextField).first, 'Hello Lythaus');
+    await tester.pump();
+    await tester.tap(find.text('My own words'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Post'));
     await tester.tap(find.text('Post'));
     await tester.pumpAndSettle();
 
@@ -154,10 +158,14 @@ void main() {
         );
         return false;
       },
-      initialState: const PostCreationState(text: 'blocked text'),
+      initialState: const PostCreationState(
+        text: 'blocked text',
+        aiLabel: 'human',
+      ),
     );
 
     await tester.pumpWidget(harness.widget);
+    await tester.ensureVisible(find.text('Post'));
     await tester.tap(find.text('Post'));
     await tester.pumpAndSettle();
 
@@ -180,10 +188,11 @@ void main() {
         );
         return false;
       },
-      initialState: const PostCreationState(text: 'limit'),
+      initialState: const PostCreationState(text: 'limit', aiLabel: 'human'),
     );
 
     await tester.pumpWidget(harness.widget);
+    await tester.ensureVisible(find.text('Post'));
     await tester.tap(find.text('Post'));
     await tester.pumpAndSettle();
 

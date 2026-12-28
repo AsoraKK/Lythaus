@@ -1331,7 +1331,7 @@ async function createPost(request: Request, env: Env, user: Principal, company?:
     input.geoScope = 'none';
     input.body = 'Promotion · '+company+'\n\n'+input.body.trim();
   }
-  const declaration = enforceContentDeclaration(input);
+  const declaration = enforceContentDeclaration(input, 'text_submission');
   await enforceDailyAction(env, user.userId, 'post');
   const tagSearchMaintenanceEnabled = env.TAG_SEARCH_INDEX_MAINTENANCE_ENABLED === 'true';
   const maxDistinctTags = tagSearchMaintenanceEnabled
@@ -1386,7 +1386,7 @@ async function createPost(request: Request, env: Env, user: Principal, company?:
       title: 'You selected an authorship declaration',
       explanation: declaration.declaredCreationMode === 'human'
         ? 'You declared this submission human-authored.'
-        : 'You disclosed AI assistance; this submission is not eligible for authorship reputation.',
+        : 'You disclosed AI use. This submission earns no authorship reputation.',
       objectType: 'post',
       objectId: postId,
       reputationEffect: declaration.declaredCreationMode === 'human' ? 'withheld' : 'none',
@@ -2141,7 +2141,7 @@ async function createComment(request: Request, env: Env, user: Principal, postId
   const declaration = enforceContentDeclaration({
     body: input.body,
     declaredCreationMode: input.declaredCreationMode,
-  });
+  }, 'text_submission');
   if (declaration.body.length > 20_000) throw new Error('invalid_comment');
   const comment = planCommentCreation(input.parentId);
   const commentId = uuidv7();
@@ -2168,7 +2168,7 @@ async function createComment(request: Request, env: Env, user: Principal, postId
       title: 'You selected an authorship declaration',
       explanation: declaration.declaredCreationMode === 'human'
         ? 'You declared this contribution human-authored.'
-        : 'You disclosed AI assistance; this contribution is not eligible for authorship reputation.',
+        : 'You disclosed AI use. This contribution earns no authorship reputation.',
       objectType: 'comment', objectId: commentId,
       reputationEffect: declaration.declaredCreationMode === 'human' ? 'withheld' : 'none',
       metadata: { contentType: comment.contentType, creationMode: declaration.declaredCreationMode },
@@ -2199,7 +2199,7 @@ async function updatePost(request: Request, env: Env, user: Principal, postId: s
       declaredCreationMode: input.declaredCreationMode === undefined
         ? current.rows[0].declared_creation_mode
         : input.declaredCreationMode,
-    });
+    }, input.declaredCreationMode === undefined ? 'stored' : 'text_submission');
     if (tagSearchMaintenanceEnabled && revision.bodyUpdated) {
       enforcePostTagLimit(declaration.body, maxDistinctTags);
     }
@@ -2279,7 +2279,7 @@ async function updateComment(request: Request, env: Env, user: Principal, commen
     const revision = planCommentRevision(input, current.rows[0].declared_creation_mode);
     let declaration;
     try {
-      declaration = enforceContentDeclaration(revision);
+      declaration = enforceContentDeclaration(revision, input.declaredCreationMode === undefined ? 'stored' : 'text_submission');
     } catch (error) {
       if (error instanceof Error && error.message === 'invalid_post') throw new Error('invalid_comment');
       throw error;

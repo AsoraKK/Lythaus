@@ -22,7 +22,12 @@ void main() {
     expect(find.text('Custom feed filters'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField).first, 'ai, news');
-    await tester.tap(find.text('Save refinements'));
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    final save = find.widgetWithText(FilledButton, 'Save refinements');
+    await tester.ensureVisible(save);
+    await tester.pumpAndSettle();
+    await tester.tap(save.hitTestable());
     await tester.pumpAndSettle();
 
     await tester.tap(find.widgetWithText(FilledButton, 'Next'));
@@ -35,6 +40,7 @@ void main() {
 
     expect(find.text('Almost there!'), findsOneWidget);
     expect(find.text('Feed Summary'), findsOneWidget);
+    expect(find.text('ai, news'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(SwitchListTile, 'Set as home feed'));
     await tester.pump();

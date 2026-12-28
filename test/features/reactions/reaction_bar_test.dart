@@ -73,6 +73,56 @@ Widget _wrap(Widget widget, {List<Override> overrides = const []}) {
 void main() {
   group('ReactionBar', () {
     testWidgets(
+      'a denied removal and an unconfirmed switch restore the original count',
+      (tester) async {
+        final dio = Dio();
+        int status = 403;
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (request, handler) {
+              handler.reject(
+                DioException(
+                  requestOptions: request,
+                  response: Response<void>(
+                    requestOptions: request,
+                    statusCode: status,
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+        await tester.pumpWidget(
+          _wrap(
+            const ReactionBar(
+              contentId: 'post-1',
+              authorUserId: 'writer',
+              initialSummary: ReactionSummary(
+                counts: {'support': 3},
+                myReactionType: 'support',
+              ),
+            ),
+            overrides: [secureDioProvider.overrideWithValue(dio)],
+          ),
+        );
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(ReactionBar)),
+        );
+        await tester.tap(find.text('Support 3'));
+        await tester.pumpAndSettle();
+        expect(find.text('Support 3'), findsOneWidget);
+        expect(container.read(pendingFeedActionsProvider), isEmpty);
+        status = 409;
+        await tester.tap(find.text('Like'));
+        await tester.pumpAndSettle();
+        expect(find.text('Support 3'), findsOneWidget);
+        expect(find.text('Like'), findsOneWidget);
+        expect(container.read(pendingFeedActionsProvider), {
+          'post-1': 'useful',
+        });
+      },
+    );
+    testWidgets(
       'guest controls are read-only without creating an uncertain write',
       (tester) async {
         await tester.pumpWidget(

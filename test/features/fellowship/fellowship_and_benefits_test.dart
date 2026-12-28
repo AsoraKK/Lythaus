@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lythaus/core/network/dio_client.dart';
@@ -28,11 +29,25 @@ Widget _app(
   Widget child,
   _Json Function(RequestOptions) respond, {
   bool guest = false,
+  int? Function(RequestOptions)? failure,
 }) {
   final dio = Dio(BaseOptions(baseUrl: 'https://test.invalid'));
   dio.interceptors.add(
     InterceptorsWrapper(
       onRequest: (request, handler) {
+        final status = failure?.call(request);
+        if (status != null) {
+          handler.reject(
+            DioException(
+              requestOptions: request,
+              response: Response<void>(
+                requestOptions: request,
+                statusCode: status,
+              ),
+            ),
+          );
+          return;
+        }
         handler.resolve(
           Response<_Json>(
             requestOptions: request,
@@ -65,6 +80,398 @@ const _status = <String, dynamic>{
 };
 
 void main() {
+  Future<void> show(WidgetTester tester, Widget child) async {
+    await tester.binding.setSurfaceSize(const Size(900, 2200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(child);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> press(WidgetTester tester, String label) async {
+    await tester.ensureVisible(find.text(label));
+    await tester.tap(find.text(label));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'a declined application can be appealed with the same idempotency key after a failure',
+    (tester) async {
+      final attempts = <RequestOptions>[];
+      var unavailable = true;
+      await show(
+        tester,
+        _app(
+          const FellowshipScreen(),
+          (r) => r.method == 'POST'
+              ? {'submitted': true}
+              : {
+                  ..._status,
+                  'application': {
+                    'id': _id,
+                    'state': 'declined',
+                    'feedback': ['Missing date'],
+                  },
+                },
+          failure: (r) {
+            if (unavailable) {
+              unavailable = false;
+              return 404;
+            }
+            if (r.method == 'POST') {
+              attempts.add(r);
+              if (attempts.length == 1) return 503;
+            }
+            return null;
+          },
+        ),
+      );
+      expect(find.text('Applications are not open yet.'), findsOneWidget);
+      await press(tester, 'Retry');
+      expect(find.text('Missing date'), findsOneWidget);
+      await press(tester, 'Request a fresh review');
+      await tester.enterText(
+        find.byKey(const ValueKey('statement')),
+        'The date is on page two.',
+      );
+      await press(tester, 'Submit for review');
+      expect(
+        find.textContaining('Unable to confirm submission'),
+        findsOneWidget,
+      );
+      await press(tester, 'Submit for review');
+      expect(attempts, hasLength(2));
+      expect(attempts.last.path, '/fellowship/applications/$_id/appeal');
+      expect(attempts.last.data, {'statement': 'The date is on page two.'});
+      expect(
+        attempts.first.headers['Idempotency-Key'],
+        attempts.last.headers['Idempotency-Key'],
+      );
+    },
+  );
+  testWidgets('inactive credentials hide the report composer', (tester) async {
+    await show(
+      tester,
+      _app(
+        const FellowshipScreen(),
+        (_) => {
+          ..._status,
+          'membership': {'state': 'inactive'},
+        },
+      ),
+    );
+    expect(find.text('Fellowship credentials are inactive.'), findsOneWidget);
+    expect(find.text('Write a report'), findsNothing);
+  });
+  testWidgets(
+    'an assigned specialist confirms independence before reviewing an appeal',
+    (tester) async {
+      RequestOptions? decision;
+      await show(
+        tester,
+        _app(const FellowshipScreen(), (r) {
+          if (r.method == 'POST') {
+            decision = r;
+            return {'recorded': true};
+          }
+          return {
+            ..._status,
+            'membership': {'state': 'active', 'specialty': 'Arts'},
+            'assignments': [
+              {
+                'id': _id,
+                'specialty': 'Arts',
+                'appealStatement': 'See page two',
+                'samples': [
+                  {'title': 'Portfolio', 'url': 'https://example.invalid/work'},
+                ],
+              },
+            ],
+          };
+        }),
+      );
+      expect(find.text('Write a report'), findsOneWidget);
+      await press(tester, 'Appeal');
+      expect(find.text('See page two'), findsOneWidget);
+      expect(find.byType(SelectableText), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const ValueKey('reason')),
+        'The date and source are clearly labelled.',
+      );
+      await tester.tap(find.byType(Checkbox));
+      await tester.pumpAndSettle();
+      await press(tester, 'Recommend admission');
+      expect(decision?.path, '/fellowship/applications/$_id/review');
+      expect(decision?.data, {
+        'outcome': 'accept',
+        'independent': true,
+        'reason': 'The date and source are clearly labelled.',
+      });
+    },
+  );
+  testWidgets(
+    'public citations identify the released version and retain corrections',
+    (tester) async {
+      String? copied;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      var fail = true;
+      await show(
+        tester,
+        _app(
+          const FellowshipScreen(),
+          (r) {
+            if (r.path.endsWith('/me')) {
+              return {
+                ..._status,
+                'membership': {'specialty': 'Arts', 'state': 'active'},
+                'reports': [
+                  {
+                    'id': _id,
+                    'title': 'Gallery',
+                    'released': true,
+                    'version': 2,
+                  },
+                ],
+              };
+            }
+            return {
+              'title': 'Gallery',
+              'publishedAt': '2026-02-14T00:00:00Z',
+              'version': 2,
+              'specialty': 'Arts',
+              'byline': 'Editor',
+              'article': 'Report',
+              'method': 'Interview',
+              'correction': 'Revised date',
+              'disclosures': 'None',
+            };
+          },
+          failure: (r) {
+            if (!r.path.endsWith('/me') && fail) {
+              fail = false;
+              return 503;
+            }
+            return null;
+          },
+        ),
+      );
+      await press(tester, 'Read report');
+      await press(tester, 'Report unavailable. Retry');
+      expect(find.text('Correction · Revised date'), findsOneWidget);
+      await press(tester, 'Cite this report');
+      expect(
+        copied,
+        'Editor. “Gallery”. Lythaus, 2026-02-14, version 2. https://app.lythaus.co/reports/$_id',
+      );
+      expect(find.text('Citation copied'), findsOneWidget);
+    },
+  );
+  testWidgets(
+    'writing and correcting a report preserve its source and revision',
+    (tester) async {
+      final posted = <RequestOptions>[];
+      var fail = true;
+      final report = {
+        'id': _id,
+        'title': 'Gallery',
+        'version': 2,
+        'released': true,
+        'article': 'A report',
+        'method': 'Interview',
+        'disclosures': 'None',
+        'sources': [
+          {'title': 'Transcript', 'url': 'https://example.invalid/transcript'},
+        ],
+      };
+      await show(
+        tester,
+        _app(
+          const FellowshipScreen(),
+          (r) {
+            if (r.method == 'POST') {
+              posted.add(r);
+              return {'submitted': true};
+            }
+            if (r.path.endsWith('/$_id')) return report;
+            return {
+              ..._status,
+              'membership': {'specialty': 'Arts', 'state': 'active'},
+              'reports': [report],
+            };
+          },
+          failure: (r) {
+            if (r.path.endsWith('/$_id') && fail) {
+              fail = false;
+              return 503;
+            }
+            return null;
+          },
+        ),
+      );
+      await press(tester, 'Write a report');
+      await press(tester, 'Add another link');
+      expect(find.text('Source 2'), findsOneWidget);
+      await press(tester, 'Remove last link');
+      for (final field in {
+        'title': 'A new report',
+        'article': 'Summary',
+        'method': 'Interview',
+        'disclosures': 'None',
+        'label0': 'Transcript',
+        'url0': 'https://example.invalid/transcript',
+      }.entries) {
+        await tester.enterText(find.byKey(ValueKey(field.key)), field.value);
+      }
+      await tester.tap(find.byType(Checkbox));
+      await tester.pumpAndSettle();
+      await press(tester, 'Submit for checks');
+      expect(posted.single.path, '/fellowship/reports');
+      expect(posted.single.data['humanAuthored'], true);
+      expect(posted.single.data['sources'], report['sources']);
+      await press(tester, 'Submit correction');
+      await press(tester, 'Submission unavailable. Retry');
+      await tester.enterText(
+        find.byKey(const ValueKey('correction')),
+        'Updated the date',
+      );
+      await tester.tap(find.byType(Checkbox));
+      await tester.pumpAndSettle();
+      await press(tester, 'Submit for checks');
+      expect(posted.last.path, '/fellowship/reports/$_id/corrections');
+      expect(posted.last.data['previousVersion'], 2);
+      expect(posted.last.data['correction'], 'Updated the date');
+    },
+  );
+  testWidgets(
+    'annual summary retries a mismatched year and keeps empty savings separate',
+    (tester) async {
+      var reads = 0;
+      await show(
+        tester,
+        _app(
+          const MemberBenefitsScreen(annual: true),
+          (r) => {
+            'year': ++reads == 1 ? 1900 : r.queryParameters['year'],
+            'months': <Object?>[],
+            'savings': <Object?>[],
+          },
+        ),
+      );
+      expect(
+        find.text('This information is temporarily unavailable.'),
+        findsOneWidget,
+      );
+      await press(tester, 'Refresh');
+      expect(
+        find.text('No verified savings recorded for this year.'),
+        findsOneWidget,
+      );
+      expect(find.text('No confirmed monthly levels yet.'), findsOneWidget);
+    },
+  );
+  testWidgets(
+    'partner claims respect receipts, validity and foreground privacy',
+    (tester) async {
+      var ready = false, step = 0;
+      final states = ['expired', 'consumed', 'unknown', 'issued', 'issued'];
+      await show(
+        tester,
+        _app(const MemberBenefitsScreen(), (r) {
+          if (r.method == 'POST') {
+            final state = states[step++];
+            return {
+              'state': state,
+              'token': 'private-claim',
+              'expiresAt': DateTime.now()
+                  .add(Duration(minutes: step == 4 ? -1 : 5))
+                  .toUtc()
+                  .toIso8601String(),
+            };
+          }
+          if (r.path.endsWith('partner-links')) {
+            return {
+              'claimsEnabled': true,
+              'links': [
+                {
+                  'id': _id,
+                  'variantId': 'offer',
+                  'partner': 'Gallery',
+                  'title': 'Pass',
+                  'disclosure': 'Membership only',
+                  'active': true,
+                },
+              ],
+              'receipts': [
+                {
+                  'partner': 'Gallery',
+                  'title': 'Ticket',
+                  'fulfilledAt': '2026-03-01T00:00:00Z',
+                  'method': 'invoice',
+                },
+              ],
+            };
+          }
+          return {
+            'state': 'ready',
+            'level': 3,
+            'offers': [
+              for (final status in [
+                'selected',
+                'locked',
+                'dormant',
+                'change_pending',
+                'included',
+              ])
+                {
+                  'id': status == 'selected' ? 'offer' : status,
+                  'status': status,
+                  'partner': 'Gallery',
+                  'title': 'Pass',
+                  'level': 2,
+                  'regions': 'ZA',
+                  'terms': 'Terms',
+                  'termsVersion': 't1',
+                  'endsAt': '2027-03-01T00:00:00Z',
+                  'affiliateDisclosure': 'None',
+                  'consentDisclosure': 'Optional',
+                },
+            ],
+          };
+        }, failure: (r) => ready ? null : 404),
+      );
+      expect(find.text('Partner offers are not open yet.'), findsOneWidget);
+      ready = true;
+      await press(tester, 'Refresh');
+      expect(find.text('Membership only'), findsOneWidget);
+      expect(find.text('2026-03-01 · Verified invoice'), findsOneWidget);
+      expect(find.text('Included with your plan'), findsOneWidget);
+      for (final message in [
+        'This code has expired.',
+        'The partner already verified this code.',
+        'Unable to confirm this request. Check your account details.',
+        'Unable to retrieve the current claim status.',
+      ]) {
+        await press(tester, 'Get single-use code');
+        expect(find.text(message), findsOneWidget);
+        expect(find.text('private-claim'), findsNothing);
+      }
+      await press(tester, 'Get single-use code');
+      expect(find.text('private-claim'), findsOneWidget);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(find.text('private-claim'), findsNothing);
+    },
+  );
   testWidgets(
     'a new member can submit work without sharing an owner ID or reputation',
     (tester) async {

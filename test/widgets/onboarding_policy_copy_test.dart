@@ -6,10 +6,10 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   const policyLines = [
-    'AI-generated or AI-edited media cannot be posted.',
-    'AI-generated text is allowed up to 250 user-perceived characters.',
+    'AI-generated or AI-edited images and videos cannot be posted.',
+    'Disclose AI-written text. The limit is 249 characters.',
     'Posts may remain under review until publication checks are complete.',
-    'Appeal outcomes are recorded by Lythaus.',
+    'You can appeal a mistaken authorship decision at any level.',
     'This is an invite-only Alpha.',
   ];
 

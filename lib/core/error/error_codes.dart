@@ -85,7 +85,7 @@ abstract final class ErrorMessages {
     ErrorCodes.contentBlocked:
         'This content cannot be posted as it may violate our community guidelines.',
     ErrorCodes.aiContentBlocked:
-        'AI-generated public content cannot be posted.',
+        'Disclose AI text and keep it under 250 characters. AI-generated or AI-edited images and videos are prohibited.',
     ErrorCodes.aiLabelRequired:
         'This post could not meet Lythaus publication requirements.',
     ErrorCodes.appealExists:

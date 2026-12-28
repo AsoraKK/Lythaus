@@ -9,7 +9,7 @@ import 'package:built_value/serializer.dart';
 
 part 'comment_update_request.g.dart';
 
-/// Body-only edits preserve the stored declaration; an explicit declaration may replace it, but generated public content remains blocked.
+/// Body-only edits preserve the stored declaration. For partially or fully generated text under 250 characters, declare ai_assisted.
 ///
 /// Properties:
 /// * [body]
