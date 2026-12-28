@@ -4,6 +4,10 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lythaus/core/network/dio_client.dart';
+import 'package:lythaus/features/auth/application/auth_providers.dart';
+import 'package:lythaus/features/authenticity/beta_api.dart';
 import 'package:lythaus/features/authenticity/alpha_api.dart';
 
 class _Adapter implements HttpClientAdapter {
@@ -23,6 +27,69 @@ class _Adapter implements HttpClientAdapter {
 }
 
 void main() {
+  test(
+    'private image reads inherit the secure transport without logging credentials',
+    () async {
+      final logs = <Object>[], paths = <String>[];
+      final dio = Dio(BaseOptions(baseUrl: 'https://api.example.test/api'))
+        ..interceptors.add(LogInterceptor(logPrint: logs.add))
+        ..httpClientAdapter = _Adapter((options, _) async {
+          paths.add(options.uri.path);
+          expect(options.headers['Authorization'], 'Bearer synthetic');
+          expect(options.responseType, ResponseType.bytes);
+          return ResponseBody.fromBytes([1, 2, 3], 200);
+        });
+      final container = ProviderContainer(
+        overrides: [
+          secureDioProvider.overrideWithValue(dio),
+          jwtProvider.overrideWith((ref) async => 'synthetic'),
+        ],
+      );
+      addTearDown(container.dispose);
+      expect(await container.read(privateAlphaApiProvider).image('sample'), [
+        1,
+        2,
+        3,
+      ]);
+      expect(await container.read(betaApiProvider).image('sample'), [1, 2, 3]);
+      expect(paths, [
+        '/api/authenticity/alpha/cases/sample/image',
+        '/api/authenticity/cases/sample/image',
+      ]);
+      expect(logs, isEmpty);
+    },
+  );
+
+  test(
+    'signed out access and invalid images never reach the transport',
+    () async {
+      final dio = Dio()
+        ..httpClientAdapter = _Adapter(
+          (_, _) async => fail('No network call expected'),
+        );
+      final api = PrivateAlphaApi(dio, () async => null);
+      expect(await api.image('sample'), isNull);
+      await expectLater(api.request(''), throwsStateError);
+      await expectLater(
+        api.uploadImage(
+          bytes: Uint8List(0),
+          mime: 'image/jpeg',
+          text: null,
+          observerRequested: false,
+          explanationRequested: false,
+          progress: (_, _) {},
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            contains('10 MiB'),
+          ),
+        ),
+      );
+    },
+  );
+
   test(
     'text alpha submission is authenticated and keeps authorship unavailable',
     () async {

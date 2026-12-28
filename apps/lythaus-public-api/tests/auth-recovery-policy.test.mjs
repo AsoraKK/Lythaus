@@ -1,8 +1,72 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { recoveryPlan, recoverySupportReason, recoveryAddressReason, lockRecoveryAccount, findRecoveryUser, claimRegistrationAddress, establishVerifiedCredential, persistRecoveryIntake } from '../src/auth-recovery-policy.ts';
+import { recoveryPlan, recoverySupportReason, recoveryAddressReason, lockRecoveryAccount, findRecoveryUser, claimRegistrationAddress, establishVerifiedCredential, persistRecoveryIntake, waitlistInviteSchemaInstalled, hasWaitlistInviteForVerification } from '../src/auth-recovery-policy.ts';
 
 const account = { id: 'synthetic', status: 'active', protected_identity: false, contact_ciphertext: 'encrypted', contact_key_version: 'v1', contact_lookup: 'synthetic-digest', contact_verified: true, credential_lookup: 'synthetic-digest', credential_verified: true };
+
+function waitlistClient(rows, checkQuery = () => {}) {
+  return {
+    async query(sql, values) {
+      checkQuery(sql, values);
+      return { rows, rowCount: rows.length };
+    },
+  };
+}
+
+test('waitlist recovery accepts a complete schema and permits absence only when optional', async () => {
+  const installed = waitlistClient([{ invites_present: true, verifier_present: true }], sql => {
+    assert.match(sql, /to_regclass\('marketing\.waitlist_invites'\)/);
+    assert.match(sql, /to_regprocedure\('marketing\.lock_waitlist_invite_for_verification\(uuid,uuid,bytea\)'\)/);
+  });
+  assert.equal(await waitlistInviteSchemaInstalled(installed, true), true);
+  assert.equal(await waitlistInviteSchemaInstalled(installed, false), true);
+  const absent = waitlistClient([{ invites_present: false, verifier_present: false }]);
+  assert.equal(await waitlistInviteSchemaInstalled(absent, false), false);
+  await assert.rejects(waitlistInviteSchemaInstalled(absent, true), { message: 'waitlist_invite_state_unavailable' });
+});
+
+test('even optional waitlist recovery rejects partial installations and ambiguous schema results', async () => {
+  const present = { invites_present: true, verifier_present: true };
+  for (const rows of [
+    [], [present, present],
+    [{ ...present, invites_present: false }],
+    [{ ...present, verifier_present: false }],
+    [{ ...present, invites_present: 'true' }],
+    [{ invites_present: true }],
+  ]) {
+    await assert.rejects(waitlistInviteSchemaInstalled(waitlistClient(rows), false), { message: 'waitlist_invite_state_unavailable' });
+  }
+});
+
+test('verification checks the requested owner and distinguishes invite presence from validity', async () => {
+  for (const [found, valid] of [[false, false], [true, false], [true, true]]) {
+    const client = waitlistClient([{ found, valid }], (sql, values) => {
+      assert.match(sql, /marketing\.lock_waitlist_invite_for_verification\(\$1, NULL, decode\('', 'base64'\)\)/);
+      assert.deepEqual(values, [account.id]);
+    });
+    assert.equal(await hasWaitlistInviteForVerification(client, account.id), found);
+  }
+});
+
+test('verification rejects missing, duplicate, malformed and contradictory invite states', async () => {
+  const present = { found: true, valid: true };
+  for (const rows of [
+    [], [present, present],
+    [{ found: false, valid: true }],
+    [{ found: null, valid: false }],
+    [{ found: true, valid: 'false' }],
+    [{ found: false }],
+  ]) {
+    await assert.rejects(hasWaitlistInviteForVerification(waitlistClient(rows), account.id), { message: 'waitlist_invite_state_unavailable' });
+  }
+});
+
+test('waitlist query failures are never mistaken for an absent schema or invite', async () => {
+  const failure = new Error('synthetic query failure');
+  const client = { async query() { throw failure; } };
+  await assert.rejects(waitlistInviteSchemaInstalled(client, false), error => error === failure);
+  await assert.rejects(hasWaitlistInviteForVerification(client, account.id), error => error === failure);
+});
 
 test('failed recovery is rolled back and durably diagnosed without identifying the account publicly',async()=>{
   const calls=[];

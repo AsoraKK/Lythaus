@@ -32,14 +32,17 @@ Widget _buildTestWidget({
 models.Notification _notification({
   required String id,
   bool read = false,
+  models.NotificationCategory category = models.NotificationCategory.social,
+  models.NotificationEventType eventType =
+      models.NotificationEventType.commentCreated,
   String? nativeType,
   String? deeplink,
 }) {
   return models.Notification(
     id: id,
     userId: 'u1',
-    category: models.NotificationCategory.social,
-    eventType: models.NotificationEventType.commentCreated,
+    category: category,
+    eventType: eventType,
     title: 'Title $id',
     body: 'Body $id',
     read: read,
@@ -51,6 +54,167 @@ models.Notification _notification({
 
 void main() {
   group('NotificationsScreen', () {
+    testWidgets('horizontal swipes read and dismiss only their own items', (
+      tester,
+    ) async {
+      final api = MockNotificationApiService();
+      when(
+        () => api.getNotifications(
+          limit: any(named: 'limit'),
+          continuationToken: any(named: 'continuationToken'),
+        ),
+      ).thenAnswer(
+        (_) async => NotificationsListResponse(
+          notifications: [
+            _notification(id: 'first'),
+            _notification(id: 'second'),
+          ],
+          totalUnread: 2,
+        ),
+      );
+      when(() => api.markAsRead('first')).thenAnswer((_) async {});
+      when(() => api.dismissNotification('second')).thenAnswer((_) async {});
+      await tester.pumpWidget(
+        _buildTestWidget(api: api, child: const NotificationsScreen()),
+      );
+      await tester.pumpAndSettle();
+      await tester.drag(find.text('Title first'), const Offset(670, 0));
+      await tester.pumpAndSettle();
+      verify(() => api.markAsRead('first')).called(1);
+      await tester.drag(find.text('Title second'), const Offset(-670, 0));
+      await tester.pumpAndSettle();
+      verify(() => api.dismissNotification('second')).called(1);
+      expect(find.text('Title first'), findsOneWidget);
+      expect(find.text('Title second'), findsNothing);
+    });
+    testWidgets(
+      'listening to a replacement tab and scrolling requests one more page',
+      (tester) async {
+        final api = MockNotificationApiService();
+        final first = ValueNotifier(true), next = ValueNotifier(true);
+        addTearDown(first.dispose);
+        addTearDown(next.dispose);
+        final cursors = <Object?>[];
+        when(
+          () => api.getNotifications(
+            limit: any(named: 'limit'),
+            continuationToken: any(named: 'continuationToken'),
+          ),
+        ).thenAnswer((call) async {
+          final cursor = call.namedArguments[#continuationToken];
+          cursors.add(cursor);
+          return NotificationsListResponse(
+            notifications: cursor == null
+                ? [for (var i = 0; i < 18; i++) _notification(id: 'row-$i')]
+                : [_notification(id: 'last')],
+            continuationToken: cursor == null ? 'older' : null,
+            totalUnread: 18,
+          );
+        });
+        var current = first;
+        late StateSetter update;
+        await tester.pumpWidget(
+          _buildTestWidget(
+            api: api,
+            child: StatefulBuilder(
+              builder: (context, setState) {
+                update = setState;
+                return NotificationsScreen(activeListenable: current);
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        update(() => current = next);
+        await tester.pumpAndSettle();
+        first.value = false;
+        await tester.pump();
+        await tester.fling(
+          find.byType(Dismissible).first,
+          const Offset(0, -2500),
+          3500,
+        );
+        await tester.pumpAndSettle();
+        expect(cursors, [null, 'older']);
+      },
+    );
+    testWidgets(
+      'legacy moderation and reply events use the correct filters and icons',
+      (tester) async {
+        final api = MockNotificationApiService();
+        when(
+          () => api.getNotifications(
+            limit: any(named: 'limit'),
+            continuationToken: any(named: 'continuationToken'),
+          ),
+        ).thenAnswer(
+          (_) async => NotificationsListResponse(
+            notifications: [
+              _notification(
+                id: 'safety',
+                category: models.NotificationCategory.safety,
+                eventType:
+                    models.NotificationEventType.moderationContentBlocked,
+              ),
+              _notification(
+                id: 'security',
+                category: models.NotificationCategory.security,
+                eventType: models.NotificationEventType.commentReply,
+              ),
+              _notification(
+                id: 'policy',
+                category: models.NotificationCategory.safety,
+                eventType: models.NotificationEventType.accountChange,
+              ),
+              _notification(
+                id: 'device',
+                category: models.NotificationCategory.security,
+                eventType: models.NotificationEventType.securityLoginNewDevice,
+              ),
+              _notification(
+                id: 'news',
+                category: models.NotificationCategory.news,
+                nativeType: 'reputation.updated',
+              ),
+              _notification(
+                id: 'marketing',
+                category: models.NotificationCategory.marketing,
+                nativeType: 'reward_eligible',
+              ),
+            ],
+            totalUnread: 6,
+          ),
+        );
+        await tester.binding.setSurfaceSize(const Size(800, 1200));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        await tester.pumpWidget(
+          _buildTestWidget(api: api, child: const NotificationsScreen()),
+        );
+        await tester.pumpAndSettle();
+        for (final icon in [
+          Icons.shield,
+          Icons.lock,
+          Icons.article,
+          Icons.campaign,
+        ]) {
+          expect(find.byIcon(icon), findsOneWidget);
+        }
+        await tester.tap(find.text('Review'));
+        await tester.pumpAndSettle();
+        expect(find.text('Title safety'), findsOneWidget);
+        expect(find.text('Title security'), findsNothing);
+        await tester.tap(find.text('Replies'));
+        await tester.pumpAndSettle();
+        expect(find.text('Title security'), findsOneWidget);
+        when(() => api.getPreferences()).thenThrow(StateError('offline'));
+        when(
+          () => api.getDevices(activeOnly: true),
+        ).thenAnswer((_) async => []);
+        await tester.tap(find.byTooltip('Notification settings'));
+        await tester.pumpAndSettle();
+        expect(find.byType(NotificationsSettingsScreen), findsOneWidget);
+      },
+    );
     testWidgets('embedded sign-in preserves the shell route and query', (
       tester,
     ) async {

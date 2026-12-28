@@ -10,6 +10,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:lythaus/design_system/index.dart';
+import 'package:lythaus/core/network/dio_client.dart';
+import 'package:lythaus/features/fellowship/fellowship_screen.dart';
+import 'package:lythaus/ui/screens/profile/reputation_ledger_screen.dart';
 import 'package:lythaus/features/auth/application/auth_providers.dart';
 import 'package:lythaus/features/auth/domain/user.dart';
 import 'package:lythaus/features/profile/application/owner_posts.dart';
@@ -234,6 +237,116 @@ Future<void> _scrollTo(WidgetTester tester, Finder target) async {
 
 void main() {
   setUpAll(loadFontsForGoldenTests);
+  testWidgets(
+    'profile follow status retries and failed unfollows reconcile against the server',
+    (tester) async {
+      var reads = 0, attempts = 0;
+      final dio = Dio();
+      addTearDown(dio.close);
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (request, handler) {
+            if (request.method == 'GET' && ++reads == 1 ||
+                request.method == 'DELETE' && ++attempts == 1) {
+              handler.reject(DioException(requestOptions: request));
+              return;
+            }
+            handler.resolve(
+              Response<Map<String, dynamic>>(
+                requestOptions: request,
+                data: request.method == 'DELETE'
+                    ? {'following': 'user-2', 'removed': true}
+                    : {'following': attempts < 2, 'followedBy': true},
+              ),
+            );
+          },
+        ),
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            currentUserProvider.overrideWithValue(_fakeAuthUser),
+            publicUserProvider(
+              'user-2',
+            ).overrideWith((ref) async => _otherUser),
+            secureDioProvider.overrideWithValue(dio),
+            jwtProvider.overrideWith((ref) async => 'test-only'),
+          ],
+          child: const MaterialApp(home: ProfileScreen(userId: 'user-2')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Unable to load follow status.'), findsOneWidget);
+      await tester.tap(find.text('Retry follow status'));
+      await tester.pumpAndSettle();
+      expect(find.text('Follows you'), findsOneWidget);
+      await tester.tap(find.text('Following'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Follow action failed. Refresh and try again.'),
+        findsOneWidget,
+      );
+      expect(find.text('Following'), findsOneWidget);
+      await tester.tap(find.text('Following'));
+      await tester.pumpAndSettle();
+      expect(find.text('Follow'), findsOneWidget);
+      expect(attempts, 2);
+    },
+  );
+  testWidgets(
+    'profile recognises Fellow badges and routes owners to private tools',
+    (tester) async {
+      final dio = Dio();
+      addTearDown(dio.close);
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (r, h) => h.reject(DioException(requestOptions: r)),
+        ),
+      );
+      var reads = 0;
+      await tester.binding.setSurfaceSize(const Size(850, 1700));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        _buildApp(
+          overrides: [
+            currentUserProvider.overrideWithValue(_fakeAuthUser),
+            ownerPostsServiceProvider.overrideWithValue(
+              _FakeOwnerPostsService(),
+            ),
+            ownerProfileProvider.overrideWith(
+              (ref) async => _ownerProfile(
+                const PublicUser(
+                  id: 'user-1',
+                  displayName: 'Author',
+                  tier: 'gold',
+                  badges: ['Lythaus Fellow · Arts'],
+                ),
+              ),
+            ),
+            jwtProvider.overrideWith((ref) async => 'test-only'),
+            secureDioProvider.overrideWithValue(dio),
+            reputationProvider.overrideWith((ref) async {
+              if (++reads == 1) throw StateError('offline');
+              return _fakeReputationState;
+            }),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Lythaus Fellow · Arts'), findsOneWidget);
+      await tester.tap(find.text('Retry reputation'));
+      await tester.pumpAndSettle();
+      expect(reads, 2);
+      await tester.tap(find.text('Activity & Audit Log'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ReputationLedgerScreen), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('The Fellowship'));
+      await tester.pumpAndSettle();
+      expect(find.byType(FellowshipScreen), findsOneWidget);
+    },
+  );
 
   testWidgets(
     'overview previews owner posts and preserves their privacy state',

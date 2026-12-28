@@ -4,6 +4,30 @@ import 'package:lythaus/widgets/post_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter/services.dart';
+import 'package:lythaus/core/network/dio_client.dart';
+import 'package:lythaus/features/auth/application/auth_providers.dart';
+import 'package:lythaus/features/feed/application/content_recovery_storage.dart';
+import 'package:lythaus/features/feed/application/social_feed_providers.dart';
+import 'package:lythaus/features/feed/domain/models.dart' as domain;
+import 'package:lythaus/features/feed/presentation/comment_thread_screen.dart';
+import '../helpers/content_recovery.dart';
+import '../helpers/feed_session.dart';
+
+class _DeniedLike extends PostNotifier {
+  @override
+  Future<domain.Post> build(String arg) async => domain.Post(
+    id: arg,
+    authorId: 'a1',
+    authorUsername: 'Alice',
+    text: 'Sample',
+    createdAt: DateTime.utc(2026),
+  );
+
+  @override
+  Future<void> toggleLike() async => throw StateError('Session expired');
+}
 
 Post _buildPost({
   required String id,
@@ -25,6 +49,142 @@ Post _buildPost({
 }
 
 void main() {
+  test('author details support cached and API aliases and defaults', () {
+    final fromApi = Author.fromJson({
+      'authorId': 'a',
+      'name': 'Ada',
+      'reputation_score': 42,
+      'avatarUrl': 'avatar',
+    });
+    expect(
+      [
+        fromApi.id,
+        fromApi.displayName,
+        fromApi.reputationScore,
+        fromApi.avatarUrl,
+      ],
+      ['a', 'Ada', 42, 'avatar'],
+    );
+    final cached = Author.fromJson({
+      'id': 'b',
+      'displayName': 'Bo',
+      'reputationScore': 7,
+    });
+    expect(
+      [cached.id, cached.displayName, cached.reputationScore],
+      ['b', 'Bo', 7],
+    );
+    final unknown = Author.fromJson({'id': 'c'});
+    expect([unknown.displayName, unknown.reputationScore], ['Unknown', 0]);
+  });
+
+  for (final status in [
+    ModerationStatus.hidden,
+    ModerationStatus.appealUpheld,
+  ]) {
+    testWidgets(
+      'an owner can inspect a $status decision and close it without an appeal',
+      (tester) async {
+        final post = _buildPost(id: 'p', status: status);
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              postInsightsProvider(
+                post.id,
+              ).overrideWith((_) async => InsightsAccessDenied()),
+            ],
+            child: MaterialApp(
+              home: Scaffold(
+                body: SingleChildScrollView(
+                  child: PostCard(post: post, isOwnPost: true),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Appeal information'));
+        await tester.pumpAndSettle();
+        expect(find.byType(AlertDialog), findsOneWidget);
+        expect(find.textContaining('blocked').last, findsOneWidget);
+        await tester.tap(find.text('Close'));
+        await tester.pumpAndSettle();
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(find.text('Appeal information'), findsOneWidget);
+      },
+    );
+  }
+
+  testWidgets(
+    'post actions surface a failed like, share only the link and open the correct discussion',
+    (tester) async {
+      final dio = Dio();
+      final paths = <String>[];
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (request, handler) {
+            paths.add(request.path);
+            handler.resolve(
+              Response<Map<String, dynamic>>(
+                requestOptions: request,
+                statusCode: 200,
+                data: {'items': <Object>[]},
+              ),
+            );
+          },
+        ),
+      );
+      String? shared;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            shared = (call.arguments as Map)['text'] as String;
+          }
+          return null;
+        },
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            secureDioProvider.overrideWithValue(dio),
+            authStateProvider.overrideWith(
+              (_) => FeedTestAuth(feedTestUser('viewer')),
+            ),
+            jwtProvider.overrideWith((_) async => 'synthetic'),
+            contentRecoveryStorageProvider.overrideWithValue(
+              MemoryContentRecoveryStorage(),
+            ),
+            postProvider.overrideWith(_DeniedLike.new),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: PostCard(
+                post: _buildPost(id: 'p1', status: ModerationStatus.clean),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.favorite_border));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Could not like post'), findsOneWidget);
+      await tester.tap(find.text('Share'));
+      await tester.pumpAndSettle();
+      expect(Uri.parse(shared!).path, '/post/p1');
+      expect(Uri.parse(shared!).query, isEmpty);
+      await tester.tap(find.byIcon(Icons.chat_bubble_outline));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<CommentThreadScreen>(find.byType(CommentThreadScreen))
+            .postId,
+        'p1',
+      );
+      expect(paths, ['/api/posts/p1/comments']);
+    },
+  );
   testWidgets('shows moderation banner and time for an own reported post', (
     tester,
   ) async {

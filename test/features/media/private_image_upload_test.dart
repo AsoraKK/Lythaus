@@ -118,6 +118,7 @@ class _Fixture {
                 (all, chunk) => all..addAll(chunk),
               ),
             );
+            options.onSendProgress?.call(uploaded.length, _png.length);
             return _json({'uploadSessionId': _id, 'status': 'stored'}, 201);
           }
           if (stage == 'finalise') {
@@ -148,6 +149,63 @@ class _PollingApi extends PrivateImageApi {
 }
 
 void main() {
+  test(
+    'cancelling a second selection keeps the first private JPEG local',
+    () async {
+      final fixture = _Fixture();
+      final controller = PrivateImageUploadController(
+        fixture.api,
+        enabled: true,
+      );
+      addTearDown(controller.dispose);
+      await controller.choose(
+        () async => XFile.fromData(Uint8List.fromList([255, 216, 255, 1])),
+      );
+      expect(controller.state.hasImage, isTrue);
+      await controller.choose(() async => null);
+      expect(controller.state.hasImage, isTrue);
+      expect(controller.state.busy, isFalse);
+      expect(fixture.calls, isEmpty);
+    },
+  );
+  for (final stage in ['bytes', 'status']) {
+    test(
+      'interrupted $stage retries only the unconfirmed private upload stage',
+      () async {
+        final fixture = _Fixture()..failOnce = stage;
+        final controller = PrivateImageUploadController(
+          fixture.api,
+          enabled: true,
+        );
+        addTearDown(controller.dispose);
+        final progress = <double>[];
+        controller.addListener((s) {
+          if (s.progress != null) progress.add(s.progress!);
+        });
+        await controller.choose(() async => XFile.fromData(_png));
+        await controller.upload();
+        expect(
+          controller.state.error,
+          contains(
+            stage == 'status'
+                ? 'status could not be checked'
+                : 'Upload is unconfirmed',
+          ),
+        );
+        expect(controller.state.blocksPost, isTrue);
+        await controller.upload();
+        expect(controller.state.error, isNull);
+        expect(controller.state.status?.status, 'review');
+        expect(fixture.uploaded, _png);
+        expect(
+          fixture.calls.where((c) => c.path.endsWith('/uploads')),
+          hasLength(1),
+        );
+        expect(progress, contains(1.0));
+      },
+    );
+  }
+
   test(
     'upload uses canonical stored receipt and never follows a returned URL',
     () async {

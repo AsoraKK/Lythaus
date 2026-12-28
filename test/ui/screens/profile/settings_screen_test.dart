@@ -10,6 +10,8 @@ import 'package:lythaus/state/providers/settings_providers.dart';
 import 'package:lythaus/ui/screens/profile/settings_screen.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -18,6 +20,109 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 class _MockDio extends Mock implements Dio {}
 
 void main() {
+  for (final target in {
+    'Account security': '/settings/security',
+    'Privacy and your data': '/settings/privacy',
+    'Notification settings': '/settings/notifications',
+    'Notifications': '/notifications',
+  }.entries) {
+    testWidgets(
+      'Settings navigation routes ${target.key} with appropriate return context',
+      (tester) async {
+        final router = GoRouter(
+          initialLocation: '/settings?return=profile',
+          routes: [
+            GoRoute(
+              path: '/settings',
+              builder: (_, __) => const SettingsScreen(),
+            ),
+            GoRoute(
+              path: target.value,
+              builder: (_, __) => const Scaffold(body: Text('Destination')),
+            ),
+          ],
+        );
+        addTearDown(router.dispose);
+        await tester.pumpWidget(
+          ProviderScope(child: MaterialApp.router(routerConfig: router)),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(target.key));
+        await tester.pumpAndSettle();
+        expect(find.text('Destination'), findsOneWidget);
+        expect(
+          router.routeInformationProvider.value.uri.toString(),
+          target.value == '/notifications'
+              ? target.value
+              : '${target.value}?return=profile',
+        );
+      },
+    );
+  }
+  for (final route in {
+    'Privacy and your data':
+        'Sign in to manage your data and privacy requests.',
+    'Notification settings': 'Sign in to manage notifications.',
+    'Notifications': 'Sign in to view your notifications.',
+  }.entries) {
+    testWidgets(
+      'guest settings open the protected ${route.key} screen without a router',
+      (tester) async {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              guestModeProvider.overrideWith((_) => true),
+              currentUserProvider.overrideWithValue(null),
+            ],
+            child: const MaterialApp(home: SettingsScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(route.key));
+        await tester.pumpAndSettle();
+        expect(find.text(route.value), findsOneWidget);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.text('Account security'), findsOneWidget);
+      },
+    );
+  }
+  testWidgets(
+    'guest settings open the local editor and report a failed help launch',
+    (tester) async {
+      const channel = MethodChannel('plugins.flutter.io/url_launcher');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        (_) async => false,
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+      await tester.binding.setSurfaceSize(const Size(850, 1850));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [guestModeProvider.overrideWith((_) => true)],
+          child: const MaterialApp(home: SettingsScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Personalise Discovery'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('guest session'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Help and support'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Visit lythaus.co/contact for account help.'),
+        findsOneWidget,
+      );
+    },
+  );
   testWidgets('security and privacy precede notification controls', (
     tester,
   ) async {

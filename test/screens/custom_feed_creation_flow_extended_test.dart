@@ -5,6 +5,17 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:lythaus/ui/screens/home/custom_feed_creation_flow.dart';
 
+Future<void> _saveKeywords(WidgetTester tester, String keywords) async {
+  await tester.enterText(find.byType(TextField).first, keywords);
+  FocusManager.instance.primaryFocus?.unfocus();
+  await tester.pumpAndSettle();
+  final save = find.widgetWithText(FilledButton, 'Save refinements');
+  await tester.ensureVisible(save);
+  await tester.pumpAndSettle();
+  await tester.tap(save.hitTestable());
+  await tester.pumpAndSettle();
+}
+
 void main() {
   group('CustomFeedCreationFlow step navigation', () {
     testWidgets('back button appears from step 1 onward', (tester) async {
@@ -118,15 +129,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Enter refinements text then save
-      final textFields = find.byType(TextField);
-      if (textFields.evaluate().isNotEmpty) {
-        await tester.enterText(textFields.first, 'news, tech');
-      }
-      final saveBtn = find.text('Save refinements');
-      if (saveBtn.evaluate().isNotEmpty) {
-        await tester.tap(saveBtn);
-        await tester.pumpAndSettle();
-      }
+      await _saveKeywords(tester, 'news, tech');
 
       // Step 2 -> 3
       await tester.tap(find.widgetWithText(FilledButton, 'Next'));
@@ -151,15 +154,7 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Next'));
       await tester.pumpAndSettle();
 
-      final textFields = find.byType(TextField);
-      if (textFields.evaluate().isNotEmpty) {
-        await tester.enterText(textFields.first, 'test');
-      }
-      final saveBtn = find.text('Save refinements');
-      if (saveBtn.evaluate().isNotEmpty) {
-        await tester.tap(saveBtn);
-        await tester.pumpAndSettle();
-      }
+      await _saveKeywords(tester, 'test');
 
       await tester.tap(find.widgetWithText(FilledButton, 'Next'));
       await tester.pumpAndSettle();
@@ -175,6 +170,7 @@ void main() {
 
       expect(find.text('Almost there!'), findsOneWidget);
       expect(find.text('Feed Summary'), findsOneWidget);
+      expect(find.text('test'), findsOneWidget);
       expect(find.widgetWithText(FilledButton, 'Create'), findsOneWidget);
     });
 
@@ -193,15 +189,7 @@ void main() {
         }
         // Handle refinements save on step 2
         if (i == 1) {
-          final textFields = find.byType(TextField);
-          if (textFields.evaluate().isNotEmpty) {
-            await tester.enterText(textFields.first, 'x');
-          }
-          final saveBtn = find.text('Save refinements');
-          if (saveBtn.evaluate().isNotEmpty) {
-            await tester.tap(saveBtn);
-            await tester.pumpAndSettle();
-          }
+          await _saveKeywords(tester, 'x');
         }
       }
 
@@ -215,10 +203,11 @@ void main() {
 
       // Toggle the switch
       final switchTile = find.byType(SwitchListTile);
-      if (switchTile.evaluate().isNotEmpty) {
-        await tester.tap(switchTile);
-        await tester.pump();
-      }
+      final initial = tester.widget<SwitchListTile>(switchTile).value;
+      await tester.ensureVisible(switchTile);
+      await tester.tap(switchTile);
+      await tester.pumpAndSettle();
+      expect(tester.widget<SwitchListTile>(switchTile).value, !initial);
     });
   });
 
@@ -237,15 +226,7 @@ void main() {
           await tester.pumpAndSettle();
         }
         if (i == 1) {
-          final textFields = find.byType(TextField);
-          if (textFields.evaluate().isNotEmpty) {
-            await tester.enterText(textFields.first, 'x');
-          }
-          final saveBtn = find.text('Save refinements');
-          if (saveBtn.evaluate().isNotEmpty) {
-            await tester.tap(saveBtn);
-            await tester.pumpAndSettle();
-          }
+          await _saveKeywords(tester, 'x');
         }
       }
 

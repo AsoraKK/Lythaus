@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -70,6 +71,60 @@ class _Service implements CommunityReviewService {
 }
 
 void main() {
+  for (final denied in [true, false]) {
+    testWidgets(
+      denied
+          ? 'review permission errors preserve the right to appeal'
+          : 'missing author decisions and empty review queues have distinct messages',
+      (tester) async {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              authStateProvider.overrideWith(
+                (ref) => FeedTestAuth(feedTestUser('reader')),
+              ),
+              jwtProvider.overrideWith((ref) async => 'test'),
+              communityReviewListProvider.overrideWith((ref, review) async {
+                if (!denied) return <ReviewData>[];
+                final options = RequestOptions(path: '/appeals');
+                throw DioException(
+                  requestOptions: options,
+                  response: Response<void>(
+                    requestOptions: options,
+                    statusCode: review ? 403 : 503,
+                  ),
+                );
+              }),
+            ],
+            child: const MaterialApp(
+              home: CommunityReviewScreen(initialCaseId: 'missing'),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining(
+            denied
+                ? 'Your cases could not be loaded'
+                : 'That decision is not listed',
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Review cases'));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining(
+            denied
+                ? 'You can still appeal your own decisions'
+                : 'No reviews available.',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Submit response'), findsNothing);
+      },
+    );
+  }
+
   testWidgets('a successful appeal can still leave a post private', (
     tester,
   ) async {

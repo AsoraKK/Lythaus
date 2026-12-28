@@ -1,4 +1,7 @@
 import 'package:lythaus/core/routing/deeplink_router.dart';
+import 'package:lythaus/features/moderation/presentation/moderation_console/moderation_console_screen.dart';
+import 'package:lythaus/features/moderation/presentation/screens/appeal_history_screen.dart';
+import 'package:lythaus/ui/screens/profile/profile_screen.dart';
 import 'package:lythaus/features/auth/application/auth_providers.dart';
 import 'package:lythaus/features/auth/presentation/invite_redeem_screen.dart';
 import 'package:lythaus/features/feed/application/post_creation_providers.dart';
@@ -23,6 +26,33 @@ void main() {
     );
   }
 
+  for (final (link, screen) in [
+    ('/moderation/appeal', AppealHistoryScreen),
+    ('/moderation', ModerationConsoleScreen),
+    ('https://app.lythaus.co/user/reporter', ProfileScreen),
+  ]) {
+    testWidgets(
+      'notification destination $link opens and returns to the host',
+      (tester) async {
+        await pumpRouterHost(tester);
+        final context = tester.element(find.text('Home host'));
+        final pending = DeeplinkRouter.navigate(context, link);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(find.byType(screen), findsOneWidget);
+        if (screen == ProfileScreen) {
+          expect(
+            tester.widget<ProfileScreen>(find.byType(ProfileScreen)).userId,
+            'reporter',
+          );
+        }
+        Navigator.of(context).pop();
+        await tester.pumpAndSettle();
+        await pending;
+        expect(find.text('Home host'), findsOneWidget);
+      },
+    );
+  }
   testWidgets('navigates to notification settings deep-link', (tester) async {
     await pumpRouterHost(tester);
 

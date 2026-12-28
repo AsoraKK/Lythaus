@@ -2,6 +2,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lythaus/core/config/environment_config.dart';
 
 void main() {
+  test(
+    'release and preview builds require device integrity and public HTTPS',
+    () {
+      for (final env in Environment.values) {
+        final config = EnvironmentConfig.configForEnvironment(env);
+        expect(config.environment, env);
+        expect(config.security.strictDeviceIntegrity, !env.isDev);
+        expect(config.security.blockRootedDevices, !env.isDev);
+        if (!env.isDev) {
+          final api = Uri.parse(config.apiBaseUrl);
+          expect(api.scheme, 'https');
+          expect(api.host, 'api.lythaus.co');
+          expect(config.security.allowRootedInPreviewForQa, isFalse);
+        }
+      }
+    },
+  );
   group('Environment', () {
     test('current defaults to development', () {
       // Without build-time ENVIRONMENT variable, should default to dev

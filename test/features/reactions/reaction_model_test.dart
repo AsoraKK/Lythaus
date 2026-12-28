@@ -3,6 +3,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lythaus/features/reactions/domain/reaction.dart';
 
 void main() {
+  test(
+    'request body excludes the post identifier and responses retain change status',
+    () {
+      final response = {
+        'postId': 'post',
+        'reactionType': 'insightful',
+        'changed': false,
+      };
+      final request = SubmitReactionRequest.fromJson(response);
+      expect(request.postId, 'post');
+      expect(request.toJson(), {'reactionType': 'insightful'});
+      expect(SubmitReactionResponse.fromJson(response).toJson(), response);
+      expect(ReactionSummary.fromJson({}).toJson(), {
+        'counts': <String, int>{},
+      });
+    },
+  );
   // ─────────────────────────────────────────────────────────────────────────
   // ReactionType enum
   // ─────────────────────────────────────────────────────────────────────────

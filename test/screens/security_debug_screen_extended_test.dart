@@ -5,8 +5,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:lythaus/core/security/device_integrity_guard.dart';
 import 'package:lythaus/core/security/device_security_service.dart';
+import 'package:lythaus/core/security/security_overrides.dart';
 import 'package:lythaus/screens/security_debug_screen.dart';
+
+class _Guard extends Fake implements DeviceIntegrityGuard {
+  @override
+  Future<DeviceIntegrityDecision> evaluate(IntegrityUseCase useCase) async =>
+      useCase == IntegrityUseCase.postContent
+      ? DeviceIntegrityDecision.block('blocked')
+      : DeviceIntegrityDecision.allow();
+}
 
 DeviceSecurityState _cleanState() => DeviceSecurityState(
   isRootedOrJailbroken: false,
@@ -82,6 +92,7 @@ void main() {
 
       await tester.pumpWidget(
         _buildApp([
+          deviceIntegrityGuardProvider.overrideWithValue(_Guard()),
           deviceSecurityStateProvider.overrideWith(
             (ref) async => _cleanState(),
           ),
@@ -96,6 +107,73 @@ void main() {
       expect(find.textContaining('Test Controls'), findsOneWidget);
       expect(find.text('Simulate Rooted Device'), findsOneWidget);
       expect(find.text('Simulate TLS Pin Mismatch'), findsOneWidget);
+      for (final label in [
+        'Simulate Rooted Device',
+        'Simulate TLS Pin Mismatch',
+      ]) {
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<SwitchListTile>(
+                find.widgetWithText(SwitchListTile, label),
+              )
+              .value,
+          isTrue,
+        );
+      }
+      for (final label in ['Test TLS Pinning', 'Test Integrity Guard']) {
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+        expect(find.byType(AlertDialog), findsOneWidget);
+        if (label == 'Test TLS Pinning') {
+          expect(find.textContaining('Pin Count:'), findsOneWidget);
+        } else {
+          expect(find.text('Integrity Guard Test Results'), findsOneWidget);
+        }
+        await tester.tap(find.text('Close'));
+        await tester.pumpAndSettle();
+        expect(find.byType(AlertDialog), findsNothing);
+      }
+    });
+
+    testWidgets('reports an unavailable device state', (tester) async {
+      await tester.pumpWidget(
+        _buildApp([
+          deviceSecurityStateProvider.overrideWith(
+            (ref) async => throw StateError('Unavailable'),
+          ),
+        ]),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Unavailable'), findsOneWidget);
+      expect(find.byType(SwitchListTile), findsNothing);
+    });
+
+    testWidgets('active QA overrides show duration and a reason', (
+      tester,
+    ) async {
+      addTearDown(SecurityOverridesProvider.clear);
+      SecurityOverridesProvider.set(
+        SecurityOverrideConfig.forQa(
+          reason: 'Synthetic fixture',
+          relaxDeviceIntegrity: true,
+          validFor: const Duration(hours: 2),
+        ),
+      );
+      tester.view.physicalSize = const Size(1200, 3000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        _buildApp([
+          deviceSecurityStateProvider.overrideWith(
+            (ref) async => _cleanState(),
+          ),
+        ]),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('QA: Synthetic fixture'), findsOneWidget);
+      expect(find.text('2 hours'), findsOneWidget);
     });
 
     testWidgets('shows key value pairs for compromised device state', (

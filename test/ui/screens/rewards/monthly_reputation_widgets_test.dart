@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -119,6 +120,228 @@ ResponseBody _json(Map<String, dynamic> payload) => ResponseBody.fromString(
 
 void main() {
   setUpAll(loadFontsForGoldenTests);
+  test('reports bind month, CSV and year to the authenticated owner', () async {
+    final adapter = _Adapter((request) async {
+      if (request.path.endsWith('.csv')) {
+        return ResponseBody.fromString('month,points', 200);
+      }
+      if (request.path.endsWith('/year')) return _json({'year': 2026});
+      return _json({'sourceMonth': '2026-09'});
+    });
+    final dio = Dio()..httpClientAdapter = adapter;
+    addTearDown(dio.close);
+    final scope = ProviderContainer(
+      overrides: [
+        authSessionRevisionProvider.overrideWith(
+          (ref) => AuthSessionRevision(ref.read(_session.notifier)),
+        ),
+        currentUserProvider.overrideWithValue(_user('member')),
+        jwtProvider.overrideWith((ref) async => 'test-only'),
+        secureDioProvider.overrideWithValue(dio),
+      ],
+    );
+    addTearDown(scope.dispose);
+    scope.listen(monthlyReputationReportProvider('2026-09'), (_, __) {});
+    scope.listen(monthlyReputationCsvProvider('2026-09'), (_, __) {});
+    scope.listen(annualRewardsProvider(2026), (_, __) {});
+    scope.listen(annualRewardsProvider(2027), (_, __) {});
+    expect(
+      (await scope.read(
+        monthlyReputationReportProvider('2026-09').future,
+      ))['sourceMonth'],
+      '2026-09',
+    );
+    expect(
+      utf8.decode(
+        await scope.read(monthlyReputationCsvProvider('2026-09').future),
+      ),
+      'month,points',
+    );
+    expect(
+      adapter.requests.singleWhere((r) => r.path.endsWith('.csv')).path,
+      '/reputation/me/reports/monthly/2026-09/export.csv',
+    );
+    expect(
+      adapter.requests
+          .singleWhere((r) => r.path.endsWith('.csv'))
+          .headers['Accept'],
+      'text/csv',
+    );
+    expect(
+      (await scope.read(annualRewardsProvider(2026).future))['year'],
+      2026,
+    );
+    await expectLater(
+      scope.read(annualRewardsProvider(2027).future),
+      throwsStateError,
+    );
+    expect(
+      adapter.requests
+          .where((r) => r.path.endsWith('/year'))
+          .map((r) => r.queryParameters['year']),
+      unorderedEquals([2026, 2027]),
+    );
+    expect(
+      adapter.requests.every(
+        (request) => request.headers['Authorization'] == 'Bearer test-only',
+      ),
+      isTrue,
+    );
+  });
+  testWidgets(
+    'monthly status retries and refreshes without displaying stale levels',
+    (tester) async {
+      var attempts = 0;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            monthlyRewardsViewProvider.overrideWith((ref) async {
+              if (++attempts == 1) throw StateError('offline');
+              return MonthlyRewardsView.fromJson(
+                _response(
+                  snapshotState: attempts == 2 ? 'confirmed' : 'pending',
+                ),
+              );
+            }),
+          ],
+          child: _tracker,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(find.text('Level 4 confirmed'), findsOneWidget);
+      await tester.tap(find.text('Refresh'));
+      await tester.pumpAndSettle();
+      expect(find.text('Monthly level pending'), findsOneWidget);
+      expect(find.text('Level 4 confirmed'), findsNothing);
+    },
+  );
+  testWidgets(
+    'monthly reports show the evidence and allow retry and navigation',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(850, 1100));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final months = <String>[];
+      await tester.pumpWidget(
+        _withReport((month) async {
+          months.add(month);
+          if (months.length == 1) throw StateError('offline');
+          return {
+            'reportState': 'shadow',
+            'report': {
+              'total': {
+                'sourceScore': 550,
+                'maximumSourceMonth': 13650,
+                'weeklyPoints': 300,
+                'monthlyPoints': 100,
+                'quarterlyPoints': 0,
+                'suggestionPoints': 150,
+              },
+              'weekly': {
+                'selectedWeeks': [1, 2],
+                'omittedWeeks': [3],
+              },
+              'monthly': {
+                'actions': [
+                  {
+                    'actionId': 'review',
+                    'points': 100,
+                    'allowance': 1,
+                    'state': 'verified',
+                  },
+                ],
+              },
+              'quarterlyEmail': {
+                'evidence': {'state': 'not eligible'},
+                'points': 0,
+              },
+            },
+          };
+        }),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(find.text('Source score: 550 of 13650'), findsOneWidget);
+      expect(
+        find.text('Optional accepted suggestion · 150 of 150'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('review: 100 points · verified · allowance 1'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Selected assigned weeks: 2 · Omitted: 1'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('does not activate rewards'), findsOneWidget);
+      await tester.tap(find.text('Refresh report'));
+      await tester.pumpAndSettle();
+      expect(months, List.filled(3, months.first));
+      await tester.tap(find.byTooltip('Previous source month'));
+      await tester.pumpAndSettle();
+      expect(months.last, isNot(months.first));
+      await tester.tap(find.byTooltip('Next source month'));
+      await tester.pumpAndSettle();
+      expect(months.last, months.first);
+    },
+  );
+  testWidgets(
+    'monthly CSV export disables repeat taps and recovers after the download fails',
+    (tester) async {
+      final bytes = Completer<Uint8List>();
+      var reads = 0;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            monthlyReputationReportProvider.overrideWith(
+              (ref, month) async => {'reasonCode': 'assessment_pending'},
+            ),
+            monthlyReputationCsvProvider.overrideWith((ref, month) {
+              reads++;
+              return bytes.future;
+            }),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(body: MonthlyReputationReportCard()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Export CSV'));
+      await tester.pump();
+      expect(find.text('Preparing CSV…'), findsOneWidget);
+      expect(
+        tester.widget<OutlinedButton>(find.byType(OutlinedButton)).onPressed,
+        isNull,
+      );
+      bytes.completeError(StateError('offline'));
+      await tester.pumpAndSettle();
+      expect(reads, 1);
+      expect(find.text('Export CSV'), findsOneWidget);
+      expect(find.textContaining('could not be exported'), findsOneWidget);
+    },
+  );
+  for (final entry in {
+    'source_not_assembled': 'not been assembled',
+    'settlement_pending': 'waiting for settlement',
+    'activation_not_approved': 'pending activation approval',
+    'unknown': 'No server-assessed report',
+  }.entries) {
+    testWidgets(
+      'monthly report explains ${entry.key} without claiming rewards',
+      (tester) async {
+        await tester.pumpWidget(
+          _withReport((_) async => {'reasonCode': entry.key}),
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining(entry.value), findsOneWidget);
+        expect(find.textContaining('Source score:'), findsNothing);
+      },
+    );
+  }
 
   testWidgets('pending default Level 1 is never labelled confirmed', (
     tester,

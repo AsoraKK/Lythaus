@@ -43,22 +43,30 @@ async function verifyServiceIdentity(client, pin) {
   requireCheck(identity?.verified,'login_or_group');
 }
 
-export async function inspectSession(client, pin) {
+export async function inspectSession(client, pin, stage = () => {}) {
   const login = 'pscale_api_' + pin.roleId;
+  stage('identity_and_membership');
   await verifyServiceIdentity(client,pin);
+  stage('session_catalog');
   const {rows:[boundary]} = await client.query(contract, [login, pin.group, TARGET.branch]);
-  requireCheck(boundary?.primary_session && boundary.candidate_boundary && boundary.class_boundary
-    && boundary.grant_sha256 === pin.classAclSha256 && boundary.graph_sha256 === pin.forecastGraphSha256,
-  'session_or_fingerprint');
+  stage('session_boundary');
+  requireCheck(boundary?.primary_session && boundary.candidate_boundary && boundary.class_boundary, 'session_or_fingerprint');
+  stage('graph_fingerprint');
+  requireCheck(boundary.graph_sha256 === pin.forecastGraphSha256, 'session_or_fingerprint');
+  stage('acl_fingerprint');
+  requireCheck(boundary.grant_sha256 === pin.classAclSha256, 'session_or_fingerprint');
+  stage('permission_catalog');
   const {rows:checks} = await client.query(permissions, [pin.group]);
   requireCheck(checks.filter(c => c.category === 'protected data').length === 8
     && checks.some(c => c.category === 'reviewed grant') && checks.some(c => c.category === 'deletion inventory'),
   'incomplete_catalog');
+  stage('read_probes');
   checks.push({category:'application read',kind:'query',object:pin.group,privilege:'representative SELECT',
     expected:true,actual:await canRead(client,reads[pin.group])});
   checks.push({category:'protected read',kind:'column',object:'identity.email_credentials.password_hash',privilege:'SELECT',
     expected:pin.group!=='lythaus_privacy',actual:await canRead(client,'SELECT password_hash FROM identity.email_credentials LIMIT 0')});
   if (pin.group === 'lythaus_runtime') {
+    stage('runtime_privileges');
     const needed = PRODUCT_PRIVILEGE_REQUIREMENTS.flatMap(r => Object.entries(r.columns).flatMap(([privilege, columns]) =>
       columns.map(column => ({schema:r.schema, relation:r.relation, column, privilege, scope:r.scope}))));
     const result = await client.query(`SELECT n.scope AS category,'column' AS kind,
@@ -74,6 +82,7 @@ export async function inspectSession(client, pin) {
   }
   let monthlyJobs;
   if (pin.group === 'lythaus_jobs') {
+    stage('jobs_privileges');
     const {rows:[monthly]} = await client.query("SELECT to_regclass('trust.monthly_reputation_sources') IS NOT NULL AS installed");
     for (const column of ['flag_key','enabled','policy_version']) {
       checks.push({category:'monthly jobs',kind:'column',object:'system.feature_flags.'+column,privilege:'SELECT',
@@ -86,7 +95,7 @@ export async function inspectSession(client, pin) {
 
 export async function inspectServiceLogin(loginClass, env, {
   fetchImpl=fetch, createClient=config=>new pg.Client(config), verifyPeer=verifiedOriginIssuers,
-}={}) {
+}={}, stage = () => {}) {
   const pin = pins.find(p => p.group === loginClass);
   const readback = runtimeGetChecks.get(env.REQUESTED_INSPECTION);
   const expectedJob = readback
@@ -96,12 +105,13 @@ export async function inspectServiceLogin(loginClass, env, {
     && expectedJob
     && env.GITHUB_WORKFLOW_REF === 'AsoraKK/Lythaus/.github/workflows/lythaus-new-core-secret-preflight.yml@refs/heads/main',
   'job_context');
+  stage('owner_review');
   await verifyExistingGate({env,fetchImpl,requireApproval:true});
   if (readback) {
     const main = await githubRead(env,'/git/ref/heads/main',fetchImpl);
     requireCheck(main.ref === 'refs/heads/main' && main.object?.sha === env.GITHUB_SHA,'protected_main_changed');
   }
-  return inspectAuthenticatedService(loginClass,pin,env,readback,fetchImpl,createClient,verifyPeer);
+  return inspectAuthenticatedService(loginClass,pin,env,readback,fetchImpl,createClient,verifyPeer,stage);
 }
 
 export async function inspectRuntimeGetStep(env, mode) {
@@ -121,10 +131,14 @@ export async function inspectRuntimeRedemptionStep(env,mode) {
     config=>new pg.Client(config),verifiedOriginIssuers);
 }
 
-async function inspectAuthenticatedService(loginClass,pin,env,readback,fetchImpl,createClient,verifyPeer) {
+async function inspectAuthenticatedService(loginClass,pin,env,readback,fetchImpl,createClient,verifyPeer,stage = () => {}) {
+  stage('provider_token_format');
   const auth = planetScaleServiceTokenAuthorizationHeader(env.PLANETSCALE_API_TOKEN);
+  stage('provider_primary');
   await verifyProviderPrimary(destination,auth,fetchImpl);
+  stage('provider_role');
   const username = await readReviewedProviderLogin({roleId:pin.roleId,providerName:'lythaus-production-' + loginClass.slice('lythaus_'.length)},auth,fetchImpl);
+  stage('service_target');
   const parsed = branchQualifiedDatabaseTarget(env.SERVICE_DATABASE_URL);
   const url = new URL(env.SERVICE_DATABASE_URL);
   requireCheck(url.password && parsed.role === username && parsed.branchId === TARGET.branch && parsed.originFingerprint === TARGET.origin
@@ -136,8 +150,11 @@ async function inspectAuthenticatedService(loginClass,pin,env,readback,fetchImpl
   let disconnected = false;
   client.on('error',() => { disconnected = true; });
   try {
+    stage('postgres_connect_and_authenticate');
     await client.connect();
+    stage('tls_peer');
     verifyPeer(client.connection.stream,parsed.origin.host);
+    stage('read_only_transaction');
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     let report;
     if (readback==='redemption') {
@@ -147,22 +164,25 @@ async function inspectAuthenticatedService(loginClass,pin,env,readback,fetchImpl
       await verifyServiceIdentity(client,pin);
       report = await readRuntimeGetPermissions(client,pin);
     } else {
-      report = await inspectSession(client,pin);
+      report = await inspectSession(client,pin,stage);
     }
+    stage('read_only_rollback');
     await client.query('ROLLBACK');
     requireCheck(!disconnected,'connection_lost');
+    stage('disconnect');
     return report;
   } finally { await client.end(); }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const service = process.argv[2];
-  const getCheck = runtimeGetChecks.get(process.env.REQUESTED_INSPECTION);
+export async function runServiceLoginCheck(service, env, options) {
+  const getCheck = runtimeGetChecks.get(env.REQUESTED_INSPECTION);
+  let stage = 'job_context';
   try {
-    const result = await inspectServiceLogin(service,process.env);
+    const result = await inspectServiceLogin(service,env,options,label => { stage = label; });
+    stage = 'receipt';
     if (getCheck) {
-      appendFileSync(process.env.GITHUB_STEP_SUMMARY,JSON.stringify(result) + '\n');
-      if (result.status !== getCheck.expected) process.exitCode = 1;
+      appendFileSync(env.GITHUB_STEP_SUMMARY,JSON.stringify(result) + '\n');
+      if (result.status !== getCheck.expected) return 1;
     } else {
       const {checks,monthlyJobs} = result;
       const failures = checks.filter(c => c.expected !== null && c.actual !== c.expected);
@@ -172,15 +192,24 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       const report = {service,authenticatedReadOnly:true,individualChecks:checks.length,failed:failures.length,
         directDeleteRelations:deletes.length,monthlyJobs,passed:failures.length===0};
       console.log(JSON.stringify(report));
-      appendFileSync(process.env.GITHUB_STEP_SUMMARY, '\n\n`'+service+'`: '+checks.length+' checks, '+failures.length
+      appendFileSync(env.GITHUB_STEP_SUMMARY, '\n\n`'+service+'`: '+checks.length+' checks, '+failures.length
         +' mismatches, '+deletes.length+' relations with direct DELETE. See the individual check results in the step log.\n');
-      if (failures.length) process.exitCode = 1;
+      if (failures.length) return 1;
     }
+    return 0;
   } catch (error) {
+    if (env.REQUESTED_INSPECTION === 'production-service-logins') {
+      console.error('Service qualification stopped at ' + stage + '.');
+      return 1;
+    }
     const safeReadbackErrors = ['runtime_get_packet_changed','runtime_get_boundary_changed','runtime_get_partial_grant',
       'runtime_get_effective_access_changed','unexpected_rows','protected_main_changed','login_or_group'];
     console.error(getCheck && safeReadbackErrors.includes(error.message)
       ? error.message : 'Service qualification stopped before a complete receipt.');
-    process.exitCode = 1;
+    return 1;
   }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  process.exitCode = await runServiceLoginCheck(process.argv[2], process.env);
 }

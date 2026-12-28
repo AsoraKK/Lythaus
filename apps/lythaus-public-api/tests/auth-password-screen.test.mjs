@@ -60,6 +60,25 @@ test('network failures do not expose the provider exception', async () => {
   );
   assert.doesNotMatch(JSON.stringify(passwordScreeningFailureLogFields(bodyFailure)), /private body details/);
 });
+test('a locked screening stream fails closed without consuming the original reader', async t => {
+  const body = `${digest.slice(5)}:0`;
+  const response = new Response(body);
+  const reader = response.body.getReader();
+  t.after(() => reader.releaseLock());
+  await expectUnavailable(requireUncompromisedPassword(password, async () => response), 'invalid_body');
+  assert.equal(response.bodyUsed, false);
+  assert.equal(new TextDecoder().decode((await reader.read()).value), body);
+});
+test('a non-byte stream chunk invalidates an otherwise acceptable partial screening result', async () => {
+  const response = new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(`${digest.slice(5)}:0\r\n`));
+      controller.enqueue('unexpected non-byte data');
+      controller.close();
+    },
+  }));
+  await expectUnavailable(requireUncompromisedPassword(password, async () => response), 'invalid_body');
+});
 test('invalid or oversized response bodies fail closed with a body-only diagnostic', async () => {
   for (const response of [
     new Response(null),

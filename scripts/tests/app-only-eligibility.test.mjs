@@ -42,7 +42,7 @@ test('reviewed input inventory accepts exact blob, tree, and mode identities', (
   assert.ok(Object.isFrozen(REVIEWED_APP_INPUTS.lib));
 });
 
-test('App cleanup, authorship, appeals, Discovery, recovery and focus changes stay outside the reviewed app-only input trees', () => {
+test('Coverage, session safeguards and earlier full-stack changes stay outside the reviewed app-only input trees', () => {
   const directory = mkdtempSync(path.join(tmpdir(), 'lythaus-app-only-pins-'));
   const env = { ...process.env, GIT_INDEX_FILE: path.join(directory, 'index') };
   const git = (...args) => execFileSync('git', args, { env, encoding: 'utf8' }).trim();
@@ -70,12 +70,12 @@ test('App cleanup, authorship, appeals, Discovery, recovery and focus changes st
       entries[name][2] = git('rev-parse', `${candidateTree}:${name}`);
       assert.throws(() => assertReviewedEntries(entries), /reviewed app input/, name);
     }
-    // The full-stack authorship, appeals and Discovery cleanup changes are outside the app-only release.
+    // These are rejected candidate trees, including the session and coverage changes.
     // Check both exact trees, then replay the prior checks in this private index.
     const beforeAuthorship = '4d5302aa62bb380937d15d782a2c4b2ca54f815b';
     for (const [name, expected] of Object.entries({
-      lib: 'fb20dda2fa36c42765d1acd9e1b0fe7ffa7240d8',
-      test: '4f9d5169f9edaa41aa596d276230d20268dd680d',
+      lib: 'b6d501220f6301e4733aed4a804329ca8ee7cd33',
+      test: 'ad7c63d586a423940593b4cda58941d6cdb7cb71',
     })) assert.equal(git('rev-parse', `${candidateTree}:${name}`), expected, name);
     git('restore', '--staged', '--source=' + beforeAuthorship, '--', 'lib', 'test');
     const discoveryTree = git('write-tree');

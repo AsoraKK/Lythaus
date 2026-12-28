@@ -109,6 +109,8 @@ class SecurityEvent {
 
   Map<String, dynamic> toJson() {
     return {
+      // Device diagnostics also carry a reason. Keep the audit fields authoritative.
+      if (metadata != null) ...metadata!,
       'event_type': type.name,
       'result': result,
       if (environment != null) 'environment': environment!.name,
@@ -116,7 +118,6 @@ class SecurityEvent {
       if (strictMode != null) 'strict_mode': strictMode,
       if (useCase != null) 'use_case': useCase,
       if (reason != null) 'reason': reason,
-      if (metadata != null) ...metadata!,
       'timestamp': timestamp.toIso8601String(),
       'platform': defaultTargetPlatform.name,
       // Never log PII: no user IDs, emails, device identifiers

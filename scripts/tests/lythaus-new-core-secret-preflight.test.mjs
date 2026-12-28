@@ -7,7 +7,7 @@ import './new-core-admin-hyperdrive.test.mjs';
 import fs from 'node:fs';
 import test from 'node:test';
 import YAML from 'yaml';
-import { inspectServiceLogin } from '../ci/new-core-service-login-check.mjs';
+import { inspectServiceLogin, runServiceLoginCheck } from '../ci/new-core-service-login-check.mjs';
 import { inventory, inspectCoordinatorCatalog } from '../ci/new-core-coordinator-inventory.mjs';
 import { deliveryReview, verifyDelivery } from '../ci/new-core-coordinator-delivery.mjs';
 import { forecastReview,reviewForecast } from '../ci/new-core-coordinator-view-review.mjs';
@@ -258,7 +258,7 @@ test('Runtime GET readback rejects a different login, workflow, main revision or
   github.approvals.length=0;
   await assert.rejects(inspectServiceLogin('lythaus_runtime',env,deps),/owner_review_not_recorded/);
 });
-test('service credentials require owner review, matching provider identity, hostname-verified TLS and read-only SQL',async()=>{
+function serviceLoginFixture() {
   const host='aws-eu-central-1-2.pg.psdb.cloud', branch='xwkb9quljkzd', id='hmrt4jathnoj';
   const username='pscale_api_'+id+'.'+branch;
   const env={...context(),GITHUB_JOB:'inspect-service-logins',REQUESTED_INSPECTION:'production-service-logins',
@@ -282,6 +282,10 @@ test('service credentials require owner review, matching provider identity, host
     return {on(){},connection:{stream:{}},async connect(){seen.push('connect')},async end(){seen.push('end')},
       async query(sql){seen.push(sql.startsWith('SELECT')?'catalog':sql);return {rows:[]}}};
   },verifyPeer(stream,name){assert.equal(name,host);seen.push('tls')}};
+  return {env,gate,record,seen,deps,id};
+}
+test('service credentials require owner review, matching provider identity, hostname-verified TLS and read-only SQL',async()=>{
+  const {env,gate,record,seen,deps,id}=serviceLoginFixture();
   await assert.rejects(inspectServiceLogin('lythaus_jobs',env,deps),/login_or_group/);
   assert.deepEqual(seen,['connect','tls','BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY','catalog','end']);
   seen.length=0;
@@ -291,6 +295,48 @@ test('service credentials require owner review, matching provider identity, host
   gate.approvals.length=0;
   await assert.rejects(inspectServiceLogin('lythaus_jobs',env,deps),/owner_review_not_recorded/);
   assert.deepEqual(seen,[]);
+});
+test('service preflight exits nonzero with only a fixed stage, even for hostile provider and database errors',async t=>{
+  const pin=JSON.parse(fs.readFileSync('database/planetscale/verification/new-core-production-service-memberships.json'))
+    .find(row=>row.group==='lythaus_jobs');
+  const logged=[];
+  for(const method of ['error','log']) t.mock.method(console,method,(...args)=>logged.push(args));
+  for(const stage of ['job_context','owner_review','provider_token_format','provider_primary','provider_role',
+    'service_target','postgres_connect_and_authenticate','tls_peer','read_only_transaction','identity_and_membership',
+    'session_catalog','session_boundary','graph_fingerprint','acl_fingerprint','permission_catalog']){
+    const {env,gate,record,deps,seen}=serviceLoginFixture();
+    const fail=()=>{throw Error('acl_fingerprint\n::error::'+env.SERVICE_DATABASE_URL+' '+env.PLANETSCALE_API_TOKEN);};
+    if(stage==='job_context')env.GITHUB_JOB='other';
+    if(stage==='owner_review')gate.approvals.length=0;
+    if(stage==='provider_token_format')env.PLANETSCALE_API_TOKEN='invalid';
+    if(stage==='provider_primary')deps.fetchImpl=async(address,init)=>{
+      if(address.startsWith('https://api.github.com/'))return gate.fetchImpl(address,init);
+      fail();
+    };
+    if(stage==='provider_role')record.name='unexpected';
+    if(stage==='service_target')env.SERVICE_DATABASE_URL='invalid';
+    if(stage==='tls_peer')deps.verifyPeer=fail;
+    const create=deps.createClient;
+    deps.createClient=config=>{
+      const client=create(config);
+      if(stage==='postgres_connect_and_authenticate')client.connect=fail;
+      let query=0;
+      client.query=async()=>{
+        if(++query===1)return stage==='read_only_transaction'?fail():{};
+        if(query===2)return {rows:[{verified:stage!=='identity_and_membership'}]};
+        if(query===3 && stage!=='session_catalog')return {rows:[{
+          primary_session:true,candidate_boundary:true,class_boundary:stage!=='session_boundary',
+          graph_sha256:stage==='graph_fingerprint'?'unexpected':pin.forecastGraphSha256,
+          grant_sha256:stage==='acl_fingerprint'?'unexpected':pin.classAclSha256,
+        }]};
+        fail();
+      };
+      return client;
+    };
+    assert.equal(await runServiceLoginCheck('lythaus_jobs',env,deps),1);
+    assert.deepEqual(logged.splice(0),[['Service qualification stopped at '+stage+'.']]);
+    if(seen.length)assert.equal(seen.at(-1),'end');
+  }
 });
 function sqlFixture({ fail=false, readOnly=true, identityChange={} }={}) {
   const calls=[];
@@ -462,6 +508,7 @@ test('workflow is dispatch-only, gated, limited to read permissions and injects 
   const serviceReview=serviceJob.steps.findIndex(step=>step.run?.includes('requireApproval:true'));
   assert.ok(serviceReview>=0 && serviceReview<serviceJob.steps.indexOf(scopedSteps[0]));
   assert.equal(serviceJob.steps.at(-1).if,"steps.runtime.outcome != 'success' || steps.jobs.outcome != 'success' || steps.privacy.outcome != 'success'");
+  assert.equal(serviceJob.steps.at(-1)['continue-on-error'],undefined);
   assert.equal(serviceJob.steps.at(-1).run,'exit 1');
   assert.deepEqual(secretRefs(original),[...INPUTS]);
   assert.deepEqual(secretRefs(workflow.jobs['verify-gate']),[]);
