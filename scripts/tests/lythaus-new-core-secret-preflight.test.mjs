@@ -7,7 +7,8 @@ import './new-core-admin-hyperdrive.test.mjs';
 import fs from 'node:fs';
 import test from 'node:test';
 import YAML from 'yaml';
-import { inspectServiceLogin, runServiceLoginCheck } from '../ci/new-core-service-login-check.mjs';
+import { inspectServiceLogin, inspectSession, runServiceLoginCheck } from '../ci/new-core-service-login-check.mjs';
+import { receipt as coordinatorForecast } from '../ci/new-core-coordinator-view-control.mjs';
 import { inventory, inspectCoordinatorCatalog } from '../ci/new-core-coordinator-inventory.mjs';
 import { deliveryReview, verifyDelivery } from '../ci/new-core-coordinator-delivery.mjs';
 import { forecastReview,reviewForecast } from '../ci/new-core-coordinator-view-review.mjs';
@@ -303,7 +304,8 @@ test('service preflight exits nonzero with only a fixed stage, even for hostile 
   for(const method of ['error','log']) t.mock.method(console,method,(...args)=>logged.push(args));
   for(const stage of ['job_context','owner_review','provider_token_format','provider_primary','provider_role',
     'service_target','postgres_connect_and_authenticate','tls_peer','read_only_transaction','identity_and_membership',
-    'session_catalog','session_boundary','graph_fingerprint','acl_fingerprint','permission_catalog']){
+    'session_catalog','session_boundary','graph_fingerprint','acl_fingerprint',
+    'acl_fingerprint_reviewed_changes','acl_fingerprint_unexplained','permission_catalog']){
     const {env,gate,record,deps,seen}=serviceLoginFixture();
     const fail=()=>{throw Error('acl_fingerprint\n::error::'+env.SERVICE_DATABASE_URL+' '+env.PLANETSCALE_API_TOKEN);};
     if(stage==='job_context')env.GITHUB_JOB='other';
@@ -327,7 +329,13 @@ test('service preflight exits nonzero with only a fixed stage, even for hostile 
         if(query===3 && stage!=='session_catalog')return {rows:[{
           primary_session:true,candidate_boundary:true,class_boundary:stage!=='session_boundary',
           graph_sha256:stage==='graph_fingerprint'?'unexpected':pin.forecastGraphSha256,
-          grant_sha256:stage==='acl_fingerprint'?'unexpected':pin.classAclSha256,
+          grant_sha256:stage==='acl_fingerprint_unexplained'?'unexpected':
+            stage.startsWith('acl_fingerprint')?coordinatorForecast.roles.jobs.projected:pin.classAclSha256,
+        }]};
+        if(query===4 && stage==='acl_fingerprint_reviewed_changes')return {rows:[{
+          primary_session:true,candidate_boundary:true,class_boundary:true,
+          graph_sha256:pin.forecastGraphSha256,grant_sha256:coordinatorForecast.roles.jobs.projected,
+          packet_entries:12,distinct_entries:12,original_acl_sha256:pin.classAclSha256,
         }]};
         fail();
       };
@@ -336,6 +344,38 @@ test('service preflight exits nonzero with only a fixed stage, even for hostile 
     assert.equal(await runServiceLoginCheck('lythaus_jobs',env,deps),1);
     assert.deepEqual(logged.splice(0),[['Service qualification stopped at '+stage+'.']]);
     if(seen.length)assert.equal(seen.at(-1),'end');
+  }
+});
+test('reviewed ACL changes explain a mismatch without qualifying any service',async()=>{
+  const pins=JSON.parse(fs.readFileSync('database/planetscale/verification/new-core-production-service-memberships.json'));
+  for(const pin of pins) {
+    const role=pin.group.slice('lythaus_'.length);
+    const prior=coordinatorForecast.roles[role];
+    const runtime=role==='runtime';
+    const current=runtime?'a'.repeat(64):prior.projected;
+    const expected=runtime?[[12,prior.projected],[24,prior.before],[41,pin.classAclSha256]]:[[12,pin.classAclSha256]];
+    const boundary={primary_session:true,candidate_boundary:true,class_boundary:true,
+      graph_sha256:pin.forecastGraphSha256,grant_sha256:current};
+    for(const changes of [null,{packet_entries:11},{distinct_entries:11},{original_acl_sha256:'extra'},
+      {graph_sha256:'different'},{grant_sha256:'changed'},{candidate_boundary:false}]) {
+      const stages=[];
+      let calls=0;
+      const client={async query(sql,params) {
+        if(calls++===0)return {rows:[{verified:true}]};
+        if(calls===2)return {rows:[boundary]};
+        const [length,original]=expected[calls-3];
+        const entries=JSON.parse(params[3]);
+        assert.match(sql,/FROM effective_acl/);
+        assert.equal(entries.length,length);
+        assert.equal(new Set(entries.map(row=>JSON.stringify(row))).size,length);
+        return {rows:[{...boundary,packet_entries:length,distinct_entries:length,
+          original_acl_sha256:original,...(calls===expected.length+2?changes:{})}]};
+      }};
+      await assert.rejects(inspectSession(client,pin,label=>stages.push(label)),/session_or_fingerprint/);
+      assert.equal(calls,expected.length+2);
+      assert.equal(stages.at(-1),changes?'acl_fingerprint_unexplained':'acl_fingerprint_reviewed_changes');
+      assert.ok(!stages.includes('permission_catalog'));
+    }
   }
 });
 function sqlFixture({ fail=false, readOnly=true, identityChange={} }={}) {

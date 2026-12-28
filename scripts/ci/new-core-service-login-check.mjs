@@ -54,6 +54,11 @@ export async function inspectSession(client, pin, stage = () => {}) {
   stage('graph_fingerprint');
   requireCheck(boundary.graph_sha256 === pin.forecastGraphSha256, 'session_or_fingerprint');
   stage('acl_fingerprint');
+  if (boundary.grant_sha256 !== pin.classAclSha256) {
+    const {matchesReviewedChanges} = await import('./new-core-service-acl-diagnostic.mjs');
+    const explained = await matchesReviewedChanges(client,pin,boundary.grant_sha256);
+    stage(explained ? 'acl_fingerprint_reviewed_changes' : 'acl_fingerprint_unexplained');
+  }
   requireCheck(boundary.grant_sha256 === pin.classAclSha256, 'session_or_fingerprint');
   stage('permission_catalog');
   const {rows:checks} = await client.query(permissions, [pin.group]);
