@@ -151,4 +151,20 @@ If an inspection stops before a complete receipt, check its fixed stage label. `
 
 `session_boundary`, `graph_fingerprint` and `acl_fingerprint` follow login, peer verification, opening a read-only transaction and the identity check. Reconcile these against the reviewed [coordinator view changes](new-core-coordinator-view-forecast.md) and subsequent grants before considering any credential change. The original fingerprint checks remain strict. Each service step continues on error so all three can run. The final step fails if any inspection failed, even when GitHub shows an individual step as successful.
 
+When the ACL differs, the diagnostic checks the same read-only snapshot against
+the [six-view readback](https://github.com/AsoraKK/Lythaus/actions/runs/49040520214)
+and the [subsequent ledger reads](https://github.com/AsoraKK/Lythaus/actions/runs/50715734761).
+It compares the original permission digest after excluding exact entries only in
+the calculation. It checks the intermediate Runtime digests as well.
+
+- `acl_fingerprint_reviewed_changes` means the catalog matches the reviewed sequence.
+  Runtime has 17 news and rewards entries and 12 ledger reads. Each service has
+  12 type entries from six views. Effective permission tests remain outstanding.
+- `acl_fingerprint_unexplained` means the comparison could not account for the
+  difference. Review the grant histories before proposing any correction.
+- `acl_fingerprint` can also indicate an incomplete diagnostic query.
+
+All three outcomes fail qualification. Never copy current digests into the pins
+or change permissions on the strength of a diagnostic label.
+
 The primary catalog on 7 December 2026 showed direct table DELETE privileges on 18 relations for Runtime and 21 for Jobs. Both roles lacked direct DELETE on users, memberships, audit events and legal holds. The blanket deletion check therefore blocks qualification under the current request. Review any intended operational exceptions against the application before changing this policy or the grants. Connector qualification, capacity, recovery and traffic approval remain separate.
