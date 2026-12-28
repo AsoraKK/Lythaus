@@ -81,12 +81,16 @@ export function isLockedWorkspace(directory, manifest, rootManifest, lock) {
     && dependencyFields.every(field => isDeepStrictEqual(entry[field], manifest[field]));
 }
 
+export function isResolvedManifest(file) {
+  return /(^|\/)(package-lock\.json|pubspec\.lock|(?:[^/]+-)?requirements\.(txt|lock))$/.test(file);
+}
+
 function expectedChanges(base, head) {
   const filesAt = sha => git(['ls-tree', '-r', '--name-only', sha]).split(/\r?\n/);
   const beforeFiles = new Set(filesAt(base));
   const headFiles = filesAt(head);
   const changed = git(['diff', '--name-only', base, head]).split(/\r?\n/);
-  const files = headFiles.filter(file => changed.includes(file) && /(^|\/)(package-lock\.json|pubspec\.lock|requirements\.(txt|lock))$/.test(file));
+  const files = headFiles.filter(file => changed.includes(file) && isResolvedManifest(file));
   const workspaceAt = (sha, directory, manifest) => isLockedWorkspace(directory, manifest,
     JSON.parse(git(['show', `${sha}:package.json`])), JSON.parse(git(['show', `${sha}:package-lock.json`])));
   const changes = [];

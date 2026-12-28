@@ -8,6 +8,21 @@ spec.loader.exec_module(smoke)
 
 
 class SmokeBoundaryTests(unittest.TestCase):
+    def test_client_and_container_use_the_same_frozen_pillow_wheel(self):
+        def pillow_record(relative):
+            lines = (smoke.ROOT / relative).read_text(encoding='utf-8').splitlines()
+            pins = [line.lower() for line in lines if line.lower().startswith('pillow==')]
+            self.assertEqual(len(pins), 1, relative)
+            version, digest = pins[0].split(' --hash=sha256:')
+            self.assertEqual(version, f'pillow=={smoke.PILLOW_VERSION}', relative)
+            self.assertRegex(digest, r'^[0-9a-f]{64}$')
+            return digest
+
+        self.assertEqual(
+            pillow_record('scripts/authenticity/evaluation-client-requirements.txt'),
+            pillow_record('apps/lythaus-authenticity-runtime/container/requirements.txt'),
+        )
+
     def test_absolute_tolerance_cannot_be_relaxed_by_relative_field(self):
         manifest = {'absoluteTolerance': 1e-6, 'relativeTolerance': 1e-5}
         self.assertTrue(smoke.close_enough(1e-6, 0.0, manifest))

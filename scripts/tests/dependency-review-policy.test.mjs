@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { dependencyGraphChanged, dependencyGraphMetadata, shouldRunLocalAudit } from '../ci/dependency-review-policy.mjs';
-import { comparison, apiFailure, resolvedDependencies, missingCoverage, isLockedWorkspace } from '../ci/dependency-review-native.mjs';
+import { comparison, apiFailure, resolvedDependencies, missingCoverage, isLockedWorkspace, isResolvedManifest } from '../ci/dependency-review-native.mjs';
 import fs from 'node:fs';
 
 test('a shared npm lock binds the workspace declaration, installed link and dependency metadata', () => {
@@ -38,6 +38,25 @@ test('native comparison requires distinct exact commits and classifies actual AP
   assert.equal(apiFailure(403, 'Dependency graph is not enabled'), 'CONFIGURATION_DISABLED');
   assert.equal(apiFailure(403), 'API_FAILURE_UNCLASSIFIED');
   assert.equal(apiFailure(404), 'REF_OR_REPOSITORY_NOT_ACCESSIBLE');
+});
+
+test('each Python lock needs its own review, even for the same wheel', () => {
+  const paths = [
+    'apps/lythaus-authenticity-runtime/container/requirements.txt',
+    'scripts/authenticity/evaluation-client-requirements.txt',
+  ];
+  const expected = paths.map(manifest => {
+    assert.equal(isResolvedManifest(manifest), true);
+    const pins = resolvedDependencies(manifest, fs.readFileSync(manifest, 'utf8'));
+    const wheel = pins.find(dep => dep.name === 'pillow');
+    assert.ok(wheel);
+    return { ...wheel, manifest };
+  });
+  const added = expected.map(dep => ({ ...dep, change_type: 'added' }));
+  assert.deepEqual(missingCoverage(expected, added), []);
+  assert.deepEqual(missingCoverage(expected, added.slice(0, 1)), [expected[1]]);
+  assert.equal(isResolvedManifest('scripts/ci/new-core-seal-requirements.txt'), true);
+  assert.equal(isResolvedManifest('docs/requirements.txt.md'), false);
 });
 
 test('coverage includes direct and transitive Dart, runtime Node and every pinned Python wheel', () => {
