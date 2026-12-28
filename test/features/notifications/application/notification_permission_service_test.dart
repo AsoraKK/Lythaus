@@ -6,7 +6,8 @@ import 'package:permission_handler_platform_interface/permission_handler_platfor
 class _FakePermissionHandlerPlatform extends PermissionHandlerPlatform {
   PermissionStatus status = PermissionStatus.denied;
   PermissionStatus requestStatus = PermissionStatus.denied;
-  bool openSettingsCalled = false;
+  int openSettingsCalls = 0;
+  bool canOpenSettings = true;
 
   @override
   Future<PermissionStatus> checkPermissionStatus(Permission permission) async {
@@ -22,8 +23,8 @@ class _FakePermissionHandlerPlatform extends PermissionHandlerPlatform {
 
   @override
   Future<bool> openAppSettings() async {
-    openSettingsCalled = true;
-    return true;
+    openSettingsCalls++;
+    return canOpenSettings;
   }
 
   @override
@@ -109,6 +110,30 @@ void main() {
     fakePlatform.requestStatus = PermissionStatus.denied;
     final status = await service.requestPermission();
     expect(status, NotificationPermissionStatus.denied);
+  });
+
+  for (final canOpen in [true, false]) {
+    test(
+      'openAppSettings forwards the platform result once (available=$canOpen)',
+      () async {
+        fakePlatform.canOpenSettings = canOpen;
+        expect(await service.openAppSettings(), canOpen);
+        expect(fakePlatform.openSettingsCalls, 1);
+      },
+    );
+  }
+
+  test('a provisional grant differs from permanent denial', () async {
+    fakePlatform.requestStatus = PermissionStatus.provisional;
+    expect(
+      await service.requestPermission(),
+      NotificationPermissionStatus.provisional,
+    );
+    fakePlatform.requestStatus = PermissionStatus.permanentlyDenied;
+    expect(
+      await service.requestPermission(),
+      NotificationPermissionStatus.denied,
+    );
   });
 
   test('shouldShowPrePrompt returns true for denied', () async {
