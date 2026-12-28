@@ -211,18 +211,27 @@ class _PostDetailScreenState extends ConsumerState<PostDetailScreen> {
   Future<domain.Post> _loadPost() async {
     final actor = _actor;
     final epoch = _readEpoch;
+    void requireCurrentRead() {
+      if (!mounted || epoch != _readEpoch || actor != _actor) {
+        throw const ContentMutationFailure(
+          'Your session changed. Reopen the post.',
+          uncertain: false,
+        );
+      }
+    }
+
     final repository = ref.read(postRepositoryProvider);
     final token = await ref.read(jwtProvider.future);
+    requireCurrentRead();
     domain.Post post;
     try {
       post = await repository.getPost(postId: widget.postId, token: token);
     } on PostException catch (error) {
+      requireCurrentRead();
       if (error.code != 'not_found' ||
           actor == null ||
           token == null ||
-          token.isEmpty ||
-          actor != _actor ||
-          epoch != _readEpoch) {
+          token.isEmpty) {
         rethrow;
       }
       final data = await readOwnerContent(
@@ -237,12 +246,7 @@ class _PostDetailScreenState extends ConsumerState<PostDetailScreen> {
         'authorship': const domain.PostAuthorship.underReview().toJson(),
       });
     }
-    if (epoch != _readEpoch || actor != _actor) {
-      throw const ContentMutationFailure(
-        'Your session changed. Reopen the post.',
-        uncertain: false,
-      );
-    }
+    requireCurrentRead();
     return post;
   }
 

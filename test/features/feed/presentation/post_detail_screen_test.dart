@@ -6,6 +6,8 @@ library;
 import 'package:lythaus/features/feed/application/content_recovery_storage.dart';
 import '../../../helpers/content_recovery.dart';
 import 'dart:async';
+import 'package:flutter/services.dart';
+import 'package:lythaus/features/auth/application/auth_service.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -25,6 +27,8 @@ import 'package:lythaus/features/profile/domain/owner_profile.dart';
 import 'package:lythaus/features/profile/domain/public_user.dart';
 
 class _MockPostRepository extends Mock implements PostRepository {}
+
+class _MockAuthService extends Mock implements AuthService {}
 
 domain.Post _fakePost({
   String id = 'post-1',
@@ -109,6 +113,140 @@ void main() {
   setUp(() {
     repo = _MockPostRepository();
   });
+  for (final remove in [true, false]) {
+    testWidgets(
+      'a token resolved after ${remove ? 'disposal' : 'an account change'} cannot start the old read',
+      (tester) async {
+        final authService = _MockAuthService();
+        final firstToken = Completer<String?>();
+        var current = firstToken.future;
+        when(() => authService.getCurrentUser()).thenAnswer((_) async => null);
+        when(() => authService.getJwtToken()).thenAnswer((_) => current);
+        final requests = <String?>[];
+        when(
+          () => repo.getPost(
+            postId: 'p1',
+            token: any(named: 'token'),
+          ),
+        ).thenAnswer((invocation) async {
+          requests.add(invocation.namedArguments[#token] as String?);
+          return _fakePost(text: 'Current post');
+        });
+        final container = ProviderContainer(
+          overrides: [
+            contentRecoveryStorageProvider.overrideWithValue(
+              MemoryContentRecoveryStorage(),
+            ),
+            enhancedAuthServiceProvider.overrideWithValue(authService),
+            postRepositoryProvider.overrideWithValue(repo),
+          ],
+        );
+        addTearDown(container.dispose);
+        final auth = container.read(authStateProvider.notifier);
+        auth.setUser(_viewer('first'));
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: const MaterialApp(home: PostDetailScreen(postId: 'p1')),
+          ),
+        );
+        expect(requests, isEmpty);
+        if (remove) {
+          await tester.pumpWidget(const SizedBox.shrink());
+        } else {
+          current = Future.value('current');
+          auth.setUser(_viewer('second'));
+          await tester.pump();
+        }
+        firstToken.complete('old');
+        await tester.pumpAndSettle();
+        expect(requests, [if (!remove) 'current']);
+        if (!remove) {
+          expect(find.text('Current post'), findsOneWidget);
+        }
+      },
+    );
+  }
+
+  testWidgets(
+    'refresh and account changes reload the visible post and source',
+    (tester) async {
+      final service = _MockAuthService();
+      var session = 'one';
+      when(() => service.getCurrentUser()).thenAnswer((_) async => null);
+      when(() => service.getJwtToken()).thenAnswer((_) async => session);
+      final container = ProviderContainer(
+        overrides: [
+          contentRecoveryStorageProvider.overrideWithValue(
+            MemoryContentRecoveryStorage(),
+          ),
+          enhancedAuthServiceProvider.overrideWithValue(service),
+          postRepositoryProvider.overrideWithValue(repo),
+        ],
+      );
+      addTearDown(container.dispose);
+      final auth = container.read(authStateProvider.notifier);
+      auth.setUser(_viewer('one'));
+      final launches = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/url_launcher'),
+        (call) async {
+          launches.add((call.arguments as Map)['url'] as String);
+          return false;
+        },
+      );
+      var calls = 0;
+      when(
+        () => repo.getPost(
+          postId: 'p1',
+          token: any(named: 'token'),
+        ),
+      ).thenAnswer((invocation) async {
+        calls++;
+        final owner = invocation.namedArguments[#token];
+        return domain.Post(
+          id: 'p1',
+          text: 'Snapshot $calls for $owner',
+          authorId: 'author',
+          authorUsername: 'Reporter',
+          createdAt: DateTime.now().subtract(
+            calls == 1 ? const Duration(hours: 2) : const Duration(minutes: 3),
+          ),
+          source: domain.NewsSource(
+            type: 'news',
+            name: 'Records',
+            url: calls == 1
+                ? 'https://records.example.invalid/doc'
+                : 'https://private@records.example.invalid/doc',
+          ),
+        );
+      });
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: PostDetailScreen(postId: 'p1')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('2h ago'), findsOneWidget);
+      await tester.tap(find.text('Open source'));
+      await tester.pumpAndSettle();
+      expect(launches, ['https://records.example.invalid/doc']);
+      expect(find.text('Couldn’t open the source.'), findsOneWidget);
+      await tester
+          .widget<RefreshIndicator>(find.byType(RefreshIndicator))
+          .onRefresh();
+      await tester.pumpAndSettle();
+      expect(find.text('Snapshot 2 for one'), findsOneWidget);
+      expect(find.text('3m ago'), findsOneWidget);
+      expect(find.text('Open source'), findsNothing);
+      session = 'two';
+      auth.setUser(_viewer('two'));
+      await tester.pumpAndSettle();
+      expect(find.text('Snapshot 2 for one'), findsNothing);
+      expect(find.text('Snapshot 3 for two'), findsOneWidget);
+    },
+  );
 
   // ── AppBar ─────────────────────────────────────────────────────────────────
   group('AppBar', () {
