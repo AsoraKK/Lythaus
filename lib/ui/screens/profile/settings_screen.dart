@@ -19,7 +19,6 @@ import 'package:lythaus/features/notifications/presentation/notifications_screen
 import 'package:lythaus/features/privacy/privacy_settings_screen.dart';
 import 'package:lythaus/ui/screens/profile/account_security_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:lythaus/features/authenticity/alpha_screen.dart';
 import 'package:lythaus/features/support/support_feedback_config.dart';
 import 'package:lythaus/features/support/presentation/support_feedback_screen.dart';
 
@@ -300,31 +299,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 style: Theme.of(context).textTheme.bodySmall,
               ),
               const Divider(height: Spacing.xl),
-              if (currentUser != null) ...[
-                Semantics(
-                  container: true,
-                  header: true,
-                  child: Text(
-                    'Experimental',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.image_search_outlined),
-                  trailing: const Icon(Icons.chevron_right),
-                  title: const Text('Private authenticity alpha'),
-                  subtitle: const Text(
-                    'Availability depends on your approved access.',
-                  ),
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const AuthenticityPrivateAlphaScreen(),
-                    ),
-                  ),
-                ),
-                const Divider(height: Spacing.xl),
-              ],
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.help_outline),

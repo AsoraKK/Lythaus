@@ -23,6 +23,8 @@ import { passwordScreeningFailureLogFields, requireUncompromisedPassword } from 
 import { claimRegistrationAddress, establishVerifiedCredential, findRecoveryUser, hasWaitlistInviteForVerification, lockRecoveryAccount, persistRecoveryIntake, recoveryAddressReason, recoveryPlan, recoverySupportReason, waitlistInviteSchemaInstalled } from './auth-recovery-policy.ts';
 import { idempotentAuthIntake } from './auth-intake-runtime.ts';
 import { publishCommittedEmailDispatch } from './auth-email-dispatch-queue.ts';
+import { requireDeliveredInvitation } from './invitation-codes.ts';
+import type { InvitationAuthority } from '../../../packages/contracts/src/invitation-codes.ts';
 import { assertDistinctReactionAuthor, contentDeletionPlan, planCommentCreation, planCommentRevision, planPostPublication, planPostRevision, planReactionChange, planRelationshipMutation, replyDepth } from './content-runtime-policy.ts';
 import { assertCommentFeedItemEligibility, assertCustomFeedAvailable, assertFeedItemEligibility, assertNewsBoardItemEligibility, commentPublicLabel, entitlementsForTier, feedResponsePlan, requireFeedPostId, requireNewsBoardAccess, type FeedSurface } from './feed-runtime-policy.ts';
 import { optionalPrivacyRequestType, privacyExportAccessActivity, privacyExportRetryAfter, privacyRequestPlan, requirePrivacyExportDependencies, requirePrivacyExportObject, requirePrivacyExportRequestId, retentionRulePlan } from './privacy-runtime-policy.ts';
@@ -61,6 +63,7 @@ import { handleJobsReputationSessionBridge } from './jobs-reputation-session-bri
 import { JOBS_SESSION_PATH } from '../../../packages/contracts/src/jobs-reputation-session.ts';
 
 interface Env extends EnvBindings {
+  invitationCodes?: InvitationAuthority;
   WORKER_VERSION: NonNullable<EnvBindings['WORKER_VERSION']>;
   DB_APP_FRESH: HyperdriveBinding;
   MEDIA_QUARANTINE: NonNullable<EnvBindings['MEDIA_QUARANTINE']>;
@@ -475,6 +478,7 @@ async function queueRecoveryEmail(request: Request, env: Env, lookup: string, in
     const account = userId ? await lockRecoveryAccount(client, userId) : undefined;
     const plan = recoveryPlan(account);
     if (!account || plan === 'suppressed') return plan;
+    if (env.invitationCodes && plan === 'credential_setup') return 'suppressed';
     if (plan === 'support_required') return `support_required:${recoverySupportReason(account)}`;
     if (intent === 'verification' && plan === 'reset_password') return 'suppressed';
     const purpose = plan === 'credential_setup' ? 'verification' : 'password_reset';
@@ -793,6 +797,7 @@ async function verifyEmail(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   if (request.method !== 'POST') throw new Error('method_not_allowed');
   const input = await readJson<{ token?: string; password?: string; email?: string }>(request, 8 * 1024);
+  if (env.invitationCodes && (url.searchParams.has('token') || !input.email || !input.token)) throw new Error('verification_token_invalid');
   const token = requireToken(url.searchParams.get('token') ?? input.token, 'verification_token_invalid');
   if (input.password === undefined) throw new Error('password_setup_required');
   const secrets = requireAuthSecrets(env);
@@ -816,6 +821,7 @@ async function verifyEmail(request: Request, env: Env): Promise<Response> {
   const password = await requireUncompromisedPassword(input.password);
   const passwordHash = hashConfiguredPassword(env, password, secrets.pepper);
   const sourceEventId = uuidv7();
+  let convertedId: string | undefined;
   await transaction(env.DB_APP_FRESH, async (client) => {
     const owner = await client.query<{ user_id: string; challenge_id: string }>(
       `SELECT t.user_id, t.id AS challenge_id
@@ -849,10 +855,14 @@ async function verifyEmail(request: Request, env: Env): Promise<Response> {
     }
     const account = await lockRecoveryAccount(client, userId);
     if (!account || recoveryPlan(account) !== 'credential_setup') throw new Error('verification_token_invalid');
+    if (env.invitationCodes) {
+      convertedId = await requireDeliveredInvitation(client, env.invitationCodes, account,
+        owner.rows[0].challenge_id, emailLookup, normalizeEmailAddress(input.email!));
+    }
     const found = await client.query<{ id: string }>(
       `SELECT id FROM identity.email_verification_tokens
         WHERE token_hash = decode($1, 'base64')
-          AND consumed_at IS NULL AND superseded_at IS NULL AND expires_at > now()
+          AND consumed_at IS NULL AND superseded_at IS NULL AND expires_at > clock_timestamp()
         FOR UPDATE`,
       [tokenHash],
     );
@@ -878,6 +888,11 @@ async function verifyEmail(request: Request, env: Env): Promise<Response> {
       metadata: { authenticationMethod: 'email' },
     });
   });
+  // A lost status acknowledgement must never roll back or re-use a redeemed code.
+  if (convertedId && env.invitationCodes) {
+    const updated = await env.invitationCodes.transition(convertedId, normalizeEmailAddress(input.email!), 'converted').catch(() => false);
+    if (!updated) logEvent({ service: 'lythaus-public-api', event: 'waitlist_conversion_update_deferred' });
+  }
   return privateResponse(request, env, { state: 'verified' });
 }
 
@@ -1073,7 +1088,12 @@ function privateTextResponse(request: Request, env: Env, body: string, init: Res
   return result;
 }
 
+// fetch creates a fresh request before the membership check. Reuse the
+// verified result only for that request and never across sessions.
+const admittedMembers = new WeakMap<Request, Principal>();
 async function principal(request: Request, env: Env): Promise<Principal> {
+  const admitted = admittedMembers.get(request);
+  if (admitted) return admitted;
   const value = request.headers.get('authorization');
   const token = value?.match(/^Bearer\s+(.+)$/i)?.[1];
   if (!token || !env.JWT_PUBLIC_JWKS) throw new Error('authentication_required');
@@ -3043,7 +3063,7 @@ async function getNewsBoard(request: Request, env: Env, user: Principal): Promis
   return feedResponse(request, env, { access, items: presentNewsBoardItems(items), nextCursor: hasMore && tail ? encodeCursor({ timestamp: tail.publishedAt, id: tail.id }) : null }, 'news', true);
 }
 
-export async function discoveryFeed(request: Request, env: Env, viewer?: Principal): Promise<Response> {
+async function discoveryFeed(request: Request, env: Env, viewer?: Principal): Promise<Response> {
   const url = new URL(request.url);
   const tagValues = url.searchParams.getAll('tag');
   if (tagValues.length > 1) throw new Error('invalid_tag_search');
@@ -3599,6 +3619,9 @@ async function dispatchAlpha(request: Request, env: Env): Promise<Response> {
 
 async function authIntake(request: Request, env: Env, reset = false): Promise<Response> {
   const payload = await readJson<EmailAuthInput>(request.clone() as Request, 16 * 1024);
+  if (env.invitationCodes && !reset && (payload.mode ?? 'login') !== 'login') {
+    return privateResponse(request, env, { error: 'invitation_required' }, { status: 403 });
+  }
   const action = () => reset ? requestPasswordReset(request, env) : emailAuth(request, env);
   if (!reset && !['register','resend_verification'].includes(payload.mode ?? 'login')) return action();
   const result = await idempotentAuthIntake({
@@ -3649,6 +3672,14 @@ export default {
       if (url.pathname === '/api/waitlist') return await waitlistRoute(request, env);
       const rateLimit = rateLimitPlan(url.pathname);
       await enforceRateLimit(request, env, rateLimit.scope, rateLimit.limit);
+      const credentialRequest = request.method === 'POST' && (
+        url.pathname === '/api/auth/email' || url.pathname === '/api/auth/email/verify'
+        || url.pathname === '/api/auth/password/reset/request' || url.pathname === '/api/auth/password/reset/complete'
+        || url.pathname === '/api/auth/refresh' || url.pathname === '/api/auth/logout'
+      );
+      if (env.invitationCodes && !credentialRequest) {
+        admittedMembers.set(request, await principal(request, env));
+      }
       if (url.pathname === '/api/analytics/activity-consent' && ['GET', 'PUT'].includes(request.method)) {
         if (request.method === 'PUT') sessionTransport(request, env.CORS_ALLOWED_ORIGINS);
         const result = await handleActivityMeasurement(request, env, await principal(request, env));

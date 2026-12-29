@@ -279,6 +279,9 @@ function Users({ inWorkspace = false }) {
         }}>{loadingMore ? 'Loading...' : 'Load more'}</LythButton> : null}
       </LythCard>
 
+      {import.meta.env.VITE_INVITATIONS_ONLY === 'true'
+        ? <LythCard variant="panel"><a href="/waitlist">Choose people to invite from the waitlist</a></LythCard>
+        : <>
       <LythCard variant="panel">
         <div className="panel-header"><h2>Invite account</h2></div>
         <p className="muted">The recipient creates their own password after verifying the invitation.</p>
@@ -286,12 +289,13 @@ function Users({ inWorkspace = false }) {
           <label className="field"><span className="field-label">Email</span><LythInput type="email" required value={invite.email} onChange={(event) => setInvite({ ...invite, email: event.target.value })} /></label>
           <label className="field"><span className="field-label">Display name</span><LythInput value={invite.displayName} onChange={(event) => setInvite({ ...invite, displayName: event.target.value })} /></label>
           <label className="field"><span className="field-label">Handle</span><LythInput value={invite.handle} onChange={(event) => setInvite({ ...invite, handle: event.target.value })} /></label>
-          <label className="field"><span className="field-label">Reason code</span><LythInput required value={invite.reasonCode} onChange={(event) => setInvite({ ...invite, reasonCode: event.target.value })} placeholder="BETA_INVITE" /></label>
+          <label className="field"><span className="field-label">Reason code</span><LythInput required value={invite.reasonCode} onChange={(event) => setInvite({ ...invite, reasonCode: event.target.value })} placeholder="OWNER_INVITATION" /></label>
           <label className="field"><span className="field-label">Type INVITE ACCOUNT</span><LythInput required value={invite.confirmation} onChange={(event) => setInvite({ ...invite, confirmation: event.target.value })} /></label>
           <div className="panel-actions"><LythButton type="submit" disabled={actionBusy}>Invite</LythButton></div>
         </form>
         {inviteMessage ? <div className="notice" role="status">{inviteMessage}</div> : null}
       </LythCard>
+        </>}
 
       <LythCard variant="panel">
         <div className="panel-header"><h2>Keeper actions</h2></div>
@@ -313,7 +317,7 @@ function Users({ inWorkspace = false }) {
               <LythButton variant="danger" type="button" onClick={() => beginAction('suspend')} disabled={!detail || detailLoading || actionBusy}>Suspend</LythButton>
               <LythButton variant="secondary" type="button" onClick={() => beginAction('reactivate')} disabled={!detail || detailLoading || actionBusy}>Reactivate</LythButton>
               <LythButton variant="danger" type="button" onClick={() => beginAction('lock')} disabled={!detail || detailLoading || actionBusy}>Lock</LythButton>
-              <LythButton variant="ghost" type="button" onClick={() => beginAction('resend')} disabled={!detail || detailLoading || actionBusy}>Resend verification</LythButton>
+              {import.meta.env.VITE_INVITATIONS_ONLY !== 'true' && <LythButton variant="ghost" type="button" onClick={() => beginAction('resend')} disabled={!detail || detailLoading || actionBusy}>Resend verification</LythButton>}
               <LythButton variant="ghost" type="button" onClick={() => beginAction('revoke')} disabled={!detail || detailLoading || actionBusy}>Revoke sessions</LythButton>
               <LythButton variant="danger" type="button" onClick={() => beginAction('delete')} disabled={!detail || detailLoading || actionBusy}>Delete</LythButton>
             </div> : (

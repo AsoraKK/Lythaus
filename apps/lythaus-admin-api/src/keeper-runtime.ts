@@ -18,8 +18,11 @@ import {
   type AdminUserPageRequest,
 } from './admin-runtime-policy.ts';
 import { dispatchKeeperEmail } from './auth-email-dispatch-adapter.ts';
+import { selectedRecipient } from './invitation-authority.ts';
+import type { InvitationAdmin } from '../../../packages/contracts/src/invitation-codes.ts';
 
 export interface KeeperEnv extends EnvBindings {
+  invitationCodes?: InvitationAdmin;
   DB_ADMIN_FRESH: HyperdriveBinding;
   DB_PRIVACY_FRESH: HyperdriveBinding;
   ownerReports?: {
@@ -247,13 +250,19 @@ export async function inviteAdminUser(request: Request, env: KeeperEnv, actor: A
 
 export async function inviteWaitlistContact(request: Request, env: KeeperEnv, actor: AdminActorLike, rawId: string, correlation: string): Promise<Response> {
   requireKeeperAdmin(actor);
-  if (env.WAITLIST_INVITE_SCHEMA_ENABLED !== 'true') throw new Error('waitlist_invites_disabled');
+  if (!env.invitationCodes && env.WAITLIST_INVITE_SCHEMA_ENABLED !== 'true') throw new Error('waitlist_invites_disabled');
   const id = parseWaitlistId(rawId);
   const key = requireIdempotencyKey(request);
   const input = objectBody(await readBoundedJson(request));
   rejectUnknownFields(input, ['reasonCode', 'confirmation']);
   const reasonCode = parseReasonCode(input.reasonCode);
   requireConfirmation(input.confirmation, `SEND WAITLIST INVITE ${id}`);
+  if (env.invitationCodes) {
+    const email = await selectedRecipient(env, id);
+    const result = await env.invitationCodes.issue({ actorId: actor.userId, waitlistId: id, email,
+      reasonCode, correlationId: correlation, idempotencyKey: key });
+    return json(result, { status: 202, headers: mutationHeaders(correlation) });
+  }
   const scope = `admin.waitlist.invite:${id}`;
   const replay = await transaction(env.DB_ADMIN_FRESH, client => claimKeeperIdempotency(client, scope, key, actor.userId));
   if (replay?.state === 'outcome_unknown') throw new Error('idempotency_outcome_unknown');
@@ -436,7 +445,7 @@ export async function updateAdminWaitlistEntry(request: Request, env: KeeperEnv,
   const reasonCode = parseReasonCode(input.reasonCode);
   requireConfirmation(input.confirmation, `UPDATE WAITLIST ${id}`);
   const source = input.source === undefined ? undefined : parseSource(input.source);
-  if (input.status !== undefined && env.WAITLIST_INVITE_SCHEMA_ENABLED === 'true') throw new Error('waitlist_status_managed');
+  if (input.status !== undefined && (env.invitationCodes || env.WAITLIST_INVITE_SCHEMA_ENABLED === 'true')) throw new Error('waitlist_status_managed');
   const status = input.status === undefined ? undefined : parseWaitlistStatusUpdate(input);
   if (source === undefined && status === undefined) throw new Error('unknown_field');
   const result = await transaction(env.DB_ADMIN_FRESH, async (client) => {

@@ -6,15 +6,22 @@ import LythCard from '../components/LythCard.jsx';
 import LythInput from '../components/LythInput.jsx';
 import PageLayout from '../components/PageLayout.jsx';
 
+const invitationsOnly = import.meta.env.VITE_INVITATIONS_ONLY === 'true';
+
 const WAITLIST_GUIDE = {
   title: 'Handling waitlist data',
-  summary: 'This view contains identifiable email addresses submitted for Lythaus early access.',
+  summary: 'This view contains identifiable email addresses submitted for Lythaus invitations.',
   items: [
     'Email search matches the complete address exactly and checks no more than 1,000 contacts after the selected filters.',
     'Do not copy email addresses into tickets, chat, or operational logs.',
     'Every successful view and mutation is recorded in the administrator audit trail.',
-    'Unsubscribe records a retention-aware purge request; an active hold blocks purge.',
-    'Existing-account checks use the owner-only support lookup and never merge identities.'
+    ...(invitationsOnly ? [
+      'Confirm the selected address to send one code. Nobody else on the list gets an invitation.',
+      'A code is tied to the email address and can only be used once. Reissue an expired code from the same row.'
+    ] : [
+      'Unsubscribe records a retention-aware purge request; an active hold blocks purge.',
+      'Existing-account checks use the owner-only support lookup and never merge identities.'
+    ])
   ],
   footnote: 'Cloudflare Access authentication and administrator membership are enforced by the admin API.'
 };
@@ -95,6 +102,7 @@ function Waitlist() {
   }, [loadingMore, nextCursor]);
 
   useEffect(() => {
+    if (invitationsOnly) return;
     let active = true;
     adminRequest('account-support/access').then((response) => {
       if (active) setSupportAccess(response?.available === true ? 'ready' : 'unavailable');
@@ -125,15 +133,16 @@ function Waitlist() {
   };
 
   const beginAction = (item, operation, expected) => {
-    setPendingAction({ item, operation, expected });
-    setReasonCode('');
-    setConfirmation('');
+    const issuing = invitationsOnly && operation === 'invite';
+    setPendingAction({ item, operation, expected, requestId: issuing ? idempotencyKey() : null });
+    setReasonCode(issuing ? 'OWNER_INVITATION' : '');
+    setConfirmation(issuing ? expected : '');
     setEditSource(item.source || '');
     setActionMessage('');
   };
 
   const confirmAction = async () => {
-    if (!pendingAction) return;
+    if (!pendingAction || updatingId) return;
     const { item, operation, expected } = pendingAction;
     const normalizedReason = reasonCode.trim().toUpperCase();
     if (!/^[A-Z0-9_.:-]{2,80}$/.test(normalizedReason) || confirmation.trim() !== expected) {
@@ -149,10 +158,10 @@ function Waitlist() {
         setItems((current) => current.map((entry) => entry.id === item.id ? { ...entry, status: response.status } : entry));
       } else if (operation === 'invite') {
         const response = await adminRequest(`waitlist/${encodeURIComponent(item.id)}/invite`, {
-          method: 'POST', body: { reasonCode: normalizedReason, confirmation }, headers: { 'Idempotency-Key': idempotencyKey() },
+          method: 'POST', body: { reasonCode: normalizedReason, confirmation }, headers: { 'Idempotency-Key': pendingAction.requestId ?? idempotencyKey() },
         });
         setItems((current) => current.map((entry) => entry.id === item.id ? { ...entry, inviteDeliveryState: response.deliveryState } : entry));
-        resultMessage = 'Invitation queued. Waitlist status changes only after provider acceptance.';
+        resultMessage = invitationsOnly ? 'Invitation queued. Refresh to check delivery.' : 'Invitation queued. Waitlist status changes only after provider acceptance.';
       } else if (operation === 'hold') {
         const response = await adminRequest(`waitlist/${encodeURIComponent(item.id)}/retention-hold`, { method: 'POST', body: { active: item.nextActive, reasonCode: normalizedReason, confirmation } });
         setItems((current) => current.map((entry) => entry.id === item.id ? { ...entry, retentionHold: response.retentionHold } : entry));
@@ -212,7 +221,7 @@ function Waitlist() {
   };
 
   return (
-    <PageLayout title="Waitlist" subtitle="People who have requested early access to Lythaus." guide={WAITLIST_GUIDE} className="waitlist-page" headerActions={<LythButton variant="ghost" type="button" onClick={() => loadWaitlist()} disabled={loading}>{error ? 'Retry' : 'Refresh'}</LythButton>}>
+    <PageLayout title="Waitlist" subtitle="Choose who receives an invitation code. Joining the waitlist never sends one automatically." guide={WAITLIST_GUIDE} className={invitationsOnly ? 'waitlist-page waitlist-invitations' : 'waitlist-page'} headerActions={<LythButton variant="ghost" type="button" onClick={() => loadWaitlist()} disabled={loading}>{error ? 'Retry' : 'Refresh'}</LythButton>}>
       <div className="waitlist-summary-grid" aria-label="Waitlist summary">
         <LythCard variant="panel" className="waitlist-summary-card"><span>Waiting</span><strong>{metric(summary.totalWaiting)}</strong></LythCard>
         <LythCard variant="panel" className="waitlist-summary-card"><span>Joined in the last 7 days</span><strong>{metric(summary.last7Days)}</strong></LythCard>
@@ -220,7 +229,7 @@ function Waitlist() {
       </div>
 
       <LythCard variant="panel">
-        <p className="muted">Email search is exact. Account-link checks are owner-only, read-only, and never merge identities.</p>
+        <p className="muted">{invitationsOnly ? 'Search by full email address or browse the list. Select Send invite and check the address before you send the code.' : 'Email search is exact. Account-link checks are owner-only, read-only, and never merge identities.'}</p>
         <form className="form-row" onSubmit={(event) => { event.preventDefault(); loadWaitlist(); }}>
           <LythInput type="email" aria-label="Search waitlist by exact email" value={filters.q} onChange={(event) => updateFilter({ q: event.target.value })} placeholder="Exact email address" />
           <select aria-label="Filter waitlist status" value={filters.status} onChange={(event) => updateFilter({ status: event.target.value })}><option value="">All statuses</option><option value="waiting">Waiting</option><option value="invited">Invited</option><option value="converted">Converted</option><option value="unsubscribed">Unsubscribed</option></select>
@@ -231,6 +240,7 @@ function Waitlist() {
         </form>
       </LythCard>
 
+      {!invitationsOnly && <>
       <LythCard variant="panel">
         <div className="panel-header"><h2>Add waitlist entry</h2></div>
         <form className="form-row" onSubmit={submitNewEntry}>
@@ -241,6 +251,7 @@ function Waitlist() {
           <LythButton type="submit">Add</LythButton>
         </form>
       </LythCard>
+      </>}
 
       <LythCard variant="panel" className="waitlist-table-panel">
         {!loading && !error && !inviteFeatureEnabled ? <p className="muted" role="status">Invite sending is disabled until the invitation schema and email flow are enabled.</p> : null}
@@ -249,8 +260,9 @@ function Waitlist() {
         {error ? <div className="notice error" role="alert"><strong>{error}</strong><span>Try again. If the problem continues, check the admin API status.</span></div> : null}
         {actionMessage ? <p className="waitlist-action-error" role="status">{actionMessage}</p> : null}
         {!loading && !error && items.length === 0 ? <div className="waitlist-empty"><h2>{hasWaitlistFilters(appliedFilters) ? 'No contacts match these filters' : 'No waitlist signups yet'}</h2><p>{hasWaitlistFilters(appliedFilters) ? 'Try a different exact address or widen the selected filters.' : 'New waitlist requests will appear here.'}</p></div> : null}
-        {!loading && !error && items.length > 0 ? <div className="waitlist-table-wrap"><table ref={listRef} className="waitlist-table" aria-label="Waitlist contacts" aria-busy={loadingMore} tabIndex={-1}><thead><tr><th>Email</th><th>Status</th><th>Source</th><th>Joined</th><th>Existing account</th><th>Actions</th></tr></thead><tbody>{items.map((item) => <tr key={item.id}>
-          <td>{item.email}</td><td><span className={`waitlist-status ${String(item.status).toLowerCase()}`}>{item.status}</span><span className="muted">{item.retentionHold ? 'Retention hold active' : ''}</span></td><td>{item.source}</td><td>{formatDateTime(item.createdAt)}</td><td><AccountLinkStatus item={item} value={linkedAccounts[item.id]} access={supportAccess} busy={linkLookupBusyId === item.id} onCheck={checkAccountLink} /></td>
+        {!loading && !error && items.length > 0 ? <div className="waitlist-table-wrap"><table ref={listRef} className="waitlist-table" aria-label="Waitlist contacts" aria-busy={loadingMore} tabIndex={-1}><thead><tr><th>Email</th><th>Status</th><th>Source</th><th>Joined</th>{!invitationsOnly && <th>Existing account</th>}<th>Actions</th></tr></thead><tbody>{items.map((item) => <tr key={item.id}>
+          <td>{item.email}</td><td><span className={`waitlist-status ${String(item.status).toLowerCase()}`}>{item.status}</span><span className="muted">{item.retentionHold ? 'Retention hold active' : ''}</span></td><td data-label="Source">{item.source}</td><td data-label="Joined">{formatDateTime(item.createdAt)}</td>
+          {!invitationsOnly && <td><AccountLinkStatus item={item} value={linkedAccounts[item.id]} access={supportAccess} busy={linkLookupBusyId === item.id} onCheck={checkAccountLink} /></td>}
           <td><div className="waitlist-actions">
             {manualStatusEnabled && <select
               aria-label={`Update waitlist status for ${item.email}`}
@@ -262,17 +274,29 @@ function Waitlist() {
               {item.status === 'waiting' && <option value="invited">Invited</option>}
               {['waiting', 'invited'].includes(item.status) && <option value="converted">Converted</option>}
             </select>}
-            {((item.status === 'waiting' && ['not_invited', 'expired', 'failed'].includes(item.inviteDeliveryState || 'not_invited'))
-              || (item.status === 'invited' && ['expired', 'failed'].includes(item.inviteDeliveryState))) && !item.retentionHold && inviteFeatureEnabled
-              ? <LythButton variant="secondary" type="button" onClick={() => beginAction(item, 'invite', `SEND WAITLIST INVITE ${item.id}`)} disabled={loading || loadingMore || updatingId === item.id}>{item.inviteDeliveryState === 'not_invited' ? 'Send invite' : 'Reissue invite'}</LythButton>
+            {pendingAction?.requestId && pendingAction.item.id === item.id
+              ? <div className="waitlist-confirmation-summary" role="group" aria-label="Confirm invitation">
+                  <p>Send one code to <strong>{item.email}</strong>?</p>
+                  <LythButton type="button" onClick={confirmAction} disabled={Boolean(updatingId)}>
+                    {updatingId ? 'Sending…' : 'Send code'}
+                  </LythButton>
+                  <LythButton variant="ghost" type="button" disabled={Boolean(updatingId)} onClick={() => setPendingAction(null)}>Cancel</LythButton>
+                </div>
+              : ((item.status === 'waiting' && ['not_invited', 'expired', 'failed'].includes(item.inviteDeliveryState || 'not_invited'))
+                || (item.status === 'invited' && ['expired', 'failed'].includes(item.inviteDeliveryState))
+                || (invitationsOnly && ['waiting','invited'].includes(item.status) && ['delivery_attention','rejected','bounced'].includes(item.inviteDeliveryState)))
+                && !item.retentionHold && inviteFeatureEnabled
+              ? <LythButton variant="secondary" type="button" onClick={() => beginAction(item, 'invite', `SEND WAITLIST INVITE ${item.id}`)} disabled={loading || loadingMore || Boolean(updatingId)}>{item.inviteDeliveryState === 'not_invited' ? 'Send invite' : 'Reissue invite'}</LythButton>
               : item.status === 'waiting' && !item.retentionHold && !inviteFeatureEnabled
                 ? <span className="waitlist-invite-state" aria-label="Invite delivery: feature disabled">Invites disabled</span>
               : <span className={`waitlist-invite-state ${String(item.inviteDeliveryState || 'not_invited').replaceAll('_', '-')}`} aria-label={`Invite delivery: ${item.inviteDeliveryState || 'not invited'}`}>
-                {item.inviteDeliveryState === 'provider_accepted' ? 'Email accepted by provider' : item.inviteDeliveryState === 'delivered' ? 'Email delivered' : item.inviteDeliveryState === 'queued' || item.inviteDeliveryState === 'processing' ? 'Invite queued' : item.inviteDeliveryState === 'revoked' ? 'Invite revoked' : item.inviteDeliveryState === 'redeemed' ? 'Invite used' : item.inviteDeliveryState === 'delivery_attention' ? 'Delivery needs review' : item.inviteDeliveryState === 'not_invited' ? 'Not invited' : item.inviteDeliveryState || 'Status unavailable'}
+                {item.inviteDeliveryState === 'provider_accepted' ? 'Email accepted by provider' : item.inviteDeliveryState === 'delivered' ? 'Email delivered' : item.inviteDeliveryState === 'queued' || item.inviteDeliveryState === 'processing' ? 'Invite queued' : item.inviteDeliveryState === 'revoked' ? 'Invite revoked' : ['redeemed', 'converted'].includes(item.inviteDeliveryState) ? 'Invite used' : item.inviteDeliveryState === 'delivery_attention' ? 'Delivery needs review' : item.inviteDeliveryState === 'not_invited' ? 'Not invited' : item.inviteDeliveryState || 'Status unavailable'}
               </span>}
+            {!invitationsOnly && <>
             <LythButton variant="ghost" type="button" onClick={() => beginAction({ ...item, nextActive: !item.retentionHold }, 'hold', `${item.retentionHold ? 'RELEASE' : 'PLACE'} RETENTION HOLD ${item.id}`)} disabled={loading || loadingMore || updatingId === item.id}>{item.retentionHold ? 'Release hold' : 'Place hold'}</LythButton>
             <LythButton variant="ghost" type="button" onClick={() => beginAction(item, 'edit', `UPDATE WAITLIST ${item.id}`)} disabled={loading || loadingMore || updatingId === item.id}>Edit source</LythButton>
             <LythButton variant="danger" type="button" onClick={() => beginAction(item, 'delete', `UNSUBSCRIBE AND REQUEST PURGE ${item.id}`)} disabled={loading || loadingMore || updatingId === item.id}>Unsubscribe + request purge</LythButton>
+            </>}
           </div></td>
         </tr>)}</tbody></table></div> : null}
         {nextCursor && !loading ? <div className="waitlist-pagination"><LythButton variant="secondary" type="button" aria-label="Load more waitlist contacts" aria-disabled={loadingMore} onClick={(event) => {
@@ -282,7 +306,7 @@ function Waitlist() {
         }}>{loadingMore ? 'Loading...' : 'Load more'}</LythButton></div> : null}
       </LythCard>
 
-      {pendingAction ? <LythCard variant="panel"><div className="panel-header"><h2>Confirm waitlist action</h2></div><div className="waitlist-confirmation-summary" role="note"><p><strong>Record:</strong> {pendingAction.item.email}</p><p>{waitlistActionSummary(pendingAction, editSource)}</p></div><p>Type <strong>{pendingAction.expected}</strong> to confirm this action.</p><div className="form-row">{pendingAction.operation === 'edit' ? <LythInput aria-label="Waitlist source" value={editSource} onChange={(event) => setEditSource(event.target.value)} placeholder="Source" /> : null}<LythInput aria-label="Waitlist reason code" value={reasonCode} onChange={(event) => setReasonCode(event.target.value)} placeholder="Reason code" /><LythInput aria-label="Waitlist confirmation" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} placeholder={pendingAction.expected} /><LythButton variant="danger" type="button" onClick={confirmAction} disabled={updatingId === pendingAction.item.id}>Confirm</LythButton><LythButton variant="ghost" type="button" onClick={() => { setPendingAction(null); setReasonCode(''); setConfirmation(''); }}>Cancel</LythButton></div></LythCard> : null}
+      {pendingAction && !pendingAction.requestId ? <LythCard variant="panel"><div className="panel-header"><h2>Confirm waitlist action</h2></div><div className="waitlist-confirmation-summary" role="note"><p><strong>Record:</strong> {pendingAction.item.email}</p><p>{waitlistActionSummary(pendingAction, editSource)}</p></div><p>Type <strong>{pendingAction.expected}</strong> to confirm this action.</p><div className="form-row">{pendingAction.operation === 'edit' ? <LythInput aria-label="Waitlist source" value={editSource} onChange={(event) => setEditSource(event.target.value)} placeholder="Source" /> : null}<LythInput aria-label="Waitlist reason code" value={reasonCode} onChange={(event) => setReasonCode(event.target.value)} placeholder="Reason code" /><LythInput aria-label="Waitlist confirmation" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} placeholder={pendingAction.expected} /><LythButton variant="danger" type="button" onClick={confirmAction} disabled={updatingId === pendingAction.item.id}>Confirm</LythButton><LythButton variant="ghost" type="button" onClick={() => { setPendingAction(null); setReasonCode(''); setConfirmation(''); }}>Cancel</LythButton></div></LythCard> : null}
     </PageLayout>
   );
 }

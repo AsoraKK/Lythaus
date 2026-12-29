@@ -12,7 +12,7 @@ assert.ok(['127.0.0.1', 'localhost'].includes(target.hostname));
 assert.match(target.pathname, /^\/lythaus_auth_test_post_[a-z0-9_]+$/);
 assert.equal(target.search, ''); assert.equal(target.hash, '');
 const client = new pg.Client({ connectionString, ssl: false, connectionTimeoutMillis: 5000 });
-let fixture, token, userId;
+let fixture, token, userId, reporterId, reporterToken;
 
 before(async () => {
   await client.connect();
@@ -23,6 +23,10 @@ before(async () => {
   await client.query("INSERT INTO identity.users(id,status,display_name) VALUES($1,'active','Synthetic acceptance actor')", [userId]);
   await client.query("INSERT INTO social.profiles(user_id,moderation_state,public_visibility) VALUES($1,'allowed',true)", [userId]);
   token = await signAccessToken({ userId, privateKeyPem: await exportPKCS8(privateKey), keyId });
+  reporterId = uuidv7();
+  await client.query("INSERT INTO identity.users(id,status,display_name) VALUES($1,'active','Synthetic reporter')", [reporterId]);
+  await client.query("INSERT INTO social.profiles(user_id,moderation_state,public_visibility) VALUES($1,'allowed',true)", [reporterId]);
+  reporterToken = await signAccessToken({ userId: reporterId, privateKeyPem: await exportPKCS8(privateKey), keyId });
   fixture = await publicationAdmissionFixture(connectionString, {
     ENVIRONMENT: 'local', EXPECTED_HOSTNAMES: 'api.lythaus.test', CORS_ALLOWED_ORIGINS: 'https://app.lythaus.test',
     JWT_PUBLIC_JWKS: JSON.stringify({ keys: [{ ...await exportJWK(publicKey), kid: keyId, alg: 'ES256', use: 'sig' }] }),
@@ -31,9 +35,9 @@ before(async () => {
 });
 after(async () => { await fixture?.dispose(); await client.end(); });
 
-async function call(method, route, body) {
+async function call(method, route, body, credential = token) {
   return fixture.dispatchFetch('https://api.lythaus.test' + route, { method, headers: {
-    authorization: `Bearer ${token}`, 'content-type': 'application/json', 'idempotency-key': uuidv7(),
+    authorization: `Bearer ${credential}`, 'content-type': 'application/json', 'idempotency-key': uuidv7(),
     'cf-connecting-ip': '192.0.2.15',
   }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 }
@@ -54,9 +58,19 @@ test('ADR-003 A11-A13 execute authenticated writes only on disposable PG17 and W
   assert.equal(storedPost.rows[0].author_id, userId);
   assert.equal(storedPost.rows[0].moderation_state, 'under_review');
 
-  const flag = await call('POST', '/api/flags', { contentType: 'post', contentId: postId, reasonCode: 'acceptance_test' });
+  const report = { contentType: 'post', contentId: postId, reasonCode: 'acceptance_test' };
+  const hidden = await call('POST', '/api/flags', report, reporterToken);
+  assert.equal(hidden.status, 400);
+  assert.equal((await hidden.json()).error, 'post_not_available');
+  // Simulate a moderator's approval in the disposable database. Only a
+  // different member can report the now visible post.
+  await client.query("UPDATE content.posts SET moderation_state='allowed',published_at=now() WHERE id=$1", [postId]);
+  const own = await call('POST', '/api/flags', report);
+  assert.equal(own.status, 400);
+  assert.equal((await own.json()).error, 'invalid_flag');
+  const flag = await call('POST', '/api/flags', report, reporterToken);
   assert.equal(flag.status, 201, await flag.clone().text());
   const flagId = (await flag.json()).flagId;
   const storedFlag = await client.query('SELECT reporter_id,content_id FROM moderation.content_flags WHERE id=$1', [flagId]);
-  assert.deepEqual(storedFlag.rows[0], { reporter_id: userId, content_id: postId });
+  assert.deepEqual(storedFlag.rows[0], { reporter_id: reporterId, content_id: postId });
 });

@@ -815,6 +815,59 @@ textarea.lyth-input {
   font-weight: 600;
 }
 
+.waitlist-invitations .page-main,
+.waitlist-invitations .page-main > *,
+.waitlist-invitations .form-row > *,
+.waitlist-invitations .waitlist-table {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.waitlist-invitations .waitlist-table td {
+  overflow-wrap: anywhere;
+}
+
+.waitlist-invitations .waitlist-table-panel {
+  container-type: inline-size;
+}
+
+@container (max-width: 720px) {
+  .waitlist-invitations .waitlist-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .waitlist-invitations .waitlist-table,
+  .waitlist-invitations .waitlist-table tbody {
+    display: block;
+  }
+
+  .waitlist-invitations .waitlist-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: 16px 0;
+    border-bottom: 1px solid var(--waitlist-line);
+  }
+
+  .waitlist-invitations .waitlist-table td {
+    padding: 0;
+    border: 0;
+  }
+
+  .waitlist-invitations [data-label]::before {
+    content: attr(data-label) " ";
+    color: var(--waitlist-muted);
+  }
+
+  .waitlist-invitations .waitlist-actions .lyth-button {
+    min-height: 44px;
+  }
+}
+
 .waitlist-status {
   display: inline-flex;
   padding: 4px 8px;
@@ -878,6 +931,14 @@ textarea.lyth-input {
 @media (max-width: 720px) {
   .waitlist-summary-grid {
     grid-template-columns: 1fr;
+  }
+
+  .waitlist-invitations.page--with-guide {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .waitlist-invitations .form-row > * {
+    flex: 1 1 100%;
   }
 }
 

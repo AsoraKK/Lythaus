@@ -1,5 +1,5 @@
 name: New-Core forward staging
-run-name: ${{ inputs.admin_release && 'Deploy continuous Admin and read-only reports' || inputs.inventory_only && 'Inspect written state without uploads' || 'Stage restricted code without deployment or key rotation' }} at ${{ inputs.control_sha }}
+run-name: ${{ inputs.member_release && 'Release main application with invitations' || inputs.admin_release && 'Deploy continuous Admin and read-only reports' || inputs.inventory_only && 'Inspect written state without uploads' || 'Stage restricted code without deployment or key rotation' }} at ${{ inputs.control_sha }}
 
 on:
   workflow_dispatch:
@@ -15,6 +15,11 @@ on:
         default: false
       inventory_only:
         description: Compare the written primary with the staged baseline. Read only, no uploads.
+        type: boolean
+        required: false
+        default: false
+      member_release:
+        description: Publish the main app with waitlist invitations and owner-only Admin. Leave all other switches off.
         type: boolean
         required: false
         default: false
@@ -35,7 +40,7 @@ concurrency:
 
 jobs:
   stage:
-    if: "!inputs.admin_release && inputs.stage_only != inputs.inventory_only && inputs.control_sha == github.sha && github.ref == 'refs/heads/main' && github.ref_protected && github.actor_id == '211295889' && github.repository_id == '1010752912' && github.run_attempt == 1"
+    if: "!inputs.admin_release && !inputs.member_release && inputs.stage_only != inputs.inventory_only && inputs.control_sha == github.sha && github.ref == 'refs/heads/main' && github.ref_protected && github.actor_id == '211295889' && github.repository_id == '1010752912' && github.run_attempt == 1"
     name: ${{ inputs.inventory_only && 'Inspect written primary only' || 'Stage code only and preserve deployed keys' }}
     runs-on: ubuntu-latest
     environment: production
@@ -82,7 +87,7 @@ jobs:
           CODEX_TEST_SECONDARY_EMAIL: ${{ secrets.CODEX_TEST_SECONDARY_EMAIL }}
         run: node --experimental-strip-types scripts/ci/new-core-forward-stage.mjs stage
   admin:
-    if: inputs.admin_release && !inputs.stage_only && !inputs.inventory_only && inputs.control_sha == github.sha && github.ref == 'refs/heads/main' && github.ref_protected && github.actor_id == '211295889' && github.repository_id == '1010752912' && github.run_attempt == 1
+    if: "!inputs.member_release && inputs.admin_release && !inputs.stage_only && !inputs.inventory_only && inputs.control_sha == github.sha && github.ref == 'refs/heads/main' && github.ref_protected && github.actor_id == '211295889' && github.repository_id == '1010752912' && github.run_attempt == 1"
     name: Publish Admin reads and protected browser only
     runs-on: ubuntu-latest
     environment: production
@@ -136,3 +141,83 @@ jobs:
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           LYTHAUS_NEW_CORE_OWNER_EMAIL: ${{ secrets.LYTHAUS_NEW_CORE_OWNER_EMAIL }}
         run: node --experimental-strip-types scripts/ci/new-core-admin-release.mjs release
+
+  members:
+    name: Release marketing, the main app and owner-only Admin
+    if: inputs.member_release && !inputs.admin_release && !inputs.stage_only && !inputs.inventory_only && inputs.control_sha == github.sha && github.ref == 'refs/heads/main' && github.ref_protected && github.actor_id == '211295889' && github.repository_id == '1010752912' && github.run_attempt == 1
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    concurrency:
+      group: lythaus-canonical-production-release
+      cancel-in-progress: false
+    env:
+      MEMBER_RELEASE: ${{ inputs.member_release }}
+      STAGE_ONLY: ${{ inputs.stage_only }}
+      INVENTORY_ONLY: ${{ inputs.inventory_only }}
+      ADMIN_RELEASE: ${{ inputs.admin_release }}
+      REQUESTED_CONTROL_SHA: ${{ inputs.control_sha }}
+      REQUESTED_SCHEMA_SHA: '050b1d1a3e973b367c28eae9617840e5d4816573'
+      REQUESTED_TARGET: lythaus/lythaus-new-core/main
+      NODE_OPTIONS: ''
+      NODE_DEBUG: ''
+      WRANGLER_SEND_METRICS: 'false'
+      CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: 'false'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22.23.4'
+      - name: Install locked release tooling
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund --prefix apps/control-panel
+          npm ci --ignore-scripts --no-audit --no-fund --prefix apps/marketing-site
+      - name: Check review, current protections, deployments, email and existing queues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          LYTHAUS_NEW_CORE_OWNER_EMAIL: ${{ secrets.LYTHAUS_NEW_CORE_OWNER_EMAIL }}
+        run: node --experimental-strip-types scripts/member-release/release.mjs inspect
+      - uses: ./.github/actions/flutter-setup
+        with:
+          flutter-version-file: .fvmrc
+          channel: stable
+          cache: true
+      - name: Build the one application, marketing, Admin and Workers without provider credentials
+        run: |
+          bash scripts/member-release/build.sh workers
+          node --experimental-strip-types scripts/member-release/release.mjs bundle
+          bash scripts/member-release/build.sh app
+          bash scripts/member-release/build.sh sites
+          git diff --exit-code -- . ':(exclude)apps/marketing-site/.astro/content.d.ts'
+      - name: Test these builds with captured mail and disposable PostgreSQL
+        run: |
+          node node_modules/playwright/cli.js install --with-deps chromium
+          bash scripts/member-release/test.sh
+      - name: Confirm backup, written primary, administrator and empty unsent mail queue without writes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
+          ADMIN_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL }}
+          LEDGER_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL }}
+        run: node --experimental-strip-types scripts/member-release/release.mjs primary
+      - name: Publish and verify invitation-only registration
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          LYTHAUS_NEW_CORE_OWNER_EMAIL: ${{ secrets.LYTHAUS_NEW_CORE_OWNER_EMAIL }}
+        run: node --experimental-strip-types scripts/member-release/release.mjs publish
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: main-app-deployment
+          path: node_modules/member-release-receipt.json
+          if-no-files-found: ignore
+          retention-days: 30

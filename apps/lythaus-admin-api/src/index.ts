@@ -42,6 +42,8 @@ import {
 
 import { verifyCompany } from '../../../packages/db/src/company-accounts.ts';
 interface Env extends EnvBindings {
+  ownerEmailDigest?: string;
+  invitationCodes?: KeeperEnv['invitationCodes'];
   COMPANY_ACCOUNTS_ENABLED?: string;
   WORKER_VERSION: NonNullable<EnvBindings['WORKER_VERSION']>;
   DB_ADMIN_FRESH: HyperdriveBinding;
@@ -115,7 +117,7 @@ function hasReadinessAuthorization(request: Request, env: Env): boolean {
   return constantTimeEqual(new TextEncoder().encode(configured), new TextEncoder().encode(supplied));
 }
 
-async function lookupAdmin(request: Request, env: Env, ReadFailure?: typeof IsolatedAdminReadFailure): Promise<AdminActor> {
+export async function lookupAdmin(request: Request, env: Env, ReadFailure?: typeof IsolatedAdminReadFailure): Promise<AdminActor> {
   if (!env.ACCESS_SUBJECT_HMAC_KEY) throw new Error('admin_subject_key_not_configured');
   const subject = await verifiedAccessSubject(request, env);
   let stage: 'subject_hmac' | 'binding_access' = 'subject_hmac';
@@ -129,7 +131,14 @@ async function lookupAdmin(request: Request, env: Env, ReadFailure?: typeof Isol
     throw ReadFailure ? new ReadFailure(stage, error) : error;
   }
   const result = await query<{ user_id: string; role: string }>(binding,
-    `SELECT user_id, role FROM identity.admin_memberships WHERE access_subject_hmac = decode($1, 'base64') AND active = true`,
+    env.ownerEmailDigest !== undefined
+      ? `SELECT a.user_id, a.role FROM identity.admin_memberships a JOIN identity.users u ON u.id=a.user_id
+         WHERE a.access_subject_hmac=decode($1,'base64') AND a.active AND a.revoked_at IS NULL
+           AND a.role='administrator' AND u.deleted_at IS NULL AND (u.status='active' OR
+           (u.status='locked' AND EXISTS (SELECT 1 FROM system.audit_events e
+             WHERE e.action='identity.first_admin_bootstrapped' AND e.actor_id=a.user_id
+               AND e.target_type='admin_membership' AND e.target_id=a.user_id)))`
+      : `SELECT user_id, role FROM identity.admin_memberships WHERE access_subject_hmac = decode($1, 'base64') AND active = true`,
     [subjectHmac], ReadFailure ? (stage, error) => new ReadFailure(stage, error) : undefined,
   );
   if (result.rowCount !== 1) throw new Error('admin_role_required');
@@ -270,12 +279,15 @@ export async function listWaitlist(request: Request, env: Env, actor: AdminActor
   if (filters.query && !searchMatch && records.rows.length > WAITLIST_SEARCH_MAX_CANDIDATES) throw new Error('waitlist_search_limit_exceeded');
   const hasMore = filters.query ? false : records.rows.length > page.limit;
   const selectedRows = filters.query ? (searchMatch ? [searchMatch.row] : []) : records.rows.slice(0, page.limit);
+  const states = await env.invitationCodes?.states(selectedRows.map(row => row.id));
   const items = await Promise.all(selectedRows.map(async (row: WaitlistRow) => {
+    const delivery = states?.[row.id] ?? row.invite_delivery_state;
     return {
       id: row.id,
       email: searchMatch?.row.id === row.id ? searchMatch.email : await decryptField({ ciphertext: row.email_ciphertext, encryptionKeyVersion: row.encryption_key_version }, encryptionKey),
-      status: row.status,
-      inviteDeliveryState: row.invite_delivery_state,
+      status: delivery === 'converted' && row.status !== 'unsubscribed' ? 'converted'
+        : row.status === 'waiting' && ['provider_accepted','delivered'].includes(delivery) ? 'invited' : row.status,
+      inviteDeliveryState: delivery,
       source: row.source,
       createdAt: new Date(row.created_at).toISOString(),
       retentionHold: row.retention_hold,
@@ -294,8 +306,8 @@ export async function listWaitlist(request: Request, env: Env, actor: AdminActor
     }), hasSearch: Boolean(filters.query), statusFilter: filters.status, sourceFilter: filters.source })]);
   return json({
     items,
-    inviteFeatureEnabled: env.WAITLIST_INVITE_SCHEMA_ENABLED === 'true',
-    manualStatusEnabled: env.WAITLIST_INVITE_SCHEMA_ENABLED !== 'true' && summaryResult.rows[0]?.legacy_status === true,
+    inviteFeatureEnabled: env.WAITLIST_INVITE_SCHEMA_ENABLED === 'true' || Boolean(env.invitationCodes),
+    manualStatusEnabled: !env.invitationCodes && env.WAITLIST_INVITE_SCHEMA_ENABLED !== 'true' && summaryResult.rows[0]?.legacy_status === true,
     nextCursor: hasMore && tail ? encodeCursor({ timestamp: tail.cursor_timestamp, id: tail.id }) : null,
     summary: {
       totalWaiting: Number(summaryResult.rows[0]?.total_waiting ?? 0),
@@ -308,7 +320,7 @@ export async function listWaitlist(request: Request, env: Env, actor: AdminActor
 async function updateWaitlistStatus(request: Request, env: Env, actor: AdminActor, rawId: string, correlation: string): Promise<Response> {
   assertWaitlistAdminRole(actor.role);
   const id = parseWaitlistId(rawId);
-  if (env.WAITLIST_INVITE_SCHEMA_ENABLED === 'true') throw new Error('waitlist_status_managed');
+  if (env.invitationCodes || env.WAITLIST_INVITE_SCHEMA_ENABLED === 'true') throw new Error('waitlist_status_managed');
   const input = rejectUnknownFields(await readBoundedJson(request), ['status', 'reasonCode', 'confirmation']);
   const status = parseWaitlistStatusUpdate(input);
   const reasonCode = parseReasonCode(input.reasonCode);
@@ -1384,6 +1396,7 @@ export default {
       if (request.method === 'GET' && url.pathname === '/api/admin/waitlist') return cors(await listWaitlist(request, env, actor, id));
       if (request.method === 'POST' && url.pathname === '/api/admin/waitlist') {
         assertAdminMutationRequest(request, env.CORS_ALLOWED_ORIGINS);
+        if (env.invitationCodes) return cors(json({ error: 'select_waitlist_contact' }, { status: 403 }));
         return cors(await createWaitlistEntry(request, keeperEnv, actor, id));
       }
       const waitlistEntry = url.pathname.match(/^\/api\/admin\/waitlist\/([^/]+)$/);
@@ -1414,6 +1427,7 @@ export default {
       if (request.method === 'GET' && url.pathname === '/api/admin/users') return cors(await listAdminUsers(request, keeperEnv, actor, id));
       if (request.method === 'POST' && url.pathname === '/api/admin/users') {
         assertAdminMutationRequest(request, env.CORS_ALLOWED_ORIGINS);
+        if (env.invitationCodes) return cors(json({ error: 'select_waitlist_contact' }, { status: 403 }));
         return cors(await inviteAdminUser(request, keeperEnv, actor, id));
       }
       const adminUser = url.pathname.match(/^\/api\/admin\/users\/([^/]+)$/);
@@ -1425,6 +1439,7 @@ export default {
       const resendVerification = url.pathname.match(/^\/api\/admin\/users\/([^/]+)\/resend-verification$/);
       if (request.method === 'POST' && resendVerification) {
         assertAdminMutationRequest(request, env.CORS_ALLOWED_ORIGINS);
+        if (env.invitationCodes) return cors(json({ error: 'select_waitlist_contact' }, { status: 403 }));
         return cors(await resendAdminVerification(request, keeperEnv, actor, resendVerification[1], id));
       }
       const revokeSessions = url.pathname.match(/^\/api\/admin\/users\/([^/]+)\/revoke-sessions$/);

@@ -71,7 +71,7 @@ class _AuthGateState extends ConsumerState<AuthGate> {
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authStateProvider);
-    final isGuest = ref.watch(guestModeProvider);
+    final isGuest = !invitationsOnly && ref.watch(guestModeProvider);
 
     return authState.when(
       data: (user) {

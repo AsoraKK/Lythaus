@@ -3,9 +3,11 @@ import { classifyEmailProviderFailure, lifecycleStateForEmailEvent, nextTransact
 import { checkTransactionHealth, lockAuthDelivery, query, transaction, type DatabaseClient, type HyperdriveBinding } from '@lythaus/db';
 import { constantTimeEqual, decryptField } from '@lythaus/security';
 import { logEvent } from '@lythaus/observability';
+import type { InvitationAuthority } from '../../../packages/contracts/src/invitation-codes.ts';
 import { TRANSACTIONAL_EMAIL_DISPATCH_TYPE, verifyTransactionalEmailDispatchMessage } from '../../../packages/security/src/transactional-email-dispatch.ts';
 
 export interface TransactionalEmailRelayEnv extends EnvBindings {
+  invitationCodes?: InvitationAuthority;
   DB_JOBS_FRESH: HyperdriveBinding;
   restrictedMailSince?: string;
   SUPPORT_REPLY_TO_EMAIL?: string;
@@ -283,11 +285,22 @@ export async function lockDeliverableEmail(
 }
 
 async function deliverClaimedEmail(env: TransactionalEmailRelayEnv, row: ClaimedEmail, database: EmailDatabase): Promise<void> {
+  let sentTo: string | undefined;
   await database.transaction(env.DB_JOBS_FRESH, async client => {
   if (!await lockDeliverableEmail(client, row.id, row.user_id, env.WAITLIST_INVITE_SCHEMA_ENABLED === 'true', row.purpose)) return;
   let message: TransactionalEmailMessage;
   try {
     message = await messageForRow(env, row);
+    if (env.invitationCodes && row.purpose === 'invite') {
+      if (row.template_version !== 'waitlist-v1'
+        || await env.invitationCodes.transition(row.correlation_id, message.to, 'check') !== true) {
+        await client.query(`UPDATE system.transactional_email_outbox
+          SET state='cancelled',terminal_at=now(),updated_at=now(),
+              delivery_envelope_ciphertext=NULL,delivery_envelope_encryption_key_version=NULL
+          WHERE id=$1 AND state='processing'`, [row.id]);
+        return;
+      }
+    }
   } catch (error) {
     await markEmailFailure(client, row, error);
     return;
@@ -308,7 +321,13 @@ async function deliverClaimedEmail(env: TransactionalEmailRelayEnv, row: Claimed
       WHERE id = $1 AND state = 'processing'`,
     [row.id, delivery.provider, delivery.messageId],
   );
+  if (row.purpose === 'invite') sentTo = message.to;
   });
+  // Never retry a successfully handed-off email to repair a list status.
+  if (sentTo && env.invitationCodes) {
+    const updated = await env.invitationCodes.transition(row.correlation_id, sentTo, 'sent').catch(() => false);
+    if (!updated) logEvent({ service: 'lythaus-jobs', event: 'waitlist_delivery_update_deferred' });
+  }
 }
 
 export async function relayTransactionalEmailOutbox(env: TransactionalEmailRelayEnv, database: EmailDatabase = emailDatabase): Promise<void> {

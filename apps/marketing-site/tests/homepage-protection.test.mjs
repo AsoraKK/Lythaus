@@ -41,8 +41,8 @@ const allocatedJobsDiagnosticFiles = new Map([
   // Exact comment hooks independently reviewed at 211f0e064b501ec6ed680c891ee36bd3e38d8a41.
   // PR #1127 adds independently reviewed, default-off feedback and privacy hooks.
   ['apps/lythaus-jobs/src/index.ts', '56f140d6831821b586e0d2ca254adeb0af6df5fd'],
-  // Expose the existing Discovery query to the separate read-only entry point.
-  ['apps/lythaus-public-api/src/index.ts', '3a44adf34b36eb57d51246f6859e4f0fe3f3e0c4'],
+  // The main application requires authenticated reads and email-bound invitations.
+  ['apps/lythaus-public-api/src/index.ts', 'fdd3b08c006bd82a1d98a375f4ce609ebae47569'],
   ['apps/lythaus-jobs/src/reputation-session-diagnostic.ts', '058811914e95c404369a31d696c834b4d43d77f8'],
   ['apps/lythaus-public-api/src/jobs-reputation-session-bridge.ts', 'be480beb3c083c9ce4c7edc9310781c42987db31'],
   ['packages/contracts/src/jobs-reputation-session.ts', 'eb501f6cfa74188b6b3a280507b2f17575893e27'],
@@ -547,7 +547,7 @@ function assertAuthorizedOpeningWordmark(filename, blob) {
     'Opening artwork, palette and visible-content motion must match the approved design contract');
 }
 const approvedHomepageVisualEdits = new Map([
-  ['apps/marketing-site/public/_headers', 'eea917a1de454e11b1f91fd438b8a06b77dbbbbd'],
+  ['apps/marketing-site/public/_headers', '9f5f5bdca59a74b08f9e48cc5d3319bd1a7fea4a'],
   ['apps/marketing-site/public/_redirects', '4e149be2b99fa2c650fd5c619d27b3152bb4db6f'],
   ['apps/marketing-site/src/styles/global.css', '4b7d4a19e57394162c6787eeb1d2340ad71f227e'],
   ['apps/marketing-site/src/styles/home-opening.css', '860afd6c4871bee393886965964f238cbc416f4e'],
@@ -1095,11 +1095,13 @@ test('approved copy refresh preserves homepage scripts, waitlist controls and me
   for (const filename of ['apps/marketing-site/src/pages/index.astro', 'apps/marketing-site/src/layouts/BaseLayout.astro']) {
     const original = git('show', `${baselineSha}:${filename}`);
     const current = read(filename);
-    assert.equal(scripts(current), scripts(original).replaceAll('Join the private beta', 'Join the waitlist'));
+    assert.equal(scripts(current), scripts(original).replaceAll('Join the private beta', 'Join the waitlist')
+      .replace("Thanks for joining Lythaus. We'll be in touch when there is something worth sharing.",
+        "If selected, you’ll receive a code at the email address you entered."));
     if (filename.endsWith('BaseLayout.astro')) {
       assert.equal(normalizeBrandFrontmatter(current), frontmatter(original), 'Only the approved wordmark stylesheet and social image URL may be added to layout frontmatter');
     } else {
-      assert.equal(frontmatter(current), frontmatter(original));
+      assert.equal(frontmatter(current), frontmatter(original).replace("'https://api.lythaus.co'", "'https://app.lythaus.co'"));
     }
     if (filename.endsWith('BaseLayout.astro')) {
       assert.equal(normalizeBrandHead(current.match(/<head>[\s\S]*?<\/head>/)[0]), normalizeBrandHead(original.match(/<head>[\s\S]*?<\/head>/)[0]),
@@ -1108,7 +1110,11 @@ test('approved copy refresh preserves homepage scripts, waitlist controls and me
   }
   const filename = 'apps/marketing-site/src/pages/index.astro';
   const form = source => source.match(/<form\b[\s\S]*?<\/form>/)[0];
-  assert.equal(form(read(filename)), form(git('show', `${baselineSha}:${filename}`)).replaceAll('Join the private beta', 'Join the waitlist'));
+  assert.equal(form(read(filename)), form(git('show', `${baselineSha}:${filename}`)).replaceAll('Join the private beta', 'Join the waitlist')
+    .replace('waitlist and launch updates', 'an invitation and waitlist updates')
+    .replace("Thanks for joining Lythaus. We'll be in touch when there is something worth sharing.",
+      'If selected, you’ll receive a code at the email address you entered.')
+    .replace('We do not promise access timing.', 'Joining the waitlist doesn’t create an account.'));
 });
 
 test('tooling security pins reject the previous Axios and SVG parser dependencies', () => {
@@ -1139,15 +1145,17 @@ test('new product routes and cleanup retain the original pre-dispatch and waitli
   }
 });
 
-test('the private reader export preserves every byte of the previous public router', () => {
-  const filename = 'apps/lythaus-public-api/src/index.ts';
-  const prior = 'a90c20a2b7fceb0a07e0854f8f89f312843f59c7';
-  const source = readFileSync(path.join(root, filename), 'utf8').replaceAll('\r\n', '\n');
-  const declaration = 'export async function discoveryFeed(';
-  assert.equal(source.split(declaration).length, 2);
-  const input = source.replace(declaration, 'async function discoveryFeed(');
-  assert.equal(execFileSync('git', ['hash-object', '--stdin'], { input, encoding: 'utf8' }).trim(), prior);
-  assert.throws(() => assertAllocatedJobsDiagnosticFile(filename, prior), assert.AssertionError);
+test('member access is enforced by the one public router, including Discovery', () => {
+  const file = 'apps/lythaus-public-api/src/index.ts';
+  const source = readFileSync(path.join(root, file), 'utf8');
+  assert.doesNotMatch(source, /export async function discoveryFeed/);
+  assert.ok(source.includes("if (env.invitationCodes && !reset && (payload.mode ?? 'login') !== 'login')"));
+  assert.ok(source.includes('await requireDeliveredInvitation(client, env.invitationCodes'));
+  assert.ok(source.includes("env.invitationCodes && plan === 'credential_setup') return 'suppressed'"));
+  assert.match(source, /'\/api\/auth\/logout'\s*\);\s*if \(env\.invitationCodes && !credentialRequest\) \{\s*admittedMembers\.set\(request, await principal\(request, env\)\);/);
+  assertAllocatedJobsDiagnosticFile(file, git('hash-object', file));
+  for (const old of ['3a44adf34b36eb57d51246f6859e4f0fe3f3e0c4', 'a90c20a2b7fceb0a07e0854f8f89f312843f59c7'])
+    assert.throws(() => assertAllocatedJobsDiagnosticFile(file, old), assert.AssertionError);
 });
 
 test('auth repair exceptions cannot alter homepage assets or waitlist routing', () => {
@@ -1408,8 +1416,9 @@ test('allocated Jobs pins reject altered historical and unrelated source paths',
         .replace('FROM privacy.retention_rules WHERE user_id = $1 AND content_type = $2`',
           'FROM privacy.retention_rules WHERE user_id = $1 AND content_type = $2 FOR UPDATE`');
       const revertedLockBlob = execFileSync('git', ['hash-object', '--stdin'], { cwd: root, encoding: 'utf8', input: original }).trim();
-      assert.equal(revertedLockBlob, '4e9704c45fd08066564ee1517140d4cf2194ae12');
+      assert.equal(revertedLockBlob, '7c6dc8b8b5be42e6aa5c5c35cba3cd5195cdd7f4');
       for (const previousPublicApiBlob of [
+        '4e9704c45fd08066564ee1517140d4cf2194ae12',
         'bc1e0b06df1783e07296c161ad35b4f16becc5cd',
         '10f04efb95e2b05b6d84297fec125be7191efe10',
         revertedLockBlob,

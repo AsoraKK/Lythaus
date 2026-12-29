@@ -8,6 +8,14 @@ import ActivityPilotSummary from './ActivityPilotSummary.jsx';
 import { overviewActivityEvidence, overviewCalendarStart, overviewSnapshotFresh } from './overview-activity.js';
 import './overview.css';
 
+// This deployment uses the existing enrolled administrator. Community
+// analytics are separately restricted to active analytics owners.
+const operationalOnly = import.meta.env.VITE_INVITATIONS_ONLY === 'true';
+const OPERATIONS_GUIDE = {
+  title: 'Managing invitations',
+  summary: 'Use Waitlist to review requests and send an invitation to one address at a time.',
+  items: ['Refresh this snapshot for current account and email totals.', 'Check the selected row in Waitlist to see delivery status.', 'Moderation and appeal counts cover the loaded page.']
+};
 const GUIDE = {
   title: 'Read the sources with the numbers',
   summary: 'Community metrics describe retained records at the sample time. Stored visibility, moderation and deletion changes can revise earlier periods. Content counts include nonactive authors and do not measure feed delivery.',
@@ -60,7 +68,8 @@ function Dashboard() {
     const token = ++version.current;
     setLoading(true); setSnapshot(null); setOperationsExpired(true); setError(''); setCommunityError('');
     const fetchedAt = Date.now();
-    const paths = ['health', 'auth/summary', 'email-health', 'moderation/cases', 'appeals/pending-adjudication', 'audit', 'overview'];
+    const paths = ['health', 'auth/summary', 'email-health', 'moderation/cases', 'appeals/pending-adjudication', 'audit'];
+    if (!operationalOnly) paths.push('overview');
     const results = [];
     for (let offset = 0; offset < paths.length; offset += 3) {
       if (token !== version.current) return;
@@ -73,9 +82,9 @@ function Dashboard() {
       || (results[0].status === 'rejected' && results[0].reason?.status === 403)) {
       setError('Administrator access must be checked again. Reload the control panel.'); setLoading(false); return;
     }
-    const community = data(6);
+    const community = operationalOnly ? null : data(6);
     const valid = community?.contractVersion === 'overview-v1' && community.period === period && community.timezone === 'UTC';
-    if (!valid) setCommunityError(results[6].status === 'rejected' && results[6].reason?.status === 403
+    if (!operationalOnly && !valid) setCommunityError(results[6].status === 'rejected' && results[6].reason?.status === 403
       ? 'Current active owner access is required for community metrics.' : 'Community metrics are unavailable. Refresh to retry.');
     if (results.slice(0, 6).some(result => result.status === 'rejected')) setError('Some operational sources are unavailable. Available sources are shown below.');
     setSnapshot({ fetchedAt, health: data(0)?.status || 'Unknown', databaseTime: data(0)?.database?.database_time,
@@ -110,7 +119,9 @@ function Dashboard() {
   const operational = !operationsExpired && operationsAge >= 0 && operationsAge < 60000 ? snapshot : null;
   const activity = overviewActivityEvidence(community, fresh, period);
 
-  return <PageLayout title="Overview" subtitle="Community health, account entitlements and operational sources." guide={GUIDE} className="overview">
+  return <PageLayout title="Overview" subtitle={operationalOnly ? 'Accounts, moderation and email delivery.' : 'Community health, account entitlements and operational sources.'} guide={operationalOnly ? OPERATIONS_GUIDE : GUIDE} className="overview"
+    headerActions={operationalOnly && <LythButton variant="ghost" type="button" onClick={loadSnapshot} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh'}</LythButton>}>
+    {!operationalOnly && <>
     <LythCard variant="panel">
       <div className="panel-header"><h2>Community health</h2><div className="overview-controls">
         <label className="field"><span className="field-label">Reporting period (UTC)</span><select value={period} onChange={event => setPeriod(event.target.value)}>
@@ -145,6 +156,7 @@ function Dashboard() {
         <strong className="kpi-value">Unavailable</strong><p>{community?.providers?.[provider]?.reason || 'Verified provider telemetry is unavailable.'}</p>
         <p className="muted">Accrued estimate, finalized invoice, currency and accounting period: unavailable.</p></article>)}
     </div></LythCard>
+    </>}
     <LythCard variant="panel"><h2>Operational snapshot</h2>
       {error ? <div className="notice error" role="alert">{error}</div> : null}
       <p className="muted">Source requests started {timestamp(snapshot?.fetchedAt)} · {operational ? 'Fresh' : 'Stale or unavailable'}. Refresh after 60 seconds.</p>
@@ -164,13 +176,13 @@ function Dashboard() {
         <div><span className="detail-label">Email failures, rows created last 24 hours</span><strong className="kpi-value">{format(operational?.email?.failuresLast24Hours)}</strong></div>
       </div>
     </LythCard>
-    <LythCard variant="panel"><details><summary>Tracking gaps and unavailable metrics</summary><dl className="overview-gaps">
+    {!operationalOnly && <LythCard variant="panel"><details><summary>Tracking gaps and unavailable metrics</summary><dl className="overview-gaps">
       {Object.entries(GAP_LABELS).map(([key, label]) => <div key={key}><dt>{label}: unavailable</dt><dd>{community?.gaps?.[key] || 'A verified metric source and definition are required.'}</dd></div>)}
-    </dl></details></LythCard>
+    </dl></details></LythCard>}
     <div className="page-grid">
       <LythCard variant="panel"><h2>Moderation</h2><p>Review flags and recorded decisions.</p><Link to="/flags">Open moderation cases</Link></LythCard>
       <LythCard variant="panel"><h2>Appeals</h2><p>Review pending adjudications separately from appeal outcomes.</p><Link to="/appeals">Open pending adjudications</Link></LythCard>
-      <LythCard variant="panel"><h2>Accounts</h2><p>Exact-email support, recorded history and existing account administration.</p><Link to="/accounts">Open Accounts</Link></LythCard>
+      <LythCard variant="panel"><h2>Accounts</h2><p>Review registered accounts and manage account status.</p><Link to="/accounts">Open Accounts</Link></LythCard>
       <LythCard variant="panel"><h2>Audit</h2><p>Review recorded administrative events.</p><Link to="/audit">Open audit trail</Link></LythCard>
     </div>
   </PageLayout>;

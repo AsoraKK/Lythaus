@@ -26,8 +26,6 @@ import 'package:lythaus/ui/screens/profile/optional_profile_screen.dart';
 import 'package:lythaus/ui/screens/profile/settings_screen.dart';
 import 'package:lythaus/ui/screens/profile/account_security_screen.dart';
 import 'package:lythaus/ui/components/reading_pane.dart';
-import 'package:lythaus/features/authenticity/beta_screen.dart';
-import 'package:lythaus/features/authenticity/alpha_screen.dart';
 import 'package:lythaus/features/support/support_feedback_config.dart';
 import 'package:lythaus/features/support/presentation/support_feedback_screen.dart';
 
@@ -58,7 +56,7 @@ String? resolveAppRedirect({
   bool profileSetupRequested = false,
   Uri? requestedUri,
 }) {
-  final isLoggedIn = user != null || isGuest;
+  final isLoggedIn = user != null || (!invitationsOnly && isGuest);
   final isOnLogin = matchedLocation == '/login';
   final isOnInvite =
       matchedLocation == '/invite' || matchedLocation.startsWith('/invite/');
@@ -68,8 +66,14 @@ String? resolveAppRedirect({
   final explicitReturn = requestedUri?.queryParameters['returnTo'];
   final returnTo = safeAuthReturn(explicitReturn);
 
-  if (isOnInvite || matchedLocation.startsWith('/reports/')) {
+  if (isOnInvite ||
+      (!invitationsOnly && matchedLocation.startsWith('/reports/'))) {
     return null;
+  }
+  // Keep the one-time code in memory. A fragment can survive startup even
+  // when the platform reports a root route instead of the invite route.
+  if (invitationsOnly && pendingCode != null && pendingCode.isNotEmpty) {
+    return '/invite';
   }
   if (isOnLogin && explicitReturn != null && user == null) return null;
   if (isLoggedIn && pendingCode != null && pendingCode.isNotEmpty) {
@@ -164,7 +168,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             InviteRedeemScreen(inviteCode: state.pathParameters['code']),
       ),
 
-      // Alpha app shell (tabs: Discover, Create, Profile, Rewards)
+      // The main app uses the same shell for every member.
       GoRoute(
         name: AppRoutes.rewards,
         path: '/rewards',
@@ -172,14 +176,6 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           path: '/',
           queryParameters: {...state.uri.queryParameters, 'tab': 'rewards'},
         ).toString(),
-      ),
-      GoRoute(
-        path: '/authenticity',
-        builder: (context, state) => const AuthenticityPrivateAlphaScreen(),
-      ),
-      GoRoute(
-        path: '/authenticity-beta',
-        builder: (context, state) => const AuthenticityBetaScreen(),
       ),
       GoRoute(
         name: AppRoutes.shell,
