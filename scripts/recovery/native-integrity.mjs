@@ -156,7 +156,11 @@ export async function measure(raw,branch,role,decisionRead=false) {
 }
 
 export async function measureWrittenPrimary(raw) {
-  return inspectTarget(raw,TARGET.branch,'lythaus_migrations',async db=>{
+  return inspectTarget(raw,TARGET.branch,'lythaus_migrations',writtenFacts);
+}
+
+// Both sides of a written restore must run the same integrity and grants checks.
+export async function writtenFacts(db) {
     const current=await facts(db,false,true);
     const {compareAccess,connectionSnapshot}=await import('../ci/new-core-effective-access.mjs');
     const access=await compareAccess(db);
@@ -178,19 +182,22 @@ export async function measureWrittenPrimary(raw) {
       FROM system.transactional_email_outbox`);
     check(effects.ambiguous===0,'uncertain_delivery');
     return {...current,effects,pressure,matrix:access.matrixSha256,entries:access.entries};
-  });
 }
 
-async function inspectTarget(raw,branch,role,verify) {
+export function nativeClientOptions(raw,branch,role) {
   const parsed=branchQualifiedDatabaseTarget(raw),password=decodeURIComponent(new URL(raw).password);
   const source=branch===TARGET.branch;
   check(parsed.originFingerprint===TARGET.origin && parsed.branchId===branch && parsed.role===role && password
     && parsed.sqlDatabaseName==='postgres' && parsed.origin.port===5432 && (source ? role==='lythaus_migrations'
     : /^[a-z0-9]{12}$/.test(branch) && branch!=='vqa2g2xc9wsl' && /^pscale_api_[a-z0-9]{12}$/.test(role)),'connection');
-  const client=new pg.Client({host:parsed.origin.host,user:parsed.username,port:5432,database:'postgres',password,
+  return {host:parsed.origin.host,user:parsed.username,port:5432,database:'postgres',password,
     ssl:{rejectUnauthorized:true,servername:parsed.origin.host,minVersion:'TLSv1.2'},
     options:'-c default_transaction_read_only=on -c search_path=pg_catalog -c row_security=off -c lock_timeout=3000',
-    connectionTimeoutMillis:10000,statement_timeout:15000,query_timeout:20000});
+    connectionTimeoutMillis:10000,statement_timeout:15000,query_timeout:20000};
+}
+
+async function inspectTarget(raw,branch,role,verify) {
+  const client=new pg.Client(nativeClientOptions(raw,branch,role));
   let disconnected=false;
   client.on('error',()=>{disconnected=true;});
   try {

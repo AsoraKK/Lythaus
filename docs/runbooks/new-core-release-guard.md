@@ -734,6 +734,10 @@ state and a reviewed pin, or a separately reviewed owner-only policy change.
 This compatibility change grants neither. Do not dispatch while this hold
 remains. Independent recovery and public release keep their separate gates.
 
+Use the [populated recovery checklist](new-core-written-recovery.md) for
+native observations and operator review. These checks leave the hold in
+place. Never substitute a local comparison for reviewed recovery evidence.
+
 After the hold clears, use the existing protected owner window workflow.
 Use `correctedTarget()` for the pinned versions, Pages, deployment digest
 and original ordered mailbox observation. Use `correctedPlan(decision,window)`

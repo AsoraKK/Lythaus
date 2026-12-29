@@ -16,6 +16,11 @@ on:
         description: Proposed two-hour rehearsal start in UTC (YYYY-MM-DDTHH:mm:ss.sssZ)
         required: true
         type: string
+      native_only:
+        description: Plan just the native target for owner testing. Leave off to plan both restores.
+        type: boolean
+        required: false
+        default: false
       confirm_read_only:
         description: Read provider metadata only
         required: true
@@ -55,12 +60,19 @@ jobs:
         env:
           BACKUP_ID: ${{ inputs.backup_id }}
           WINDOW_START: ${{ inputs.window_start }}
+          NATIVE_ONLY: ${{ inputs.native_only }}
           PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
+          scope=()
+          case "$NATIVE_ONLY" in
+            true) scope=(--native-only) ;;
+            false) ;;
+            *) exit 1 ;;
+          esac
           node scripts/ci/one-cutover-recovery-plan.mjs --control-sha "$GITHUB_SHA" \
-            --backup-id "$BACKUP_ID" --window-start "$WINDOW_START" > "$RUNNER_TEMP/recovery-inventory.json"
+            --backup-id "$BACKUP_ID" --window-start "$WINDOW_START" "${scope[@]}" > "$RUNNER_TEMP/recovery-inventory.json"
           {
             echo '### Recovery inventory'
             echo 'The protected read returns metadata only. Both real-data restores require separate evidence.'

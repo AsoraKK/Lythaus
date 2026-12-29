@@ -48,15 +48,19 @@ async function reviewedComments(read, pr, expected) {
 }
 
 export function readArtifactMember(bytes) {
+  return readSingleArtifact(bytes, 'recovery-evidence.json');
+}
+
+export function readSingleArtifact(bytes, expectedName) {
   const program = [
     'import io, sys, zipfile',
     'with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as z:',
     '    names = z.infolist()',
-    '    if len(names) != 1 or names[0].filename != "recovery-evidence.json" or not 0 < names[0].file_size <= 65536:',
+    '    if len(names) != 1 or names[0].filename != sys.argv[1] or not 0 < names[0].file_size <= 65536:',
     '        raise ValueError("artifact member")',
     '    sys.stdout.buffer.write(z.read(names[0]))',
   ].join('\n');
-  return execFileSync('python3', ['-I', '-c', program], {input:bytes, maxBuffer:131072, timeout:5000, stdio:['pipe','pipe','ignore']});
+  return execFileSync('python3', ['-I', '-c', program, expectedName], {input:bytes, maxBuffer:131072, timeout:5000, stdio:['pipe','pipe','ignore']});
 }
 
 async function checkedTransition(releaseSha) {
