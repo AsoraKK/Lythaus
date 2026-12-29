@@ -4,7 +4,8 @@ import { pathToFileURL } from 'node:url';
 import { githubRead } from './planetscale-native-restore-evidence.mjs';
 import { assertOwnerMainDispatch,verifyProductionReviewGate } from './lythaus-new-core-secret-preflight.mjs';
 import { reader,inspectRecoveryReader } from './new-core-recovery-authority.mjs';
-import { check,compare,measure } from '../recovery/native-integrity.mjs';
+import { check,compare,measureWrittenPrimary } from '../recovery/native-integrity.mjs';
+import { restartSample } from './new-core-primary-restart.mjs';
 
 const file='.github/workflows/new-core-native-recovery.yml';
 const base='/organizations/lythaus/databases/lythaus-new-core/branches/';
@@ -19,7 +20,8 @@ const save=(name,value)=>writeFileSync(name+'.json',JSON.stringify(value),{flag:
 export function pins(env,now) {
   const start=Date.parse(env.BEGIN);
   check(Number.isFinite(start) && utc(start)===env.BEGIN && now>=start-15*minute && now<start+120*minute
-    && id(env.BACKUP) && /^[a-f0-9]{64}$/.test(env.PACKET) && /^[1-9]\d{0,15}$/.test(env.GITHUB_RUN_ID),'inputs');
+    && id(env.BACKUP) && /^[a-f0-9]{64}$/.test(env.PACKET) && /^[1-9]\d{0,15}$/.test(env.GITHUB_RUN_ID)
+    && Number.isSafeInteger(Number(env.GITHUB_RUN_ID)) && /^[a-f0-9]{40}$/.test(env.GITHUB_SHA),'inputs');
   return {control:env.GITHUB_SHA,run:env.GITHUB_RUN_ID,packet:env.PACKET,backup:env.BACKUP,
     name:'clean-native-'+env.BEGIN.slice(0,10).replaceAll('-','')+'-a',start,end:start+120*minute};
 }
@@ -41,7 +43,8 @@ async function authorize(env,p) {
 export function qualifyChild(p,snapshot,child) {
   check(snapshot.id===p.backup && snapshot.database_branch?.id===primary && snapshot.state==='success'
     && snapshot.protected===true && snapshot.deleted_at===null && snapshot.pvc_size===volume
-    && Date.parse(snapshot.started_at)>=p.end-480*minute && Date.parse(snapshot.completed_at)<=p.start
+    && Date.parse(snapshot.started_at)>=p.end-480*minute && Date.parse(snapshot.started_at)<=Date.parse(snapshot.completed_at)
+    && Date.parse(snapshot.completed_at)<=p.start
     && Date.parse(snapshot.expires_at)>p.end,'checkpoint');
   check(id(child.id) && ![primary,'vqa2g2xc9wsl'].includes(child.id) && child.name===p.name
     && child.deleted_at===null && child.kind==='postgresql' && child.default===false && child.deletion_protected===false
@@ -54,6 +57,29 @@ export function qualifyChild(p,snapshot,child) {
   check(snapshot.restored_branches?.length===1 && snapshot.restored_branches[0].id===child.id
     && snapshot.restored_branches[0].name===p.name && snapshot.restored_branches[0].deleted_at===null,'lineage');
   return {childId:child.id,created:child.created_at,started:snapshot.started_at,completed:snapshot.completed_at};
+}
+
+export function primaryObservation(p,mode,marker,now) {
+  const pre = mode==='before';
+  const sample = restartSample(marker,now);
+  check((pre || mode==='after') && sample.matches && now<p.end &&
+    Date.parse(sample.snapshotAt)>=p.start-15*minute && (!pre || now<p.start+15*minute),'written_primary');
+  return {...p,marker,observedAt:utc(now)};
+}
+
+// Preserve just the fields needed to verify the observed target again after deletion.
+export function lineageObservation(p,b,c,now) {
+  const facts=qualifyChild(p,b,c);
+  const checkpoint={id:b.id,database_branch:{id:primary},state:'success',protected:true,pvc_size:volume,
+    deleted_at:null,started_at:b.started_at,completed_at:b.completed_at,expires_at:b.expires_at,
+    restored_branches:[{id:c.id,name:p.name,deleted_at:null}]};
+  const target=Object.fromEntries(['id','name','deleted_at','kind','default','deletion_protected',
+    'state','ready','created_at','cluster_name','cluster_architecture','replicas','has_replicas',
+    'minimum_storage_bytes','maximum_storage_bytes','storage_type','storage_iops','storage_throughput_mibs']
+    .map(key=>[key,c[key]]));
+  target.region={slug:c.region.slug};
+  check(Date.parse(c.created_at)<=now && now<p.start+60*minute,'lineage_time');
+  return {...p,...facts,checkpoint,target,observed:utc(now)};
 }
 
 async function until(stop,action) {
@@ -97,9 +123,9 @@ async function observe(env,p,mode) {
       if(!b.restored_branches.length) return;
       const c=await get(base+p.name,'child');
       if(c.ready!==true) return;
-      return qualifyChild(p,b,c);
+      return lineageObservation(p,b,c,Date.now());
     });
-    save(mode,{...p,...facts,observed:utc(Date.now())});
+    save(mode,facts);
   } else {
     const child=read('lineage');
     const expiresAt=await until(p.end,async()=>{
@@ -108,7 +134,9 @@ async function observe(env,p,mode) {
       if(result.backupProtected) return false;
       const b=await snapshot();
       const expiry=cleanupExpiry(p,b,Date.now());
-      check(b.restored_branches.every(x=>x.id===child.childId && x.name===p.name && Date.parse(x.deleted_at)>=Date.parse(child.created)),'history');
+      check(Array.isArray(b.restored_branches) && b.restored_branches.length<=1 &&
+        b.restored_branches.every(x=>x.id===child.childId && x.name===p.name
+          && Date.parse(x.deleted_at)>=Date.parse(child.observed) && Date.parse(x.deleted_at)<=Date.now()),'history');
       const list=await get(base.slice(0,-1)+'?per_page=100','inventory');
       check(list.next_page===null && list.data.length===1 && list.data[0].id===primary,'cleanup_inventory');
       try {await get(base+p.name,'retired');}
@@ -136,9 +164,10 @@ async function run(env,mode) {
     check(mode==='after' || mode==='before' && Date.now()<p.start+15*minute,'source_window');
     const {database}=await import('../owner-check/run.mjs');
     await database(env.ADMIN_DATABASE_URL);
-    const marker=await measure(env.LEDGER_DATABASE_URL,primary,'lythaus_migrations');
+    const marker=await measureWrittenPrimary(env.LEDGER_DATABASE_URL);
+    const observation=primaryObservation(p,mode,marker,Date.now());
     if(mode==='after') compare(read('before').marker,marker,true);
-    save(mode,{...p,marker});
+    save(mode,observation);
   }
 }
 

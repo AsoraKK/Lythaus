@@ -51,12 +51,12 @@ export async function readSnapshot(client, {role, branch, database, schemas}, du
   return inspect(client,{role,branch,database,schemas},dump,peer);
 }
 
-export async function inspectNativeSnapshot(client, {role,branch}, verify) {
+export async function inspectNativeSnapshot(client, {role,branch}, verify, authorize) {
   verifiedOriginIssuers(client.connection.stream,client.host);
-  return inspect(client,{role,branch,database:'postgres',schemas:APPLICATION_SCHEMAS},null,verifiedProxy,verify);
+  return inspect(client,{role,branch,database:'postgres',schemas:APPLICATION_SCHEMAS},null,verifiedProxy,verify,authorize);
 }
 
-async function inspect(client,{role, branch, database, schemas},dump,peer,verify) {
+async function inspect(client,{role, branch, database, schemas},dump,peer,verify,authorize) {
   await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
   try {
     await client.query("SET LOCAL search_path=pg_catalog; SET LOCAL row_security=off; SET LOCAL TIME ZONE 0");
@@ -66,6 +66,7 @@ async function inspect(client,{role, branch, database, schemas},dump,peer,verify
       AND $3=ANY(regexp_split_to_array(current_setting('cluster_name'),'[^a-z0-9]+'))
       ${peer===verifiedProxy?'':'AND (SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid())'} AS verified`, [database,role,branch]);
     requireResult(session?.verified === true, 'source_session');
+    if (authorize) await authorize(client);
     const {rows:present} = await client.query('SELECT nspname FROM pg_namespace WHERE nspname=ANY($1) ORDER BY 1',[schemas]);
     requireResult(present.length === schemas.length, 'missing_schema');
     const {rows:relations} = await client.query(`SELECT quote_ident(n.nspname)||'.'||quote_ident(c.relname) AS name, c.relkind AS kind,
@@ -113,11 +114,15 @@ async function inspect(client,{role, branch, database, schemas},dump,peer,verify
 }
 
 export function qualifyTemporaryReader(row,roleId,runId,now=Date.now()) {
+  return qualifyBranchReader(row,roleId,runId,now,{id:source.branchId,name:'main'});
+}
+
+export function qualifyBranchReader(row,roleId,runId,now,branch) {
   const expires=Date.parse(row?.expires_at), created=Date.parse(row?.created_at);
   requireResult(/^[a-z0-9]{12}$/.test(roleId) && /^[1-9]\d{0,17}$/.test(String(runId))
     && row?.type==='BranchRole' && row.id===roleId && row.name==='lythaus-recovery-reader-'+runId
-    && row.branch?.id===source.branchId && row.branch.name==='main' && row.database_name==='postgres'
-    && row.base_username==='pscale_api_'+roleId && row.username===row.base_username+'.'+source.branchId
+    && row.branch?.id===branch.id && row.branch.name===branch.name && row.database_name==='postgres'
+    && row.base_username==='pscale_api_'+roleId && row.username===row.base_username+'.'+branch.id
     && row.ready===true && row.default===false && row.expired===false && row.with_replication===false
     && row.dropped_at===null && row.disabled_at===null && row.deleted_at===null
     && row.inherited_roles?.length===1 && row.inherited_roles[0]==='pg_read_all_data'

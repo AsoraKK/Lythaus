@@ -75,7 +75,7 @@ export function quoteTargets(catalog, diskGiB) {
     computeAndDiskUpperUsd:Math.ceil((monthlyComputeUsd + monthlyExtraDiskUsd)*4/672*1e6)/1e6};
 }
 
-function budgetEnvelope(budget, resources, scopeSha256, now, end) {
+export function budgetEnvelope(budget, resources, scopeSha256, now, end) {
   if (!budget) return {status:'UNPRICED', ceilingUsd:maxUsd, totalUpperUsd:null, missing:costItems};
   const isDigest = v => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v) && !/^0+$/.test(v);
   check(budget.scopeSha256 === scopeSha256 && budget.ceilingUsd === maxUsd
@@ -189,15 +189,23 @@ export function providerReader(cli) {
   };
 }
 
+export function parseRecoveryPlanArgs(args) {
+  const {values,tokens}=parseArgs({args,tokens:true,options:{
+    'operator-cli':{type:'string'},'backup-id':{type:'string'},'window-start':{type:'string'},
+    'control-sha':{type:'string'},'budget-file':{type:'string'},'native-only':{type:'boolean',default:false},
+  }});
+  check(tokens.length===new Set(tokens.map(t=>t.name)).size,'duplicate_option');
+  return {controlSha:values['control-sha'],backupId:values['backup-id'],windowStart:values['window-start'],
+    nativeOnly:values['native-only'],operatorCli:values['operator-cli'],budgetFile:values['budget-file']};
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const {values}=parseArgs({options:{'operator-cli':{type:'string'},'backup-id':{type:'string'},'window-start':{type:'string'},
-      'control-sha':{type:'string'},'budget-file':{type:'string'}}});
+    const {operatorCli,budgetFile,...inputs}=parseRecoveryPlanArgs(process.argv.slice(2));
     const head=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
-    check(values['control-sha']===head,'checkout');
-    const plan=await planDestinationRecovery({get:providerReader(values['operator-cli']),backupId:values['backup-id'],
-      windowStart:values['window-start'],controlSha:head,operator:!!values['operator-cli'],
-      budget:values['budget-file']?JSON.parse(readFileSync(values['budget-file'],'utf8')):null});
+    check(inputs.controlSha===head,'checkout');
+    const plan=await planDestinationRecovery({...inputs,get:providerReader(operatorCli),operator:!!operatorCli,
+      budget:budgetFile?JSON.parse(readFileSync(budgetFile,'utf8')):null});
     console.log(JSON.stringify({plan,sha256:hash(plan)},null,2));
   } catch (error) {
     const reason=/^recovery_plan_[a-z0-9_]+$/.test(error?.message??'')?error.message:'recovery_plan_inputs_or_read_unavailable';

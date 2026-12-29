@@ -13,6 +13,14 @@ function time(value) {
   return ms;
 }
 
+// Provider timestamps may omit milliseconds or have microsecond precision.
+// Keep the raw strings in receipts, compare them at the SQL marker's precision.
+function providerTime(value) {
+  const match=typeof value==='string' && /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,6}))?Z$/.exec(value);
+  check(match,'provider_timestamp');
+  return time(match[1]+'.'+(match[2]??'').padEnd(3,'0').slice(0,3)+'Z');
+}
+
 // Use the trusted capture times of the individual observations for freshness.
 // The age of the complete rehearsal is a separate release check.
 export function compareWrittenRestore({plan, backup, child, before, restored, after}) {
@@ -23,11 +31,14 @@ export function compareWrittenRestore({plan, backup, child, before, restored, af
   const lineage = qualifyChild(plan, backup, child);
   const pre = before.marker, copy = restored.marker, post = after.marker;
   check(copy.branch === lineage.childId, 'child_identity');
-  check(time(lineage.started) <= time(lineage.completed) &&
-    time(lineage.completed) < time(pre.snapshotAt) &&
-    time(before.observedAt) <= time(lineage.created) &&
-    time(lineage.created) <= time(copy.snapshotAt) &&
+  check(providerTime(lineage.started) <= providerTime(lineage.completed) &&
+    providerTime(lineage.completed) < time(pre.snapshotAt) &&
+    time(pre.snapshotAt) >= plan.start - 15 * minute &&
+    time(before.observedAt) < plan.start + 15 * minute &&
+    time(before.observedAt) <= providerTime(lineage.created) &&
+    providerTime(lineage.created) <= time(copy.snapshotAt) &&
     time(copy.snapshotAt) <= time(restored.observedAt) &&
+    time(restored.observedAt) - time(copy.snapshotAt) < 2 * minute &&
     time(restored.observedAt) <= plan.start + 60 * minute &&
     time(restored.observedAt) < time(post.snapshotAt) &&
     time(after.observedAt) <= plan.end, 'comparison_order');
