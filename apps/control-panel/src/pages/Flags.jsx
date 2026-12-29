@@ -119,10 +119,10 @@ function Flags({ readOnly = false }) {
   return (
     <PageLayout
       title="Moderation cases"
-      subtitle={readOnly ? 'Private New-Core check · Read only' : 'Review aggregated flags and record auditable visibility decisions.'}
+      subtitle={readOnly ? 'Moderation cases · Read only' : 'Review aggregated flags and record auditable visibility decisions.'}
       guide={readOnly ? {
-        title: 'Owner testing',
-        summary: 'Only moderation cases are available in this private test. You can refresh the list. Decisions and administrator enrollment are disabled.'
+        title: 'Viewing moderation cases',
+        summary: 'You can refresh this list. This read-only view cannot record decisions or enrol administrators.'
       } : MODERATION_GUIDE}
     >
       <div className="page-grid">

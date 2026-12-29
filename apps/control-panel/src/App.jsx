@@ -12,7 +12,6 @@ import Accounts from './pages/Accounts.jsx';
 import Companies from './pages/Companies.jsx';
 import ProductionAuthAcceptance from './pages/ProductionAuthAcceptance.jsx';
 import AdminAccessGate from './components/AdminAccessGate.jsx';
-import AuthenticityBeta from './pages/AuthenticityBeta.jsx';
 import { supportFeedbackEnabled } from './support-feedback-config.js';
 
 const SupportFeedback = lazy(() => import('./pages/SupportFeedback.jsx'));
@@ -34,23 +33,27 @@ function AccountAlias({ to }) {
 }
 
 export function ControlPanelRoutes() {
+  const members = import.meta.env.VITE_INVITATIONS_ONLY === 'true';
   return <Routes>
-    <Route path="/" element={<Dashboard />} />
+    <Route path="/" element={members ? <Navigate to="/waitlist" replace /> : <Dashboard />} />
+    {members && <Route path="/overview" element={<Dashboard />} />}
     <Route path="/flags" element={<Flags />} />
     {import.meta.env.VITE_COMPANY_ACCOUNTS_ENABLED === 'true' && <Route path="/companies" element={<Companies />} />}
     <Route path="/appeals" element={<Appeals />} />
-    <Route path="/accounts" element={<Accounts />}>
-      <Route index element={<AccountSupport inWorkspace />} />
-      <Route path="management" element={<Users inWorkspace />} />
-    </Route>
+    {members ? <>
+      <Route path="/accounts" element={<Users />} />
+      <Route path="/accounts/management" element={<AccountAlias to="/accounts" />} />
+    </> : <Route path="/accounts" element={<Accounts />}>
+        <Route index element={<AccountSupport inWorkspace />} />
+        <Route path="management" element={<Users inWorkspace />} />
+      </Route>}
     <Route path="/users" element={<AccountAlias to="/accounts/management" />} />
     <Route path="/account-support" element={<AccountAlias to="/accounts" />} />
     <Route path="/waitlist" element={<Waitlist />} />
     {supportFeedbackEnabled() && <Route path="/support" element={<Suspense fallback={null}><SupportFeedback /></Suspense>} />}
     <Route path="/moderation" element={<Flags />} />
-    <Route path="/authenticity" element={<AuthenticityBeta />} />
     <Route path="/audit" element={<Audit />} />
-    <Route path="/production-auth-acceptance" element={<ProductionAuthAcceptance />} />
+    {!members && <Route path="/production-auth-acceptance" element={<ProductionAuthAcceptance />} />}
     <Route path="*" element={<NotFound />} />
   </Routes>;
 }

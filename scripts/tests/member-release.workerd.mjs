@@ -6,7 +6,11 @@ import {test} from 'node:test';
 import pg from 'pg';
 import {exportJWK,exportPKCS8,generateKeyPair,SignJWT} from 'jose';
 import {uuidv7,hmacLookup} from '@lythaus/security';
-import {waitlistReads,waitlistUpdates,auditAppends,verifyAdminWaitlist} from '../ci/new-core-release-catalog.mjs';
+import {initialAdditions} from '../ci/new-core-initial-admin-overlay.mjs';
+import {waitlistDelta} from '../ci/new-core-admin-waitlist-sql.mjs';
+import {additions,decisionReads,ledgerReads} from '../ci/new-core-admin-actions-sql.mjs';
+import {PRODUCT_PRIVILEGE_REQUIREMENTS} from '../ci/product-privilege-preflight.mjs';
+import {verifyAdminWaitlist} from '../ci/new-core-release-catalog.mjs';
 import {bundle} from '../member-release/placement.mjs';
 import {ownerEmailDigest} from '../member-release/identity.mjs';
 import {smoke} from '../member-release/edge.mjs';
@@ -55,13 +59,30 @@ async function fixtures(t) {
     if(role) await db.query(`GRANT ${role} TO ${login}`);
     connections[login]=local.href;
   }
-  await db.query(`GRANT USAGE ON SCHEMA marketing, identity, system TO ${adminRole};
-    GRANT SELECT (${waitlistReads}) ON marketing.waitlist_signups TO ${adminRole};
-    GRANT UPDATE (${waitlistUpdates}) ON marketing.waitlist_signups TO ${adminRole};
-    GRANT INSERT (${auditAppends}) ON system.audit_events TO ${adminRole};
-    GRANT SELECT (actor_id,action,target_type,target_id) ON system.audit_events TO ${adminRole};
-    GRANT SELECT ON identity.admin_memberships,identity.users TO ${adminRole};
-    GRANT SELECT,INSERT,UPDATE ON system.rate_limit_windows TO ${adminRole}`);
+  // Match the reviewed, column-limited production Admin rights.
+  const baseRights=initialAdditions({databaseGrantor:'postgres',schemaGrantor:'lythaus_migrations',columnGrantor:'lythaus_migrations'});
+  const rights=[...baseRights,...waitlistDelta,...additions,
+    ...decisionReads.map(col=>['column','moderation.decisions.'+col,null,null,'SELECT'])];
+  await db.query(rights.map(([kind,target,,,action])=>{
+    assert.match(target,/^[a-z0-9_.]+$/);
+    assert.match(action,/^(CONNECT|USAGE|SELECT|INSERT|UPDATE)$/);
+    if(kind==='database') return 'GRANT CONNECT ON DATABASE postgres TO '+adminRole;
+    if(kind==='schema') return 'GRANT USAGE ON SCHEMA '+target+' TO '+adminRole;
+    assert.equal(kind,'column');
+    const [schema,table,column]=target.split('.');
+    return 'GRANT '+action+' ('+column+') ON '+schema+'.'+table+' TO '+adminRole;
+  }).join(';'));
+  // New-Core also has the reviewed reward, News Board and ledger grants.
+  const product=PRODUCT_PRIVILEGE_REQUIREMENTS.filter(item=>item.scope==='proposed_additional');
+  await db.query('GRANT USAGE ON SCHEMA editorial TO '+appRole);
+  for (const {schema,relation,columns} of product) {
+    for (const [operation,fields] of Object.entries(columns)) {
+      assert.ok(['SELECT','INSERT'].includes(operation));
+      assert.ok([schema,relation,...fields].every(value=>/^[a-z_]+$/.test(value)));
+      await db.query('GRANT '+operation+' ('+fields.join(',')+') ON '+schema+'.'+relation+' TO '+appRole);
+    }
+  }
+  await db.query('GRANT SELECT ('+ledgerReads.join(',')+') ON trust.reputation_events TO '+appRole);
   await verifyAdminWaitlist(db,adminRole);
   await db.query("INSERT INTO identity.users(id,status) VALUES($1,'locked')",[owner]);
   await db.query("INSERT INTO identity.admin_memberships(user_id,access_subject_hmac,role) VALUES($1,decode($2,'base64'),'administrator')",
@@ -85,7 +106,7 @@ test('real main Worker bundles, Hyperdrive, private RPC, queue and single-use co
     if (url.href==='https://'+team+'/cdn-cgi/access/certs')
       return Response.json({keys:[{...await exportJWK(access.publicKey),kid:'access-test',alg:'RS256'}]});
     if(url.href==='https://challenges.cloudflare.com/turnstile/v0/siteverify')
-      return Response.json({success:true,hostname:'lythaus.co',action:'waitlist_signup'});
+      return Response.json({success:true,hostname:'lythaus.co',action:(await request.clone().text()).includes('password_reset_request')?'password_reset_request':'waitlist_signup'});
     if(url.origin==='https://api.pwnedpasswords.com' && url.pathname.startsWith('/range/')) return new Response('0'.repeat(35)+':0');
     throw Error('No outbound connections allowed');
   };
@@ -140,6 +161,10 @@ test('real main Worker bundles, Hyperdrive, private RPC, queue and single-use co
     ? runtime.dispatchFetch(url,{...options,headers:{'cf-connecting-ip':'192.0.2.10',...options.headers}})
     : new Response('<script src="flutter_bootstrap.aedff0.js"></script>'));
   await call('/api/beta/session',null,{},404);
+  for (const path of ['/api/authenticity/cases','/api/authenticity/alpha/cases',
+    '/api/admin/authenticity/cases','/api/admin/authenticity/alpha/cases','/api/admin/production-auth-acceptance']) {
+    await call(path,null,{},404);
+  }
   await call('/api/internal/readiness/database-identity',null,{},404);
   const email='worker-'+uuidv7()+'@example.test';
   await call('/api/waitlist',{email,turnstileToken:'waitlist_signup',source:'lythaus.co',consentVersion:'waitlist-v1'},{origin:site});
@@ -166,6 +191,35 @@ test('real main Worker bundles, Hyperdrive, private RPC, queue and single-use co
   await call('/api/auth/userinfo',null,member);
   await call('/api/feed/discover?limit=20',null,member);
   assert.equal((await call(waitlist)).items.find(r=>r.id===row.id).status,'converted');
+  for(const path of ['/api/users/me','/api/users/me/posts','/api/users/me/comments','/api/activity','/api/reputation/me','/api/reputation/me/ledger',
+      '/api/feed/following','/api/bookmarks','/api/notifications','/api/notifications/preferences',
+      '/api/notifications/unread-count','/api/rewards/me','/api/admin/health','/api/admin/users','/api/admin/audit',
+      '/api/admin/appeals/pending-adjudication','/api/admin/auth/summary','/api/admin/email-health','/api/admin/moderation/cases']) {
+    await call(path,null,path.startsWith('/api/admin/')?{}:member);
+  }
+  await call('/api/feed/news',null,member,403);
+  await call('/api/admin/overview?period=today',null,{},403);
+  const post=await call('/api/posts',{body:'A local member post about the new main application.',declaredCreationMode:'human',geoScope:'none'},member,201);
+  assert.ok(post.id);
+  const queued=await db.query("SELECT moderation_state FROM content.posts WHERE id=$1",[post.id]);
+  assert.equal(queued.rows[0]?.moderation_state,'under_review');
+  const feed=await call('/api/feed/discover',null,member);
+  assert.ok(!JSON.stringify(feed).includes(post.id));
+  await call('/api/users/me/posts',null,member);
+  // Password recovery is only for members. Retiring the old sessions must
+  // not require the recipient to request a second invitation.
+  const resets=()=>mail.filter(item=>item.text.includes('/reset-password#token='));
+  await call('/api/auth/password/reset/request',{email,turnstileToken:'password_reset_request'},{origin:site},202);
+  for(let i=0;i<150 && !resets().length;i++) await delay(100);
+  assert.equal(resets().length,1);
+  assert.equal(resets()[0].to,email);
+  const resetToken=resets()[0].text.match(/\/reset-password#token=([a-zA-Z0-9_-]{32,128})/)[1];
+  const replacement=random()+'x!';
+  await call('/api/auth/password/reset/complete',{token:resetToken,password:replacement},{origin:site});
+  await call('/api/auth/userinfo',null,member,401);
+  await call('/api/auth/email',{mode:'login',email,password},{},401);
+  await call('/api/auth/email',{mode:'login',email,password:replacement});
+  await call('/api/auth/password/reset/complete',{token:resetToken,password:replacement},{origin:site},[400,401]);
   await db.query("UPDATE identity.admin_memberships SET active=false,revoked_at=now() WHERE user_id=$1",[owner]);
   await call(waitlist,null,{},403);
 });

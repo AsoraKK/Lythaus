@@ -39,7 +39,8 @@ export default {
   async fetch(request,env) {
     const url = new URL(request.url);
     if (url.origin !== 'https://app.lythaus.co' || !url.pathname.startsWith('/api/') ||
-        url.pathname.startsWith('/api/internal/') || url.pathname.startsWith('/api/beta/')) {
+        url.pathname.startsWith('/api/internal/') || url.pathname.startsWith('/api/beta/') ||
+        /^\/api\/authenticity\/(?:alpha\/)?cases(?:\/|$)/.test(url.pathname)) {
       return new Response(null,{status:404});
     }
     const scoped = environment(env,request.signal);

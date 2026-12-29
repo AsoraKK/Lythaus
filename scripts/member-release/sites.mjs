@@ -10,7 +10,7 @@ const read=(base,path)=>readFileSync(join(base,path),'utf8');
 const write=(base,path,value)=>writeFileSync(join(base,path),value);
 const main=read(app,'main.dart.js');
 verify(['Use an invitation code','Join the waitlist','https://app.lythaus.co/api','/api/posts','/auth/email/verify']
-  .every(value=>main.includes(value)) && !/Continue as guest|api\.lythaus\.co|\/api\/beta\/session/.test(main),'member_entry');
+  .every(value=>main.includes(value)) && !/Continue as guest|api\.lythaus\.co|\/api\/beta\/session|Authenticity beta|Private alpha is unavailable/.test(main),'member_entry');
 verify(/"useLocalCanvasKit"\s*:\s*true/.test(read(app,'flutter_bootstrap.js')),'renderer');
 const fonts=JSON.parse(read(app,'assets/FontManifest.json'));
 if (!fonts.some(font=>font.family==='Roboto')) {
@@ -29,7 +29,7 @@ write(app,'_headers',read('web','_headers').replace('strict-origin-when-cross-or
 
 const adminJs=readdirSync(join(control,'assets')).filter(name=>name.endsWith('.js'))
   .map(name=>read(join(control,'assets'),name)).join('\n');
-verify(adminJs.includes('Send code') && adminJs.includes('/waitlist') && !adminJs.includes('Invite account'),'admin');
+verify(adminJs.includes('Send code') && adminJs.includes('/waitlist') && !/Invite account|Beta Ops|Authenticity beta|Owner testing|Auth acceptance|\/production-auth-acceptance/i.test(adminJs),'admin');
 const obsolete=new Map([['signup','/invite'],['sign-in','/login'],['invite','/invite'],
   ['verify-email','/invite'],['resend-verification','/invite'],['check-email','/login']]);
 rmSync(site,{recursive:true,force:true});
@@ -42,6 +42,7 @@ const siteKey=process.env.PUBLIC_TURNSTILE_SITE_KEY;
 verify(/^[a-zA-Z0-9_-]{20,64}$/.test(siteKey) && home.includes('data-turnstile-site-key="'+siteKey+'"')
   && home.includes('data-api-base-url="https://app.lythaus.co"') && home.includes('https://app.lythaus.co/invite')
   && !home.includes('api.lythaus.co') && !/private beta/i.test(home),'waitlist');
+verify(!/\b(?:alpha|beta|guest access)\b/i.test(read(site,'terms/index.html').replace(/<[^>]*>/g,' ')),'terms');
 for (const page of ['forgot-password','reset-password']) {
   const html=read(site,page+'/index.html');
   verify(html.includes('data-api-base-url="https://app.lythaus.co"'),'recovery');

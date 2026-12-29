@@ -16,7 +16,7 @@ class FirstPostLockScreen extends ConsumerWidget {
       'Disclose AI-written text. The limit is 249 characters.',
       'Posts may remain under review until publication checks are complete.',
       'You can appeal a mistaken authorship decision at any level.',
-      'This is an invite-only Alpha.',
+      'New accounts require an invitation code.',
     ];
 
     return Scaffold(

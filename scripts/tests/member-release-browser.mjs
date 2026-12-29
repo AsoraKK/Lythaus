@@ -48,13 +48,22 @@ export async function browserJourney({api,email,deliveries,password,getCode}) {
     await page.locator('[data-waitlist-submit]').click();
     await page.locator('[data-waitlist-success]').waitFor({state:'visible'});
     assert.equal(deliveries.length,before);
-    await page.goto('https://admin.lythaus.co/waitlist');
+    await page.goto('https://admin.lythaus.co/');
+    await page.waitForURL('https://admin.lythaus.co/waitlist');
+    assert.equal(await page.getByText(/beta ops|authenticity beta|auth acceptance/i).count(),0);
     const row=page.getByRole('row').filter({hasText:email});
     await row.getByRole('button',{name:'Send invite'}).click();
     assert.equal(deliveries.length,before);
     await row.getByRole('button',{name:'Cancel'}).click();
+    await page.setViewportSize({width:390,height:844});
     await row.getByRole('button',{name:'Send invite'}).click();
-    await row.getByRole('button',{name:'Send code'}).click();
+    const send= row.getByRole('button',{name:'Send code'});
+    await send.scrollIntoViewIfNeeded();
+    assert.equal(await send.evaluate(node=>{
+      const bounds=node.getBoundingClientRect();
+      return bounds.x>=0 && bounds.right<=innerWidth && document.documentElement.scrollWidth<=innerWidth;
+    }),true,'Confirm the invitation without horizontal scrolling on a phone');
+    await send.click();
     await row.getByText('Invite queued',{exact:true}).waitFor();
     assert.equal(deliveries.length,before+1);
     const token=getCode(deliveries.at(-1));
@@ -64,7 +73,6 @@ export async function browserJourney({api,email,deliveries,password,getCode}) {
       await node.waitFor({timeout:45000});
       await node.evaluate(x=>x.click());
     };
-    await page.setViewportSize({width:390,height:844});
     await page.goto('https://app.lythaus.co/');
     await semantics();
     await page.getByRole('button',{name:'Sign in with email',exact:true}).waitFor();

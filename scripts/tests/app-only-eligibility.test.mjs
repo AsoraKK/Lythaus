@@ -73,8 +73,8 @@ test('Coverage, session safeguards and earlier full-stack changes stay outside t
     // Registration and the API gate must ship together. Neither these trees
     // nor the previous reader is eligible for the historical app-only lane.
     for (const [name, expected] of Object.entries({
-      lib: '56e774be191b4238ee1f5958b0c886c0bda32c58',
-      test: 'ad7c63d586a423940593b4cda58941d6cdb7cb71',
+      lib: '84c428701481d3e3c2a1b99c11b51868c00e60b1',
+      test: 'b1c80b82a35752c1fa49a435b0c8b8b915add8b9',
     })) assert.equal(git('rev-parse', `${candidateTree}:${name}`), expected, name);
     const previous = '92e5bad24c75a1db678ed9cf809fcc196d334081';
     for (const [name, expected] of Object.entries({

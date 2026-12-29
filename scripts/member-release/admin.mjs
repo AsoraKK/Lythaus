@@ -35,7 +35,10 @@ export class OwnerAuthority extends WorkerEntrypoint {
 export default {
   async fetch(request,env) {
     const url = new URL(request.url);
-    if (url.origin !== 'https://admin.lythaus.co' || !url.pathname.startsWith('/api/admin/')) return new Response(null,{status:404});
+    if (url.origin !== 'https://admin.lythaus.co' || !url.pathname.startsWith('/api/admin/') ||
+        /^\/api\/admin\/(?:authenticity\/(?:alpha\/)?cases|production-auth-acceptance)(?:\/|$)/.test(url.pathname)) {
+      return new Response(null,{status:404});
+    }
     const assertion = request.headers.get('cf-access-jwt-assertion');
     if (!assertion) return new Response(null,{status:401});
     const scoped = environment(env,request.signal);

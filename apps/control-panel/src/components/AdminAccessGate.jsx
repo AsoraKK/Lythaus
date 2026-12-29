@@ -54,7 +54,7 @@ function AdminAccessGate({ children }) {
     <main className="main">
       <section className="page">
         <div className="notice error" role="alert">
-          {state === 'closed' && 'The owner testing window is closed. This service is temporarily restricted. You don’t need another sign-in code.'}
+          {state === 'closed' && 'Admin access is temporarily restricted. You don’t need another sign-in code.'}
           {state === 'signin' && 'Your sign-in could not be verified. Sign in through Cloudflare Access and try again.'}
           {state === 'denied' && 'The control panel is unavailable to this session. Check your administrator access.'}
           {state === 'nonmember' && 'This account has no active administrator membership.'}

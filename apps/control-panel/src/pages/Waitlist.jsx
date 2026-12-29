@@ -15,8 +15,13 @@ const WAITLIST_GUIDE = {
     'Email search matches the complete address exactly and checks no more than 1,000 contacts after the selected filters.',
     'Do not copy email addresses into tickets, chat, or operational logs.',
     'Every successful view and mutation is recorded in the administrator audit trail.',
-    'Unsubscribe records a retention-aware purge request; an active hold blocks purge.',
-    'Existing-account checks use the owner-only support lookup and never merge identities.'
+    ...(invitationsOnly ? [
+      'Confirm the selected address to send one code. Nobody else on the list gets an invitation.',
+      'A code is tied to the email address and can only be used once. Reissue an expired code from the same row.'
+    ] : [
+      'Unsubscribe records a retention-aware purge request; an active hold blocks purge.',
+      'Existing-account checks use the owner-only support lookup and never merge identities.'
+    ])
   ],
   footnote: 'Cloudflare Access authentication and administrator membership are enforced by the admin API.'
 };
@@ -97,6 +102,7 @@ function Waitlist() {
   }, [loadingMore, nextCursor]);
 
   useEffect(() => {
+    if (invitationsOnly) return;
     let active = true;
     adminRequest('account-support/access').then((response) => {
       if (active) setSupportAccess(response?.available === true ? 'ready' : 'unavailable');
@@ -155,7 +161,7 @@ function Waitlist() {
           method: 'POST', body: { reasonCode: normalizedReason, confirmation }, headers: { 'Idempotency-Key': pendingAction.requestId ?? idempotencyKey() },
         });
         setItems((current) => current.map((entry) => entry.id === item.id ? { ...entry, inviteDeliveryState: response.deliveryState } : entry));
-        resultMessage = 'Invitation queued. Waitlist status changes only after provider acceptance.';
+        resultMessage = invitationsOnly ? 'Invitation queued. Refresh to check delivery.' : 'Invitation queued. Waitlist status changes only after provider acceptance.';
       } else if (operation === 'hold') {
         const response = await adminRequest(`waitlist/${encodeURIComponent(item.id)}/retention-hold`, { method: 'POST', body: { active: item.nextActive, reasonCode: normalizedReason, confirmation } });
         setItems((current) => current.map((entry) => entry.id === item.id ? { ...entry, retentionHold: response.retentionHold } : entry));
@@ -215,7 +221,7 @@ function Waitlist() {
   };
 
   return (
-    <PageLayout title="Waitlist" subtitle="Choose who receives an invitation code. Joining the waitlist never sends one automatically." guide={WAITLIST_GUIDE} className="waitlist-page" headerActions={<LythButton variant="ghost" type="button" onClick={() => loadWaitlist()} disabled={loading}>{error ? 'Retry' : 'Refresh'}</LythButton>}>
+    <PageLayout title="Waitlist" subtitle="Choose who receives an invitation code. Joining the waitlist never sends one automatically." guide={WAITLIST_GUIDE} className={invitationsOnly ? 'waitlist-page waitlist-invitations' : 'waitlist-page'} headerActions={<LythButton variant="ghost" type="button" onClick={() => loadWaitlist()} disabled={loading}>{error ? 'Retry' : 'Refresh'}</LythButton>}>
       <div className="waitlist-summary-grid" aria-label="Waitlist summary">
         <LythCard variant="panel" className="waitlist-summary-card"><span>Waiting</span><strong>{metric(summary.totalWaiting)}</strong></LythCard>
         <LythCard variant="panel" className="waitlist-summary-card"><span>Joined in the last 7 days</span><strong>{metric(summary.last7Days)}</strong></LythCard>
@@ -223,7 +229,7 @@ function Waitlist() {
       </div>
 
       <LythCard variant="panel">
-        <p className="muted">Email search is exact. Account-link checks are owner-only, read-only, and never merge identities.</p>
+        <p className="muted">{invitationsOnly ? 'Search by full email address or browse the list. Select Send invite and check the address before you send the code.' : 'Email search is exact. Account-link checks are owner-only, read-only, and never merge identities.'}</p>
         <form className="form-row" onSubmit={(event) => { event.preventDefault(); loadWaitlist(); }}>
           <LythInput type="email" aria-label="Search waitlist by exact email" value={filters.q} onChange={(event) => updateFilter({ q: event.target.value })} placeholder="Exact email address" />
           <select aria-label="Filter waitlist status" value={filters.status} onChange={(event) => updateFilter({ status: event.target.value })}><option value="">All statuses</option><option value="waiting">Waiting</option><option value="invited">Invited</option><option value="converted">Converted</option><option value="unsubscribed">Unsubscribed</option></select>
@@ -254,8 +260,9 @@ function Waitlist() {
         {error ? <div className="notice error" role="alert"><strong>{error}</strong><span>Try again. If the problem continues, check the admin API status.</span></div> : null}
         {actionMessage ? <p className="waitlist-action-error" role="status">{actionMessage}</p> : null}
         {!loading && !error && items.length === 0 ? <div className="waitlist-empty"><h2>{hasWaitlistFilters(appliedFilters) ? 'No contacts match these filters' : 'No waitlist signups yet'}</h2><p>{hasWaitlistFilters(appliedFilters) ? 'Try a different exact address or widen the selected filters.' : 'New waitlist requests will appear here.'}</p></div> : null}
-        {!loading && !error && items.length > 0 ? <div className="waitlist-table-wrap"><table ref={listRef} className="waitlist-table" aria-label="Waitlist contacts" aria-busy={loadingMore} tabIndex={-1}><thead><tr><th>Email</th><th>Status</th><th>Source</th><th>Joined</th><th>Existing account</th><th>Actions</th></tr></thead><tbody>{items.map((item) => <tr key={item.id}>
-          <td>{item.email}</td><td><span className={`waitlist-status ${String(item.status).toLowerCase()}`}>{item.status}</span><span className="muted">{item.retentionHold ? 'Retention hold active' : ''}</span></td><td>{item.source}</td><td>{formatDateTime(item.createdAt)}</td><td><AccountLinkStatus item={item} value={linkedAccounts[item.id]} access={supportAccess} busy={linkLookupBusyId === item.id} onCheck={checkAccountLink} /></td>
+        {!loading && !error && items.length > 0 ? <div className="waitlist-table-wrap"><table ref={listRef} className="waitlist-table" aria-label="Waitlist contacts" aria-busy={loadingMore} tabIndex={-1}><thead><tr><th>Email</th><th>Status</th><th>Source</th><th>Joined</th>{!invitationsOnly && <th>Existing account</th>}<th>Actions</th></tr></thead><tbody>{items.map((item) => <tr key={item.id}>
+          <td>{item.email}</td><td><span className={`waitlist-status ${String(item.status).toLowerCase()}`}>{item.status}</span><span className="muted">{item.retentionHold ? 'Retention hold active' : ''}</span></td><td data-label="Source">{item.source}</td><td data-label="Joined">{formatDateTime(item.createdAt)}</td>
+          {!invitationsOnly && <td><AccountLinkStatus item={item} value={linkedAccounts[item.id]} access={supportAccess} busy={linkLookupBusyId === item.id} onCheck={checkAccountLink} /></td>}
           <td><div className="waitlist-actions">
             {manualStatusEnabled && <select
               aria-label={`Update waitlist status for ${item.email}`}

@@ -21,8 +21,6 @@ import 'package:lythaus/ui/screens/profile/optional_profile_screen.dart';
 import 'package:lythaus/ui/screens/profile/settings_screen.dart';
 import 'package:lythaus/ui/screens/profile/account_security_screen.dart';
 import 'package:lythaus/ui/components/reading_pane.dart';
-import 'package:lythaus/features/authenticity/beta_screen.dart';
-import 'package:lythaus/features/authenticity/alpha_screen.dart';
 import 'package:lythaus/features/support/support_feedback_config.dart';
 import 'package:lythaus/features/support/presentation/support_feedback_screen.dart';
 import '../../helpers/feed_session.dart';
@@ -115,11 +113,9 @@ void main() {
       }
       expect(destination('/moderation'), isA<ModerationConsoleScreen>());
       expect(destination('/moderation/appeal'), isA<AppealHistoryScreen>());
-      expect(
-        destination('/authenticity'),
-        isA<AuthenticityPrivateAlphaScreen>(),
-      );
-      expect(destination('/authenticity-beta'), isA<AuthenticityBetaScreen>());
+      for (final path in ['/authenticity', '/authenticity-beta']) {
+        expect(config.findMatch(Uri.parse(path)).error, isNotNull);
+      }
       expect(destination('/trending'), isA<TrendingFeedScreen>());
       expect(destination('/notifications'), isA<NotificationsScreen>());
       String? invite(String path) =>

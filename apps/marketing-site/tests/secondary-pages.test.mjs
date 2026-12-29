@@ -48,7 +48,18 @@ for (const [file, expected] of Object.entries(baseline)) {
     const content = expected.kind === 'scripts'
       ? [...source.matchAll(/<script\b[^>]*>[\s\S]*?<\/script>/g)].map((match) => match[0]).join('\n')
       : source.match(/<section\b[\s\S]*?<\/section>/)[0].replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-    assert.equal(createHash('sha256').update(content).digest('hex'), expected.sha256);
+    // The two retired launch references are the only changes to the terms.
+    // Keep the original digest for every other word of the legal baseline.
+    let original = content;
+    if (file === 'terms/index.astro') {
+      const account = 'Creating an account requires an invitation code sent to your email address.';
+      const appeal = 'You can appeal a moderation decision. See section 4 for how appeals are reviewed.';
+      assert.ok(content.includes(account) && content.includes(appeal));
+      assert.doesNotMatch(content, /\b(?:alpha|beta|guest access)\b/i);
+      original = content.replace(account, 'Guest access may be available for limited read-only usage.')
+        .replace(appeal, 'Moderation decisions can be appealed and are reviewed by authorised staff during the alpha.');
+    }
+    assert.equal(createHash('sha256').update(original).digest('hex'), expected.sha256);
   });
 }
 
