@@ -318,6 +318,14 @@ class PostRepositoryImpl implements PostRepository {
       );
     }
 
+    if (statusCode == 422 && (code?.startsWith('publication_') ?? false)) {
+      return CreatePostError(
+        message: contentMutationFailure(e).message,
+        code: code,
+        originalError: e,
+      );
+    }
+
     if (statusCode == 400) {
       return CreatePostError(
         message: message,

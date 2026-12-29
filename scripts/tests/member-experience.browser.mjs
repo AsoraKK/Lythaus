@@ -62,7 +62,7 @@ try {
       const policy = page.getByRole('alertdialog');
       for (const rule of ['AI-generated or AI-edited media are not permitted.',
         'Disclose AI-written text. The limit is 249 characters.', 'Ordinary text may contain up to 5,000 characters.',
-        'Posting remains unavailable while publication checks are being validated.']) {
+        'When you submit, OpenAI checks the text for safety.']) {
         await policy.getByText(rule, { exact: false }).or(policy.getByLabel(rule, { exact: false })).first().waitFor();
       }
       await screenshot(page, result, 'member-posting-policy');

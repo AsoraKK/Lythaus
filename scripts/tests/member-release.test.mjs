@@ -3,9 +3,13 @@ import assert from 'node:assert/strict';
 import {randomUUID,createHash} from 'node:crypto';
 import {readFileSync,existsSync} from 'node:fs';
 import {authorize} from '../member-release/control.mjs';
+import {releaseProbe} from '../member-release/release.mjs';
+import {publicationProbe} from '../member-release/publication-probe.mjs';
+import {TEXT_PUBLICATION_POLICY} from '../../packages/authenticity/src/text-publication.ts';
 import {accessUpdate,jobsConsumer,smoke, setQueue, setCron} from '../member-release/edge.mjs';
 import {bundle,pageState,parents,stagedPin,verifyWorkers} from '../member-release/placement.mjs';
 import {pins} from '../ci/new-core-candidates.mjs';
+import {verifyVersionCredentials} from '../ci/verify-scoped-worker-secret-bindings.mjs';
 import {SCHEMA_SHA} from '../ci/lythaus-new-core-secret-preflight.mjs';
 
 const sha='c'.repeat(40);
@@ -51,9 +55,69 @@ test('only the current reviewed owner dispatch with successful main checks can p
   const job=readFileSync(workflow,'utf8').split('\n  members:\n')[1];
   assert.match(job,/environment: production/);
   assert.match(job,/release\.mjs inspect[\s\S]+release\.mjs primary[\s\S]+release\.mjs publish/);
+  assert.equal((job.match(/secrets\.OPENAI_API_KEY/g)??[]).length,1);
+  for (const step of job.split(/\n      - /).filter(s=>s.includes('OPENAI_API_KEY'))) {
+    assert.match(step,/run: node --experimental-strip-types scripts\/member-release\/release\.mjs publish\s*$/);
+    assert.doesNotMatch(step,/artifacts?|bundle|npm |env: inherit/);
+  }
   assert.doesNotMatch(job,/secrets: inherit|: write|ACCESS_SUBJECT_HMAC_KEY|CODEX_TEST/);
   assert.equal(existsSync('.github/workflows/private-reader-beta.yml'),false);
   assert.equal(existsSync('lib/private_beta.dart'),false);
+});
+
+test('only the checked Jobs version accepts the moderation secret',()=>{
+  const names=['DATABASE_READINESS_TOKEN','TRANSACTIONAL_EMAIL_ENCRYPTION_KEY_V1','OPENAI_API_KEY'];
+  const bindings=names.map(name=>({name,type:'secret_text'}));
+  const strict={exactSecrets:true,ownerApplication:true,postSafety:true};
+  const jobs='lythaus-jobs-development';
+  verifyVersionCredentials(jobs,bindings,strict);
+  for(const name of ['lythaus-public-api-development','lythaus-admin-api-development',
+    'lythaus-auth-acceptance-coordinator-development']) {
+    assert.throws(()=>verifyVersionCredentials(name,bindings,strict),/invalid_worker_credential_target/);
+    assert.throws(()=>verifyVersionCredentials(name,[bindings[2]],{...strict,postSafety:false}),/invalid_worker_credential_scope/);
+  }
+  for(const mutation of [{exactSecrets:false},{ownerApplication:false},{postSafety:false}])
+    assert.throws(()=>verifyVersionCredentials(jobs,bindings,{...strict,...mutation}),/invalid_worker_credential/);
+  for(const invalid of [bindings.slice(0,2),[...bindings,bindings[2]],
+    [...bindings.slice(0,2),{...bindings[2],type:'plain_text'}],[...bindings,{name:'extra',type:'secret_text'}]])
+    assert.throws(()=>verifyVersionCredentials(jobs,invalid,strict),/worker_credential/);
+});
+
+test('release checks can only send the two fixed samples from the active code revision',async()=>{
+  const {binding,confirm}=releaseProbe();
+  const checks=[];
+  const settings={WORKER_VERSION:{tag:sha},RELEASE_TEXT_CHECK:binding,
+    JOBS_COMPATIBILITY:{checkPublicText:async({body,...input})=>{
+      checks.push(body);
+      return {...input,policy:TEXT_PUBLICATION_POLICY,bodyHash:createHash('sha256').update(body).digest('hex'),
+        verdict:checks.length===1?'clear':'flag'};
+    }}};
+  const call=(url,options)=>publicationProbe(new Request(url,options),settings);
+  const target='https://app.lythaus.co/api/health';
+  for(const headers of [{},{authorization:'Bearer '+'0'.repeat(64)}]) {
+    assert.equal((await call(target,{method:'POST',headers})).status,404);
+  }
+  const expired=releaseProbe(Date.now()-1800001);
+  await assert.rejects(expired.confirm(sha,(url,options)=>
+    publicationProbe(new Request(url,options),{...settings,RELEASE_TEXT_CHECK:expired.binding})),/live_text_checks/);
+  await confirm(sha,async(url,options)=>{
+    assert.equal(url,target);
+    assert.equal(options.redirect,'manual');
+    assert.equal(binding.includes(options.headers.authorization.slice(7)),false);
+    for(const patch of [{method:'GET'},{body:'external text'},{headers:{...options.headers,origin:'https://other.invalid'}}]) {
+      assert.equal((await call(url,{...options,...patch})).status,404);
+    }
+    assert.equal((await call(url+'?query=x',options)).status,404);
+    assert.equal(checks.length,0);
+    return call(url,options);
+  });
+  assert.equal(checks.length,2);
+  assert.ok(checks.every(t=>t.length>=250));
+  for(const reply of [new Response(null,{status:204}),
+    new Response(null,{status:204,headers:{'x-lythaus-source-sha':'0'.repeat(40),'x-lythaus-text-check':'passed'}}),
+    new Response(null,{status:503,headers:{'x-lythaus-text-check':'sample-1-inconclusive'}})]) {
+    await assert.rejects(confirm(sha,async()=>reply),/live_text_checks|text_probe_sample/);
+  }
 });
 
 test('only the main app Access path can change and its original policies can be restored',()=>{

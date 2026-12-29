@@ -6,6 +6,9 @@ import {exportJWK,exportPKCS8,generateKeyPair,SignJWT} from 'jose';
 import * as db from '@lythaus/db';
 import * as observability from '@lythaus/observability';
 import {uuidv7,hmacLookup} from '@lythaus/security';
+import {textSafetyFixture} from '../../../scripts/tests/member-text-safety.mjs';
+import {checkPublicText} from '../../../packages/authenticity/src/text-publication.ts';
+import {createOpenAIModerationProvider} from '../../../packages/authenticity/src/openai-moderation.ts';
 import {waitlistReads,waitlistUpdates,auditAppends,verifyAdminWaitlist} from '../../../scripts/ci/new-core-release-catalog.mjs';
 
 // Run this suite with its own database and mailbox via scripts/member-release/test.sh.
@@ -69,7 +72,15 @@ const admin={...base,EXPECTED_HOSTNAMES:'admin.lythaus.co',CORS_ALLOWED_ORIGINS:
   ACCESS_SUBJECT_HMAC_KEY:random(),ACCESS_TEAM_DOMAIN:domain,ACCESS_JWKS_URL:'https://'+domain+'/cdn-cgi/access/certs',ACCESS_AUDIENCES:audience,
   invitationCodes:{states:ids=>invitationStates(app,ids),issue:input=>issueInvitation(app,input)}};
 const invitationCodes={transition:(...args)=>invitationTransition(admin,...args)};
+const moderationKey=random(),screened=[];
+const safety=createOpenAIModerationProvider({apiKey:moderationKey,flaggedResult:'BLOCK',
+  fetchImpl:(url,init)=>textSafetyFixture(new Request(url,init),moderationKey,screened)});
 const app={...base,EXPECTED_HOSTNAMES:'app.lythaus.co',CORS_ALLOWED_ORIGINS:appUrl+','+siteUrl,
+  checkPublicText:input=>checkPublicText(input,safety,async body=>{
+    assert.equal(body,'Flagged browser fixture.'.padEnd(250,'.'));
+    assert.equal(screened.at(-1),body);
+    return 'flag';
+  }),
   DB_APP_FRESH:{role:'lythaus_runtime'},AUTH_PASSWORD_PEPPER_V1:random(),PII_HMAC_KEY_V1:random(),
   JWT_KEY_ID:keyId,JWT_PRIVATE_KEY:await exportPKCS8(privateKey),
   JWT_PUBLIC_JWKS:JSON.stringify({keys:[{...await exportJWK(publicKey),kid:keyId,use:'sig',alg:'ES256'}]}),
@@ -228,6 +239,8 @@ async function renderedSignup(entry) {
     return result;
   };
   await browserJourney({api,email:address,deliveries,password,getCode,entry});
+  if(entry==='link') assert.deepEqual(screened,['unsafe browser fixture','A neighbourhood garden opens on Saturday.',
+    'Flagged browser fixture.'.padEnd(250,'.')]);
 }
 
 if (process.env.MEMBER_WEB === 'true') {

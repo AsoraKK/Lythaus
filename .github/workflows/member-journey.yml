@@ -7,6 +7,8 @@ on:
       - '.github/workflows/member-journey.yml'
       - 'scripts/member-release/**'
       - 'scripts/tests/member-release*'
+      - 'scripts/tests/member-text-safety.mjs'
+      - 'packages/authenticity/**'
       - 'apps/lythaus-public-api/**'
       - 'apps/lythaus-admin-api/**'
       - 'apps/lythaus-jobs/**'
@@ -46,7 +48,7 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund --prefix apps/marketing-site
           bash scripts/member-release/build.sh workers
           node --experimental-strip-types scripts/member-release/release.mjs bundle
-          node --experimental-strip-types --test scripts/tests/member-release.test.mjs
+          node --experimental-strip-types --test scripts/tests/member-release.test.mjs packages/authenticity/tests/text-publication.test.mjs
           bash scripts/member-release/build.sh app
           bash scripts/member-release/build.sh sites
       - name: Verify owner selection, captured email and sign-in in Chromium

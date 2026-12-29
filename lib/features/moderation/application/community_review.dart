@@ -9,6 +9,9 @@ const communityReviewEnabled = bool.fromEnvironment(
   'COMMUNITY_APPEALS_ENABLED',
 );
 
+const memberAppealsEnabled =
+    communityReviewEnabled || bool.fromEnvironment('TEXT_PUBLISHING');
+
 enum ReviewChoice {
   retain('Rule applied correctly', 'rule_applies'),
   allow('Rule applied incorrectly', 'rule_misapplied'),

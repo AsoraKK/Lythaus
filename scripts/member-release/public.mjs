@@ -2,6 +2,7 @@ import application from '../../apps/lythaus-public-api/src/index.ts';
 import { invitationStates, issueInvitation } from '../../apps/lythaus-public-api/src/invitation-codes.ts';
 import { primaryDatabase } from '../../packages/db/src/restricted-session.ts';
 import { OwnerReports as ExistingReports } from '../owner-check/public.mjs';
+import { publicationProbe } from './publication-probe.mjs';
 
 function environment(env, signal) {
   return {
@@ -10,9 +11,12 @@ function environment(env, signal) {
     EXPECTED_HOSTNAMES: 'app.lythaus.co', ENVIRONMENT: 'production',
     CORS_ALLOWED_ORIGINS: 'https://app.lythaus.co,https://lythaus.co,https://www.lythaus.co',
     WAITLIST_INVITES_REQUIRED: 'true', TURNSTILE_REQUIRED: 'true',
+    // No inherited upload flag may turn the text exception into a media path.
+    MEDIA_UPLOADS_ENABLED: 'false',
     TURNSTILE_EXPECTED_HOSTNAMES: 'lythaus.co,www.lythaus.co,app.lythaus.co',
     EMAIL_PROVIDER_MODE: 'cloudflare', TRANSACTIONAL_EMAIL_DISPATCH_ENABLED: 'true',
     invitationCodes: {transition:(...args)=>env.OWNER_AUTHORITY.invitation(...args)},
+    checkPublicText: input=>env.JOBS_COMPATIBILITY.checkPublicText(input),
   };
 }
 
@@ -43,6 +47,7 @@ export default {
         /^\/api\/authenticity\/(?:alpha\/)?cases(?:\/|$)/.test(url.pathname)) {
       return new Response(null,{status:404});
     }
+    if(request.method==='POST' && url.pathname==='/api/health') return publicationProbe(request,env);
     const scoped = environment(env,request.signal);
     const response = await application.fetch(request,scoped);
     const headers = new Headers(response.headers);

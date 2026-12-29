@@ -43,9 +43,10 @@ export async function verifyVersion(api,i,pin) {
     api('module_'+i,versionPath(i,pin.id)),
     api('immutable_'+i,account+'/workers/scripts/'+p.name+'/versions/'+pin.id),
   ]);
-  verifyModule(i,version,pin,pin.sha,pin.member?label(pin.run):'New-Core restricted '+pin.run,true);
-  bindingsFor(logical[i],{id:version.id,resources:{bindings:version.bindings}},pin.id);
-  bindingsFor(logical[i],immutable,pin.id);
+  const postSafety=i===2 && pin.member===true;
+  verifyModule(i,version,pin,pin.sha,pin.member?label(pin.run):'New-Core restricted '+pin.run,true,postSafety);
+  bindingsFor(logical[i],{id:version.id,resources:{bindings:version.bindings}},pin.id,postSafety);
+  bindingsFor(logical[i],immutable,pin.id,postSafety);
   return version;
 }
 
@@ -81,15 +82,17 @@ export function bundle(i) {
   const js=readFileSync('node_modules/.member-release/'+names[i]+'/'+names[i]+'.js','utf8').replace(/^\/\/# sourceMappingURL=.*$/gm,'');
   assertClean(js);
   const required=[
-    ['invitation_required','verification_token_invalid','/api/waitlist','/api/posts','/api/feed/discover','/api/auth/email/verify','waitlist-v1'],
+    ['invitation_required','verification_token_invalid','/api/waitlist','/api/posts','/api/feed/discover','/api/auth/email/verify','waitlist-v1',
+      'checkPublicText','lythaus-text-publication-v1','RELEASE_TEXT_CHECK'],
     ['OWNER_REPORTS','/api/admin/waitlist','SEND WAITLIST INVITE','admin_role_required','identity.first_admin_bootstrapped'],
-    ['OWNER_AUTHORITY','/invite','waitlist-v1','provider_accepted','processMessage'],
+    ['OWNER_AUTHORITY','/invite','waitlist-v1','provider_accepted','processMessage','checkPublicText',
+      'lythaus-text-traces-v1','https://api.openai.com/v1/moderations'],
   ][i];
   check(required.every(value=>js.includes(value)) && js.includes('xwkb9quljkzd') && !js.includes('/api/beta/session'),'module_contract_'+i);
   return Buffer.from(js).toString('base64');
 }
 
-export function candidate(i,v,env) {
+export function candidate(i,v,env,probeBinding) {
   const p=pins[i],pin=parents[i];
   check(i<3 && pin.id===v.id && same(v.urls,[]) && stagedSettings(v)===pin.settings && sha(env.GITHUB_SHA),'parent_'+i);
   const config=JSON.parse(readFileSync('apps/'+(i===2?'lythaus-jobs':'lythaus-'+names[i]+'-api')+'/wrangler.jsonc','utf8'));
@@ -105,23 +108,39 @@ export function candidate(i,v,env) {
   for (const b of config.kv_namespaces??[]) ensure({name:b.binding,type:'kv_namespace',namespace_id:b.id});
   for (const b of config.queues?.producers??[]) ensure({name:b.binding,type:'queue',queue_name:b.queue});
   for (const b of config.workflows??[]) ensure({name:b.binding,type:'workflow',workflow_name:b.name,class_name:b.class_name});
-  // Only existing resources. Never copy template database IDs or provision
-  // services, model credentials, alternate URLs, email senders or secrets.
+  // Only Jobs receives the existing GitHub moderation credential. Keep the
+  // value out of the expected bindings, hashes, readbacks and reports.
+  if(i===0) {
+    check(typeof probeBinding==='string' && /^[a-f0-9]{64}\.\d{13}(\.[a-f0-9-]{36}){2}$/.test(probeBinding),'release_probe');
+    ensure({name:'RELEASE_TEXT_CHECK',type:'plain_text',text:probeBinding});
+  }
+  if(i===2) {
+    check(typeof env.OPENAI_API_KEY==='string' && /^\S{20,512}$/.test(env.OPENAI_API_KEY),'moderation_credential');
+    ensure({type:'secret_text',name:'OPENAI_API_KEY'});
+    check(config.ai.binding==='AI' && config.vars.AUTHENTICITY_AI_ENABLED==='true' && config.vars.AI_GATEWAY_ID==='lythaus-ai'
+      && config.vars.AUTHENTICITY_TEXT_MODEL==='@cf/openai/gpt-oss-20b'
+      && config.vars.COST_BUDGET_ENABLED==='true' && config.vars.COST_BUDGET_LIMIT_USD==='10','text_screen_controls');
+    ensure({name:'AI',type:'ai',project:'<catalog>'});
+  }
   const vars = i===0 ? {WAITLIST_INVITES_REQUIRED:'true',TURNSTILE_REQUIRED:'true',
     TURNSTILE_EXPECTED_HOSTNAMES:'lythaus.co,www.lythaus.co,app.lythaus.co',
     CORS_ALLOWED_ORIGINS:'https://app.lythaus.co,https://lythaus.co,https://www.lythaus.co',
     EXPECTED_HOSTNAMES:'app.lythaus.co',TRANSACTIONAL_EMAIL_DISPATCH_ENABLED:'true',EMAIL_PROVIDER_MODE:'cloudflare'}
     : i===1 ? {EXPECTED_HOSTNAMES:'admin.lythaus.co',CORS_ALLOWED_ORIGINS:'https://admin.lythaus.co'}
     : {TRANSACTIONAL_EMAIL_DISPATCH_ENABLED:'true',EMAIL_PROVIDER_MODE:'cloudflare',EMAIL_INVITE_BASE_URL:'https://app.lythaus.co/invite'};
+  if(i===2) for(const name of ['AUTHENTICITY_AI_ENABLED','AI_GATEWAY_ID','AUTHENTICITY_TEXT_MODEL',
+      'COST_BUDGET_ENABLED','COST_BUDGET_LIMIT_USD','COST_BUDGET_WARNING_USD','COST_BUDGET_OPTIONAL_ANALYSIS_USD',
+      'COST_BUDGET_ESSENTIAL_ONLY_USD','COST_BUDGET_DEEP_SCAN_STOP_USD']) vars[name]=config.vars[name];
   for(const [name,text] of Object.entries(vars)) {
     const old=expected.find(b=>b.name===name);
     if(old) {check(old.type==='plain_text','variable_type_'+i);old.text=text;}
     else expected.push({name,type:'plain_text',text});
   }
-  bindingsFor(logical[i],{id:v.id,resources:{bindings:expected}},v.id);
+  bindingsFor(logical[i],{id:v.id,resources:{bindings:expected}},v.id,i===2);
   const bindings=expected.map(b=>{
     if(b.type!=='secret_text') return b;
     check(same(b,{type:'secret_text',name:b.name}),'secret_shape');
+    if(i===2 && b.name==='OPENAI_API_KEY') return {...b,text:env.OPENAI_API_KEY};
     return {name:b.name,type:'inherit',version_id:v.id};
   });
   const {main_module,compatibility_date,compatibility_flags}=v;

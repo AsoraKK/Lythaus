@@ -40,12 +40,12 @@ export async function deployment(api,p,expected,previous) {
   return current.id;
 }
 
-export function bindingsFor(logical,record,id) {
+export function bindingsFor(logical,record,id,postSafety=false) {
   const list=record.resources?.bindings;
   requireProof(Object.hasOwn(workers,logical) && record.id===id && Array.isArray(list)
     && new Set(list.map(b=>b.name)).size===list.length,'script_version');
   assertClean(JSON.stringify(list));
-  verifyVersionCredentials(logical,list,{exactSecrets:true,ownerApplication:true});
+  verifyVersionCredentials(logical,list,{exactSecrets:true,ownerApplication:true,postSafety});
   const actual=list.filter(b=>b.type==='hyperdrive').map(b=>[b.name,b.id]).sort();
   requireProof(same(actual,Object.entries(workers[logical]).sort()) && list.every(b=>typeof b.name==='string'
     && !/DATABASE_URL|POSTGRES_URL|PGHOST/i.test(b.name)

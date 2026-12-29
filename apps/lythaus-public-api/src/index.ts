@@ -51,6 +51,9 @@ import { createWaitlistRouteHandler } from './waitlist-handler.ts';
 import { parseWaitlistRequest, requireWaitlistSecrets, verifyWaitlistTurnstile } from './waitlist-runtime-policy.ts';
 import { communityConfiguration, communityReviewQueue, readCommunityAppeal } from '../../../packages/db/src/community-appeal-access.ts';
 import { memberCases } from './member-cases.ts';
+import { revisePublishedText } from './published-edits.ts';
+import { ownTextFlags, requireHistoricalAppeal, submitTextAppeal, TEXT_APPEAL_INTAKE } from './text-appeals.ts';
+import { blockedAuthorship, checkPublication, lockPublishingAuthor, recordPublication, requireTextFields, type TextCheckService } from './text-publication.ts';
 import { castCommunityBallot, submitCommunityAppeal, withdrawCommunityAppeal, type CommunityBallotInput } from '../../../packages/db/src/community-appeal-mutations.ts';
 import { MONTHLY_REPUTATION_POLICY_VERSION } from '../../../packages/contracts/src/monthly-reputation-policy.ts';
 import { recordMonthlyEmailControl } from '../../../packages/db/src/monthly-maintenance.ts';
@@ -63,6 +66,7 @@ import { handleJobsReputationSessionBridge } from './jobs-reputation-session-bri
 import { JOBS_SESSION_PATH } from '../../../packages/contracts/src/jobs-reputation-session.ts';
 
 interface Env extends EnvBindings {
+  checkPublicText?: TextCheckService;
   invitationCodes?: InvitationAuthority;
   WORKER_VERSION: NonNullable<EnvBindings['WORKER_VERSION']>;
   DB_APP_FRESH: HyperdriveBinding;
@@ -252,6 +256,7 @@ async function enforceDailyAction(
   env: Env,
   userId: string,
   action: 'post' | 'comment' | 'reaction' | 'appeal' | 'flag' | 'media',
+  client?: DatabaseClient,
 ): Promise<void> {
   const limits = {
     post: PLATFORM_SAFETY_LIMITS.dailyPosts,
@@ -263,13 +268,15 @@ async function enforceDailyAction(
   } as const;
   const scope = `daily-action:${action}`;
   const subjectHash = await sha256Hex(`${scope}:${userId}`);
-  const result = await query(env.DB_APP_FRESH,
+  const statement =
     `INSERT INTO system.rate_limit_windows (scope, subject_hash, window_started_at, request_count, expires_at)
      VALUES ($1, $2, date_trunc('day', now()), 1, date_trunc('day', now()) + interval '2 days')
      ON CONFLICT (scope, subject_hash, window_started_at)
      DO UPDATE SET request_count = system.rate_limit_windows.request_count + 1
      WHERE system.rate_limit_windows.request_count < $3
-     RETURNING request_count`, [scope, subjectHash, limits[action]]);
+     RETURNING request_count`;
+  const parameters = [scope, subjectHash, limits[action]];
+  const result = client ? await client.query(statement, parameters) : await query(env.DB_APP_FRESH, statement, parameters);
   if (result.rowCount !== 1) throw new Error(`${action}_daily_limit_reached`);
 }
 
@@ -1363,12 +1370,24 @@ async function createPost(request: Request, env: Env, user: Principal, company?:
   const eventId = uuidv7();
   const createdAt = new Date().toISOString();
   const bodyHash = await sha256Hex(declaration.body);
+  const checked = await checkPublication(env.checkPublicText, declaration, eventId, bodyHash);
+  if (checked && 'refusal' in checked) return privateResponse(request, env, checked.refusal, { status: 422 });
+  const moderationState = checked?.state ?? publication.moderationState;
+  const published = moderationState === 'allowed';
   await transaction(env.DB_APP_FRESH, async (client) => {
+    if (checked) await lockPublishingAuthor(client, user);
     await client.query(
       `INSERT INTO content.posts (id, author_id, body, declared_creation_mode, geo_scope, place_id, moderation_state, created_at, updated_at, moderation_source_event_id)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9)`,
-      [postId, user.userId, declaration.body, declaration.declaredCreationMode, publication.geoScope, publication.placeId ?? null, publication.moderationState, createdAt, eventId]
+      [postId, user.userId, declaration.body, declaration.declaredCreationMode, checked && publication.geoScope === 'none' ? 'global' : publication.geoScope,
+        publication.placeId ?? null, moderationState, createdAt, eventId]
     );
+    if (checked) {
+      await client.query(`UPDATE content.posts
+        SET published_at = CASE WHEN moderation_state='allowed' THEN now() END,
+            visibility = CASE WHEN moderation_state='allowed' THEN 'public' ELSE 'private' END WHERE id=$1`, [postId]);
+      await recordPublication(client, 'post', postId, eventId, declaration, checked);
+    }
     if (company) {
       const current = await companyStatus(client,user.userId,env.MONTHLY_REPUTATION_SNAPSHOT_RULES);
       if (!current.canPromote || current.account.name!==company) throw new Error('account_unavailable');
@@ -1387,18 +1406,21 @@ async function createPost(request: Request, env: Env, user: Principal, company?:
     await client.query(
       `INSERT INTO system.outbox_events (id, event_type, aggregate_type, aggregate_id, actor_id, payload)
        VALUES ($1, 'content.post.created', 'post', $2, $3, $4::jsonb)`,
-      [eventId, postId, user.userId, JSON.stringify({ postId, sourceEventId: eventId, declaredCreationMode: declaration.declaredCreationMode, bodyHash })]
+      [eventId, postId, user.userId, JSON.stringify({ postId, sourceEventId: eventId, declaredCreationMode: declaration.declaredCreationMode,
+        bodyHash, publication: checked?.proof, ...(company && checked ? { promotion: true } : {}) })]
     );
     await writeActivity(client, request, user, eventId, {
-      eventType: 'content.post_submitted',
+      eventType: published ? 'content.post_published' : 'content.post_submitted',
       category: 'content',
-      title: 'You submitted a post',
-      explanation: 'Your post was submitted for the required publication checks.',
-      result: 'pending',
+      title: published ? 'Your post was published' : 'You submitted a post',
+      explanation: published ? 'Your post passed the publication checks.' : checked
+        ? 'Your post was held after an authorship flag. You can appeal.' : 'Your post was submitted for the required publication checks.',
+      result: published ? 'succeeded' : checked ? 'withheld' : 'pending',
+      appealable: checked?.state === 'blocked',
       objectType: 'post',
       objectId: postId,
       reputationEffect: declaration.declaredCreationMode === 'human' ? 'withheld' : 'none',
-      metadata: { contentType: 'post', creationMode: declaration.declaredCreationMode, visibility: company ? 'followers' : 'public', moderationState: publication.moderationState },
+      metadata: { contentType: 'post', creationMode: declaration.declaredCreationMode, visibility: company ? 'followers' : checked?.state === 'blocked' ? 'private' : 'public', moderationState },
     });
     await writeActivity(client, request, user, eventId, {
       eventType: 'content.declaration_selected',
@@ -1413,19 +1435,21 @@ async function createPost(request: Request, env: Env, user: Principal, company?:
       metadata: { contentType: 'post', creationMode: declaration.declaredCreationMode },
     });
   });
+  if (checked?.state === 'blocked') return privateResponse(request, env, blockedAuthorship(checked.proof.caseId), { status: 422 });
   return privateResponse(request, env, {
     id: postId,
     authorId: user.userId,
+    ...(published ? { moderationState, published: true } : {}),
     content: declaration.body,
     contentType: 'text',
     visibility: company ? 'followers' : 'public',
     isNews: false,
     authorship: {
-      authorshipLabel: 'Under review',
+      authorshipLabel: published ? declaration.publicLabel : 'Under review',
       declaredAuthorship: declaration.declaredAuthorship,
       classificationSource: 'user_disclosure',
       classificationState: 'unavailable',
-      reviewState: 'pending',
+      reviewState: published ? 'none' : 'pending',
       appealState: 'none',
       labelVersion: 'lythaus-authenticity-v1',
     },
@@ -2158,6 +2182,7 @@ async function setBookmark(request: Request, env: Env, user: Principal, postId: 
 async function createComment(request: Request, env: Env, user: Principal, postId: string): Promise<Response> {
   await enforceDailyAction(env, user.userId, 'comment');
   const input = await readJson<{ body?: string; parentId?: string; declaredCreationMode?: unknown }>(request, 32 * 1024);
+  if (env.checkPublicText) requireTextFields(input, 'parentId');
   const declaration = enforceContentDeclaration({
     body: input.body,
     declaredCreationMode: input.declaredCreationMode,
@@ -2167,21 +2192,30 @@ async function createComment(request: Request, env: Env, user: Principal, postId
   const commentId = uuidv7();
   const sourceEventId = uuidv7();
   const bodyHash = await sha256Hex(declaration.body);
+  const checked = await checkPublication(env.checkPublicText, declaration, sourceEventId, bodyHash);
+  if (checked && 'refusal' in checked) return privateResponse(request, env, checked.refusal, { status: 422 });
+  const moderationState = checked?.state ?? comment.moderationState;
   let depth = 0;
   await transaction(env.DB_APP_FRESH, async (client) => {
+    if (checked) await lockPublishingAuthor(client, user);
     await visiblePostForInteraction(client, env, postId, user.userId);
     if (comment.isReply) {
       const parent = await client.query<{ depth: number }>(commentReplyTargetQuery, [comment.parentId, postId, user.userId]);
       depth = nestedReplyDepth(parent.rows[0]);
     }
-    await client.query(`INSERT INTO content.comments (id, post_id, author_id, parent_id, body, depth, declared_creation_mode, moderation_source_event_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, [commentId, postId, user.userId, comment.parentId, declaration.body, depth, declaration.declaredCreationMode, sourceEventId]);
-    await client.query(`INSERT INTO system.outbox_events (id, event_type, aggregate_type, aggregate_id, actor_id, payload) VALUES ($1, 'content.comment.created', 'comment', $2, $3, $4::jsonb)`, [sourceEventId, commentId, user.userId, JSON.stringify({ postId, commentId, parentId: comment.parentId, sourceEventId, declaredCreationMode: declaration.declaredCreationMode, bodyHash })]);
+    await client.query(`INSERT INTO content.comments (id, post_id, author_id, parent_id, body, depth, declared_creation_mode, moderation_source_event_id, moderation_state)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, [commentId, postId, user.userId, comment.parentId, declaration.body, depth, declaration.declaredCreationMode, sourceEventId, moderationState]);
+    if (checked) await recordPublication(client, 'comment', commentId, sourceEventId, declaration, checked);
+    await client.query(`INSERT INTO system.outbox_events (id, event_type, aggregate_type, aggregate_id, actor_id, payload) VALUES ($1, 'content.comment.created', 'comment', $2, $3, $4::jsonb)`, [sourceEventId, commentId, user.userId, JSON.stringify({ postId, commentId, parentId: comment.parentId, sourceEventId, declaredCreationMode: declaration.declaredCreationMode, bodyHash, publication: checked?.proof })]);
     await writeActivity(client, request, user, sourceEventId, {
       eventType: comment.activityEvent, category: 'content',
       title: comment.isReply ? 'You submitted a reply' : 'You submitted a comment',
-      explanation: 'Your contribution was accepted for moderation and publication processing.', result: 'pending',
+      explanation: checked?.state === 'allowed' ? 'Your contribution passed the checks and was published.' : checked
+        ? 'Your contribution was kept private after an authorship flag.' : 'Your contribution was accepted for moderation and publication processing.',
+      result: checked?.state === 'allowed' ? 'succeeded' : checked ? 'withheld' : 'pending',
+      appealable: checked?.state === 'blocked',
       objectType: 'comment', objectId: commentId, reputationEffect: declaration.declaredCreationMode === 'human' ? 'withheld' : 'none',
-      metadata: { contentType: comment.contentType, creationMode: declaration.declaredCreationMode, moderationState: comment.moderationState },
+      metadata: { contentType: comment.contentType, creationMode: declaration.declaredCreationMode, moderationState },
     });
     await writeActivity(client, request, user, sourceEventId, {
       eventType: 'content.declaration_selected', category: 'content',
@@ -2194,11 +2228,39 @@ async function createComment(request: Request, env: Env, user: Principal, postId
       metadata: { contentType: comment.contentType, creationMode: declaration.declaredCreationMode },
     });
   });
-  return privateResponse(request, env, { id: commentId, commentId, postId, parentId: comment.parentId, body: declaration.body, depth, declaredCreationMode: declaration.declaredCreationMode, moderationState: comment.moderationState }, { status: 201 });
+  if (checked?.state === 'blocked') return privateResponse(request, env, blockedAuthorship(checked.proof.caseId), { status: 422 });
+  return privateResponse(request, env, { id: commentId, commentId, postId, parentId: comment.parentId, body: declaration.body, depth, declaredCreationMode: declaration.declaredCreationMode, moderationState }, { status: 201 });
+}
+
+async function editMemberText(request: Request, env: Env, user: Principal, type: 'post' | 'comment',
+  id: string, service: TextCheckService, input: { body?: string; declaredCreationMode?: unknown; visibility?: string }) {
+  const tags = type === 'post' && env.TAG_SEARCH_INDEX_MAINTENANCE_ENABLED === 'true';
+  const result = await revisePublishedText(env.DB_APP_FRESH, user, service, type, id, input, {
+    hash: sha256Hex,
+    validate: declaration => {
+      if (type === 'comment' && declaration.body.length > 20_000) throw new Error('invalid_comment');
+      if (tags) enforcePostTagLimit(declaration.body, TAG_SEARCH_PROPOSED_MAX_DISTINCT_TAGS_PER_POST);
+    },
+    charge: () => enforceRateLimit(request, env, 'content:edit', 10, user.userId),
+    visible: async (client, postId) => { await visiblePostForInteraction(client, env, postId, user.userId); },
+    activity: async (client, eventId, declaration, visibility) => {
+      if (tags) await maintainPostTagIndex(client, id, declaration.body, TAG_SEARCH_PROPOSED_MAX_DISTINCT_TAGS_PER_POST);
+      await writeActivity(client, request, user, eventId, {
+        eventType: type === 'post' ? 'content.post_edited' : 'content.comment_edited', category: 'content',
+        title: type === 'post' ? 'You edited a post' : 'You edited a comment', explanation: 'Your edit passed the publication checks.',
+        objectType: type, objectId: id, reputationEffect: declaration.declaredCreationMode === 'human' ? 'withheld' : 'none',
+        metadata: { contentType: type, creationMode: declaration.declaredCreationMode, moderationState: 'allowed',
+          ...(type === 'post' ? { visibility } : {}) },
+      });
+    },
+  });
+  if ('refusal' in result) return privateResponse(request, env, result.refusal, { status: 422 });
+  return privateResponse(request, env, type === 'post' ? { post: result.value } : result.value);
 }
 
 async function updatePost(request: Request, env: Env, user: Principal, postId: string): Promise<Response> {
   const input = await readJson<{ body?: string; declaredCreationMode?: unknown; visibility?: string }>(request, 64 * 1024);
+  if (env.checkPublicText) return editMemberText(request, env, user, 'post', postId, env.checkPublicText, input);
   const tagSearchMaintenanceEnabled = env.TAG_SEARCH_INDEX_MAINTENANCE_ENABLED === 'true';
   const maxDistinctTags = tagSearchMaintenanceEnabled
     ? TAG_SEARCH_PROPOSED_MAX_DISTINCT_TAGS_PER_POST
@@ -2288,6 +2350,7 @@ async function deletePost(request: Request, env: Env, user: Principal, postId: s
 
 async function updateComment(request: Request, env: Env, user: Principal, commentId: string): Promise<Response> {
   const input = await readJson<{ body?: string; declaredCreationMode?: unknown }>(request, 32 * 1024);
+  if (env.checkPublicText) return editMemberText(request, env, user, 'comment', commentId, env.checkPublicText, input);
   const sourceEventId = uuidv7();
   const updated = await transaction(env.DB_APP_FRESH, async (client) => {
     const current = await client.query<{ post_id: string; body: string; declared_creation_mode: unknown; moderation_state: string }>(
@@ -2440,9 +2503,32 @@ async function createFlag(request: Request, env: Env, user: Principal): Promise<
 }
 
 async function createAppeal(request: Request, env: Env, user: Principal): Promise<Response> {
-  await enforceDailyAction(env, user.userId, 'appeal');
   const input = await readJson<{ caseId?: string; statement?: string; expectedDecisionId?: string }>(request, 16 * 1024);
   if (!input.caseId) throw new Error('case_id_required');
+  if (env.checkPublicText && !env.COMMUNITY_APPEAL_RULES_VERSION && input.expectedDecisionId !== undefined) {
+    const statement = typeof input.statement === 'string' ? input.statement.normalize('NFC').trim() : '';
+    if (!statement || statement.length > 2000) throw new Error('appeal_statement_required');
+    const result = await transaction(env.DB_APP_FRESH, async client => {
+      await lockPublishingAuthor(client, user);
+      const outcome = await submitTextAppeal(client, user.userId, input.caseId!, input.expectedDecisionId, statement);
+      if (outcome.created) {
+        await enforceDailyAction(env, user.userId, 'appeal', client);
+        await writeActivity(client, request, user, uuidv7(), {
+          eventType: 'appeals.appeal_submitted', category: 'appeals', title: 'You submitted an appeal',
+          explanation: 'Your authorship appeal was received and is awaiting private screening.',
+          result: 'pending', objectType: 'appeal', objectId: outcome.appealId, policyVersion: TEXT_APPEAL_INTAKE,
+          metadata: { appealState: 'submitted', riskClass: 'standard' },
+        });
+      }
+      return outcome;
+    });
+    return privateResponse(request, env, { appealId: result.appealId, state: 'pending_screening', policyVersion: TEXT_APPEAL_INTAKE },
+      { status: result.created ? 201 : 200 });
+  }
+  if (env.checkPublicText && !env.COMMUNITY_APPEAL_RULES_VERSION) {
+    await transaction(env.DB_APP_FRESH, client => requireHistoricalAppeal(client, user.userId, input.caseId!));
+  }
+  await enforceDailyAction(env, user.userId, 'appeal');
   if (input.expectedDecisionId !== undefined) {
     if (!env.COMMUNITY_APPEAL_RULES_VERSION) throw new Error('community_appeals_unavailable');
     if (typeof input.expectedDecisionId !== 'string' || !input.expectedDecisionId) throw new Error('community_appeal_revision_conflict');
@@ -4027,6 +4113,9 @@ export default {
       }
       if (request.method === 'GET' && url.pathname === '/api/appeals/mine') {
         const user = await principal(request, env);
+        if (env.checkPublicText && !env.COMMUNITY_APPEAL_RULES_VERSION) {
+          return privateResponse(request, env, await transaction(env.DB_APP_FRESH, client => ownTextFlags(client, user.userId)));
+        }
         if (!env.COMMUNITY_APPEAL_RULES_VERSION) throw new Error('community_appeals_unavailable');
         return privateResponse(request, env, await transaction(env.DB_APP_FRESH, async client => {
           await communityConfiguration(client, env.COMMUNITY_APPEAL_RULES_VERSION!);

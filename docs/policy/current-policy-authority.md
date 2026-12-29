@@ -1,7 +1,22 @@
 # Current policy authority
 
-Status: active documentation authority updated 27 December 2026; implementation,
+Status: active documentation authority updated 29 December 2026; implementation,
 deployment, certification and activation require separate evidence.
+
+## Founder clarification • 29 December 2026
+
+Every post must pass OpenAI Moderation before AI detection. This includes
+text of 1–249 characters. Unsafe submissions are rejected. **Only** text of
+fewer than 250 characters skips AI detection. Every image and video requires
+both checks, regardless of the accompanying text. Text of exactly 250
+characters requires both checks. A complete pass publishes automatically to
+the intended audience without routine moderator approval. New ordinary posts
+are global within the app. Member access, blocks, safety holds and explicit
+visibility choices still apply. A failed or missing check cannot grant a pass.
+
+This specifies the publication rule. It does not certify any model's accuracy,
+create peer voting defaults or permit a media upload without validated safety
+and detection capabilities. See [the member release](../runbooks/main-invitations.md).
 
 ## Founder amendment • 27 December 2026
 

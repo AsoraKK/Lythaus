@@ -17,6 +17,15 @@ class CommunityReviewScreen extends ConsumerWidget {
     if (!session.isAuthenticated) {
       return const Center(child: Text('Sign in to see appeals.'));
     }
+    if (memberAppealsEnabled && !communityReviewEnabled) {
+      return ReadingPane(
+        child: Scaffold(
+          key: ValueKey(session),
+          appBar: AppBar(title: const Text('Appeals')),
+          body: _CaseList(review: false, initialCaseId: initialCaseId),
+        ),
+      );
+    }
     return ReadingPane(
       child: DefaultTabController(
         key: ValueKey(session),
@@ -145,6 +154,7 @@ class _CaseList extends ConsumerWidget {
 
 String _caseStatus(ReviewData row) => switch (row['state']) {
   'eligible' => 'Available to appeal',
+  'pending_screening' => 'Appeal received · Awaiting screening',
   'submitted' => 'Submitted for screening',
   'triaged' => 'Screening complete',
   'open' => 'Peer review in progress',
@@ -303,9 +313,13 @@ class _CaseCardState extends ConsumerState<_CaseCard> {
             if (eligible) ...[
               const SizedBox(height: 12),
               const Text(
-                'For standard appeals, eligible peers see a screened excerpt '
-                'and the rule. Sensitive cases stay restricted. A successful '
-                'appeal does not bypass other publication checks.',
+                memberAppealsEnabled && !communityReviewEnabled
+                    ? 'The authorship check flagged this text as possibly '
+                          'AI-written. Your appeal stays private while it '
+                          'awaits screening. No points were deducted.'
+                    : 'For standard appeals, eligible peers see a screened excerpt '
+                          'and the rule. Sensitive cases stay restricted. A successful '
+                          'appeal does not bypass other publication checks.',
               ),
               const SizedBox(height: 12),
               TextField(

@@ -5,6 +5,7 @@ import {
   type ModerationProviderErrorCategory,
 } from '../../../packages/authenticity/src/moderation.ts';
 import { OPENAI_MODERATION_MODEL } from '../../../packages/authenticity/src/research-config.ts';
+import { POST_SAFETY_CATEGORIES } from '../../../packages/authenticity/src/text-publication.ts';
 import type { UUIDv7 } from '../../../packages/authenticity/src/uuid.ts';
 import {
   isCurrentContentModerationRevision,
@@ -48,10 +49,6 @@ export interface PostSafetyDependencies {
   createProvider(options: { timeoutMs: number; flaggedResult: 'REVIEW' | 'BLOCK'; now(): number }): Pick<ModerationProvider, 'analyseText'>;
 }
 
-const POST_SAFETY_CATEGORIES = [
-  'harassment', 'harassment/threatening', 'hate', 'hate/threatening', 'illicit', 'illicit/violent',
-  'self-harm', 'self-harm/instructions', 'self-harm/intent', 'sexual', 'sexual/minors', 'violence', 'violence/graphic',
-] as const;
 export type PostSafetyCategory = typeof POST_SAFETY_CATEGORIES[number];
 const IMAGE_CAPABLE_CATEGORIES = new Set<PostSafetyCategory>([
   'self-harm', 'self-harm/instructions', 'self-harm/intent', 'sexual', 'violence', 'violence/graphic',

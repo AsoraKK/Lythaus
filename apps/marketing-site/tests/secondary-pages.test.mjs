@@ -108,6 +108,11 @@ test('marketing distinguishes plans, authorship, safety and peer appeals without
     assert.match(source, /under 250 characters/i);
     assert.match(source, /Level[s]? 3, 4 and 5/);
     if (file === 'ai-moderation') {
+      assert.match(source, /every submission to OpenAI for moderation/);
+      assert.match(source, /Once text passes moderation.+250 characters or more/);
+      assert.match(source, /short caption never exempts an attachment/);
+      assert.match(source, /flag original work by mistake/);
+      assert.doesNotMatch(source, /Public posting and peer review are still in development/);
       assert.doesNotMatch(source, /no community vot|always appeal|automated decisions can/i);
     } else {
       const notice = source.match(/<aside class="section" aria-label="Upcoming publishing rules">[\s\S]*?<\/aside>/)?.[0];

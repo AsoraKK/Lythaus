@@ -84,7 +84,8 @@ async function readSafeProviderError(response: Response): Promise<SafeProviderEr
 }
 
 function parseModerationResponse(value: unknown, expectedModel: string): ParsedModerationResponse | null {
-  if (!isRecord(value) || typeof value.model !== 'string' || value.model !== expectedModel || !Array.isArray(value.results) || value.results.length < 1) return null;
+  // Each request has one input. Never silently discard a second verdict.
+  if (!isRecord(value) || typeof value.model !== 'string' || value.model !== expectedModel || !Array.isArray(value.results) || value.results.length !== 1) return null;
   const result = value.results[0];
   if (!isRecord(result) || typeof result.flagged !== 'boolean') return null;
   const categories = parseBooleanRecord(result.categories);

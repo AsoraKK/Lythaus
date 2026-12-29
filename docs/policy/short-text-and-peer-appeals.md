@@ -13,10 +13,13 @@ For 250 characters or more, block generated and substantively AI-rewritten
 text. Spelling, grammar, formatting and transcription of the author's own
 speech remain allowed. An authorship label says nothing about factual accuracy.
 
-Skip optional authorship inference on short posts to conserve resources.
-Never skip content safety, media checks, legal restrictions, privacy, identity
-checks or the current publication hold. A short caption cannot exempt an
-image or video. Prohibit AI-generated and AI-edited images and videos.
+Apply OpenAI Moderation first to each submission, including short replies.
+Reject unsafe content. Only text shorter than 250 characters skips the
+subsequent authorship check. Apply AI detection to every image and video
+after moderation, even with a short caption. Prohibit AI-generated and
+AI-edited images and videos. Publish an eligible passing revision immediately
+without routine staff approval. Never skip legal restrictions, privacy,
+identity checks, disclosure or independent holds.
 Audio is a future milestone. Do not promise perfect detection.
 
 ## Challenging an AI block

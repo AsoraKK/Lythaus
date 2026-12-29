@@ -579,6 +579,14 @@ ContentMutationFailure contentMutationFailure(Object error) {
       'This submission is still processing. Retry to check the same submission.',
     'idempotency_outcome_unknown' || 'idempotency_key_conflict' =>
       'The submission outcome is unknown. Retry to check the same submission.',
+    'publication_checks_unavailable' =>
+      'We couldn’t finish the checks. Nothing was published. Please try again.',
+    'publication_checks_inconclusive' =>
+      'The authorship check was inconclusive. This text was not published.',
+    'AI_CONTENT_BLOCKED' =>
+      'The authorship check flagged this text. It was kept private. You can appeal in your account.',
+    'publication_revision_changed' =>
+      'This contribution changed. Reopen it before making another edit.',
     'daily_comment_limit_exceeded' ||
     'daily_comment_limit_reached' ||
     'DAILY_COMMENT_LIMIT_EXCEEDED' =>

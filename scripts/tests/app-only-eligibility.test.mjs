@@ -70,12 +70,23 @@ test('Coverage, session safeguards and earlier full-stack changes stay outside t
       entries[name][2] = git('rev-parse', `${candidateTree}:${name}`);
       assert.throws(() => assertReviewedEntries(entries), /reviewed app input/, name);
     }
+    // The publishing client must ship with the moderation and detection checks.
+    for (const [name, expected] of Object.entries({
+      lib: '103fb2c10969b980360cb03a6cd7fc53f7d2bd7e',
+      test: '33adf4d8b36adfd7a6aa4a85aef22e02033ef958',
+    })) assert.equal(git('rev-parse', `${candidateTree}:${name}`), expected, name);
     // Registration and the API gate must ship together. Neither these trees
     // nor the previous reader is eligible for the historical app-only lane.
+    const invitations = '17dd82e997d81c110d263c728352aff519562614';
     for (const [name, expected] of Object.entries({
       lib: '84c428701481d3e3c2a1b99c11b51868c00e60b1',
       test: 'b1c80b82a35752c1fa49a435b0c8b8b915add8b9',
-    })) assert.equal(git('rev-parse', `${candidateTree}:${name}`), expected, name);
+    })) {
+      assert.equal(git('rev-parse', `${invitations}:${name}`), expected, name);
+      const entries = structuredClone(REVIEWED_APP_INPUTS);
+      entries[name][2] = expected;
+      assert.throws(() => assertReviewedEntries(entries), /reviewed app input/);
+    }
     const previous = '92e5bad24c75a1db678ed9cf809fcc196d334081';
     for (const [name, expected] of Object.entries({
       lib: 'f82a7e49504d4ab42ace1cf8283eaa95c10db766',

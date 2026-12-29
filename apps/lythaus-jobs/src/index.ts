@@ -2,6 +2,10 @@ import { commentNotificationRecipientQuery, commentNotificationRevisionLockQuery
 import { applyApprovedSupportCompletionLimits, databaseExpectationsFromEnv, databaseReadinessResponse, inspectDatabaseIdentity, query, reconcileBudgetReservation, recordReputationSignal, recordUserActivity, refreshReputationProfile, reserveBudget, settleBudgetReservation, transaction, supportFeedbackPrivacyIsReady, exportSupportForPrivacy, exportSupportMessagesForPrivacy, purgeSupportForPrivacy, retainSupportBatch, type BudgetConfig, type DatabaseClient, type HyperdriveBinding, type ReputationMutationResult } from '@lythaus/db';
 import type { EnvBindings } from '@lythaus/cloudflare-env';
 import { evaluateAuthenticity, type AuthenticityEvaluation } from '@lythaus/authenticity';
+import { interpretTextScreen, textScreenInput, TEXT_SCREEN_MODEL, TEXT_SCREEN_VERSION } from '../../../packages/authenticity/src/text-authorship-screen.ts';
+import { checkPublicText, TEXT_PUBLICATION_POLICY, type TextCheck } from '../../../packages/authenticity/src/text-publication.ts';
+import { auditPublication } from './publication-audit.ts';
+import { createOpenAIModerationProvider } from '../../../packages/authenticity/src/openai-moderation.ts';
 import { ACTIVITY_POLICY_VERSION, APPEAL_POLICY, countUserPerceivedCharacters, MAX_AI_ASSISTED_PUBLIC_GRAPHEMES, evaluateAppeal, selectAppealReviewers, type ActivityEventInput, type AppealReviewerCandidate, type AppealRiskClass, type AppealVote, type ReputationSignalType } from '@lythaus/contracts';
 import { checkTransactionHealth } from '@lythaus/db';
 import { verifyStandardUploadBytes, UploadIntegrityError, readStandardDerivative, standardDerivativeMetadata, validStandardImageDimensions, type StandardDerivative } from '../../../packages/media/src/standard-upload.ts';
@@ -41,6 +45,7 @@ import { recordTextReviewDecisionEvidence } from './text-review-evidence.ts';
 import { lockActiveTextReviewAuthor, readTextReviewSnapshot } from './text-review-runtime.ts';
 
 interface Env extends EnvBindings {
+  memberTextPublication?: boolean;
   WORKER_VERSION: NonNullable<EnvBindings['WORKER_VERSION']>;
   DB_JOBS_FRESH: HyperdriveBinding;
   DB_PRIVACY_FRESH: HyperdriveBinding;
@@ -219,7 +224,9 @@ async function withBudgetAdmission<T>(env: Env, input: { operation: string; oper
     config: budgetConfig(env),
   });
   logEvent({ service: 'lythaus-jobs', event: 'budget_reservation', operation: input.operation, provider, status: reservation.status, estimatedCostUsd: input.estimatedCostUsd, projectedSpendUsd: reservation.projectedSpendUsd, reused: reservation.reused });
-  if (reservation.status !== 'reserved') throw new Error('budget_operation_rejected');
+  if (reservation.status !== 'reserved' || (input.operation === TEXT_SCREEN_VERSION && reservation.reused)) {
+    throw new Error('budget_operation_rejected');
+  }
   let result: T;
   try {
     result = await work();
@@ -286,10 +293,44 @@ async function runWorkersAiWithBudget(env: Env, model: string, input: unknown, i
     idempotencyKey,
     provider: 'workers-ai',
   }, () => env.AI!.run(model, input, {
-    gateway: { id: env.AI_GATEWAY_ID as 'lythaus-ai', skipCache: true },
+    gateway: { id: env.AI_GATEWAY_ID as 'lythaus-ai', skipCache: true, collectLog: false, retries: { maxAttempts: 1 } },
     collectLog: false,
     metadata: { application: 'lythaus', environment: env.ENVIRONMENT ?? 'unknown' },
   }));
+}
+
+export async function checkMemberText(env: Env, input: TextCheck, apiKey: string | undefined) {
+  const safety = createOpenAIModerationProvider({ apiKey, flaggedResult: 'BLOCK', timeoutMs: 8000 });
+  return checkPublicText(input, safety, async (body, revision) => {
+    if (env.AUTHENTICITY_AI_ENABLED !== 'true' || env.AUTHENTICITY_TEXT_MODEL !== TEXT_SCREEN_MODEL ||
+        env.AI_GATEWAY_ID !== 'lythaus-ai' || !env.AI) throw new Error('text_screen_unavailable');
+    const options = textScreenInput(body);
+    // Conservative reservation even for multibyte text. One model request,
+    // no tools, caching, gateway logs, fallback model or automatic retries.
+    const bytes = new TextEncoder().encode(JSON.stringify(options)).length;
+    const raw = await withBudgetAdmission(env, {
+      operation: TEXT_SCREEN_VERSION, operationClass: 'optional', provider: 'workers-ai',
+      estimatedCostUsd: Math.max(0.004, Math.ceil((bytes * 0.2 + 768 * 0.3) / 1000) / 1000),
+      idempotencyKey: `${TEXT_SCREEN_VERSION}:${revision}`,
+    }, async () => {
+      // The deployed compatibility date cannot serialize an AbortSignal over
+      // Worker RPC. Enforce the upstream deadline in the gateway and bound
+      // the local wait independently. Late answers have no write authority.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          env.AI!.run(TEXT_SCREEN_MODEL, options, {
+            gateway: { id: 'lythaus-ai', skipCache: true, collectLog: false,
+              retries: { maxAttempts: 1 }, requestTimeoutMs: 12000 },
+          }),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('text_screen_timeout')), 13000);
+          }),
+        ]);
+      } finally { clearTimeout(timer); }
+    });
+    return interpretTextScreen(body, raw);
+  });
 }
 
 async function sha256Hex(value: string): Promise<string> {
@@ -699,6 +740,8 @@ async function processReputationSource(message: QueueMessage, env: Env, eventId:
   const source = await transaction(env.DB_JOBS_FRESH, (client) => canonicalOutboxEvent(client, eventId, eventType));
   const payload = source.payload;
   if (payload.policyVersion === MONTHLY_REPUTATION_POLICY_VERSION) return;
+  // A publication check is not proof of human authorship or a points award.
+  if (payload.policyVersion === TEXT_PUBLICATION_POLICY) return;
   const correlationId = stringValue(message.body.correlationId) ?? eventId;
   const subjectUserId = stringValue(payload.authorId) ?? stringValue(payload.userId) ?? source.actor_id ?? undefined;
   if (!subjectUserId) throw new Error('reputation_subject_event_invalid');
@@ -1720,7 +1763,15 @@ async function processMessage(message: QueueMessage, env: Env): Promise<void> {
     }
   }
   try {
-    if (eventType === 'content.post.created' || eventType === 'content.post.updated') await processPostModeration(message, env);
+    // A queue envelope is a hint. In the member app only the original
+    // committed event can select the automatic text policy.
+    const automatic = env.memberTextPublication && /^content\.(post|comment)\.(created|updated)$/.test(eventType)
+      && await transaction(env.DB_JOBS_FRESH, async client => {
+        const event = await canonicalOutboxEvent(client, eventId, eventType);
+        return (event.payload.publication as { policy?: string } | undefined)?.policy === TEXT_PUBLICATION_POLICY;
+      });
+    if (automatic) await transaction(env.DB_JOBS_FRESH, client => auditPublication(client, eventId, eventType, sha256Hex));
+    else if (eventType === 'content.post.created' || eventType === 'content.post.updated') await processPostModeration(message, env);
     if (eventType === 'trust.monthly_assessment.requested') {
       const assessment = await processMonthlyReputationAssessment(env, eventId);
       if (assessment === null) {
@@ -1732,7 +1783,7 @@ async function processMessage(message: QueueMessage, env: Env): Promise<void> {
     if (eventType === 'moderation.authenticity_beta.requested') await processBetaEvent(env, eventId, message.body.payload);
     if (eventType === 'moderation.authenticity_alpha.requested') await processAlphaEvent(env, eventId, message.body.payload);
     if (eventType === 'content.profile.updated') await processProfileModeration(message, env);
-    if (eventType === 'content.comment.created' || eventType === 'content.comment.updated') {
+    if (!automatic && (eventType === 'content.comment.created' || eventType === 'content.comment.updated')) {
       await processCommentModeration(message, env);
     }
     if (eventType === 'content.post.deleted') await supersedeDeletedContentCases(message, env, 'post');
@@ -1809,7 +1860,7 @@ function queueForEvent(eventType: string, env: Env): Queue | undefined {
   return env.AUDIT_QUEUE;
 }
 
-async function relayOutbox(env: Env): Promise<void> {
+export async function relayOutbox(env: Env): Promise<void> {
   const pending = await transaction(env.DB_JOBS_FRESH, async (client) => client.query<{ id: string; event_type: string; payload: unknown; actor_id: string | null; correlation_id: string | null }>(
     `WITH claimable AS (
        SELECT id
