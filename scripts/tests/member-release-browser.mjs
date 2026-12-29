@@ -113,6 +113,15 @@ export async function browserJourney({api,email,deliveries,password,getCode,entr
     };
     const enter=async (field,value)=>{
       await field.click();
+      // Flutter installs the native editor on the next semantics frame. A
+      // Playwright click can finish before the editor receives keyboard input.
+      const index=await field.evaluate(el=>[...document.querySelectorAll('flt-semantics input, flt-semantics textarea')].indexOf(el));
+      await page.waitForFunction(async index=>{
+        const node=document.querySelectorAll('flt-semantics input, flt-semantics textarea')[index];
+        if(!node?.matches(':focus')) return false;
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        return node.isConnected && node.matches(':focus');
+      },index,{timeout:5000});
       await field.press('ControlOrMeta+A');
       await page.keyboard.insertText(value);
       await waitForValue(field,value);

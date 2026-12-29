@@ -10,6 +10,7 @@ import 'package:lythaus/features/feed/domain/models.dart'
     show DiscoveryMetadata;
 import 'package:lythaus/features/feed/presentation/discovery_settings_screen.dart';
 import 'package:lythaus/features/feed/presentation/company_screen.dart';
+import 'package:lythaus/features/feed/presentation/content_submission_gate.dart';
 import 'package:lythaus/features/feed/presentation/discovery_visibility.dart';
 import 'package:lythaus/features/feed/application/social_feed_service.dart';
 import 'package:lythaus/state/models/feed_models.dart';
@@ -399,14 +400,41 @@ void main() {
     },
   );
   testWidgets(
-    'only verified eligible companies can submit an expressly human offer',
+    'eligible offers require disclosure, checks and confirmed follower publication',
     (tester) async {
       final dio = Dio();
       final writes = <RequestOptions>[];
       dio.interceptors.add(
         InterceptorsWrapper(
           onRequest: (request, handler) {
-            if (request.method == 'POST') writes.add(request);
+            if (request.method == 'POST') {
+              writes.add(request);
+              if (writes.length == 1) {
+                handler.reject(
+                  DioException(
+                    requestOptions: request,
+                    response: Response<Map<String, dynamic>>(
+                      requestOptions: request,
+                      statusCode: 422,
+                      data: {'code': 'publication_checks_unavailable'},
+                    ),
+                  ),
+                );
+              } else {
+                handler.resolve(
+                  Response<Map<String, dynamic>>(
+                    requestOptions: request,
+                    statusCode: 201,
+                    data: {
+                      'id': 'offer',
+                      'visibility': 'followers',
+                      if (writes.length == 3) 'published': true,
+                    },
+                  ),
+                );
+              }
+              return;
+            }
             handler.resolve(
               Response<Map<String, dynamic>>(
                 requestOptions: request,
@@ -433,6 +461,9 @@ void main() {
             guestModeProvider.overrideWith((_) => false),
             jwtProvider.overrideWith((_) async => 'synthetic'),
             secureDioProvider.overrideWith((_) => dio),
+            contentSubmissionPresentationEnabledProvider.overrideWithValue(
+              true,
+            ),
           ],
           child: const MaterialApp(home: CompanyScreen()),
         ),
@@ -447,13 +478,27 @@ void main() {
       );
       await tester.tap(find.byType(Checkbox));
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Submit for review'));
-      await tester.tap(find.text('Submit for review'));
-      await tester.pumpAndSettle();
+      Future<void> publish() async {
+        await tester.ensureVisible(find.text('Publish offer'));
+        await tester.tap(find.text('Publish offer'));
+        await tester.pumpAndSettle();
+      }
+
+      await publish();
       expect(writes.single.path, '/api/company/promotions');
       expect(writes.single.headers['Idempotency-Key'], isNotEmpty);
       expect(writes.single.data['declaredCreationMode'], 'human');
-      expect(find.textContaining('awaiting clearance'), findsOneWidget);
+      expect(find.textContaining('Nothing was published'), findsOneWidget);
+      expect(find.text('Offer terms'), findsOneWidget);
+      await publish();
+      expect(find.textContaining('Publication is unconfirmed'), findsOneWidget);
+      expect(find.text('Offer terms'), findsOneWidget);
+      await publish();
+      final keys = writes.map((w) => w.headers['Idempotency-Key']).toList();
+      expect(keys[1], isNot(keys[0]));
+      expect(keys[2], keys[1]);
+      expect(find.textContaining('published for followers'), findsOneWidget);
+      expect(find.text('Offer terms'), findsNothing);
     },
   );
 }

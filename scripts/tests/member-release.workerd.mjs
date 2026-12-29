@@ -253,7 +253,8 @@ test('real main Worker bundles, Hyperdrive, private RPC, queue and single-use co
   await call('/api/feed/news',null,member,403);
   await call('/api/admin/overview?period=today',null,{},403);
   const exact={...member,'idempotency-key':uuidv7()};
-  const input={body:'A local member post about the new main application.',declaredCreationMode:'human',geoScope:'none'};
+  // A single grapheme still goes through the production moderation adapter.
+  const input={body:'🌱',declaredCreationMode:'human',geoScope:'none'};
   const post=await call('/api/posts',input,exact,201);
   assert.ok(post.id);
   assert.equal(post.published,true);
@@ -261,10 +262,16 @@ test('real main Worker bundles, Hyperdrive, private RPC, queue and single-use co
   assert.equal(post.authorship.reviewState,'not_required');
   assert.deepEqual(await call('/api/posts',input,exact,201),post);
   assert.deepEqual(screened,[input.body]);
+  assert.deepEqual(analysed,[]);
   const queued=await db.query("SELECT moderation_state, published_at, visibility FROM content.posts WHERE id=$1",[post.id]);
   assert.equal(queued.rows[0]?.moderation_state,'allowed');
   assert.ok(queued.rows[0].published_at);
   assert.equal(queued.rows[0].visibility,'public');
+  const events=await db.query(`SELECT a.event_type, a.result, a.appealable
+    FROM trust.user_activity_events a
+    JOIN content.posts p ON p.id=a.object_id AND p.author_id=a.user_id AND p.moderation_source_event_id=a.source_event_id
+    WHERE p.id=$1 AND a.event_type IN ('content.post_submitted','content.post_published')`,[post.id]);
+  assert.deepEqual(events.rows,[{event_type:'content.post_published',result:'succeeded',appealable:false}]);
   const feed=await call('/api/feed/discover',null,member);
   assert.ok(feed.items.some(row=>row.id===post.id));
   const refused=await call('/api/posts',{...input,body:'unsafe fixture'.padEnd(250,'x')},member,422);

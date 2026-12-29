@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lythaus/core/network/dio_client.dart';
 import 'package:lythaus/core/network/idempotency_key.dart';
+import 'package:lythaus/features/feed/application/content_mutation.dart';
 import 'package:lythaus/features/feed/application/feed_read_session.dart';
+import 'package:lythaus/features/feed/presentation/content_submission_gate.dart';
 
 final companyStatusProvider = FutureProvider.autoDispose<Map<String, dynamic>>((
   ref,
@@ -103,7 +105,13 @@ class _CompanyFormState extends ConsumerState<_CompanyForm> {
       );
       return;
     }
-    if (promotion && (!human || offer.text.trim().isEmpty)) return;
+    if (promotion &&
+        (!widget.canPromote ||
+            !ref.read(contentSubmissionPresentationEnabledProvider) ||
+            !human ||
+            offer.text.trim().isEmpty)) {
+      return;
+    }
     setState(() {
       busy = true;
       message = null;
@@ -112,7 +120,7 @@ class _CompanyFormState extends ConsumerState<_CompanyForm> {
       final token = await session.readToken();
       session.requireCurrent();
       if (!mounted) return;
-      await ref
+      final response = await ref
           .read(secureDioProvider)
           .post<Map<String, dynamic>>(
             promotion ? '/api/company/promotions' : '/api/company',
@@ -138,14 +146,30 @@ class _CompanyFormState extends ConsumerState<_CompanyForm> {
         ref.invalidate(companyStatusProvider);
         return;
       }
+      final post = contentResponsePayload(response.data);
+      if (response.statusCode != 201 ||
+          post['published'] != true ||
+          post['visibility'] != 'followers' ||
+          post['id'] is! String ||
+          (post['id'] as String).isEmpty) {
+        throw const ContentMutationFailure(
+          'Publication is unconfirmed. Retry to check this offer.',
+        );
+      }
       offer.clear();
       human = false;
       retryKey = null;
-      message = 'Submitted for review. Your offer is awaiting clearance.';
-    } catch (_) {
+      message = 'Your offer was published for followers who opt in.';
+    } catch (error) {
       if (mounted && session.isCurrent) {
-        message =
-            'Couldn’t confirm submission. Check your details and try again.';
+        if (promotion) {
+          final failure = contentMutationFailure(error);
+          message = failure.message;
+          if (!failure.uncertain) retryKey = null;
+        } else {
+          message =
+              'Couldn’t confirm submission. Check your details and try again.';
+        }
       }
     } finally {
       if (mounted && session.isCurrent) setState(() => busy = false);
@@ -208,7 +232,8 @@ class _CompanyFormState extends ConsumerState<_CompanyForm> {
             onPressed: busy ? null : () => _submit(promotion: false),
             child: const Text('Request verification'),
           ),
-        ] else if (widget.canPromote) ...[
+        ] else if (widget.canPromote &&
+            ref.watch(contentSubmissionPresentationEnabledProvider)) ...[
           const Divider(),
           Text('Promotion · ${account['name']}', style: theme.titleMedium),
           TextField(
@@ -234,7 +259,7 @@ class _CompanyFormState extends ConsumerState<_CompanyForm> {
             onPressed: busy || !human || offer.text.trim().isEmpty
                 ? null
                 : () => _submit(promotion: true),
-            child: const Text('Submit for review'),
+            child: const Text('Publish offer'),
           ),
         ],
         if (busy) const LinearProgressIndicator(),
