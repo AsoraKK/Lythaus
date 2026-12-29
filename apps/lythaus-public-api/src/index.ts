@@ -3043,7 +3043,7 @@ async function getNewsBoard(request: Request, env: Env, user: Principal): Promis
   return feedResponse(request, env, { access, items: presentNewsBoardItems(items), nextCursor: hasMore && tail ? encodeCursor({ timestamp: tail.publishedAt, id: tail.id }) : null }, 'news', true);
 }
 
-async function discoveryFeed(request: Request, env: Env, viewer?: Principal): Promise<Response> {
+export async function discoveryFeed(request: Request, env: Env, viewer?: Principal): Promise<Response> {
   const url = new URL(request.url);
   const tagValues = url.searchParams.getAll('tag');
   if (tagValues.length > 1) throw new Error('invalid_tag_search');

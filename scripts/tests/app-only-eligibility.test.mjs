@@ -70,13 +70,20 @@ test('Coverage, session safeguards and earlier full-stack changes stay outside t
       entries[name][2] = git('rev-parse', `${candidateTree}:${name}`);
       assert.throws(() => assertReviewedEntries(entries), /reviewed app input/, name);
     }
-    // These are rejected candidate trees, including the session and coverage changes.
-    // Check both exact trees, then replay the prior checks in this private index.
+    // The private reader must also stay ineligible for the ordinary app-only release.
+    // Pin the rejected trees and replay the previous checks in the private index.
+    for (const [name, expected] of Object.entries({
+      lib: 'f82a7e49504d4ab42ace1cf8283eaa95c10db766',
+      test: '9e4b9397288105f367ada3cc76a4c168b3cdc8bd',
+    })) assert.equal(git('rev-parse', `${candidateTree}:${name}`), expected, name);
+    git('restore', '--staged', '--source=0f6259992bd904eeff55d32ba90946b5d6a37e85', '--',
+      'lib/private_beta.dart', 'lib/private_beta', 'test/private_beta');
+    const beforeReader = git('write-tree');
     const beforeAuthorship = '4d5302aa62bb380937d15d782a2c4b2ca54f815b';
     for (const [name, expected] of Object.entries({
       lib: 'b6d501220f6301e4733aed4a804329ca8ee7cd33',
       test: 'ad7c63d586a423940593b4cda58941d6cdb7cb71',
-    })) assert.equal(git('rev-parse', `${candidateTree}:${name}`), expected, name);
+    })) assert.equal(git('rev-parse', `${beforeReader}:${name}`), expected, name);
     git('restore', '--staged', '--source=' + beforeAuthorship, '--', 'lib', 'test');
     const discoveryTree = git('write-tree');
     // Discovery and its generated API client belong to the full-stack release.

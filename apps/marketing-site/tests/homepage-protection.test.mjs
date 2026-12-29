@@ -41,8 +41,8 @@ const allocatedJobsDiagnosticFiles = new Map([
   // Exact comment hooks independently reviewed at 211f0e064b501ec6ed680c891ee36bd3e38d8a41.
   // PR #1127 adds independently reviewed, default-off feedback and privacy hooks.
   ['apps/lythaus-jobs/src/index.ts', '56f140d6831821b586e0d2ca254adeb0af6df5fd'],
-  // Ordinary links retain their token/password form while invitations require the matching address.
-  ['apps/lythaus-public-api/src/index.ts', 'a90c20a2b7fceb0a07e0854f8f89f312843f59c7'],
+  // Expose the existing Discovery query to the separate read-only entry point.
+  ['apps/lythaus-public-api/src/index.ts', '3a44adf34b36eb57d51246f6859e4f0fe3f3e0c4'],
   ['apps/lythaus-jobs/src/reputation-session-diagnostic.ts', '058811914e95c404369a31d696c834b4d43d77f8'],
   ['apps/lythaus-public-api/src/jobs-reputation-session-bridge.ts', 'be480beb3c083c9ce4c7edc9310781c42987db31'],
   ['packages/contracts/src/jobs-reputation-session.ts', 'eb501f6cfa74188b6b3a280507b2f17575893e27'],
@@ -1139,6 +1139,17 @@ test('new product routes and cleanup retain the original pre-dispatch and waitli
   }
 });
 
+test('the private reader export preserves every byte of the previous public router', () => {
+  const filename = 'apps/lythaus-public-api/src/index.ts';
+  const prior = 'a90c20a2b7fceb0a07e0854f8f89f312843f59c7';
+  const source = readFileSync(path.join(root, filename), 'utf8').replaceAll('\r\n', '\n');
+  const declaration = 'export async function discoveryFeed(';
+  assert.equal(source.split(declaration).length, 2);
+  const input = source.replace(declaration, 'async function discoveryFeed(');
+  assert.equal(execFileSync('git', ['hash-object', '--stdin'], { input, encoding: 'utf8' }).trim(), prior);
+  assert.throws(() => assertAllocatedJobsDiagnosticFile(filename, prior), assert.AssertionError);
+});
+
 test('auth repair exceptions cannot alter homepage assets or waitlist routing', () => {
   assert.deepEqual([...authRepairPaths].filter(filename => filename.startsWith('apps/marketing-site/')), ['apps/marketing-site/package.json']);
   const before = git('show', `${upstreamBaselineSha}:apps/lythaus-public-api/src/index.ts`);
@@ -1397,8 +1408,9 @@ test('allocated Jobs pins reject altered historical and unrelated source paths',
         .replace('FROM privacy.retention_rules WHERE user_id = $1 AND content_type = $2`',
           'FROM privacy.retention_rules WHERE user_id = $1 AND content_type = $2 FOR UPDATE`');
       const revertedLockBlob = execFileSync('git', ['hash-object', '--stdin'], { cwd: root, encoding: 'utf8', input: original }).trim();
-      assert.equal(revertedLockBlob, 'bc1e0b06df1783e07296c161ad35b4f16becc5cd');
+      assert.equal(revertedLockBlob, '4e9704c45fd08066564ee1517140d4cf2194ae12');
       for (const previousPublicApiBlob of [
+        'bc1e0b06df1783e07296c161ad35b4f16becc5cd',
         '10f04efb95e2b05b6d84297fec125be7191efe10',
         revertedLockBlob,
         '9fc28f5402dc45f225cfad71c36980bf063d4d19',
