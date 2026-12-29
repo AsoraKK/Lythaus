@@ -42,7 +42,7 @@ const allocatedJobsDiagnosticFiles = new Map([
   // PR #1127 adds independently reviewed, default-off feedback and privacy hooks.
   ['apps/lythaus-jobs/src/index.ts', '56f140d6831821b586e0d2ca254adeb0af6df5fd'],
   // The main application requires authenticated reads and email-bound invitations.
-  ['apps/lythaus-public-api/src/index.ts', '9d31fb53946b6a98c270de3cdb402e462005c469'],
+  ['apps/lythaus-public-api/src/index.ts', 'fdd3b08c006bd82a1d98a375f4ce609ebae47569'],
   ['apps/lythaus-jobs/src/reputation-session-diagnostic.ts', '058811914e95c404369a31d696c834b4d43d77f8'],
   ['apps/lythaus-public-api/src/jobs-reputation-session-bridge.ts', 'be480beb3c083c9ce4c7edc9310781c42987db31'],
   ['packages/contracts/src/jobs-reputation-session.ts', 'eb501f6cfa74188b6b3a280507b2f17575893e27'],
@@ -1152,7 +1152,7 @@ test('member access is enforced by the one public router, including Discovery', 
   assert.ok(source.includes("if (env.invitationCodes && !reset && (payload.mode ?? 'login') !== 'login')"));
   assert.ok(source.includes('await requireDeliveredInvitation(client, env.invitationCodes'));
   assert.ok(source.includes("env.invitationCodes && plan === 'credential_setup') return 'suppressed'"));
-  assert.match(source, /'\/api\/auth\/logout',[\s\S]{1,110}await principal\(request, env\)/);
+  assert.match(source, /'\/api\/auth\/logout'\s*\);\s*if \(env\.invitationCodes && !credentialRequest\) \{\s*admittedMembers\.set\(request, await principal\(request, env\)\);/);
   assertAllocatedJobsDiagnosticFile(file, git('hash-object', file));
   for (const old of ['3a44adf34b36eb57d51246f6859e4f0fe3f3e0c4', 'a90c20a2b7fceb0a07e0854f8f89f312843f59c7'])
     assert.throws(() => assertAllocatedJobsDiagnosticFile(file, old), assert.AssertionError);
@@ -1416,7 +1416,7 @@ test('allocated Jobs pins reject altered historical and unrelated source paths',
         .replace('FROM privacy.retention_rules WHERE user_id = $1 AND content_type = $2`',
           'FROM privacy.retention_rules WHERE user_id = $1 AND content_type = $2 FOR UPDATE`');
       const revertedLockBlob = execFileSync('git', ['hash-object', '--stdin'], { cwd: root, encoding: 'utf8', input: original }).trim();
-      assert.equal(revertedLockBlob, '2640eca380530c2dbd23371e24254b834b19173f');
+      assert.equal(revertedLockBlob, '7c6dc8b8b5be42e6aa5c5c35cba3cd5195cdd7f4');
       for (const previousPublicApiBlob of [
         '4e9704c45fd08066564ee1517140d4cf2194ae12',
         'bc1e0b06df1783e07296c161ad35b4f16becc5cd',

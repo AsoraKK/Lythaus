@@ -1308,10 +1308,6 @@ export default {
         return cors(await handleAdminAlpha(request, env, actor));
       }
       const keeperEnv = env as KeeperEnv;
-      if (env.invitationCodes && request.method === 'POST' && (
-        url.pathname === '/api/admin/users' || url.pathname === '/api/admin/waitlist'
-        || /^\/api\/admin\/users\/[^/]+\/resend-verification$/.test(url.pathname)
-      )) return cors(json({ error: 'select_waitlist_contact' }, { status: 403 }));
       if (request.method === 'GET' && url.pathname === '/api/admin/auth/summary') return cors(await getAdminAuthSummary(request, keeperEnv, actor, id));
       if (request.method === 'GET' && url.pathname === '/api/admin/email-health') return cors(await getAdminEmailHealth(request, keeperEnv, actor, id));
       if (request.method === 'GET' && url.pathname === '/api/admin/health') {
@@ -1400,6 +1396,7 @@ export default {
       if (request.method === 'GET' && url.pathname === '/api/admin/waitlist') return cors(await listWaitlist(request, env, actor, id));
       if (request.method === 'POST' && url.pathname === '/api/admin/waitlist') {
         assertAdminMutationRequest(request, env.CORS_ALLOWED_ORIGINS);
+        if (env.invitationCodes) return cors(json({ error: 'select_waitlist_contact' }, { status: 403 }));
         return cors(await createWaitlistEntry(request, keeperEnv, actor, id));
       }
       const waitlistEntry = url.pathname.match(/^\/api\/admin\/waitlist\/([^/]+)$/);
@@ -1430,6 +1427,7 @@ export default {
       if (request.method === 'GET' && url.pathname === '/api/admin/users') return cors(await listAdminUsers(request, keeperEnv, actor, id));
       if (request.method === 'POST' && url.pathname === '/api/admin/users') {
         assertAdminMutationRequest(request, env.CORS_ALLOWED_ORIGINS);
+        if (env.invitationCodes) return cors(json({ error: 'select_waitlist_contact' }, { status: 403 }));
         return cors(await inviteAdminUser(request, keeperEnv, actor, id));
       }
       const adminUser = url.pathname.match(/^\/api\/admin\/users\/([^/]+)$/);
@@ -1441,6 +1439,7 @@ export default {
       const resendVerification = url.pathname.match(/^\/api\/admin\/users\/([^/]+)\/resend-verification$/);
       if (request.method === 'POST' && resendVerification) {
         assertAdminMutationRequest(request, env.CORS_ALLOWED_ORIGINS);
+        if (env.invitationCodes) return cors(json({ error: 'select_waitlist_contact' }, { status: 403 }));
         return cors(await resendAdminVerification(request, keeperEnv, actor, resendVerification[1], id));
       }
       const revokeSessions = url.pathname.match(/^\/api\/admin\/users\/([^/]+)\/revoke-sessions$/);

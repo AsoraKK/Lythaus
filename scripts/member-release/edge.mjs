@@ -37,7 +37,7 @@ function checkApp(data,expected) {
     ...(data.domains??[]),...(data.destinations??[]).map(d=>d.uri)].filter(Boolean);
   check(data.id===app && data.type==='self_hosted' && typeof data.name==='string' && /^[0-9a-f]{64}$/.test(data.aud)
     && destinations.length>0 && destinations.every(uri=>uri===expected)
-    && (data.destinations??[]).every(d=>d.type==='public'),'application_scope');
+    && (data.destinations??[]).every(d=>d.type==='public' && (d.overrides??[]).length===0),'application_scope');
 }
 export function accessUpdate(data,rules,open) {
   checkApp(data,open?host:restricted);
@@ -50,8 +50,9 @@ export function accessUpdate(data,rules,open) {
   for(const field of ['allowed_idps','auto_redirect_to_identity','app_launcher_visible','session_duration','cors_headers',
     'enable_binding_cookie','http_only_cookie_attribute','same_site_cookie_attribute','logo_url','options_preflight_bypass',
     'path_cookie_attribute','service_auth_401_redirect','skip_interstitial','tags','allow_authenticate_via_warp',
-    'custom_deny_message','custom_deny_url','custom_non_identity_deny_url','custom_pages','has_connected_options',
-    'read_service_tokens_from_header','enable_implicit_chunked_encoding','allow_iframe']) {
+    'custom_deny_message','custom_deny_url','custom_non_identity_deny_url','custom_pages','assertion_alg',
+    'read_service_tokens_from_header','allow_iframe','mfa_config','eager_redirect_cookie_setting',
+    'use_clientless_isolation_app_launcher_url']) {
     if(data[field]!==undefined && data[field]!==null) body[field]=data[field];
   }
   return body;
@@ -129,14 +130,17 @@ export async function setQueue(api,env,q,paused) {
   const current=await api('queue',path);
   check(queueNames.includes(q.name) && current.queue_id===q.id && current.queue_name===q.name
     && current.consumers.length===1 && current.consumers[0].consumer_id===q.consumer,'queue_changed');
-  if((current.settings?.delivery_paused===true)===paused) return;
+  check(typeof current.settings?.delivery_paused==='boolean','queue_pause_unknown');
+  if(current.settings.delivery_paused===paused) return;
   if(!paused) {
     const metrics=await api('empty',path+'/metrics');
     check(metrics.backlog_count===0 && metrics.backlog_bytes===0,'queue_not_empty');
   }
   await write(env,path,'PATCH',{settings:{delivery_paused:paused}},'queue_delivery');
   const result=await api('queue_verify',path);
-  check(result.queue_name===q.name && (result.settings?.delivery_paused===true)===paused,'queue_state');
+  check(result.queue_name===q.name && result.queue_id===q.id && result.settings?.delivery_paused===paused
+    && result.settings.delivery_delay===current.settings.delivery_delay
+    && result.settings.message_retention_period===current.settings.message_retention_period,'queue_state');
 }
 export async function setCron(api,env,enable) {
   const current=await api('scheduled',schedule);

@@ -18,4 +18,4 @@ unset POSTGRES_PASSWORD
 node scripts/ci/validate-planetscale-postgres17.mjs
 node --experimental-strip-types --test --test-timeout=120000 scripts/tests/member-release.workerd.mjs
 MEMBER_WEB=true node --experimental-strip-types --experimental-test-module-mocks --test --test-timeout=240000 \
-  apps/lythaus-public-api/tests/member-access.postgres.mjs
+  apps/lythaus-public-api/tests/member-access.journey.mjs

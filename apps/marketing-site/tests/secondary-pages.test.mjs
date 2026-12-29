@@ -75,7 +75,13 @@ test('marketing distinguishes plans, authorship, safety and peer appeals without
   for (const file of pages) {
     const source = read('src/pages/' + file);
     assert.match(source, /Join the waitlist/);
-    assert.match(source, /does not guarantee an invitation\s+or an access date/);
+    if (file === 'index.astro') {
+      assert.match(source, /a personal code if you’re selected\./);
+      assert.match(source, /Joining the waitlist doesn’t create an account\./);
+      assert.match(source, /href="https:\/\/app\.lythaus\.co\/invite"/);
+    } else {
+      assert.match(source, /does not guarantee an invitation\s+or an access date/);
+    }
     assert.doesNotMatch(source, /private beta|invite-only beta|Full access to all features|AI-powered moderation|sync seamlessly|No hidden algorithms|rewarded for their early support/);
   }
   for (const file of pages.slice(0, 3)) {

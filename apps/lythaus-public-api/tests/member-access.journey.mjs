@@ -8,9 +8,10 @@ import * as observability from '@lythaus/observability';
 import {uuidv7,hmacLookup} from '@lythaus/security';
 import {waitlistReads,waitlistUpdates,auditAppends,verifyAdminWaitlist} from '../../../scripts/ci/new-core-release-catalog.mjs';
 
+// Run this suite with its own database and mailbox via scripts/member-release/test.sh.
 const connectionString=process.env.PLANETSCALE_PG17_TEST_DATABASE_URL;
 const target=new URL(connectionString??'file:///missing');
-if (!['localhost','127.0.0.1'].includes(target.hostname) || !target.pathname.startsWith('/lythaus_auth_test_member')) {
+if (!['localhost','127.0.0.1'].includes(target.hostname) || target.pathname!=='/lythaus_auth_test_member') {
   throw Error('Requires a dedicated local disposable member database');
 }
 const random=()=>randomBytes(32).toString('base64');

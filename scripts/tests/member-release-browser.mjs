@@ -71,6 +71,10 @@ export async function browserJourney({api,email,deliveries,password,getCode}) {
     assert.equal(await page.getByText('Continue as guest',{exact:true}).count(),0);
     await page.getByRole('button',{name:'Use an invitation code',exact:true}).click();
     await page.getByRole('button',{name:'Create account',exact:true}).waitFor();
+    const manual=page.locator('flt-semantics input, flt-semantics textarea').nth(1);
+    await manual.click();
+    await manual.pressSequentially(token,{delay:10});
+    assert.ok(await manual.inputValue()===token);
     await page.goto('about:blank');
     await page.goto('https://app.lythaus.co/invite#token='+token);
     await semantics();
@@ -97,6 +101,9 @@ export async function browserJourney({api,email,deliveries,password,getCode}) {
     await page.locator('flt-semantics').getByText(/Discovery|Following|Discover/).first().waitFor({state:'attached'});
     assert.ok(responses.some(([,path,status])=>path==='/api/auth/email/verify'&&status===200));
     assert.ok(responses.some(([,path,status])=>path==='/api/auth/email'&&status===200));
+    await page.waitForFunction(()=>performance.getEntriesByType('resource').some(r=>r.name.includes('/api/feed/discover')));
+    assert.ok(responses.some(([,path,status])=>path==='/api/feed/discover'&&status===200));
+    assert.ok(responses.every(([,path,status])=>!path.startsWith('/api/beta/')&&status<500));
     assert.deepEqual(errors,[]);
   } catch(error) {
     const page=browser.contexts()[0]?.pages()[0];

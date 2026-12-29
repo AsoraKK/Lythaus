@@ -3672,10 +3672,12 @@ export default {
       if (url.pathname === '/api/waitlist') return await waitlistRoute(request, env);
       const rateLimit = rateLimitPlan(url.pathname);
       await enforceRateLimit(request, env, rateLimit.scope, rateLimit.limit);
-      if (env.invitationCodes && !(request.method === 'POST' && [
-        '/api/auth/email', '/api/auth/email/verify', '/api/auth/password/reset/request',
-        '/api/auth/password/reset/complete', '/api/auth/refresh', '/api/auth/logout',
-      ].includes(url.pathname))) {
+      const credentialRequest = request.method === 'POST' && (
+        url.pathname === '/api/auth/email' || url.pathname === '/api/auth/email/verify'
+        || url.pathname === '/api/auth/password/reset/request' || url.pathname === '/api/auth/password/reset/complete'
+        || url.pathname === '/api/auth/refresh' || url.pathname === '/api/auth/logout'
+      );
+      if (env.invitationCodes && !credentialRequest) {
         admittedMembers.set(request, await principal(request, env));
       }
       if (url.pathname === '/api/analytics/activity-consent' && ['GET', 'PUT'].includes(request.method)) {

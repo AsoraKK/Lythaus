@@ -12,8 +12,9 @@ const sha='c'.repeat(40);
 const workflow='.github/workflows/new-core-forward-stage.yml';
 const actor={id:211295889};
 const repo='AsoraKK/Lythaus';
+const [login]=repo.split('/');
 const env={
-  GITHUB_ACTOR_ID:String(actor.id),GITHUB_ACTOR:'AsoraKK',GITHUB_TRIGGERING_ACTOR:'AsoraKK',
+  GITHUB_ACTOR_ID:String(actor.id),GITHUB_ACTOR:login,GITHUB_TRIGGERING_ACTOR:login,
   GITHUB_JOB:'members',GITHUB_REPOSITORY:repo,GITHUB_REPOSITORY_ID:'1010752912',GITHUB_EVENT_NAME:'workflow_dispatch',
   GITHUB_ACTIONS:'true',GITHUB_RUN_ID:'42',GITHUB_RUN_ATTEMPT:'1',GITHUB_REF:'refs/heads/main',GITHUB_REF_PROTECTED:'true',
   GITHUB_WORKFLOW_REF:repo+'/'+workflow+'@refs/heads/main',GITHUB_WORKFLOW_SHA:sha,GITHUB_SHA:sha,
@@ -58,7 +59,8 @@ test('only the current reviewed owner dispatch with successful main checks can p
 test('only the main app Access path can change and its original policies can be restored',()=>{
   const host='app.lythaus.co';
   const app={id:'edd1c92d-bb85-4cd3-b31b-5971a7b12d13',name:'App',aud:'d'.repeat(64),type:'self_hosted',
-    domain:host,destinations:[{type:'public',uri:host}],session_duration:'12h',allowed_idps:[randomUUID()]};
+    domain:host,destinations:[{type:'public',uri:host}],session_duration:'12h',allowed_idps:[randomUUID()],
+    mfa_config:{enabled:true},assertion_alg:'RS256'};
   const rules=[1,2].map(precedence=>({id:randomUUID(),precedence}));
   const update=accessUpdate(app,rules,true);
   assert.equal(update.domain,host+'/api/internal');
@@ -66,8 +68,11 @@ test('only the main app Access path can change and its original policies can be 
   assert.deepEqual(update.policies,rules);
   assert.equal(update.session_duration,app.session_duration);
   assert.deepEqual(update.allowed_idps,app.allowed_idps);
+  assert.deepEqual(update.mfa_config,app.mfa_config);
+  assert.equal(update.assertion_alg,app.assertion_alg);
   assert.equal(accessUpdate({...app,...update},rules,false).domain,host);
   for(const delta of [{id:randomUUID()},{domain:'admin.lythaus.co'},{destinations:[{uri:'*.lythaus.co',type:'public'}]},
+    {destinations:[{uri:host,type:'public',overrides:[{behavior:'public'}]}]},
     {self_hosted_domains:['admin.lythaus.co']},{type:'saas'}]) {
     assert.throws(()=>accessUpdate({...app,...delta},rules,true),/application_scope/);
   }
@@ -83,6 +88,7 @@ test('only the established email and background worker can process empty, unchan
   const q={name:'lythaus-email-lifecycle-dev',id:'1'.repeat(32),consumer:'2'.repeat(32)};
   const current={queue_name:q.name,queue_id:q.id,consumers:[{consumer_id:q.consumer}],settings:{delivery_paused:true}};
   await setQueue(async()=>current,{},q,true);
+  await assert.rejects(setQueue(async()=>({...current,settings:{}}),{},q,false),/queue_pause_unknown/);
   await assert.rejects(setQueue(async()=>current,{}, {...q,consumer:'other'},false),/queue_changed/);
   await assert.rejects(setQueue(async stage=>stage==='empty'?{backlog_count:1,backlog_bytes:1}:current,{},q,false),/queue_not_empty/);
   await assert.rejects(setCron(async()=>({schedules:[{cron:'0 0 * * *'}]}),{},true),/scheduled_changed/);
