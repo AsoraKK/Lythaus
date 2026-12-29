@@ -52,6 +52,12 @@ components:
         type: string
         pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$'
   responses:
+    PublicationRefused:
+      description: No new revision published. Only an authorship flag carries an appealable case. A retry after an unavailable check needs a fresh idempotency key.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/PublicationRefusal'
     AdminMutationForbidden:
       description: Admin authorization or configured same-origin request admission failed.
       content:
@@ -126,6 +132,20 @@ components:
           schema:
             $ref: '#/components/schemas/SafetyLimitError'
   schemas:
+    PublicationRefusal:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum: [content_blocked, AI_CONTENT_BLOCKED, publication_checks_inconclusive, publication_checks_unavailable, publication_revision_changed]
+        message: { type: string }
+        details:
+          type: object
+          required: [appealEligible]
+          properties:
+            appealEligible: { type: boolean }
+            caseId: { type: string, format: uuid }
     ApiError:
       type: object
       required: [error, correlationId]
@@ -397,7 +417,7 @@ components:
     CommentSubmission:
       type: object
       required: [id, commentId, postId, body, depth, declaredCreationMode, moderationState]
-      description: A comment or reply is accepted for moderation and is not immediately public.
+      description: A comment or reply is visible when its moderation state is allowed and the thread is accessible.
       properties:
         id: { type: string, format: uuid }
         commentId: { type: string, format: uuid }
@@ -406,7 +426,7 @@ components:
         body: { type: string }
         depth: { type: integer, enum: [0, 1] }
         declaredCreationMode: { $ref: '#/components/schemas/DeclaredCreationMode' }
-        moderationState: { type: string, enum: [under_review] }
+        moderationState: { type: string, enum: [under_review, allowed] }
     CommentUpdateResponse:
       type: object
       required: [id, body, declaredCreationMode, moderationState]
@@ -414,7 +434,7 @@ components:
         id: { type: string, format: uuid }
         body: { type: string }
         declaredCreationMode: { $ref: '#/components/schemas/DeclaredCreationMode' }
-        moderationState: { type: string, enum: [under_review] }
+        moderationState: { type: string, enum: [under_review, allowed] }
     CommentDeleteResponse:
       type: object
       required: [commentId, deleted]
@@ -797,7 +817,7 @@ components:
       properties:
         caseId: { type: string, format: uuid }
         statement: { type: string, minLength: 1, maxLength: 2000 }
-        expectedDecisionId: { type: string, format: uuid, description: Restrict submission to this decision under an active community policy. }
+        expectedDecisionId: { type: string, format: uuid, description: Required for member authorship flags. Use the exact decision returned by the private appeals list. }
     AppealCreateResponse:
       type: object
       required: [appealId, state, policyVersion]
@@ -2545,7 +2565,7 @@ paths:
     post:
       operationId: appealsCreate
       summary: Submit an appeal
-      description: Dispatches by the activated policy. Monthly-policy cases await safe evidence triage before timed equal-vote community review. Historical cases retain their labelled assignment policy. Unapproved community configuration returns 503.
+      description: Dispatches by the activated policy. Member authorship appeals remain submitted for private screening. The separate peer ballot requires an active community policy. Historical cases retain their assigned rules.
       tags: [Appeals]
       security:
         - bearerAuth: []
@@ -3776,7 +3796,7 @@ paths:
     post:
       operationId: postsCommentsCreate
       summary: Submit a comment or linked reply
-      description: A submission is recorded as under review; it is not immediately published to public comment listings.
+      description: Every comment and reply goes through OpenAI Moderation. At 250 or more trimmed Unicode graphemes a separate Lythaus authorship check must also pass. Passing member comments publish automatically.
       tags: [Posts]
       security:
         - bearerAuth: []
@@ -3796,11 +3816,13 @@ paths:
         '409':
           $ref: '#/components/responses/IdempotencyConflict'
         '201':
-          description: Comment or reply accepted for moderation and publication processing.
+          description: Accepted comment or reply with its publication state.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/CommentSubmission'
+        '422':
+          $ref: '#/components/responses/PublicationRefused'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -3829,11 +3851,13 @@ paths:
         '409':
           $ref: '#/components/responses/IdempotencyConflict'
         '200':
-          description: Updated comment returned to review.
+          description: Accepted comment revision with its publication state.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/CommentUpdateResponse'
+        '422':
+          $ref: '#/components/responses/PublicationRefused'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -3860,11 +3884,13 @@ paths:
         '409':
           $ref: '#/components/responses/IdempotencyConflict'
         '200':
-          description: Updated comment returned to review.
+          description: Accepted comment revision with its publication state.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/CommentUpdateResponse'
+        '422':
+          $ref: '#/components/responses/PublicationRefused'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':

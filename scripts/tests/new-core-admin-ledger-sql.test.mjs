@@ -271,12 +271,16 @@ test('disposable PG17 rejects drift, rolls back on failed postcondition and acce
         + source.slice(source.indexOf('async function decideModeration'),source.indexOf('async function updateReviewerQualification'));
       const queries = [...handlers.matchAll(/\x60([^\x60]+)\x60/g)].map(m=>m[1].trim())
         .filter(sql=>/^(SELECT|INSERT|UPDATE) /.test(sql));
-      assert.equal(queries.length,33);
+      // Include the system decision check for an admin restoring an existing
+      // publication. EXPLAIN every statement under the same restricted role.
+      assert.equal(queries.length,34);
+      const proofReads=queries.filter(sql=>sql.replace(/\s+/g,' ')==="SELECT 1 FROM moderation.decisions WHERE case_id=$1 AND policy_version=$2 AND outcome='allow' AND decided_by IS NULL LIMIT 1");
+      assert.equal(proofReads.length,1);
       const explain = sql => admin.query('EXPLAIN '+sql,
         Array(Math.max(0,...[...sql.matchAll(/\$(\d+)/g)].map(m=>Number(m[1])))).fill(null));
       for (const sql of queries) {
         assert.doesNotMatch(sql,/\$\{/);
-        if (sql.includes('social.profiles') && !sql.startsWith('SELECT has_schema_privilege')) {
+        if (sql===proofReads[0] || (sql.includes('social.profiles') && !sql.startsWith('SELECT has_schema_privilege'))) {
           await assert.rejects(explain(sql),{code:'42501'});
         } else {
           try { await explain(sql); } catch (error) { throw Error(sql.slice(0,100),{cause:error}); }
@@ -309,6 +313,8 @@ test('disposable PG17 rejects drift, rolls back on failed postcondition and acce
         assert.equal(await rereviewOperation.grant(db,async()=>{}),'GRANT_SUBMITTED');
         assert.equal(await check(db,rereviewCheck),'VERIFIED');
         assert.equal(await verifyDecisionReads(admin,true,approved),'REREVIEW_VERIFIED');
+        // The exact read requires the existing re-review grant. No new grant.
+        await explain(proofReads[0]);
         await reject(rereviewSql,/admin_actions_precondition/);
         assert.notEqual(await permissionDigest(db),originalAcl);
         assert.equal(await beforeDecisionReadDigest(db),originalAcl);

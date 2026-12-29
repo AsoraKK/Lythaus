@@ -320,7 +320,7 @@ export async function checkMemberText(env: Env, input: TextCheck, apiKey: string
       try {
         return await Promise.race([
           env.AI!.run(TEXT_SCREEN_MODEL, options, {
-            gateway: { id: 'lythaus-ai', skipCache: true, collectLog: false,
+            gateway: { id: env.AI_GATEWAY_ID!, skipCache: true, collectLog: false,
               retries: { maxAttempts: 1 }, requestTimeoutMs: 12000 },
           }),
           new Promise<never>((_, reject) => {

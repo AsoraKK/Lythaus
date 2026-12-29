@@ -234,7 +234,7 @@ Class | Method | HTTP request | Description
 [*PostsApi*](doc/PostsApi.md) | [**postsDelete**](doc/PostsApi.md#postsdelete) | **DELETE** /posts/{id} | Soft-delete a post owned by the authenticated user
 [*PostsApi*](doc/PostsApi.md) | [**postsGet**](doc/PostsApi.md#postsget) | **GET** /posts/{id} | Get a post by ID
 [*PostsApi*](doc/PostsApi.md) | [**postsOwnerView**](doc/PostsApi.md#postsownerview) | **GET** /posts/{postId}/owner-view | Read the author&#39;s own allowed or pending post
-[*PostsApi*](doc/PostsApi.md) | [**postsReplace**](doc/PostsApi.md#postsreplace) | **PUT** /posts/{id} | Replace editable post fields and return the post to review
+[*PostsApi*](doc/PostsApi.md) | [**postsReplace**](doc/PostsApi.md#postsreplace) | **PUT** /posts/{id} | Replace editable post fields after publication checks
 [*PostsApi*](doc/PostsApi.md) | [**postsUpdate**](doc/PostsApi.md#postsupdate) | **PATCH** /posts/{id} | Update a post with moderation and AI authenticity checks
 [*PostsApi*](doc/PostsApi.md) | [**usersMePostsList**](doc/PostsApi.md#usersmepostslist) | **GET** /users/me/posts | List my own published and pending posts
 [*PrivacyApi*](doc/PrivacyApi.md) | [**getActivityMeasurementConsent**](doc/PrivacyApi.md#getactivitymeasurementconsent) | **GET** /analytics/activity-consent | Read own account-linked activity consent
@@ -573,6 +573,8 @@ Class | Method | HTTP request | Description
  - [PublicAuthorship](doc/PublicAuthorship.md)
  - [PublicAuthorshipLabel](doc/PublicAuthorshipLabel.md)
  - [PublicMessage](doc/PublicMessage.md)
+ - [PublicationRefusal](doc/PublicationRefusal.md)
+ - [PublicationRefusalDetails](doc/PublicationRefusalDetails.md)
  - [QualityFeedbackRequest](doc/QualityFeedbackRequest.md)
  - [RateLimitError](doc/RateLimitError.md)
  - [ReactionCounts](doc/ReactionCounts.md)

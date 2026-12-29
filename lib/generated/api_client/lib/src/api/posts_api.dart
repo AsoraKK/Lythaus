@@ -26,6 +26,7 @@ import 'package:lythaus_api_client/src/model/posts_comments_list503_response.dar
 import 'package:lythaus_api_client/src/model/posts_delete200_response.dart';
 import 'package:lythaus_api_client/src/model/posts_get200_response.dart';
 import 'package:lythaus_api_client/src/model/posts_owner_view200_response.dart';
+import 'package:lythaus_api_client/src/model/publication_refusal.dart';
 import 'package:lythaus_api_client/src/model/rate_limit_error.dart';
 import 'package:lythaus_api_client/src/model/safety_limit_error.dart';
 import 'package:lythaus_api_client/src/model/unauthorized_error.dart';
@@ -337,7 +338,7 @@ class PostsApi {
   }
 
   /// Submit a comment or linked reply
-  /// A submission is recorded as under review; it is not immediately published to public comment listings.
+  /// Every comment and reply goes through OpenAI Moderation. At 250 or more trimmed Unicode graphemes a separate Lythaus authorship check must also pass. Passing member comments publish automatically.
   ///
   /// Parameters:
   /// * [postId]
@@ -555,7 +556,7 @@ class PostsApi {
   }
 
   /// Create a post with moderation and AI authenticity checks
-  /// Create a post for the authenticated user. An authorship disclosure is required. Human-authored text may publish after review. AI-assisted text may publish only when its normalised, trimmed body is at most 249 user-perceived Unicode characters and receives the categorical &#x60;AI-assisted&#x60; label. Use ai_assisted for any amount of generated text within that limit. AI-generated images and videos are prohibited.
+  /// Create a post for the authenticated user. An authorship disclosure is required. OpenAI moderates every submission before any authorship check. At 250 or more trimmed Unicode graphemes a separate Lythaus authorship check must also pass. Passing member posts publish automatically. A short caption never exempts an attachment from either check. This endpoint accepts text only. AI-assisted text may publish only when its normalised, trimmed body is at most 249 user-perceived Unicode characters and receives the categorical &#x60;AI-assisted&#x60; label. Use ai_assisted for any amount of generated text within that limit. AI-generated images and videos are prohibited.
   ///
   /// Parameters:
   /// * [createPostRequest]
@@ -907,7 +908,7 @@ class PostsApi {
     );
   }
 
-  /// Replace editable post fields and return the post to review
+  /// Replace editable post fields after publication checks
   ///
   ///
   /// Parameters:
@@ -1014,7 +1015,7 @@ class PostsApi {
   }
 
   /// Update a post with moderation and AI authenticity checks
-  /// Update a post owned by the caller. A body change requires a fresh declaredCreationMode; a visibility-only change preserves the stored declaration. Every accepted update returns the post to review.
+  /// Update a post owned by the caller. A body change requires a fresh declaredCreationMode; a visibility-only change preserves the stored declaration. The member app checks each changed revision before publishing it. A failed check leaves the prior revision in place.
   ///
   /// Parameters:
   /// * [id]

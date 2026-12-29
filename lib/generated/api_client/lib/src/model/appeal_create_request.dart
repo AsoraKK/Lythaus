@@ -13,7 +13,7 @@ part 'appeal_create_request.g.dart';
 /// Properties:
 /// * [caseId]
 /// * [statement]
-/// * [expectedDecisionId] - Restrict submission to this decision under an active community policy.
+/// * [expectedDecisionId] - Required for member authorship flags. Use the exact decision returned by the private appeals list.
 @BuiltValue()
 abstract class AppealCreateRequest implements Built<AppealCreateRequest, AppealCreateRequestBuilder> {
   @BuiltValueField(wireName: r'caseId')
@@ -22,7 +22,7 @@ abstract class AppealCreateRequest implements Built<AppealCreateRequest, AppealC
   @BuiltValueField(wireName: r'statement')
   String get statement;
 
-  /// Restrict submission to this decision under an active community policy.
+  /// Required for member authorship flags. Use the exact decision returned by the private appeals list.
   @BuiltValueField(wireName: r'expectedDecisionId')
   String? get expectedDecisionId;
 

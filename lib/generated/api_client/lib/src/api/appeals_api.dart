@@ -406,7 +406,7 @@ class AppealsApi {
   }
 
   /// Submit an appeal
-  /// Dispatches by the activated policy. Monthly-policy cases await safe evidence triage before timed equal-vote community review. Historical cases retain their labelled assignment policy. Unapproved community configuration returns 503.
+  /// Dispatches by the activated policy. Member authorship appeals remain submitted for private screening. The separate peer ballot requires an active community policy. Historical cases retain their assigned rules.
   ///
   /// Parameters:
   /// * [appealCreateRequest]

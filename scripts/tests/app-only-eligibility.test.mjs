@@ -72,7 +72,7 @@ test('Coverage, session safeguards and earlier full-stack changes stay outside t
     }
     // The publishing client must ship with the moderation and detection checks.
     for (const [name, expected] of Object.entries({
-      lib: '103fb2c10969b980360cb03a6cd7fc53f7d2bd7e',
+      lib: '36e30ab7da9a303c66b022e0e5037f2ef1e4fc39',
       test: '33adf4d8b36adfd7a6aa4a85aef22e02033ef958',
     })) assert.equal(git('rev-parse', `${candidateTree}:${name}`), expected, name);
     // Registration and the API gate must ship together. Neither these trees

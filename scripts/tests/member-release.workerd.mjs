@@ -258,6 +258,7 @@ test('real main Worker bundles, Hyperdrive, private RPC, queue and single-use co
   assert.ok(post.id);
   assert.equal(post.published,true);
   assert.equal(post.authorship.authorshipLabel,'Human-authored');
+  assert.equal(post.authorship.reviewState,'not_required');
   assert.deepEqual(await call('/api/posts',input,exact,201),post);
   assert.deepEqual(screened,[input.body]);
   const queued=await db.query("SELECT moderation_state, published_at, visibility FROM content.posts WHERE id=$1",[post.id]);
@@ -315,9 +316,10 @@ test('real main Worker bundles, Hyperdrive, private RPC, queue and single-use co
   await call('/api/appeals',{caseId:flag.caseId,statement:challenge.statement},member,400);
   await call('/api/appeals',{...challenge,expectedDecisionId:uuidv7()},member,400);
   const appeal=await call('/api/appeals',challenge,member,201);
-  assert.equal(appeal.state,'pending_screening');
+  assert.equal(appeal.state,'submitted');
+  assert.equal(flag.restoration,null);
   assert.equal((await call('/api/appeals',challenge,member)).appealId,appeal.appealId);
-  assert.equal((await call('/api/appeals/mine',null,member)).items[0].state,'pending_screening');
+  assert.equal((await call('/api/appeals/mine',null,member)).items[0].state,'submitted');
   // Use a second genuine invitation in this disposable fixture. No credentials,
   // JWTs, admin roles or production records are copied between members.
   const other='second-'+uuidv7()+'@example.test';

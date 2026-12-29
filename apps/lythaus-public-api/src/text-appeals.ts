@@ -8,7 +8,7 @@ import { isUuidV7 } from '../../../packages/authenticity/src/uuid.ts';
 export const TEXT_APPEAL_INTAKE = 'lythaus-text-appeal-intake-v1';
 interface OwnFlag {
   caseId: string; decisionId: string; contentType: 'post' | 'comment'; recordedAt: Date;
-  appealId: string | null; state: 'eligible' | 'pending_screening';
+  appealId: string | null; state: 'eligible' | 'submitted'; restoration: null;
 }
 
 export async function requireHistoricalAppeal(client: DatabaseClient, userId: string, caseId: string) {
@@ -29,7 +29,7 @@ export async function ownTextFlags(client: DatabaseClient, userId: string, caseI
   const flags = await client.query<OwnFlag>(
     `SELECT c.id AS "caseId", e.payload->'publication'->>'decisionId' AS "decisionId",
             c.content_type AS "contentType", c.created_at AS "recordedAt", a.id AS "appealId",
-            CASE WHEN a.id IS NULL THEN 'eligible' ELSE 'pending_screening' END AS state
+            CASE WHEN a.id IS NULL THEN 'eligible' ELSE 'submitted' END AS state, NULL AS restoration
        FROM moderation.cases c
        JOIN system.outbox_events e ON e.id=c.source_event_id AND e.aggregate_id=c.content_id
          AND e.aggregate_type=c.content_type AND e.actor_id=$1

@@ -154,7 +154,8 @@ class _CaseList extends ConsumerWidget {
 
 String _caseStatus(ReviewData row) => switch (row['state']) {
   'eligible' => 'Available to appeal',
-  'pending_screening' => 'Appeal received · Awaiting screening',
+  'submitted' when memberAppealsEnabled && !communityReviewEnabled =>
+    'Appeal received · Awaiting screening',
   'submitted' => 'Submitted for screening',
   'triaged' => 'Screening complete',
   'open' => 'Peer review in progress',
@@ -235,6 +236,7 @@ class _CaseCardState extends ConsumerState<_CaseCard> {
     final eligible = row['state'] == 'eligible';
     final canWithdraw =
         !review &&
+        (!memberAppealsEnabled || communityReviewEnabled) &&
         const {
           'submitted',
           'open',

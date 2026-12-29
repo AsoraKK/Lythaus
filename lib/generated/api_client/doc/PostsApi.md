@@ -18,7 +18,7 @@ Method | HTTP request | Description
 [**postsDelete**](PostsApi.md#postsdelete) | **DELETE** /posts/{id} | Soft-delete a post owned by the authenticated user
 [**postsGet**](PostsApi.md#postsget) | **GET** /posts/{id} | Get a post by ID
 [**postsOwnerView**](PostsApi.md#postsownerview) | **GET** /posts/{postId}/owner-view | Read the author&#39;s own allowed or pending post
-[**postsReplace**](PostsApi.md#postsreplace) | **PUT** /posts/{id} | Replace editable post fields and return the post to review
+[**postsReplace**](PostsApi.md#postsreplace) | **PUT** /posts/{id} | Replace editable post fields after publication checks
 [**postsUpdate**](PostsApi.md#postsupdate) | **PATCH** /posts/{id} | Update a post with moderation and AI authenticity checks
 [**usersMePostsList**](PostsApi.md#usersmepostslist) | **GET** /users/me/posts | List my own published and pending posts
 
@@ -161,7 +161,7 @@ Name | Type | Description  | Notes
 
 Submit a comment or linked reply
 
-A submission is recorded as under review; it is not immediately published to public comment listings.
+Every comment and reply goes through OpenAI Moderation. At 250 or more trimmed Unicode graphemes a separate Lythaus authorship check must also pass. Passing member comments publish automatically.
 
 ### Example
 ```dart
@@ -269,7 +269,7 @@ Name | Type | Description  | Notes
 
 Create a post with moderation and AI authenticity checks
 
-Create a post for the authenticated user. An authorship disclosure is required. Human-authored text may publish after review. AI-assisted text may publish only when its normalised, trimmed body is at most 249 user-perceived Unicode characters and receives the categorical `AI-assisted` label. Use ai_assisted for any amount of generated text within that limit. AI-generated images and videos are prohibited.
+Create a post for the authenticated user. An authorship disclosure is required. OpenAI moderates every submission before any authorship check. At 250 or more trimmed Unicode graphemes a separate Lythaus authorship check must also pass. Passing member posts publish automatically. A short caption never exempts an attachment from either check. This endpoint accepts text only. AI-assisted text may publish only when its normalised, trimmed body is at most 249 user-perceived Unicode characters and receives the categorical `AI-assisted` label. Use ai_assisted for any amount of generated text within that limit. AI-generated images and videos are prohibited.
 
 ### Example
 ```dart
@@ -441,7 +441,7 @@ Name | Type | Description  | Notes
 # **postsReplace**
 > PostRevisionResponse postsReplace(id, idempotencyKey, updatePostRequest)
 
-Replace editable post fields and return the post to review
+Replace editable post fields after publication checks
 
 ### Example
 ```dart
@@ -488,7 +488,7 @@ Name | Type | Description  | Notes
 
 Update a post with moderation and AI authenticity checks
 
-Update a post owned by the caller. A body change requires a fresh declaredCreationMode; a visibility-only change preserves the stored declaration. Every accepted update returns the post to review.
+Update a post owned by the caller. A body change requires a fresh declaredCreationMode; a visibility-only change preserves the stored declaration. The member app checks each changed revision before publishing it. A failed check leaves the prior revision in place.
 
 ### Example
 ```dart

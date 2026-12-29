@@ -1449,7 +1449,7 @@ async function createPost(request: Request, env: Env, user: Principal, company?:
       declaredAuthorship: declaration.declaredAuthorship,
       classificationSource: 'user_disclosure',
       classificationState: 'unavailable',
-      reviewState: published ? 'none' : 'pending',
+      reviewState: published ? 'not_required' : 'pending',
       appealState: 'none',
       labelVersion: 'lythaus-authenticity-v1',
     },
@@ -2522,7 +2522,7 @@ async function createAppeal(request: Request, env: Env, user: Principal): Promis
       }
       return outcome;
     });
-    return privateResponse(request, env, { appealId: result.appealId, state: 'pending_screening', policyVersion: TEXT_APPEAL_INTAKE },
+    return privateResponse(request, env, { appealId: result.appealId, state: 'submitted', policyVersion: TEXT_APPEAL_INTAKE },
       { status: result.created ? 201 : 200 });
   }
   if (env.checkPublicText && !env.COMMUNITY_APPEAL_RULES_VERSION) {
