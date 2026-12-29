@@ -15,6 +15,7 @@ const read = path => readFileSync(new URL('../../database/planetscale/verificati
 const pins = JSON.parse(read('new-core-production-service-memberships.json'));
 const contract = read('new-core-managed-production-contract.sql');
 const permissions = read('new-core-service-login-permissions.sql');
+const accessAudit = 'production-service-access-audit';
 const reads = {
   lythaus_runtime: 'SELECT id, expires_at FROM identity.auth_sessions LIMIT 0',
   lythaus_jobs: 'SELECT id, dispatched_at FROM system.outbox_events LIMIT 0',
@@ -103,16 +104,18 @@ export async function inspectServiceLogin(loginClass, env, {
 }={}, stage = () => {}) {
   const pin = pins.find(p => p.group === loginClass);
   const readback = runtimeGetChecks.get(env.REQUESTED_INSPECTION);
+  const audit = env.REQUESTED_INSPECTION===accessAudit;
   const expectedJob = readback
     ? loginClass === 'lythaus_runtime' && env.GITHUB_JOB === readback.job && env.GITHUB_WORKFLOW_SHA === env.GITHUB_SHA
-    : env.REQUESTED_INSPECTION === 'production-service-logins' && env.GITHUB_JOB === 'inspect-service-logins';
+    : env.GITHUB_JOB === 'inspect-service-logins' && (env.REQUESTED_INSPECTION === 'production-service-logins'
+      || (audit && env.GITHUB_WORKFLOW_SHA===env.GITHUB_SHA));
   requireCheck(Object.hasOwn(reads,loginClass) && pin
     && expectedJob
     && env.GITHUB_WORKFLOW_REF === 'AsoraKK/Lythaus/.github/workflows/lythaus-new-core-secret-preflight.yml@refs/heads/main',
   'job_context');
   stage('owner_review');
   await verifyExistingGate({env,fetchImpl,requireApproval:true});
-  if (readback) {
+  if (readback || audit) {
     const main = await githubRead(env,'/git/ref/heads/main',fetchImpl);
     requireCheck(main.ref === 'refs/heads/main' && main.object?.sha === env.GITHUB_SHA,'protected_main_changed');
   }
@@ -168,6 +171,9 @@ async function inspectAuthenticatedService(loginClass,pin,env,readback,fetchImpl
     } else if (readback) {
       await verifyServiceIdentity(client,pin);
       report = await readRuntimeGetPermissions(client,pin);
+    } else if (env.REQUESTED_INSPECTION===accessAudit) {
+      const {inspectReviewedServiceAccess} = await import('./new-core-service-session.mjs');
+      report = await inspectReviewedServiceAccess(client,pin,stage);
     } else {
       report = await inspectSession(client,pin,stage);
     }
@@ -185,7 +191,13 @@ export async function runServiceLoginCheck(service, env, options) {
   try {
     const result = await inspectServiceLogin(service,env,options,label => { stage = label; });
     stage = 'receipt';
-    if (getCheck) {
+    if (env.REQUESTED_INSPECTION===accessAudit) {
+      requireCheck(result.auditOnly===true && result.releaseAuthorized===false,'audit_receipt');
+      const receipt = JSON.stringify({service,authenticatedReadOnly:true,...result});
+      appendFileSync(env.GITHUB_STEP_SUMMARY,'\n\nRead-only access audit. No release approval.\n\n`'+receipt+'`\n');
+      console.log(receipt);
+      return result.accessMatches===true ? 0 : 1;
+    } else if (getCheck) {
       appendFileSync(env.GITHUB_STEP_SUMMARY,JSON.stringify(result) + '\n');
       if (result.status !== getCheck.expected) return 1;
     } else {
@@ -203,8 +215,9 @@ export async function runServiceLoginCheck(service, env, options) {
     }
     return 0;
   } catch (error) {
-    if (env.REQUESTED_INSPECTION === 'production-service-logins') {
-      console.error('Service qualification stopped at ' + stage + '.');
+    if (env.REQUESTED_INSPECTION === 'production-service-logins' || env.REQUESTED_INSPECTION===accessAudit) {
+      console.error((env.REQUESTED_INSPECTION===accessAudit?'Service access audit':'Service qualification')
+        +' stopped at ' + stage + '.');
       return 1;
     }
     const safeReadbackErrors = ['runtime_get_packet_changed','runtime_get_boundary_changed','runtime_get_partial_grant',

@@ -143,7 +143,7 @@ The [Stage 3 membership procedure](new-core-production-admin-stage-3.md) uses th
 
 ### Production service logins
 
-After this option lands on protected main, select `production-service-logins` in the existing secret preflight. Use the exact reviewed main SHA, schema SHA `050b1d1a3e973b367c28eae9617840e5d4816573`, target `lythaus/lythaus-new-core/main` and `confirm_read_only=true`. The existing production environment review releases the three checks. Each step receives only its own database URL and the provider metadata credential. It verifies the provider login, hostname-verified TLS, PostgreSQL session identity, primary branch, and the committed ACL and role graph in one read-only transaction.
+Select `production-service-logins` to check the original qualification baseline. For the later reviewed permissions, use the separate access audit below. Both require the exact reviewed main SHA, schema SHA `050b1d1a3e973b367c28eae9617840e5d4816573`, target `lythaus/lythaus-new-core/main` and `confirm_read_only=true`. The existing production environment review releases the three checks. Each step receives only its own database URL and the provider metadata credential. It verifies the provider login, hostname-verified TLS, PostgreSQL session identity, primary branch, and the committed ACL and role graph in one read-only transaction.
 
 The step log reports each privilege, its expected value and its observed value. Runtime's product checks retain the existing distinction between prerequisite columns and proposed additions. Jobs checks each column read by the monthly feature flag query on protected main. Privacy checks its authorized membership and audit deletion privileges. Real inserts, updates and deletes run in the disposable PostgreSQL 17 rehearsal.
 
@@ -168,3 +168,31 @@ All three outcomes fail qualification. Never copy current digests into the pins
 or change permissions on the strength of a diagnostic label.
 
 The primary catalog on 7 December 2026 showed direct table DELETE privileges on 18 relations for Runtime and 21 for Jobs. Both roles lacked direct DELETE on users, memberships, audit events and legal holds. The blanket deletion check therefore blocks qualification under the current request. Review any intended operational exceptions against the application before changing this policy or the grants. Connector qualification, capacity, recovery and traffic approval remain separate.
+
+### Audit current service access
+
+[Run 52382548164](https://github.com/AsoraKK/Lythaus/actions/runs/52382548164)
+authenticated all three logins and stopped at `acl_fingerprint_reviewed_changes`
+for each service. Use a fresh dispatch of `production-service-access-audit` to
+check the effective permissions at this stage. Keep the original membership
+pins. No password rotation is indicated by this result.
+
+The audit checks the workflow SHA and current protected main after owner review.
+It requires the exact grant history above, including intermediate digests.
+Unknown, partial or additional grants stop inspection before permission probes.
+Within the same read-only snapshot it applies the existing clean cutover checks.
+
+- Runtime must be able to read the projected news, rewards and ledger columns.
+  Probes return zero rows and product permissions are checked through the catalog.
+- Jobs must see the monthly schema absent and all three feature flag reads denied.
+  The original service check expects future monthly access. Keep that work separate.
+- Effective DELETE access must match each authenticated group's reviewed grants
+  exactly. Every protected operation, credential boundary and TRUNCATE denial
+  is checked independently. Review any mismatch before proposing a correction.
+
+After rollback, each step emits only fixed labels, counts and booleans.
+Check all three receipts for `accessMatches` and `groupDeletesMatch`. Any
+mismatch, incomplete inspection or failed rollback fails the audit.
+`auditOnly` stays true and `releaseAuthorized` stays false. This evidence
+cannot satisfy the original login or connector qualification gates, change
+production grants, authorise public traffic or confirm email delivery.
