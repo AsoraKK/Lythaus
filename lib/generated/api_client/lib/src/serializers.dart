@@ -279,6 +279,8 @@ import 'package:lythaus_api_client/src/model/product_integrity_public_profile_us
 import 'package:lythaus_api_client/src/model/public_authorship.dart';
 import 'package:lythaus_api_client/src/model/public_authorship_label.dart';
 import 'package:lythaus_api_client/src/model/public_message.dart';
+import 'package:lythaus_api_client/src/model/publication_refusal.dart';
+import 'package:lythaus_api_client/src/model/publication_refusal_details.dart';
 import 'package:lythaus_api_client/src/model/quality_feedback_request.dart';
 import 'package:lythaus_api_client/src/model/rate_limit_error.dart';
 import 'package:lythaus_api_client/src/model/reaction_counts.dart';
@@ -626,6 +628,8 @@ part 'serializers.g.dart';
   PublicAuthorship,
   PublicAuthorshipLabel,
   PublicMessage,
+  PublicationRefusal,
+  PublicationRefusalDetails,
   QualityFeedbackRequest,
   RateLimitError,
   ReactionCounts,

@@ -3,9 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lythaus/features/feed/application/post_creation_providers.dart';
 import 'package:lythaus/features/feed/domain/post_repository.dart';
 
-/// Keeps presentation draft-only until the publishing contract is reconciled.
+/// Enabled only in builds paired with the automatic publication API.
 final contentSubmissionPresentationEnabledProvider = Provider<bool>(
-  (ref) => false,
+  (ref) => const bool.fromEnvironment('TEXT_PUBLISHING'),
 );
 
 /// Explains the unavailable submission action without promising a saved draft.
@@ -28,7 +28,9 @@ const contentPostingPolicyMessage =
     'speech are allowed.\n'
     'Ordinary text may contain up to 5,000 characters.\n'
     'If we get an authorship decision wrong, you can appeal at any level.\n'
-    'Posting remains unavailable while publication checks are being validated.';
+    'When you submit, OpenAI checks the text for safety. Lythaus also '
+    'checks authorship for text of 250 characters or more. '
+    'Only text that passes the required checks can be published.';
 
 /// A single declaration covers generated text and substantive AI assistance.
 /// Private drafts stay editable even when too long to publish.
@@ -90,6 +92,12 @@ class TextDisclosure extends StatelessWidget {
               color: overLimit ? theme.colorScheme.error : null,
             ),
           ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Submitted text goes to OpenAI for a safety check. '
+          'Lythaus also checks authorship at 250 characters or more.',
+          style: theme.textTheme.bodySmall,
         ),
       ],
     );

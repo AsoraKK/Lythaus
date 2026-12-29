@@ -3681,7 +3681,7 @@
       "post": {
         "operationId": "posts_create",
         "summary": "Create a post with moderation and AI authenticity checks",
-        "description": "Create a post for the authenticated user. An authorship disclosure is required. Human-authored text may publish after review. AI-assisted text may publish only when its normalised, trimmed body is at most 249 user-perceived Unicode characters and receives the categorical `AI-assisted` label. Use ai_assisted for any amount of generated text within that limit. AI-generated images and videos are prohibited.\n",
+        "description": "Create a post for the authenticated user. An authorship disclosure is required. OpenAI moderates every submission before any authorship check. At 250 or more trimmed Unicode graphemes a separate Lythaus authorship check must also pass. Passing member posts publish automatically. A short caption never exempts an attachment from either check. This endpoint accepts text only. AI-assisted text may publish only when its normalised, trimmed body is at most 249 user-perceived Unicode characters and receives the categorical `AI-assisted` label. Use ai_assisted for any amount of generated text within that limit. AI-generated images and videos are prohibited.\n",
         "tags": [
           "Posts"
         ],
@@ -3718,7 +3718,7 @@
         },
         "responses": {
           "201": {
-            "description": "Created post.",
+            "description": "Created post. In the member app a successful response confirms publication.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3738,11 +3738,13 @@
                         "authorshipLabel": "Human-authored",
                         "declaredAuthorship": "human",
                         "classificationSource": "user_disclosure",
-                        "classificationState": "confirmed",
+                        "classificationState": "unavailable",
                         "reviewState": "not_required",
                         "appealState": "none",
-                        "labelVersion": "authorship-v1.0.0"
+                        "labelVersion": "lythaus-authenticity-v1"
                       },
+                      "moderationState": "allowed",
+                      "published": true,
                       "createdAt": "2000-01-03T00:00:00Z",
                       "updatedAt": "2000-01-03T00:00:00Z"
                     }
@@ -3752,7 +3754,7 @@
             }
           },
           "400": {
-            "description": "Invalid input or content blocked by moderation/AI policy.",
+            "description": "Invalid input or a disallowed creation mode.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3783,6 +3785,9 @@
           },
           "409": {
             "$ref": "#/components/responses/IdempotencyConflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/PublicationRefused"
           },
           "429": {
             "description": "Rate limit enforced.",
@@ -4400,7 +4405,7 @@
       "post": {
         "operationId": "appealsCreate",
         "summary": "Submit an appeal",
-        "description": "Dispatches by the activated policy. Monthly-policy cases await safe evidence triage before timed equal-vote community review. Historical cases retain their labelled assignment policy. Unapproved community configuration returns 503.",
+        "description": "Dispatches by the activated policy. Member authorship appeals remain submitted for private screening. The separate peer ballot requires an active community policy. Historical cases retain their assigned rules.",
         "tags": [
           "Appeals"
         ],
@@ -8306,7 +8311,7 @@
       "patch": {
         "operationId": "postsUpdate",
         "summary": "Update a post with moderation and AI authenticity checks",
-        "description": "Update a post owned by the caller. A body change requires a fresh declaredCreationMode; a visibility-only change preserves the stored declaration. Every accepted update returns the post to review.\n",
+        "description": "Update a post owned by the caller. A body change requires a fresh declaredCreationMode; a visibility-only change preserves the stored declaration. The member app checks each changed revision before publishing it. A failed check leaves the prior revision in place.\n",
         "tags": [
           "Posts"
         ],
@@ -8364,7 +8369,7 @@
                         "body": "Corrected local reporting from the community meeting.",
                         "declaredCreationMode": "human",
                         "visibility": "public",
-                        "moderationState": "under_review"
+                        "moderationState": "allowed"
                       }
                     }
                   }
@@ -8391,12 +8396,15 @@
                 }
               }
             }
+          },
+          "422": {
+            "$ref": "#/components/responses/PublicationRefused"
           }
         }
       },
       "put": {
         "operationId": "postsReplace",
-        "summary": "Replace editable post fields and return the post to review",
+        "summary": "Replace editable post fields after publication checks",
         "tags": [
           "Posts"
         ],
@@ -8431,7 +8439,7 @@
         },
         "responses": {
           "200": {
-            "description": "Updated post returned to moderation review.",
+            "description": "Accepted revision with its publication state.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8462,6 +8470,9 @@
           },
           "409": {
             "$ref": "#/components/responses/IdempotencyConflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/PublicationRefused"
           }
         }
       },
@@ -8670,7 +8681,7 @@
       "post": {
         "operationId": "postsCommentsCreate",
         "summary": "Submit a comment or linked reply",
-        "description": "A submission is recorded as under review; it is not immediately published to public comment listings.",
+        "description": "Every comment and reply goes through OpenAI Moderation. At 250 or more trimmed Unicode graphemes a separate Lythaus authorship check must also pass. Passing member comments publish automatically.",
         "tags": [
           "Posts"
         ],
@@ -8705,7 +8716,7 @@
         },
         "responses": {
           "201": {
-            "description": "Comment or reply accepted for moderation and publication processing.",
+            "description": "Accepted comment or reply with its publication state.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8722,6 +8733,9 @@
           },
           "409": {
             "$ref": "#/components/responses/IdempotencyConflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/PublicationRefused"
           }
         }
       }
@@ -8764,7 +8778,7 @@
         },
         "responses": {
           "200": {
-            "description": "Updated comment returned to review.",
+            "description": "Accepted comment revision with its publication state.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8781,6 +8795,9 @@
           },
           "409": {
             "$ref": "#/components/responses/IdempotencyConflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/PublicationRefused"
           }
         }
       },
@@ -8821,7 +8838,7 @@
         },
         "responses": {
           "200": {
-            "description": "Updated comment returned to review.",
+            "description": "Accepted comment revision with its publication state.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8838,6 +8855,9 @@
           },
           "409": {
             "$ref": "#/components/responses/IdempotencyConflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/PublicationRefused"
           }
         }
       },
@@ -16021,7 +16041,8 @@
           "moderationState": {
             "type": "string",
             "enum": [
-              "under_review"
+              "under_review",
+              "allowed"
             ]
           }
         }
@@ -16057,6 +16078,17 @@
           },
           "authorId": {
             "type": "string"
+          },
+          "published": {
+            "type": "boolean",
+            "description": "True when the member app has published this revision."
+          },
+          "moderationState": {
+            "type": "string",
+            "enum": [
+              "under_review",
+              "allowed"
+            ]
           },
           "content": {
             "type": "string"
@@ -18185,6 +18217,43 @@
           }
         }
       },
+      "PublicationRefusal": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "content_blocked",
+              "AI_CONTENT_BLOCKED",
+              "publication_checks_inconclusive",
+              "publication_checks_unavailable",
+              "publication_revision_changed"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "details": {
+            "type": "object",
+            "required": [
+              "appealEligible"
+            ],
+            "properties": {
+              "appealEligible": {
+                "type": "boolean"
+              },
+              "caseId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          }
+        }
+      },
       "AccountTierUpdate": {
         "type": "object",
         "additionalProperties": false,
@@ -18300,7 +18369,7 @@
           "expectedDecisionId": {
             "type": "string",
             "format": "uuid",
-            "description": "Restrict submission to this decision under an active community policy."
+            "description": "Required for member authorship flags. Use the exact decision returned by the private appeals list."
           }
         }
       },
@@ -20266,7 +20335,7 @@
           "declaredCreationMode",
           "moderationState"
         ],
-        "description": "A comment or reply is accepted for moderation and is not immediately public.",
+        "description": "A comment or reply is visible when its moderation state is allowed and the thread is accessible.",
         "properties": {
           "id": {
             "type": "string",
@@ -20301,7 +20370,8 @@
           "moderationState": {
             "type": "string",
             "enum": [
-              "under_review"
+              "under_review",
+              "allowed"
             ]
           }
         }
@@ -20346,7 +20416,8 @@
           "moderationState": {
             "type": "string",
             "enum": [
-              "under_review"
+              "under_review",
+              "allowed"
             ]
           }
         }
@@ -25095,6 +25166,16 @@
                   "correlationId": "01K1LYTHAUSIDEMPOTENCY0003"
                 }
               }
+            }
+          }
+        }
+      },
+      "PublicationRefused": {
+        "description": "No new revision published. Only an authorship flag carries an appealable case. A retry after an unavailable check needs a fresh idempotency key.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/PublicationRefusal"
             }
           }
         }

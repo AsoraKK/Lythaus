@@ -17,7 +17,7 @@ void main() {
       // TODO
     });
 
-    // Restrict submission to this decision under an active community policy.
+    // Required for member authorship flags. Use the exact decision returned by the private appeals list.
     // String expectedDecisionId
     test('to test the property `expectedDecisionId`', () async {
       // TODO

@@ -43,6 +43,7 @@ import {
 import { verifyCompany } from '../../../packages/db/src/company-accounts.ts';
 interface Env extends EnvBindings {
   ownerEmailDigest?: string;
+  activeTextPolicy?: string;
   invitationCodes?: KeeperEnv['invitationCodes'];
   COMPANY_ACCOUNTS_ENABLED?: string;
   WORKER_VERSION: NonNullable<EnvBindings['WORKER_VERSION']>;
@@ -621,6 +622,15 @@ async function decideModeration(request: Request, env: Env, actor: { userId: str
     });
     const reviewCycleId = await assertExpectedModerationReviewCycle(client, caseId, input.expectedReviewCycleId);
     const moderationCase = { ...caseRecord, ...contentRecord } as ModerationCaseRecord & ModerationContentRecord;
+    // A staff review may lift a later hold on an already checked revision.
+    // It cannot substitute for either publication check or an authorship appeal.
+    if (env.activeTextPolicy && outcome === 'allow' && ['post','comment'].includes(caseRecord.content_type)) {
+      const passed = caseRecord.policy_version === env.activeTextPolicy && await client.query(
+        `SELECT 1 FROM moderation.decisions
+          WHERE case_id=$1 AND policy_version=$2 AND outcome='allow' AND decided_by IS NULL LIMIT 1`,
+        [caseId, env.activeTextPolicy]);
+      if (!passed || !passed.rowCount) throw new Error('moderation_case_state_conflict');
+    }
     if (input.publicLabel !== undefined
       && (outcome !== 'allow' || !['post', 'comment'].includes(moderationCase.content_type))
       && input.publicLabel !== 'Under review') {

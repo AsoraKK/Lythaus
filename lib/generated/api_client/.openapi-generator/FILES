@@ -284,6 +284,8 @@ doc/ProductIntegrityPublicProfileUserReputation.md
 doc/PublicAuthorship.md
 doc/PublicAuthorshipLabel.md
 doc/PublicMessage.md
+doc/PublicationRefusal.md
+doc/PublicationRefusalDetails.md
 doc/QualityFeedbackRequest.md
 doc/RateLimitError.md
 doc/ReactionCounts.md
@@ -669,6 +671,8 @@ lib/src/model/product_integrity_public_profile_user_reputation.dart
 lib/src/model/public_authorship.dart
 lib/src/model/public_authorship_label.dart
 lib/src/model/public_message.dart
+lib/src/model/publication_refusal.dart
+lib/src/model/publication_refusal_details.dart
 lib/src/model/quality_feedback_request.dart
 lib/src/model/rate_limit_error.dart
 lib/src/model/reaction_counts.dart
@@ -1031,6 +1035,8 @@ test/product_integrity_public_profile_user_test.dart
 test/public_authorship_label_test.dart
 test/public_authorship_test.dart
 test/public_message_test.dart
+test/publication_refusal_details_test.dart
+test/publication_refusal_test.dart
 test/quality_feedback_request_test.dart
 test/rate_limit_error_test.dart
 test/reaction_counts_test.dart

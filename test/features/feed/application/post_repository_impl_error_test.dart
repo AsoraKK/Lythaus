@@ -61,6 +61,32 @@ void main() {
   // ────── createPost ──────
 
   group('createPost', () {
+    for (final code in [
+      'publication_checks_unavailable',
+      'publication_checks_inconclusive',
+    ]) {
+      test('$code keeps the draft editable and allows a fresh check', () async {
+        when(
+          () => dio.post<Map<String, dynamic>>(
+            '/api/posts',
+            data: any(named: 'data'),
+            options: any(named: 'options'),
+          ),
+        ).thenThrow(
+          _dioError('/api/posts', statusCode: 422, data: {'code': code}),
+        );
+        final result = await repo.createPost(
+          request: const CreatePostRequest(text: 'hello'),
+          token: 't',
+        );
+        expect(result, isA<CreatePostError>());
+        final failure = result as CreatePostError;
+        expect(failure.code, code);
+        expect(failure.outcomeUncertain, isFalse);
+        expect(failure.message, contains('published'));
+      });
+    }
+
     test('returns success on 201', () async {
       when(
         () => dio.post<Map<String, dynamic>>(

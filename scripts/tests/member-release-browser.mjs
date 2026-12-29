@@ -101,16 +101,37 @@ export async function browserJourney({api,email,deliveries,password,getCode,entr
     await fields.nth(2).waitFor();
     // Send a complete paste through the focused Flutter editor. Rapid synthetic
     // keystrokes during focus changes can drop a character before a paint.
+    const waitForValue=async (field,value)=>{
+      // Flutter moves a shared HTML editor between semantics nodes on focus.
+      // Wait for that transfer and verify the exact value without logging it.
+      await page.waitForFunction(({index,expected})=>{
+        const node=document.querySelectorAll('flt-semantics input, flt-semantics textarea')[index];
+        return node?.value===expected;
+      },{index:await field.evaluate(el=>[...document.querySelectorAll('flt-semantics input, flt-semantics textarea')].indexOf(el)),expected:value},
+      {timeout:5000});
+      assert.equal((await field.inputValue())===value,true);
+    };
     const enter=async (field,value)=>{
       await field.click();
+      // Flutter installs the native editor on the next semantics frame. A
+      // Playwright click can finish before the editor receives keyboard input.
+      const index=await field.evaluate(el=>[...document.querySelectorAll('flt-semantics input, flt-semantics textarea')].indexOf(el));
+      await page.waitForFunction(async index=>{
+        const node=document.querySelectorAll('flt-semantics input, flt-semantics textarea')[index];
+        if(!node?.matches(':focus')) return false;
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        return node.isConnected && node.matches(':focus');
+      },index,{timeout:5000});
       await field.press('ControlOrMeta+A');
       await page.keyboard.insertText(value);
-      assert.ok((await field.inputValue())===value);
+      await waitForValue(field,value);
     };
     await enter(fields.nth(0),email);
     if(entry==='code') await enter(fields.nth(1),token);
-    else await fields.nth(1).focus();
-    assert.equal((await fields.nth(1).inputValue())===token,true);
+    else {
+      await fields.nth(1).click();
+      await waitForValue(fields.nth(1),token);
+    }
     await enter(fields.nth(2),password);
     await page.getByRole('button',{name:'Create account',exact:true}).click();
     await page.waitForURL(url=>url.pathname==='/profile/setup'||url.pathname==='/',{timeout:30000});
@@ -127,6 +148,46 @@ export async function browserJourney({api,email,deliveries,password,getCode,entr
       && c.httpOnly && c.secure && c.sameSite==='Strict');
     assert.ok(await signedIn());
     assert.equal(await page.evaluate(()=>Object.keys(localStorage).some(key=>/^(jwt|refreshToken|userData)$/.test(key))),false);
+    if(entry==='link') {
+      await page.getByRole('button',{name:/^Create(?:$|\s)/}).first().click();
+      const body=page.getByRole('textbox',{name:/Your post/});
+      await enter(body,'unsafe browser fixture');
+      const content=label=>page.getByText(label).or(page.getByLabel(label)).first();
+      await content(/My own words/).click();
+      const submit=page.getByRole('button',{name:'Post',exact:true}).first();
+      const publish=async status=>{
+        const ready=page.waitForResponse(r=>r.url().endsWith('/api/posts')&&r.request().method()==='POST');
+        await submit.click();
+        const response=await ready;
+        assert.equal(response.status(),status);
+        return response.json();
+      };
+      assert.equal((await publish(422)).code,'content_blocked');
+      await content(/failed the safety check/).waitFor();
+      await waitForValue(body,'unsafe browser fixture');
+      const revised='A neighbourhood garden opens on Saturday.';
+      await enter(body,revised);
+      const live=await publish(201);
+      assert.equal(live.published,true);
+      assert.equal(live.content,revised);
+      await content(revised).waitFor();
+      assert.equal(await body.count(),0);
+      await page.getByRole('button',{name:/^Create(?:$|\s)/}).first().click();
+      await enter(body,'Flagged browser fixture.'.padEnd(250,'.'));
+      await content(/My own words/).click();
+      const flag=await publish(422);
+      assert.equal(flag.code,'AI_CONTENT_BLOCKED');
+      assert.ok(flag.details.appealEligible);
+      await page.getByRole('button',{name:'Appeal',exact:true}).click();
+      await content(/Available to appeal/).waitFor();
+      await enter(page.getByRole('textbox',{name:/Why should the decision change/}),'I wrote these words myself.');
+      await content(/I confirm this appeal/).click();
+      const challenge=page.waitForResponse(r=>r.url().endsWith('/api/appeals')&&r.request().method()==='POST');
+      await page.getByRole('button',{name:'Submit appeal',exact:true}).click();
+      assert.equal((await challenge).status(),201);
+      await content(/Appeal received/).waitFor();
+      assert.equal(await page.getByRole('button',{name:'Submit appeal',exact:true}).count(),0);
+    }
     if(entry==='code') {
       const previous=responses.length;
       await page.goto('about:blank');

@@ -25,7 +25,7 @@ const requiredByWorker = new Map([
     'AUTH_ACCEPTANCE_EMAIL_BASE', 'AUTH_ACCEPTANCE_SECONDARY_EMAIL_BASE']],
 ]);
 const managed = new Set([...Array.from(requiredByWorker.values()).flat(), 'CLOUDFLARE_API_TOKEN',
-  'PLANETSCALE_API_TOKEN', 'CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN', 'GOOGLE_CLIENT_SECRET', 'OWNER_PIN']);
+  'PLANETSCALE_API_TOKEN', 'CLOUDFLARE_EMAIL_LIFECYCLE_READ_TOKEN', 'GOOGLE_CLIENT_SECRET', 'OWNER_PIN', 'OPENAI_API_KEY']);
 
 const ownerCredentials = new Map([
   ['lythaus-public-api-development', [...PUBLIC_REQUIRED, 'TURNSTILE_SECRET_KEY']],
@@ -40,10 +40,14 @@ export function restrictedSecrets(worker, keys) {
   return Object.fromEntries(Object.entries(keys).filter(([name]) => names.includes(name)));
 }
 
-export function verifyVersionCredentials(worker, bindings, {exactSecrets=false,ownerApplication=false}={}) {
+export function verifyVersionCredentials(worker, bindings, {exactSecrets=false,ownerApplication=false,postSafety=false}={}) {
   const requiredNames = (ownerApplication ? ownerCredentials : requiredByWorker).get(worker);
   if (!requiredNames || !Array.isArray(bindings)) throw new Error('invalid_worker_credential_target');
   const remaining = new Set(requiredNames);
+  if (postSafety) {
+    if (!ownerApplication || !exactSecrets || worker !== 'lythaus-jobs-development') throw new Error('invalid_worker_credential_target');
+    remaining.add('OPENAI_API_KEY');
+  }
   for (const binding of bindings) {
     if (worker === 'lythaus-public-api-development' && binding.name === 'EMAIL_PROVIDER_TOKEN') {
       throw new Error('obsolete_public_mail_credential');

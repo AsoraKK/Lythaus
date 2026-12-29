@@ -51,6 +51,49 @@ class OwnerCommentsAdapter implements HttpClientAdapter {
 }
 
 void main() {
+  test('passing revisions and a private refusal have distinct responses', () {
+    const id = '0192c000-0000-7000-8000-000000000001';
+    const revision = {
+      'id': id,
+      'body': 'The garden opens tomorrow.',
+      'declaredCreationMode': 'human',
+      'moderationState': 'allowed',
+    };
+    final comment = standardSerializers.deserializeWith(
+      CommentSubmission.serializer,
+      {
+        ...revision,
+        'commentId': id,
+        'postId': '0192c000-0000-7000-8000-000000000003',
+        'depth': 0,
+      },
+    )!;
+    expect(
+        comment.moderationState, CommentSubmissionModerationStateEnum.allowed);
+    final edit = standardSerializers.deserializeWith(
+      CommentUpdateResponse.serializer,
+      revision,
+    )!;
+    expect(
+        edit.moderationState, CommentUpdateResponseModerationStateEnum.allowed);
+    final post = standardSerializers.deserializeWith(
+      PostRevision.serializer,
+      {...revision, 'visibility': 'public'},
+    )!;
+    expect(post.moderationState, PostRevisionModerationStateEnum.allowed);
+    final flag = standardSerializers.deserializeWith(
+      PublicationRefusal.serializer,
+      {
+        'code': 'AI_CONTENT_BLOCKED',
+        'message': 'You can appeal this decision.',
+        'details': {'appealEligible': true, 'caseId': id},
+      },
+    )!;
+    expect(flag.code, PublicationRefusalCodeEnum.AI_CONTENT_BLOCKED);
+    expect(flag.details!.appealEligible, isTrue);
+    expect(flag.details!.caseId, id);
+  });
+
   final conversationWire = {
     'items': [
       {

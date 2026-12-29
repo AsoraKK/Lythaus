@@ -16,6 +16,8 @@ part 'post.g.dart';
 /// Properties:
 /// * [id]
 /// * [authorId]
+/// * [published] - True when the member app has published this revision.
+/// * [moderationState]
 /// * [content]
 /// * [contentType]
 /// * [mediaUrls]
@@ -34,6 +36,14 @@ abstract class Post implements Built<Post, PostBuilder> {
 
   @BuiltValueField(wireName: r'authorId')
   String get authorId;
+
+  /// True when the member app has published this revision.
+  @BuiltValueField(wireName: r'published')
+  bool? get published;
+
+  @BuiltValueField(wireName: r'moderationState')
+  PostModerationStateEnum? get moderationState;
+  // enum moderationStateEnum {  under_review,  allowed,  };
 
   @BuiltValueField(wireName: r'content')
   String get content;
@@ -103,6 +113,20 @@ class _$PostSerializer implements PrimitiveSerializer<Post> {
       object.authorId,
       specifiedType: const FullType(String),
     );
+    if (object.published != null) {
+      yield r'published';
+      yield serializers.serialize(
+        object.published,
+        specifiedType: const FullType(bool),
+      );
+    }
+    if (object.moderationState != null) {
+      yield r'moderationState';
+      yield serializers.serialize(
+        object.moderationState,
+        specifiedType: const FullType(PostModerationStateEnum),
+      );
+    }
     yield r'content';
     yield serializers.serialize(
       object.content,
@@ -202,6 +226,20 @@ class _$PostSerializer implements PrimitiveSerializer<Post> {
             specifiedType: const FullType(String),
           ) as String;
           result.authorId = valueDes;
+          break;
+        case r'published':
+          final valueDes = serializers.deserialize(
+            value,
+            specifiedType: const FullType(bool),
+          ) as bool;
+          result.published = valueDes;
+          break;
+        case r'moderationState':
+          final valueDes = serializers.deserialize(
+            value,
+            specifiedType: const FullType(PostModerationStateEnum),
+          ) as PostModerationStateEnum;
+          result.moderationState = valueDes;
           break;
         case r'content':
           final valueDes = serializers.deserialize(
@@ -307,6 +345,21 @@ class _$PostSerializer implements PrimitiveSerializer<Post> {
     );
     return result.build();
   }
+}
+
+class PostModerationStateEnum extends EnumClass {
+
+  @BuiltValueEnumConst(wireName: r'under_review')
+  static const PostModerationStateEnum underReview = _$postModerationStateEnum_underReview;
+  @BuiltValueEnumConst(wireName: r'allowed')
+  static const PostModerationStateEnum allowed = _$postModerationStateEnum_allowed;
+
+  static Serializer<PostModerationStateEnum> get serializer => _$postModerationStateEnumSerializer;
+
+  const PostModerationStateEnum._(String name): super(name);
+
+  static BuiltSet<PostModerationStateEnum> get values => _$postModerationStateEnumValues;
+  static PostModerationStateEnum valueOf(String name) => _$postModerationStateEnumValueOf(name);
 }
 
 class PostContentTypeEnum extends EnumClass {

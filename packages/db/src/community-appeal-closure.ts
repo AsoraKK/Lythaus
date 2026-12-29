@@ -19,7 +19,7 @@ async function notifyCommunityParticipants(client: Client, session: CommunitySes
 // The approved schema is text-only. The optional attachment proposal locks the
 // parent post on insert and cannot certify publication, even for approved uploads.
 // Check after locking that post. A stale link or an unreadable relation is a hold.
-async function textOnlyPost(client: Client, postId: string): Promise<boolean> {
+export async function textOnlyPost(client: Client, postId: string): Promise<boolean> {
   const state = (await client.query<{ absent: boolean; readable: boolean | null }>(
     `SELECT relation IS NULL AS absent,
       has_column_privilege(relation, 'post_id', 'SELECT') AND NOT row_security_active(relation) AS readable

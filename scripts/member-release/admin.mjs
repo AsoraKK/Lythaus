@@ -3,13 +3,14 @@ import admin, { lookupAdmin } from '../../apps/lythaus-admin-api/src/index.ts';
 import { invitationTransition } from '../../apps/lythaus-admin-api/src/invitation-authority.ts';
 import { primaryDatabase } from '../../packages/db/src/restricted-session.ts';
 import { ownerEmailDigest } from './identity.mjs';
+import { TEXT_PUBLICATION_POLICY } from '../../packages/authenticity/src/text-publication.ts';
 
 function environment(env, signal) {
   const audience = env.ACCESS_AUDIENCES?.split(',')[0];
   const team = env.ACCESS_TEAM_DOMAIN;
   if (!/^[a-f0-9]{64}$/.test(audience) || !/^[a-z0-9-]+\.cloudflareaccess\.com$/.test(team)) throw Error('access_unavailable');
   return {
-    ...env, ownerEmailDigest,
+    ...env, ownerEmailDigest, activeTextPolicy:TEXT_PUBLICATION_POLICY,
     ACCESS_AUDIENCES: audience, ACCESS_JWKS_URL: 'https://'+team+'/cdn-cgi/access/certs',
     EXPECTED_HOSTNAMES: 'admin.lythaus.co', CORS_ALLOWED_ORIGINS: 'https://admin.lythaus.co',
     DB_ADMIN_FRESH: primaryDatabase(env.DB_ADMIN_FRESH,'pscale_api_llz7lfnin3rf',signal),

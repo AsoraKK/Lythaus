@@ -10,6 +10,8 @@ Name | Type | Description | Notes
 ------------ | ------------- | ------------- | -------------
 **id** | **String** |  |
 **authorId** | **String** |  |
+**published** | **bool** | True when the member app has published this revision. | [optional]
+**moderationState** | **String** |  | [optional]
 **content** | **String** |  |
 **contentType** | **String** |  |
 **mediaUrls** | **BuiltList&lt;String&gt;** |  | [optional]

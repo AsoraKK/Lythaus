@@ -93,7 +93,7 @@ export function verifyStagedParent(i,v,pin) {
   verifyModule(i,v,pin,source,annotation);
 }
 
-export function verifyModule(i,v,pin,sha,message,ownerApplication=false) {
+export function verifyModule(i,v,pin,sha,message,ownerApplication=false,postSafety=false) {
   const p=pins[i];
   check(v.id===pin.id && same(v.urls,[]) && v.annotations?.['workers/tag']===sha
     && v.annotations?.['workers/message']===message,'prior_identity_'+i);
@@ -102,7 +102,7 @@ export function verifyModule(i,v,pin,sha,message,ownerApplication=false) {
     && hash(Buffer.from(v.modules[0].content_base64,'base64'))===pin.module,'prior_module_'+i);
   check(Array.isArray(v.bindings) && stagedSettings(v)===pin.settings,'prior_settings_'+i);
   const logical=i===1?pins[4].name:p.name;
-  verifyVersionCredentials(logical,v.bindings,{exactSecrets:true,ownerApplication});
+  verifyVersionCredentials(logical,v.bindings,{exactSecrets:true,ownerApplication,postSafety});
   assertClean(JSON.stringify(v.bindings));
 }
 

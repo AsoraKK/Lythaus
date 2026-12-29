@@ -1,15 +1,19 @@
 import {execFileSync} from 'node:child_process';
+import {randomBytes} from 'node:crypto';
 import {appendFileSync,readFileSync,writeFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 import {isDeepStrictEqual as same} from 'node:util';
-import {Refusal,requireCheck as check} from '../owner-check/provider.mjs';
+import {Refusal,requireCheck as check,hash} from '../owner-check/provider.mjs';
 import {verifyAdminPrimary} from '../ci/new-core-admin-release.mjs';
 import {measureWrittenPrimary} from '../recovery/native-integrity.mjs';
 import {pins,cloudflare,upload} from '../ci/new-core-candidates.mjs';
 import {deploymentWriter} from '../ci/new-core-owner-dispatch.mjs';
 import {deployment} from '../ci/new-core-owner-placement.mjs';
 import {authorize} from './control.mjs';
+import {checkPublicText} from '../../packages/authenticity/src/text-publication.ts';
+import {createOpenAIModerationProvider} from '../../packages/authenticity/src/openai-moderation.ts';
+import {uuidv7} from '../../packages/authenticity/src/uuid.ts';
 import {boundary,inspectBackground,anonymousBoundaries,setQueue,setCron,setAccess,smoke} from './edge.mjs';
 import {parents,projects,pagePath,account,verifyWorkers,verifyVersion,verifyPages,stagedPin,bundle,candidate,uuid,label,pageState} from './placement.mjs';
 
@@ -129,8 +133,30 @@ async function rollback(api,env,state,post) {
   record({restored:'protected_placement',databaseReset:false});
 }
 
+// Only this runner has the random challenge, held in memory for this release.
+// The Worker receives a digest and two fixed ledger IDs, never the challenge.
+export function releaseProbe(now=Date.now()) {
+  const challenge=randomBytes(32).toString('hex');
+  const binding=[hash(challenge),now+1800000,uuidv7(),uuidv7()].join('.');
+  const confirm=async (sha,send=fetch)=>{
+    const result=await send('https://app.lythaus.co/api/health',{method:'POST',redirect:'manual',
+      headers:{authorization:'Bearer '+challenge},cache:'no-store',signal:AbortSignal.timeout(55000)});
+    const step=result.headers.get('x-lythaus-text-check');
+    if(/^sample-[01]-(?:unsafe|inconclusive|unavailable|short|flag|clear)$/.test(step))
+      throw new Refusal('text_probe_'+step);
+    check(result.status===204 && step==='passed' && result.headers.get('x-lythaus-source-sha')===sha,'live_text_checks');
+  };
+  return {binding,confirm};
+}
+
 export async function release(api,env) {
   await authorize(env);
+  const receiptCheck=await checkPublicText({sourceEventId:uuidv7(),declaredCreationMode:'human',
+    body:'The community garden opens at nine on Saturday.'},
+    createOpenAIModerationProvider({apiKey:env.OPENAI_API_KEY,flaggedResult:'BLOCK',timeoutMs:8000}),
+    async()=>{throw new Error('unexpected_authorship_call');});
+  check(receiptCheck?.verdict==='short','moderation_text_check');
+  record({verified:'openai_text_safety',synthetic:true});
   const {policy,versions,pages,queues,key}=await preflight(api,env);
   check(key===env.PUBLIC_TURNSTILE_SITE_KEY && readFileSync(roots[2]+'/index.html','utf8')
     .includes('data-turnstile-site-key="'+key+'"'),'built_widget');
@@ -140,7 +166,8 @@ export async function release(api,env) {
   const log={source:env.GITHUB_SHA,run:env.GITHUB_RUN_ID,previous,previousPages,attempted,
     staged:[],deployed:[],pages:[],publicRegistration:false,adminOwnerOnly:true};
   checkpoint(log);
-  const items=[0,1,2].map(i=>candidate(i,versions[i],env));
+  const probe=releaseProbe();
+  const items=[0,1,2].map(i=>candidate(i,versions[i],env,probe.binding));
   const staged=[];
   await upload(api,items,async()=>{await verifyWorkers(api);},item=>{
     record(item);
@@ -191,6 +218,10 @@ export async function release(api,env) {
     attempted.access=true;checkpoint(log);
     await setAccess(api,env,policy,true);
     await smoke(env.GITHUB_SHA);
+    await probe.confirm(env.GITHUB_SHA);
+    log.textChecks='synthetic_clear_and_flag';
+    checkpoint(log);
+    record({verified:'deployed_publication_checks',samples:2,postsCreated:0});
     const site=await fetch('https://lythaus.co/',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)});
     const html=await site.text();
     check(site.ok && html.includes('data-api-base-url="https://app.lythaus.co"')

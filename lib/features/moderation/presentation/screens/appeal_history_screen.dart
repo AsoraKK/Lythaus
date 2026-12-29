@@ -14,7 +14,7 @@ class AppealHistoryScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (communityReviewEnabled) return const CommunityReviewScreen();
+    if (memberAppealsEnabled) return const CommunityReviewScreen();
     return ReadingPane(
       child: Scaffold(
         appBar: embedded ? null : AppBar(title: const Text('Appeals')),

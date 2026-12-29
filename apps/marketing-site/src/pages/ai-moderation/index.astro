@@ -8,25 +8,29 @@ import SecondaryLayout from '../../layouts/SecondaryLayout.astro';
 >
   <section class="section">
     <h1>Authorship and appeals</h1>
-    <p>These rules describe how publishing will work as Lythaus opens. Public posting and peer review are still in development.</p>
+    <p>When you post, reply or edit, we check the exact text you submit. Once it passes the required checks, it appears for its intended audience automatically.</p>
 
     <h2 id="how-it-works">What can I share?</h2>
     <ul>
       <li><strong>Human-authored.</strong> Share your own work. Spelling checks, grammar help, formatting and transcription of your own speech are allowed.</li>
       <li><strong>Under 250 characters.</strong> You may use AI to write some or all of the text. Choose AI-assisted to disclose it. It earns no human authorship points.</li>
       <li><strong>250 characters or more.</strong> Write it yourself. AI-generated and AI-rewritten text of this length cannot be published. The limit applies to the entire text after trimming spaces at the ends.</li>
-      <li><strong>Images and videos.</strong> AI-generated and AI-edited media are prohibited, even with a short caption.</li>
+      <li><strong>Images and videos.</strong> Publishing photos and videos is unavailable while we validate both checks for media. A short caption never exempts an attachment. AI-generated and AI-edited images and videos are prohibited.</li>
     </ul>
     <p>All contributions must also meet the <a href="/guidelines">Community Guidelines</a>. A label describes how something was made. It cannot establish whether a claim is true.</p>
 
-    <h2 id="transparency">What does “Under review” mean?</h2>
-    <p>A decision is pending. A new submission stays private during review. An automated signal can be wrong and cannot decide an appeal. You can report a concern about published work separately.</p>
+    <h2 id="transparency">What happens when I post?</h2>
+    <ol>
+      <li><strong>Safety.</strong> We send the text of every submission to OpenAI for moderation, including the shortest replies. If the safety check rejects it, you can edit the text and try again.</li>
+      <li><strong>Authorship.</strong> Once text passes moderation, Lythaus also checks writing of 250 characters or more for signs of AI generation or substantial rewriting. This experimental check uses Cloudflare Workers AI. It can miss generated writing or flag original work by mistake.</li>
+    </ol>
+    <p>If a required check fails to finish or gives an unclear answer, the submission stays unpublished. A rejected edit leaves the earlier version in place. You can report a concern about published work separately.</p>
 
     <h2 id="appeals">What if my work was wrongly blocked?</h2>
     <ol>
-      <li>Open the decision in account activity and choose Appeal. Explain how you made the work. Leave out private details and confidential sources.</li>
+      <li>Choose <strong>Appeal</strong> on the authorship decision. Explain how you made the work. Leave out private details and confidential sources. You can appeal at any reputation level.</li>
       <li>In the planned peer review feed, eligible members at reputation Levels 3, 4 and 5 will privately review a screened excerpt against the rule. Each voter has one equal vote and can step aside.</li>
-      <li>Check account activity for the outcome. If the AI block is overturned, the work still has to pass all remaining safety and publication checks.</li>
+      <li>You can see your submission in <strong>Appeals</strong>. “Under review” means a decision is pending. Appeals stay private while peer voting is in development. An appeal cannot override a safety block.</li>
     </ol>
     <p>Restricted cases stay with authorised reviewers. Older cases keep their original process. If you can’t find a decision or need help, <a href="/contact">contact support</a>.</p>
   </section>

@@ -31,7 +31,7 @@ abstract class CommentUpdateResponse implements Built<CommentUpdateResponse, Com
 
   @BuiltValueField(wireName: r'moderationState')
   CommentUpdateResponseModerationStateEnum get moderationState;
-  // enum moderationStateEnum {  under_review,  };
+  // enum moderationStateEnum {  under_review,  allowed,  };
 
   CommentUpdateResponse._();
 
@@ -160,6 +160,8 @@ class CommentUpdateResponseModerationStateEnum extends EnumClass {
 
   @BuiltValueEnumConst(wireName: r'under_review')
   static const CommentUpdateResponseModerationStateEnum underReview = _$commentUpdateResponseModerationStateEnum_underReview;
+  @BuiltValueEnumConst(wireName: r'allowed')
+  static const CommentUpdateResponseModerationStateEnum allowed = _$commentUpdateResponseModerationStateEnum_allowed;
 
   static Serializer<CommentUpdateResponseModerationStateEnum> get serializer => _$commentUpdateResponseModerationStateEnumSerializer;
 

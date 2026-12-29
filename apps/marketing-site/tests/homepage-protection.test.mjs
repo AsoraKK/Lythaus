@@ -40,9 +40,10 @@ const allocatedJobsDiagnosticFiles = new Map([
   // Proposed PR1063 text allocation; subject-lock support remains separately gated.
   // Exact comment hooks independently reviewed at 211f0e064b501ec6ed680c891ee36bd3e38d8a41.
   // PR #1127 adds independently reviewed, default-off feedback and privacy hooks.
-  ['apps/lythaus-jobs/src/index.ts', '56f140d6831821b586e0d2ca254adeb0af6df5fd'],
-  // The main application requires authenticated reads and email-bound invitations.
-  ['apps/lythaus-public-api/src/index.ts', 'fdd3b08c006bd82a1d98a375f4ce609ebae47569'],
+  // Member text checks require the paired private safety RPC and publication audit.
+  ['apps/lythaus-jobs/src/index.ts', '0337e856de948e7359fceae1cced24d2565f80b1'],
+  // Authenticated invitations, checked publication and revision-bound appeals.
+  ['apps/lythaus-public-api/src/index.ts', 'ee60559f7bb780cfec9307085a13ea2461f070e4'],
   ['apps/lythaus-jobs/src/reputation-session-diagnostic.ts', '058811914e95c404369a31d696c834b4d43d77f8'],
   ['apps/lythaus-public-api/src/jobs-reputation-session-bridge.ts', 'be480beb3c083c9ce4c7edc9310781c42987db31'],
   ['packages/contracts/src/jobs-reputation-session.ts', 'eb501f6cfa74188b6b3a280507b2f17575893e27'],
@@ -1214,9 +1215,13 @@ test('auth repair exceptions cannot alter homepage assets or waitlist routing', 
   assert.equal(bindings.split(dispatchBindings).length, 2, 'Dispatch may add only the exact optional Queue and opt-in declarations');
   const inviteBindings = '  EMAIL_INVITE_BASE_URL?: string;\n  WAITLIST_INVITES_REQUIRED?: string;\n  WAITLIST_INVITE_SCHEMA_ENABLED?: string;\n';
   assert.equal(bindings.split(inviteBindings).length, 2, 'Invite support may add only the exact base URL and fail-closed schema/required flags');
-  assert.equal(bindings.replace(dispatchBindings, '').replace(inviteBindings, '')
+  const gateway = '    gateway?: { id: string; skipCache?: boolean; cacheTtl?: number; collectLog?: boolean;\n'
+    + '      requestTimeoutMs?: number; retries?: { maxAttempts: 1 } };';
+  assert.equal(bindings.split(gateway).length, 2, 'Only log control, timeout and a single gateway attempt are allocated');
+  assert.equal(bindings.replace(gateway, '    gateway?: { id: string; skipCache?: boolean; cacheTtl?: number };')
+    .replace(dispatchBindings, '').replace(inviteBindings, '')
     .replace('  AUTH_EMAIL_ENVELOPE?: ServiceBinding;\n', '').trim(), git('show', `${upstreamBaselineSha}:${bindingFile}`),
-  'Only the private Admin auth binding plus exact optional dispatch and invite declarations may change');
+  'Only the allocated Admin, dispatch, invite and text check gateway declarations may change');
   assert.equal(readFileSync(path.join(root, 'apps/lythaus-public-api/src/worker.ts'), 'utf8').replace(/\r\n/g, '\n').trim(), `import { WorkerEntrypoint } from 'cloudflare:workers';
 import type { EnvBindings } from '@lythaus/cloudflare-env';
 import { handleEmailEnvelope } from './email-envelope-entrypoint.ts';
@@ -1416,8 +1421,10 @@ test('allocated Jobs pins reject altered historical and unrelated source paths',
         .replace('FROM privacy.retention_rules WHERE user_id = $1 AND content_type = $2`',
           'FROM privacy.retention_rules WHERE user_id = $1 AND content_type = $2 FOR UPDATE`');
       const revertedLockBlob = execFileSync('git', ['hash-object', '--stdin'], { cwd: root, encoding: 'utf8', input: original }).trim();
-      assert.equal(revertedLockBlob, '7c6dc8b8b5be42e6aa5c5c35cba3cd5195cdd7f4');
+      assert.equal(revertedLockBlob, '96cda9c64a32e800feeffb67e03a3900482891e8');
       for (const previousPublicApiBlob of [
+        'fdd3b08c006bd82a1d98a375f4ce609ebae47569',
+        '7c6dc8b8b5be42e6aa5c5c35cba3cd5195cdd7f4',
         '4e9704c45fd08066564ee1517140d4cf2194ae12',
         'bc1e0b06df1783e07296c161ad35b4f16becc5cd',
         '10f04efb95e2b05b6d84297fec125be7191efe10',
@@ -1444,6 +1451,7 @@ test('allocated Jobs pins reject altered historical and unrelated source paths',
 test('monthly Jobs allocation rejects the predecessor and swallowed permission errors', () => {
   const filename = 'apps/lythaus-jobs/src/index.ts';
   const predecessor = '1145049fc3d6d1f5afbf9754c4f8d949245caa70';
+  assert.throws(() => assertAllocatedJobsDiagnosticFile(filename, '56f140d6831821b586e0d2ca254adeb0af6df5fd'), assert.AssertionError);
   assert.throws(() => assertAllocatedJobsDiagnosticFile(filename, predecessor), assert.AssertionError);
   const source = readFileSync(path.join(root, filename), 'utf8');
   for (const hook of ['if (isMonthlyPermissionError(error)) return error;', 'if (monthlyResult instanceof Error) throw monthlyResult;']) {

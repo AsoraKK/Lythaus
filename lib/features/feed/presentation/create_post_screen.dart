@@ -198,7 +198,7 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
                       ? null
                       : _handleSubmit,
                   child: Semantics(
-                    label: state.isSubmitting ? 'Submitting post' : null,
+                    label: state.isSubmitting ? 'Checking your post' : null,
                     value: state.isSubmitting ? 'In progress' : null,
                     liveRegion: state.isSubmitting,
                     child: Stack(
@@ -358,8 +358,10 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              'Photo uploads remain unavailable while publication '
-                              'checks are being validated.',
+                              submissionsEnabled
+                                  ? 'Once published, your text is visible to '
+                                        'members across Lythaus.'
+                                  : 'You can keep a text draft on this device.',
                               style: context.textTheme.bodySmall,
                             ),
                           ],
@@ -661,7 +663,7 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
       return;
     }
 
-    if (communityReviewEnabled) {
+    if (memberAppealsEnabled) {
       await Navigator.of(context).push<void>(
         MaterialPageRoute(
           builder: (_) => CommunityReviewScreen(initialCaseId: caseId),

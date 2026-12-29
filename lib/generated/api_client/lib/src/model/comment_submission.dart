@@ -10,7 +10,7 @@ import 'package:built_value/serializer.dart';
 
 part 'comment_submission.g.dart';
 
-/// A comment or reply is accepted for moderation and is not immediately public.
+/// A comment or reply is visible when its moderation state is allowed and the thread is accessible.
 ///
 /// Properties:
 /// * [id]
@@ -48,7 +48,7 @@ abstract class CommentSubmission implements Built<CommentSubmission, CommentSubm
 
   @BuiltValueField(wireName: r'moderationState')
   CommentSubmissionModerationStateEnum get moderationState;
-  // enum moderationStateEnum {  under_review,  };
+  // enum moderationStateEnum {  under_review,  allowed,  };
 
   CommentSubmission._();
 
@@ -243,6 +243,8 @@ class CommentSubmissionModerationStateEnum extends EnumClass {
 
   @BuiltValueEnumConst(wireName: r'under_review')
   static const CommentSubmissionModerationStateEnum underReview = _$commentSubmissionModerationStateEnum_underReview;
+  @BuiltValueEnumConst(wireName: r'allowed')
+  static const CommentSubmissionModerationStateEnum allowed = _$commentSubmissionModerationStateEnum_allowed;
 
   static Serializer<CommentSubmissionModerationStateEnum> get serializer => _$commentSubmissionModerationStateEnumSerializer;
 

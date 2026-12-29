@@ -16,7 +16,8 @@ case "$1" in
     flutter pub get "${args[@]}"
     flutter build web --release --no-pub --no-tree-shake-icons --no-web-resources-cdn --no-wasm-dry-run \
       --target lib/main.dart --output build/member-web --dart-define=ENVIRONMENT=production \
-      --dart-define=INVITATIONS_ONLY=true --dart-define=API_BASE_URL=https://app.lythaus.co/api \
+      --dart-define=INVITATIONS_ONLY=true --dart-define=TEXT_PUBLISHING=true \
+      --dart-define=API_BASE_URL=https://app.lythaus.co/api \
       --dart-define=AUTH_URL=https://app.lythaus.co/api
     ;;
   sites)

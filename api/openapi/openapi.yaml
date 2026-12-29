@@ -270,7 +270,11 @@ paths:
       summary: Create a post with moderation and AI authenticity checks
       description: >
         Create a post for the authenticated user. An authorship disclosure is
-        required. Human-authored text may publish after review. AI-assisted text
+        required. OpenAI moderates every submission before any authorship
+        check. At 250 or more trimmed Unicode graphemes a separate Lythaus
+        authorship check must also pass. Passing member posts publish
+        automatically. A short caption never exempts an attachment from
+        either check. This endpoint accepts text only. AI-assisted text
         may publish only when its normalised, trimmed body is at most 249
         user-perceived Unicode characters and receives the categorical
         `AI-assisted` label. Use ai_assisted for any amount of generated text
@@ -299,7 +303,7 @@ paths:
         '409':
           $ref: './product-integrity.yaml#/components/responses/IdempotencyConflict'
         '201':
-          description: Created post.
+          description: Created post. In the member app a successful response confirms publication.
           content:
             application/json:
               schema:
@@ -318,14 +322,18 @@ paths:
                       authorshipLabel: Human-authored
                       declaredAuthorship: human
                       classificationSource: user_disclosure
-                      classificationState: confirmed
+                      classificationState: unavailable
                       reviewState: not_required
                       appealState: none
-                      labelVersion: authorship-v1.0.0
+                      labelVersion: lythaus-authenticity-v1
+                    moderationState: allowed
+                    published: true
                     createdAt: "2000-01-03T00:00:00Z"
                     updatedAt: "2000-01-03T00:00:00Z"
+        '422':
+          $ref: './product-integrity.yaml#/components/responses/PublicationRefused'
         '400':
-          description: Invalid input or content blocked by moderation/AI policy.
+          description: Invalid input or a disallowed creation mode.
           content:
             application/json:
               schema:
@@ -1057,7 +1065,8 @@ paths:
       description: >
         Update a post owned by the caller. A body change requires a fresh
         declaredCreationMode; a visibility-only change preserves the stored
-        declaration. Every accepted update returns the post to review.
+        declaration. The member app checks each changed revision before
+        publishing it. A failed check leaves the prior revision in place.
       tags:
         - Posts
       security:
@@ -1097,7 +1106,9 @@ paths:
                       body: Corrected local reporting from the community meeting.
                       declaredCreationMode: human
                       visibility: public
-                      moderationState: under_review
+                      moderationState: allowed
+        '422':
+          $ref: './product-integrity.yaml#/components/responses/PublicationRefused'
         '400':
           description: Bad request
           content:
@@ -1112,7 +1123,7 @@ paths:
                 $ref: '#/components/schemas/Error'
     put:
       operationId: postsReplace
-      summary: Replace editable post fields and return the post to review
+      summary: Replace editable post fields after publication checks
       tags: [Posts]
       security:
         - bearerAuth: []
@@ -1131,11 +1142,13 @@ paths:
         '409':
           $ref: './product-integrity.yaml#/components/responses/IdempotencyConflict'
         '200':
-          description: Updated post returned to moderation review.
+          description: Accepted revision with its publication state.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/PostRevisionResponse'
+        '422':
+          $ref: './product-integrity.yaml#/components/responses/PublicationRefused'
         '400':
           description: Invalid request or deterministic declaration-policy rejection.
           content:
@@ -1905,7 +1918,7 @@ components:
           enum: [public, followers, private]
         moderationState:
           type: string
-          enum: [under_review]
+          enum: [under_review, allowed]
     PostRevisionResponse:
       type: object
       additionalProperties: false
@@ -1930,6 +1943,12 @@ components:
           type: string
         authorId:
           type: string
+        published:
+          type: boolean
+          description: True when the member app has published this revision.
+        moderationState:
+          type: string
+          enum: [under_review, allowed]
         content:
           type: string
         contentType:

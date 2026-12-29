@@ -35,7 +35,7 @@ abstract class PostRevision implements Built<PostRevision, PostRevisionBuilder> 
 
   @BuiltValueField(wireName: r'moderationState')
   PostRevisionModerationStateEnum get moderationState;
-  // enum moderationStateEnum {  under_review,  };
+  // enum moderationStateEnum {  under_review,  allowed,  };
 
   PostRevision._();
 
@@ -208,6 +208,8 @@ class PostRevisionModerationStateEnum extends EnumClass {
 
   @BuiltValueEnumConst(wireName: r'under_review')
   static const PostRevisionModerationStateEnum underReview = _$postRevisionModerationStateEnum_underReview;
+  @BuiltValueEnumConst(wireName: r'allowed')
+  static const PostRevisionModerationStateEnum allowed = _$postRevisionModerationStateEnum_allowed;
 
   static Serializer<PostRevisionModerationStateEnum> get serializer => _$postRevisionModerationStateEnumSerializer;
 
