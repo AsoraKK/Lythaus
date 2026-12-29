@@ -81,7 +81,7 @@ async function open(width, reducedMotion = 'no-preference', fixture) {
     const url = request.url();
     if (fonts.has(url)) return route.fulfill({ status: 200, contentType: 'font/woff2', body: fonts.get(url), headers: { 'access-control-allow-origin': '*' } });
     if (request.method() !== 'GET') {
-      assert.ok(fixture && mode !== 'production' && url === 'https://api.lythaus.co/api/waitlist', `Blocked non-fixture request: ${request.method()} ${url}`);
+      assert.ok(fixture && mode !== 'production' && url === 'https://app.lythaus.co/api/waitlist', `Blocked non-fixture request: ${request.method()} ${url}`);
       report.fixtureRequests.push({ scenario: fixture, method: request.method(), url });
       return route.fulfill({ status: fixture === 'success' ? 200 : 429, contentType: 'application/json', body: JSON.stringify(fixture === 'success' ? { ok: true } : { error: 'rate_limit_exceeded' }) });
     }
@@ -172,7 +172,7 @@ try {
       await page.locator('[data-waitlist-submit]').click();
       await page.waitForFunction(() => ['success', 'error'].includes(document.querySelector('[data-waitlist-status]').dataset.state));
       const status = await page.locator('[data-waitlist-status]').innerText();
-      assert.equal(status, scenario === 'success' ? "You're on the list. Thanks for joining Lythaus. We'll be in touch when there is something worth sharing." : 'Too many attempts. Please try again shortly.');
+      assert.equal(status, scenario === 'success' ? "You're on the list. If selected, you’ll receive a code at the email address you entered." : 'Too many attempts. Please try again shortly.');
       assert.equal(await page.locator('[data-waitlist-submit]').isDisabled(), false);
       await page.waitForTimeout(350);
       await screenshot(page, `waitlist-${scenario}`);

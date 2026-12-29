@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:lythaus/ui/components/reading_pane.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:lythaus/core/analytics/analytics_client.dart';
@@ -42,7 +43,9 @@ class _AuthChoiceScreenState extends ConsumerState<AuthChoiceScreen> {
   static const _accountHost = bool.fromEnvironment('RESTRICTED_OWNER')
       ? 'app.lythaus.co'
       : 'lythaus.co';
-  static final _signupUri = Uri.https(_accountHost, '/signup');
+  static final _signupUri = invitationsOnly
+      ? Uri.https('lythaus.co', '/').replace(fragment: 'waitlist')
+      : Uri.https(_accountHost, '/signup');
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   late final AnalyticsClient _analyticsClient;
@@ -228,7 +231,13 @@ class _AuthChoiceScreenState extends ConsumerState<AuthChoiceScreen> {
     }
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Unable to open account creation.')),
+        const SnackBar(
+          content: Text(
+            invitationsOnly
+                ? 'Unable to open the waitlist.'
+                : 'Unable to open account creation.',
+          ),
+        ),
       );
     }
   }
@@ -273,7 +282,9 @@ class _AuthChoiceScreenState extends ConsumerState<AuthChoiceScreen> {
                         ),
                         const SizedBox(height: 12),
                         Text(
-                          'Welcome back',
+                          invitationsOnly
+                              ? 'Sign in to Lythaus'
+                              : 'Welcome back',
                           textAlign: TextAlign.center,
                           style: Theme.of(context).textTheme.headlineSmall
                               ?.copyWith(fontWeight: FontWeight.w600),
@@ -368,48 +379,64 @@ class _AuthChoiceScreenState extends ConsumerState<AuthChoiceScreen> {
                               : () => _runSecondaryAction(_openPasswordReset),
                         ),
                         SizedBox(height: context.spacing.sm),
-                        LythButton.secondary(
-                          label: 'Create account',
-                          onPressed: isBusy
-                              ? null
-                              : () => _runSecondaryAction(_openSignup),
-                        ),
-                        LythButton.tertiary(
-                          label: 'Continue as guest',
-                          onPressed: isBusy
-                              ? null
-                              : () => _runSecondaryAction(_handleGuestContinue),
-                        ),
-                        SizedBox(height: context.spacing.sm),
-                        ExpansionTile(
-                          title: const Text('Verification & invites'),
-                          tilePadding: EdgeInsets.symmetric(
-                            horizontal: context.spacing.sm,
+                        if (invitationsOnly) ...[
+                          LythButton.secondary(
+                            label: 'Use an invitation code',
+                            onPressed: isBusy
+                                ? null
+                                : () => context.go('/invite'),
                           ),
-                          children: [
-                            LythButton.tertiary(
-                              label: 'Resend verification email',
-                              onPressed: isBusy
-                                  ? null
-                                  : () => _runSecondaryAction(
-                                      _handleResendVerificationEmail,
-                                    ),
+                          LythButton.tertiary(
+                            label: 'Join the waitlist',
+                            onPressed: isBusy
+                                ? null
+                                : () => _runSecondaryAction(_openSignup),
+                          ),
+                        ] else ...[
+                          LythButton.secondary(
+                            label: 'Create account',
+                            onPressed: isBusy
+                                ? null
+                                : () => _runSecondaryAction(_openSignup),
+                          ),
+                          LythButton.tertiary(
+                            label: 'Continue as guest',
+                            onPressed: isBusy
+                                ? null
+                                : () =>
+                                      _runSecondaryAction(_handleGuestContinue),
+                          ),
+                          SizedBox(height: context.spacing.sm),
+                          ExpansionTile(
+                            title: const Text('Verification & invites'),
+                            tilePadding: EdgeInsets.symmetric(
+                              horizontal: context.spacing.sm,
                             ),
-                            LythButton.tertiary(
-                              label: 'Redeem invite',
-                              onPressed: isBusy
-                                  ? null
-                                  : () => _runSecondaryAction(() async {
-                                      await Navigator.of(context).push(
-                                        MaterialPageRoute<void>(
-                                          builder: (_) =>
-                                              const InviteRedeemScreen(),
-                                        ),
-                                      );
-                                    }),
-                            ),
-                          ],
-                        ),
+                            children: [
+                              LythButton.tertiary(
+                                label: 'Resend verification email',
+                                onPressed: isBusy
+                                    ? null
+                                    : () => _runSecondaryAction(
+                                        _handleResendVerificationEmail,
+                                      ),
+                              ),
+                              LythButton.tertiary(
+                                label: 'Redeem invite',
+                                onPressed: isBusy
+                                    ? null
+                                    : () => _runSecondaryAction(() async {
+                                        await Navigator.of(context).push(
+                                          MaterialPageRoute<void>(
+                                            builder: (_) =>
+                                                const InviteRedeemScreen(),
+                                          ),
+                                        );
+                                      }),
+                              ),
+                            ],
+                          ),
+                        ],
                         if (kDebugMode) ...[
                           const SizedBox(height: 12),
                           LythButton.secondary(

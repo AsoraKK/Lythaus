@@ -70,14 +70,24 @@ test('Coverage, session safeguards and earlier full-stack changes stay outside t
       entries[name][2] = git('rev-parse', `${candidateTree}:${name}`);
       assert.throws(() => assertReviewedEntries(entries), /reviewed app input/, name);
     }
-    // The private reader must also stay ineligible for the ordinary app-only release.
-    // Pin the rejected trees and replay the previous checks in the private index.
+    // Registration and the API gate must ship together. Neither these trees
+    // nor the previous reader is eligible for the historical app-only lane.
+    for (const [name, expected] of Object.entries({
+      lib: '56e774be191b4238ee1f5958b0c886c0bda32c58',
+      test: 'ad7c63d586a423940593b4cda58941d6cdb7cb71',
+    })) assert.equal(git('rev-parse', `${candidateTree}:${name}`), expected, name);
+    const previous = '92e5bad24c75a1db678ed9cf809fcc196d334081';
     for (const [name, expected] of Object.entries({
       lib: 'f82a7e49504d4ab42ace1cf8283eaa95c10db766',
       test: '9e4b9397288105f367ada3cc76a4c168b3cdc8bd',
-    })) assert.equal(git('rev-parse', `${candidateTree}:${name}`), expected, name);
+    })) {
+      assert.equal(git('rev-parse', `${previous}:${name}`), expected, name);
+      const entries = structuredClone(REVIEWED_APP_INPUTS);
+      entries[name][2] = expected;
+      assert.throws(() => assertReviewedEntries(entries), /reviewed app input/);
+    }
     git('restore', '--staged', '--source=0f6259992bd904eeff55d32ba90946b5d6a37e85', '--',
-      'lib/private_beta.dart', 'lib/private_beta', 'test/private_beta');
+      'lib', 'test');
     const beforeReader = git('write-tree');
     const beforeAuthorship = '4d5302aa62bb380937d15d782a2c4b2ca54f815b';
     for (const [name, expected] of Object.entries({

@@ -5,7 +5,7 @@ import '../styles/home-pitch.css';
 import '../styles/home-pitch-compact.css';
 import '../styles/home-polish.css';
 
-const publicApiBaseUrl = import.meta.env.PUBLIC_API_BASE_URL ?? 'https://api.lythaus.co';
+const publicApiBaseUrl = import.meta.env.PUBLIC_API_BASE_URL ?? 'https://app.lythaus.co';
 const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY ?? '';
 ---
 <BaseLayout
@@ -139,10 +139,10 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY ?? '';
 
   <section class="home-waitlist pitch-waitlist" id="waitlist" aria-labelledby="waitlist-title">
     <div class="home-waitlist-copy">
-      <h2 id="waitlist-title">Stay in touch.</h2>
+      <h2 id="waitlist-title">Join the waitlist.</h2>
       <div class="pitch-story-copy">
-        <p>Join the waitlist for updates as we build Lythaus.</p>
-        <p>Joining does not guarantee an invitation or an access date.</p>
+        <p>Lythaus is open by invitation. Leave your email and we’ll send you a personal code if you’re selected.</p>
+        <p>Already have a code? <a class="reading-link" href="https://app.lythaus.co/invite">Create your account</a> with the same email address.</p>
       </div>
     </div>
     <form class="home-waitlist-form" data-waitlist data-api-base-url={publicApiBaseUrl} data-turnstile-site-key={turnstileSiteKey} novalidate>
@@ -152,12 +152,12 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY ?? '';
         <button class="button primary" type="submit" data-waitlist-submit>Join the waitlist</button>
       </div>
       <div class="home-turnstile-shell" id="waitlist-turnstile" role="group" aria-label="Bot verification"></div>
-      <p class="home-consent-note" id="waitlist-consent">By joining, you agree to receive waitlist and launch updates from Lythaus. You can unsubscribe at any time. Read our <a href="/privacy">Privacy Policy</a>.</p>
+      <p class="home-consent-note" id="waitlist-consent">By joining, you agree to receive an invitation and waitlist updates from Lythaus. You can unsubscribe at any time. Read our <a href="/privacy">Privacy Policy</a>.</p>
       <div class="home-waitlist-success" data-waitlist-success hidden>
         <h3>You're on the list.</h3>
-        <p>Thanks for joining Lythaus. We'll be in touch when there is something worth sharing.</p>
+        <p>If selected, you’ll receive a code at the email address you entered.</p>
       </div>
-      <p class="home-form-status" id="waitlist-status" data-waitlist-status aria-live="polite" role="status">We do not promise access timing.</p>
+      <p class="home-form-status" id="waitlist-status" data-waitlist-status aria-live="polite" role="status">Joining the waitlist doesn’t create an account.</p>
     </form>
     <p class="pitch-waitlist-signoff">For the living internet.</p>
   </section>
@@ -239,7 +239,7 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY ?? '';
         return "We couldn't add you right now. Please try again in a moment.";
       };
 
-      const successMessage = "You're on the list. Thanks for joining Lythaus. We'll be in touch when there is something worth sharing.";
+      const successMessage = "You're on the list. If selected, you’ll receive a code at the email address you entered.";
 
       form.addEventListener('submit', async (event) => {
         event.preventDefault();

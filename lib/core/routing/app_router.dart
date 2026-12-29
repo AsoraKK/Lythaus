@@ -58,7 +58,7 @@ String? resolveAppRedirect({
   bool profileSetupRequested = false,
   Uri? requestedUri,
 }) {
-  final isLoggedIn = user != null || isGuest;
+  final isLoggedIn = user != null || (!invitationsOnly && isGuest);
   final isOnLogin = matchedLocation == '/login';
   final isOnInvite =
       matchedLocation == '/invite' || matchedLocation.startsWith('/invite/');
@@ -68,8 +68,14 @@ String? resolveAppRedirect({
   final explicitReturn = requestedUri?.queryParameters['returnTo'];
   final returnTo = safeAuthReturn(explicitReturn);
 
-  if (isOnInvite || matchedLocation.startsWith('/reports/')) {
+  if (isOnInvite ||
+      (!invitationsOnly && matchedLocation.startsWith('/reports/'))) {
     return null;
+  }
+  // Keep the one-time code in memory. A fragment can survive startup even
+  // when the platform reports a root route instead of the invite route.
+  if (invitationsOnly && pendingCode != null && pendingCode.isNotEmpty) {
+    return '/invite';
   }
   if (isOnLogin && explicitReturn != null && user == null) return null;
   if (isLoggedIn && pendingCode != null && pendingCode.isNotEmpty) {

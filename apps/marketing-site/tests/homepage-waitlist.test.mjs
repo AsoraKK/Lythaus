@@ -19,7 +19,7 @@ const manifest = fs.readFileSync(path.join(root, 'public/site.webmanifest'), 'ut
 
 test('homepage uses the approved waitlist submission and accessible states', () => {
   assert.match(homepage, /aria-live="polite"/);
-  assert.match(homepage, /const successMessage = "You're on the list\. Thanks for joining Lythaus\. We'll be in touch when there is something worth sharing\."/);
+  assert.match(homepage, /const successMessage = "You're on the list\. If selected, you’ll receive a code at the email address you entered\."/);
   assert.match(homepage, /if \(success instanceof HTMLElement\) success\.hidden = false;\s*setStatus\(successMessage, 'success'\);/);
   assert.match(homepage, /button\.disabled = true/);
   assert.match(homepage, /Joining\.\.\./);
@@ -59,7 +59,10 @@ test('homepage public copy leads with people and stays launch safe', () => {
   ]) assert.match(homepage, new RegExp(phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.doesNotMatch(homepage, /The human internet is worth protecting\./);
   assert.doesNotMatch(homepage, /Not permitted as public content\. Blocked from public publication\./);
-  assert.doesNotMatch(homepage, /app\.lythaus\.co|Guest Preview|News Board/i);
+  assert.ok(layout.includes('href="https://app.lythaus.co/">Open app'));
+  assert.ok(homepage.includes('href="https://app.lythaus.co/invite">Create your account'));
+  assert.ok(homepage.includes('Lythaus is open by invitation.'));
+  assert.doesNotMatch(visibleCopy, /private beta|Guest Preview|News Board/i);
   const retiredUserFacingNames = [String.fromCharCode(65, 115, 111, 114, 97), String.fromCharCode(65, 122, 117, 114, 101)];
   assert.doesNotMatch(visibleCopy, new RegExp(retiredUserFacingNames.join('|'), 'i'));
   assert.doesNotMatch(visibleCopy, /discovery-mix|share-bar|exposure|target share|\d%|\/art\//i);
@@ -90,7 +93,8 @@ test('homepage describes the planned feeds and limits its example to local contr
   assert.doesNotMatch(example, /<form|<script|\sform=|\son\w+=/);
   assert.equal((homepage.match(/<form\b/g) ?? []).length, 1);
   assert.doesNotMatch(homepage, /Experience Lythaus|Preview how Lythaus works|pitch-preview-shell|data-preview/);
-  assert.doesNotMatch(homepage, /href="https?:\/\/app\.lythaus\.co/);
+  assert.deepEqual([...homepage.matchAll(/href="(https?:\/\/app\.lythaus\.co[^"]*)"/g)].map(m => m[1]),
+    ['https://app.lythaus.co/invite']);
 });
 
 test('homepage story content remains visible without a JavaScript reveal dependency', () => {

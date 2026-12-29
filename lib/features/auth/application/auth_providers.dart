@@ -24,6 +24,9 @@ final inviteRedeemServiceProvider = Provider<InviteRedeemService>((ref) {
 });
 
 final tokenVersionProvider = StateProvider<int>((ref) => 0);
+// Production matches the invitation policy at the API. No remote settings,
+// browser storage or URL parameters can change the entry options.
+const invitationsOnly = bool.fromEnvironment('INVITATIONS_ONLY');
 final guestModeProvider = StateProvider<bool>((ref) => false);
 final pendingInviteCodeProvider = StateProvider<String?>((ref) => null);
 final profileSetupRequestedProvider = StateProvider<bool>((ref) => false);
@@ -156,6 +159,7 @@ class AuthStateNotifier extends StateNotifier<AsyncValue<User?>> {
   });
 
   Future<void> continueAsGuest() => _withPendingOperation(() async {
+    if (invitationsOnly) return;
     final operation = ++_operation;
     _ref.read(profileSetupRequestedProvider.notifier).state = false;
     try {

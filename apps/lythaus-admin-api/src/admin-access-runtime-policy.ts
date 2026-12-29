@@ -6,6 +6,7 @@ export interface AdminActor {
 }
 
 interface AccessConfiguration {
+  ownerEmailDigest?: string;
   ACCESS_JWKS_URL?: string;
   ACCESS_AUDIENCES?: string;
   ACCESS_TEAM_DOMAIN?: string;
@@ -66,6 +67,11 @@ export async function verifiedAccessSubject(
     || typeof payload.email !== 'string' || !payload.email || payload.email !== payload.email.trim()
     || typeof payload.iat !== 'number' || !Number.isSafeInteger(payload.iat) || payload.iat > Date.now() / 1000) {
     throw new Error('access_assertion_invalid');
+  }
+  if (configuration.ownerEmailDigest !== undefined) {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload.email.toLowerCase()));
+    const actual = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+    if (actual !== configuration.ownerEmailDigest) throw new Error('admin_role_required');
   }
   return subject;
 }

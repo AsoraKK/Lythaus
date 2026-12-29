@@ -17,6 +17,8 @@ import 'package:lythaus/design_system/components/lyth_text_field.dart';
 import 'package:lythaus/design_system/theme/theme_build_context_x.dart';
 import 'package:lythaus/design_system/widgets/lyth_brand.dart';
 import 'package:lythaus/features/auth/application/auth_providers.dart';
+import 'package:lythaus/features/auth/domain/password_policy.dart';
+import 'package:lythaus/core/security/device_integrity_guard.dart';
 
 class InviteRedeemScreen extends ConsumerStatefulWidget {
   const InviteRedeemScreen({super.key, this.inviteCode});
@@ -154,7 +156,9 @@ class _InviteRedeemScreenState extends ConsumerState<InviteRedeemScreen> {
                     if (!_completed) ...[
                       SizedBox(height: spacing.sm),
                       Text(
-                        'Use the email address that received your invitation, its one-time code, and a password to create your account.',
+                        invitationsOnly
+                            ? 'Use the email address that received your code. Choose a password of 15 to 128 characters.'
+                            : 'Use the email address that received your invitation, its one-time code, and a password to create your account.',
                         style: Theme.of(context).textTheme.bodyMedium,
                       ),
                       SizedBox(height: spacing.lg),
@@ -258,6 +262,10 @@ class _InviteRedeemScreenState extends ConsumerState<InviteRedeemScreen> {
       setState(() => _error = 'Create a password to continue.');
       return;
     }
+    if (invitationsOnly && !PasswordPolicy.acceptsNew(password)) {
+      setState(() => _error = 'Choose a password of 15 to 128 characters.');
+      return;
+    }
 
     setState(() {
       _isSubmitting = true;
@@ -277,6 +285,25 @@ class _InviteRedeemScreenState extends ConsumerState<InviteRedeemScreen> {
         ref.read(analyticsClientProvider),
         AnalyticsEvents.inviteRedeemSuccess,
       );
+      // Redemption is final even if the subsequent sign-in is interrupted.
+      // Leave the verified-account sign-in action available in that case.
+      if (invitationsOnly && mounted) {
+        try {
+          await runWithDeviceGuard(
+            context,
+            ref,
+            IntegrityUseCase.signIn,
+            () => ref
+                .read(authStateProvider.notifier)
+                .signInWithEmail(email, password),
+          );
+          if (mounted && ref.read(authStateProvider).valueOrNull != null) {
+            context.go('/');
+          }
+        } catch (_) {
+          return;
+        }
+      }
     } catch (error) {
       if (!mounted) return;
       final response = error is DioException ? error.response : null;
@@ -286,6 +313,8 @@ class _InviteRedeemScreenState extends ConsumerState<InviteRedeemScreen> {
       setState(
         () => _error = statusCode == 429 || code == 'rate_limited'
             ? 'Too many signup attempts. Please wait before trying again.'
+            : code == 'password_compromised' || code == 'password_breached'
+            ? 'This password has appeared in a data breach. Choose a different password.'
             : 'We could not verify this invitation. Check the email address and code, or contact support for help.',
       );
       _logEvent(

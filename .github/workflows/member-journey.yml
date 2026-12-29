@@ -1,0 +1,55 @@
+name: Lythaus member journey
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/new-core-forward-stage.yml'
+      - '.github/workflows/member-journey.yml'
+      - 'scripts/member-release/**'
+      - 'scripts/tests/member-release*'
+      - 'apps/lythaus-public-api/**'
+      - 'apps/lythaus-admin-api/**'
+      - 'apps/lythaus-jobs/**'
+      - 'apps/control-panel/**'
+      - 'apps/marketing-site/**'
+      - 'packages/db/**'
+      - 'packages/contracts/**'
+      - 'lib/**'
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  journey:
+    name: Waitlist to signed-in main app
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22.23.4'
+      - uses: ./.github/actions/flutter-setup
+        with:
+          flutter-version-file: .fvmrc
+          channel: stable
+          cache: true
+      - name: Build the production entrypoints with a synthetic public site key
+        env:
+          PUBLIC_TURNSTILE_SITE_KEY: synthetic-local-browser
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund --prefix apps/control-panel
+          npm ci --ignore-scripts --no-audit --no-fund --prefix apps/marketing-site
+          bash scripts/member-release/build.sh workers
+          node --experimental-strip-types scripts/member-release/release.mjs bundle
+          node --experimental-strip-types --test scripts/tests/member-release.test.mjs
+          bash scripts/member-release/build.sh app
+          bash scripts/member-release/build.sh sites
+      - name: Verify owner selection, captured email and sign-in in Chromium
+        run: |
+          node node_modules/playwright/cli.js install --with-deps chromium
+          bash scripts/member-release/test.sh

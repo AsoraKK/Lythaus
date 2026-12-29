@@ -12,6 +12,20 @@ export interface OwnerWindow {
 }
 
 const bindings = new WeakMap<HyperdriveBinding, { source: HyperdriveBinding; window: OwnerWindow }>();
+const productionSessions = new WeakSet<OwnerWindow>();
+
+// Per-request database limits protect the primary independently of member
+// access. Keep the branch, login and pre-commit checks on every transaction.
+// The owner rehearsal's three global slots are not an application limit.
+export function primaryDatabase(source: HyperdriveBinding, role: string, signal = new AbortController().signal) {
+  const cutoff = Date.now() + 120_000;
+  const binding = ownerDatabase(source, {
+    role, signal, cutoff, current: async () => !signal.aborted && Date.now() < cutoff,
+    uncertain: () => console.error('primary_commit_uncertain'),
+  });
+  productionSessions.add(bindings.get(binding)!.window);
+  return binding;
+}
 
 export function ownerDatabase(source: HyperdriveBinding, window: OwnerWindow): HyperdriveBinding {
   if (!source || bindings.has(source) || !/^pscale_api_[a-z0-9]{12}$/.test(window.role)) throw Error('owner_binding');
@@ -47,7 +61,8 @@ const auditRead = /^INSERT INTO system\.audit_events \(id, actor_id, action, tar
 export async function restrictedClient(client: Client, scope: OwnerWindow) {
   checkDeadline(scope);
   if (scope.readOnly) await client.query('SET TRANSACTION READ ONLY');
-  await client.query("SET LOCAL transaction_timeout = '4s'");
+  const production = productionSessions.has(scope);
+  await client.query(production ? "SET LOCAL transaction_timeout = '30s'" : "SET LOCAL transaction_timeout = '4s'");
   await client.query("SET LOCAL statement_timeout = '2500ms'");
   await client.query("SET LOCAL lock_timeout = '500ms'");
   await refresh(scope);
@@ -58,6 +73,7 @@ export async function restrictedClient(client: Client, scope: OwnerWindow) {
     checkDeadline(scope);
     const result = await client.query(identity, [scope.role, scope.cutoff]);
     if (result.rowCount !== 1 || result.rows[0]?.permitted !== true) throw Error('owner_primary_mismatch');
+    if (production) return;
     for (let slot = 1; slot <= 3; slot++) {
       if ((await client.query(acquire, [slot])).rows[0]?.admitted === true) return;
     }
