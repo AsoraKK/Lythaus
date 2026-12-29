@@ -212,12 +212,13 @@ test('waitlist, owner selection, delivery, email + code + password, real member 
   assert.equal(deliveries.length,3);
 });
 
-if (process.env.MEMBER_WEB === 'true') test('rendered marketing, Admin and main Flutter app with local PostgreSQL',async()=>{
+async function renderedSignup(entry) {
   const {browserJourney}=await import('../../../scripts/tests/member-release-browser.mjs');
   const address='browser-'+uuidv7()+'@example.test';
   const api=async request=>{
     const internal=new URL(request.url()).origin===adminUrl;
-    const headers=new Headers(request.headers());
+    // Playwright omits the secure session cookie from the abbreviated header set.
+    const headers=new Headers(await request.allHeaders());
     if(internal) headers.set('cf-access-jwt-assertion',assertion);
     headers.set('cf-connecting-ip','192.0.2.56');
     const req=new Request(request.url(),{method:request.method(),headers,body:request.postData()??undefined});
@@ -226,5 +227,10 @@ if (process.env.MEMBER_WEB === 'true') test('rendered marketing, Admin and main 
       await dispatchTransactionalEmailQueueMessage(jobs,notifications.at(-1));
     return result;
   };
-  await browserJourney({api,email:address,deliveries,password,getCode});
-});
+  await browserJourney({api,email:address,deliveries,password,getCode,entry});
+}
+
+if (process.env.MEMBER_WEB === 'true') {
+  test('rendered waitlist, owner selection and signup by entering a code',()=>renderedSignup('code'));
+  test('rendered waitlist, owner selection and signup from the email link',()=>renderedSignup('link'));
+}

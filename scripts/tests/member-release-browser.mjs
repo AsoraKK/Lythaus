@@ -13,7 +13,16 @@ const types={'.html':'text/html','.js':'application/javascript','.css':'text/css
 const widget=`window.turnstile={render(el,options){this.options=options;return 'local'},
   execute(){this.options.callback(this.options.action)},reset(){}}`;
 
-export async function browserJourney({api,email,deliveries,password,getCode}) {
+function siteHeaders(root) {
+  const lines=readFileSync(resolve(root,'_headers'),'utf8').split('\n\n')[0].split('\n');
+  return Object.fromEntries(lines.filter(line=>line.includes(': ')).map(line=>{
+    const header=line.trim(),separator=header.indexOf(': ');
+    return [header.slice(0,separator),header.slice(separator+2)];
+  }));
+}
+
+export async function browserJourney({api,email,deliveries,password,getCode,entry}) {
+  assert.ok(entry==='link'||entry==='code');
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE_PATH});
   const responses=[];
   const errors=[];
@@ -38,7 +47,7 @@ export async function browserJourney({api,email,deliveries,password,getCode}) {
       if(existsSync(path)&&statSync(path).isDirectory()) path=resolve(path,'index.html');
       if(!existsSync(path)&&r.isNavigationRequest()) path=resolve(root,'index.html');
       if(!existsSync(path)) return route.fulfill({status:404,body:''});
-      return route.fulfill({contentType:types[extname(path)]??'application/octet-stream',body:readFileSync(path)});
+      return route.fulfill({headers:siteHeaders(root),contentType:types[extname(path)]??'application/octet-stream',body:readFileSync(path)});
     });
     const page=await context.newPage();
     page.on('pageerror',error=>errors.push(error.name));
@@ -51,6 +60,11 @@ export async function browserJourney({api,email,deliveries,password,getCode}) {
     await page.goto('https://admin.lythaus.co/');
     await page.waitForURL('https://admin.lythaus.co/waitlist');
     assert.equal(await page.getByText(/beta ops|authenticity beta|auth acceptance/i).count(),0);
+    await page.getByLabel('Search waitlist by exact email').fill(email);
+    const loaded=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/admin/waitlist' && new URL(r.url()).search.length>0);
+    await page.getByRole('button',{name:'Filter',exact:true}).click();
+    assert.equal((await loaded).status(),200);
+    await page.waitForFunction(()=>document.querySelectorAll('tbody tr').length===1);
     const row=page.getByRole('row').filter({hasText:email});
     await row.getByRole('button',{name:'Send invite'}).click();
     assert.equal(deliveries.length,before);
@@ -73,33 +87,31 @@ export async function browserJourney({api,email,deliveries,password,getCode}) {
       await node.waitFor({timeout:45000});
       await node.evaluate(x=>x.click());
     };
-    await page.goto('https://app.lythaus.co/');
+    const base='https://app.lythaus.co';
+    await page.goto(entry==='code'?base+'/':base+'/invite#token='+token);
     await semantics();
-    await page.getByRole('button',{name:'Sign in with email',exact:true}).waitFor();
-    assert.equal(await page.getByText('Continue as guest',{exact:true}).count(),0);
-    await page.getByRole('button',{name:'Use an invitation code',exact:true}).click();
-    await page.getByRole('button',{name:'Create account',exact:true}).waitFor();
-    const manual=page.locator('flt-semantics input, flt-semantics textarea').nth(1);
-    await manual.click();
-    await manual.pressSequentially(token,{delay:10});
-    assert.ok(await manual.inputValue()===token);
-    await page.goto('about:blank');
-    await page.goto('https://app.lythaus.co/invite#token='+token);
-    await semantics();
+    if(entry==='code') {
+      await page.getByRole('button',{name:'Sign in with email',exact:true}).waitFor();
+      assert.equal(await page.getByText('Continue as guest',{exact:true}).count(),0);
+      await page.getByRole('button',{name:'Use an invitation code',exact:true}).click();
+    }
     await page.getByRole('button',{name:'Create account',exact:true}).waitFor();
     await page.waitForFunction(()=>!location.hash&&!location.search&&location.pathname==='/invite');
     const fields=page.locator('flt-semantics input, flt-semantics textarea');
     await fields.nth(2).waitFor();
-    const type=async (field,value)=>{
+    // Send a complete paste through the focused Flutter editor. Rapid synthetic
+    // keystrokes during focus changes can drop a character before a paint.
+    const enter=async (field,value)=>{
       await field.click();
       await field.press('ControlOrMeta+A');
-      await field.pressSequentially(value,{delay:14});
-      assert.equal((await field.inputValue())===value,true);
+      await page.keyboard.insertText(value);
+      assert.ok((await field.inputValue())===value);
     };
-    await type(fields.nth(0),email);
-    await fields.nth(1).focus();
+    await enter(fields.nth(0),email);
+    if(entry==='code') await enter(fields.nth(1),token);
+    else await fields.nth(1).focus();
     assert.equal((await fields.nth(1).inputValue())===token,true);
-    await type(fields.nth(2),password);
+    await enter(fields.nth(2),password);
     await page.getByRole('button',{name:'Create account',exact:true}).click();
     await page.waitForURL(url=>url.pathname==='/profile/setup'||url.pathname==='/',{timeout:30000});
     if(new URL(page.url()).pathname==='/profile/setup') {
@@ -111,6 +123,40 @@ export async function browserJourney({api,email,deliveries,password,getCode}) {
     assert.ok(responses.some(([,path,status])=>path==='/api/auth/email'&&status===200));
     await page.waitForFunction(()=>performance.getEntriesByType('resource').some(r=>r.name.includes('/api/feed/discover')));
     assert.ok(responses.some(([,path,status])=>path==='/api/feed/discover'&&status===200));
+    const signedIn=async()=>(await context.cookies(base)).some(c=>c.name==='__Host-lythaus_refresh'
+      && c.httpOnly && c.secure && c.sameSite==='Strict');
+    assert.ok(await signedIn());
+    assert.equal(await page.evaluate(()=>Object.keys(localStorage).some(key=>/^(jwt|refreshToken|userData)$/.test(key))),false);
+    if(entry==='code') {
+      const previous=responses.length;
+      await page.goto('about:blank');
+      await page.goto(base+'/settings/security');
+      await semantics();
+      const signOut=page.getByRole('button',{name:'Sign out of all sessions',exact:true});
+      await signOut.waitFor();
+      assert.ok(responses.slice(previous).some(([,p,status])=>p==='/api/auth/refresh' && status===200));
+      const logout=page.waitForResponse(r=>r.url().endsWith('/api/auth/logout'));
+      await signOut.click();
+      assert.equal((await logout).status(),200);
+      const signIn=page.getByRole('button',{name:'Sign in with email',exact:true});
+      await signIn.waitFor();
+      assert.equal(await signedIn(),false);
+      await enter(fields.nth(0),email);
+      await enter(fields.nth(1),password);
+      await signIn.click();
+      await page.waitForURL(url=>url.pathname==='/profile/setup'||url.pathname==='/settings/security');
+      if (new URL(page.url()).pathname==='/profile/setup') {
+        await page.getByRole('button',{name:'Skip and explore',exact:true}).click();
+      }
+      await signOut.waitFor();
+      assert.ok(await signedIn());
+    }
+    await page.goto('https://admin.lythaus.co/waitlist');
+    await row.getByText('Invite used',{exact:true}).waitFor();
+    assert.equal(await row.getByRole('button',{name:/Send invite|Reissue invite/}).count(),0);
+    assert.equal(deliveries.length,before+1);
+    assert.equal((await page.content()).includes(token),false);
+    assert.equal(responses.filter(([,path,status])=>path.startsWith('/api/admin/')&&status>=400).length,0);
     assert.ok(responses.every(([,path,status])=>!path.startsWith('/api/beta/')&&status<500));
     assert.deepEqual(errors,[]);
   } catch(error) {
