@@ -5,7 +5,7 @@ import {regionPixels} from './full-login-pixels.mjs';
 import {refreshUrl,loginFixtureResponse} from './brand-login-transport.mjs';
 
 export const originalCaptureEvents=['pointerdown','pointerup','mousedown','mouseup','touchstart','touchend','keydown','keyup','beforeinput','input','change','wheel','scroll','resize','focusin'];
-export const onboardingCopy=['Welcome to Lythaus','People and their stories.','Before you post','AI-generated or AI-edited images and videos cannot be posted.','Disclose AI-written text. The limit is 249 characters.','Posts may remain under review until publication checks are complete.','You can appeal a mistaken authorship decision at any level.','This is an invite-only Alpha.','Continue'];
+export const onboardingCopy=['Welcome to Lythaus','People and their stories.','Before you post','AI-generated or AI-edited images and videos cannot be posted.','Disclose AI-written text. The limit is 249 characters.','Posts may remain under review until publication checks are complete.','You can appeal a mistaken authorship decision at any level.','New accounts require an invitation code.','Continue'];
 export async function waitForOriginalDwell(page,anchor,dwell){
  assert.ok(Number.isFinite(anchor)&&Number.isFinite(dwell)&&anchor>=0&&dwell>=0);
  await page.waitForFunction(({anchor,dwell})=>performance.now()-anchor>=dwell,{anchor,dwell},{polling:10});
