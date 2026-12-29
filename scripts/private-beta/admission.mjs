@@ -14,10 +14,9 @@ const pin = async text => {
 };
 
 export function validPolicy(p) {
-  return p?.scope==='lythaus-reader-v1' && team.test(p.team) && digest.test(p.audience)
+  return p?.scope==='lythaus-reader-v2' && team.test(p.team) && digest.test(p.audience)
     && /^[0-9a-f]{40}$/.test(p.sha) && digest.test(p.nonce)
-    && Number.isSafeInteger(p.start) && Number.isSafeInteger(p.end)
-    && p.end>p.start && p.end-p.start<=7*86400000
+    && Number.isSafeInteger(p.start) && p.start>0 && !Object.hasOwn(p,'end')
     && Array.isArray(p.readers) && p.readers.length>0 && p.readers.length<=50
     && new Set(p.readers).size===p.readers.length && p.readers.every(v=>typeof v==='string' && digest.test(v));
 }
@@ -37,11 +36,13 @@ export function createAdmission(policy,reader,{clock=Date.now,keys}={}) {
       if(['authorization','cf-access-client-id','cf-access-client-secret','cloudflare-workers-version-overrides',
         'x-http-method-override','x-lythaus-acceptance-coordinator','x-lythaus-readiness-token'].some(k=>h.has(k))
         || env.WORKER_VERSION?.tag!==policy.sha || !uuid.test(env.WORKER_VERSION?.id)
-        || clock()<policy.start || clock()+5000>=policy.end) return denied(403);
+        || clock()<policy.start) return denied(403);
       const who=await verifiedHumanAccessIdentity(request,access,verify);
       const readerPin=await pin(policy.nonce+':email:'+who.email.toLowerCase());
       if(!policy.readers.includes(readerPin)) return denied(403);
-      const cutoff=Math.min(who.expiresAt,policy.end);
+      // Membership remains valid until revoked. Each request still needs a
+      // signed Access session issued after launch and valid through the read.
+      const cutoff=who.expiresAt;
       const current=async()=>!request.signal?.aborted && clock()>=policy.start && clock()+5000<cutoff;
       if(!await current()) return denied(403);
       const response=await reader(request,{DB_APP_FRESH:env.DB_APP_FRESH},{current,cutoff,subjectKey:readerPin});

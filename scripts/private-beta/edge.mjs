@@ -26,14 +26,15 @@ export async function readerBoundary(api,env,closed=readClosedBytes) {
   verifyPausedQueues(queues);
   check(same(cron.schedules,[]),'reader_cron');
   await verifyInactiveWorkflows(api);
-  checkAccess(apps,policies,readers(env),policy.appAudience);
+  const names=readers(env,policies);
+  checkAccess(apps,policies,names,policy.appAudience);
   const admin=await verifyCanonicalAccess(api,env.LYTHAUS_NEW_CORE_OWNER_EMAIL,env.CF_ACCESS_CLIENT_ID,Date.now()+900000);
   check(admin.audiences.split(',')[0]===policy.adminAudience && admin.serviceDigest===correctedTarget().accessServiceDigest
     && /^[a-z0-9-]+\.cloudflareaccess\.com$/.test(org.auth_domain)
     && sha256(org.auth_domain)==='5890508e9ed90e45bee27dca16cc04ceca8cbde4b5a8d8340ce6986f193c0a29','reader_edge');
   for(const role of ['RUNTIME','JOBS','PRIVACY','ADMIN','COORDINATOR'])
     checkOrigin(role,await api('pool',account+'/hyperdrive/configs/'+pools[role]));
-  return {team:org.auth_domain,audience:policy.appAudience};
+  return {team:org.auth_domain,audience:policy.appAudience,names};
 }
 
 export async function verifyDenials(hosts,team,denied=anonymousDenied) {

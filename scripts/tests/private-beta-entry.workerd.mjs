@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
-import { prepareWorker, sha256 } from '../private-beta/control.mjs';
+import { prepareWorker } from '../private-beta/control.mjs';
 
 const {Miniflare,convertV4MiniflareOptions}=createRequire(new URL('../../node_modules/wrangler/package.json',import.meta.url))('miniflare');
 const bundle=new URL('../../node_modules/.private-beta/worker.js',import.meta.url);
@@ -21,16 +21,17 @@ test('bundled private reader verifies signed Access in workerd and blocks every 
   const foreign=await generateKeyPair('RS256');
   const jwk={...await exportJWK(publicKey),kid:'fixture',use:'sig',alg:'RS256'};
   const now=Math.floor(Date.now()/1000);
+  const launched=now-30*86400;
   const expiry=now+600;
-  const sign=(email,signingKey=privateKey,issued=now)=>new SignJWT({email,type:'app'})
+  const sign=(email,signingKey=privateKey,issued=now,expires=expiry)=>new SignJWT({email,type:'app'})
     .setProtectedHeader({alg:'RS256',kid:jwk.kid}).setIssuer(issuer).setAudience(audience)
-    .setSubject('test-reader').setIssuedAt(issued).setExpirationTime(expiry).sign(signingKey);
+    .setSubject('test-reader').setIssuedAt(issued).setExpirationTime(expires).sign(signingKey);
   const prepared=prepareWorker(await readFile(bundle,'utf8'),{
-    GITHUB_SHA:tag,LYTHAUS_NEW_CORE_OWNER_EMAIL:owner,BETA_HOURS:'24',
-    BETA_AUDIENCE:sha256(JSON.stringify([owner,invitee].sort())),BETA_INVITES:JSON.stringify([invitee]),
-  },team,audience,(now-60)*1000);
+    GITHUB_SHA:tag,LYTHAUS_NEW_CORE_OWNER_EMAIL:owner,BETA_OPERATION:'sync',
+  },team,audience,launched*1000,[owner,invitee]);
   const script=Buffer.from(prepared.code,'base64').toString('utf8');
   assert.equal(prepared.count,2);
+  assert.equal(Object.hasOwn(prepared,'expiresAt'),false);
   assert.ok(!script.includes(invitee) && !script.includes(owner));
 
   // Intercept all egress, including jose's real JWKS fetch. No Hyperdrive,
@@ -72,13 +73,16 @@ test('bundled private reader verifies signed Access in workerd and blocks every 
     await fetchLocal(403,{app:wrong});
     await fetchLocal(403,{token:null,headers:{cookie:'CF_Authorization='+invite}});
     assert.equal(certificates,0);
-    // A successful session reaches betaReader's non-optional request.signal check.
+    // A fresh session works a month after launch and expires with its own JWT.
     await fetchLocal(200);
     await fetchLocal(200,{token:await sign(owner)});
     await fetchLocal(403,{headers:{'sec-fetch-site':'cross-site'}});
     await fetchLocal(403,{token:await sign('not-invited@example.invalid')});
     await fetchLocal(403,{token:await sign(invitee,foreign.privateKey)});
-    await fetchLocal(403,{token:await sign(invitee,privateKey,now-120)});
+    await fetchLocal(403,{token:await sign(invitee,privateKey,launched-1)});
+    await fetchLocal(403,{token:await sign(invitee,privateKey,now+120)});
+    await fetchLocal(403,{token:await sign(invitee,privateKey,now-120,now-1)});
+    await fetchLocal(403,{token:await sign(invitee,privateKey,now-120,now+4)});
     await fetchLocal(403,{token:'malformed'});
     await fetchLocal(400,{path:'/api/feed/discover?limit=26'});
     await fetchLocal(503,{path:'/api/feed/discover?limit=25'});

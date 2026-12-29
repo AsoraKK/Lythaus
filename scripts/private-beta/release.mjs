@@ -38,9 +38,9 @@ export function pageFor(d,info) {
   const metadata=d?.deployment_trigger?.metadata;
   check(uuid(d?.id) && d.latest_stage?.status==='success','reader_page_state');
   if(d.id===originalPage.id && metadata?.commit_hash===originalPage.sha) return originalPage;
-  check(d.id!==originalPage.id && metadata?.commit_hash===info.sha && metadata.commit_message===marker(info.run),
+  check(d.id!==originalPage.id && metadata?.commit_hash===info.ui.sha && metadata.commit_message===marker(info.ui.run),
     'reader_page_mismatch');
-  return {id:d.id,sha:info.sha};
+  return {id:d.id,sha:info.ui.sha};
 }
 
 async function publishPage(env,api,info) {
@@ -61,36 +61,59 @@ async function restorePage(env,api) {
 }
 
 export function candidateFor(env,info) {
-  const {stage,prior,sha,run,expiresAt,count}=info;
+  const {stage,prior,sha,run,count,ui}=info;
+  const sync=env.BETA_OPERATION==='sync';
   check(sha===env.GITHUB_SHA && run===env.GITHUB_RUN_ID && same(info.previousPage,originalPage)
+    && (sync ? info.previous?.run===env.BETA_OPEN_RUN && same(ui,info.previous.ui)
+      : !info.previous && ui?.run===run && ui.sha===sha && count===1)
     && uuid(prior) && Number.isSafeInteger(count) && count>=1 && count<=50
     && info.approval===approval(env) && info.publicRegistration===false && info.readOnly===true
     && stage.workerId===originalPublic.workerId && stage.settings===originalPublic.settings
     && stage.module!==originalPublic.module && /^[a-f0-9]{64}$/.test(stage.module) && uuid(stage.id)
     && stage.id!==originalPublic.id && stage.status==='VERIFIED_UNDEPLOYED'
-    && Date.parse(expiresAt)>Date.now()+60000 && Date.parse(expiresAt)<=Date.now()+Number(env.BETA_HOURS)*3600000,
+    && !Object.hasOwn(info,'expiresAt') && /^[a-f0-9]{64}$/.test(info.roster),
     'reader_receipt');
   return stage;
 }
 
-function place(post,id,run,closing) {
+// Bind an activation to its immutable module and Pages release even after
+// Actions has retired the downloadable receipt. Never store reader identities.
+export function receiptTag({run,sha,stage,ui}) {
+  return 'Reader '+run+' '+sha256(JSON.stringify([run,sha,stage.id,stage.module,ui.run,ui.sha]));
+}
+
+const rosterDigest=(stage,names)=>sha256(stage.id+':'+JSON.stringify(names));
+
+function place(post,id,run,closing,info) {
   check(uuid(id) && (closing ? id===originalPublic.id : id!==originalPublic.id),'reader_destination');
   return post(target,{strategy:'percentage',versions:[{version_id:id,percentage:100}],
-    annotations:{'workers/message':(closing?'Close':'Open')+' Lythaus reader beta '+run}});
+    annotations:{'workers/message':closing?'Close Lythaus reader beta '+run:receiptTag(info)}});
+}
+
+async function inspectPrior(api,previous) {
+  const deploymentId=await deployment(api,pins[0],previous.stage.id,false);
+  const page=pageFor((await api('app_page',app)).canonical_deployment,previous);
+  check(page.id!==originalPage.id,'reader_page_missing');
+  const expected={...previous.stage,sha:previous.sha,run:previous.run,deployment:deploymentId};
+  const current=await verifyPlacement(api,expected,page);
+  return {current,expected,page};
 }
 
 export async function prepare(env,api) {
-  const {team,audience}=await readerBoundary(api,env);
-  const built=prepareWorker(bundle(),env,team,audience);
-  const current=await inspectClosedParent(api);
+  const edge=await readerBoundary(api,env);
+  const {team,audience,names}=edge;
+  const built=prepareWorker(bundle(),env,team,audience,Date.now(),names);
+  const previous=env.BETA_OPERATION==='sync'?await priorRelease(env,api):null;
+  const live=previous?await inspectPrior(api,previous):null;
+  const current=live?.current??await inspectClosedParent(api);
   const prior=current.publicDeployment;
-  const expected={closedParent:true,deployment:prior};
+  const expected=live?.expected??{closedParent:true,deployment:prior};
   await verifyDenials(current.hosts,team);
   const item=inheritVersion(0,current.parent,current.publicPin,built.code,env.GITHUB_SHA,env.GITHUB_RUN_ID,null);
   const inspect=async()=>{
     await authorize(env);
-    await verifyPlacement(api,expected);
-    check(same(await readerBoundary(api,env),{team,audience}),'reader_policy_changed');
+    await verifyPlacement(api,expected,live?.page);
+    check(same(await readerBoundary(api,env),edge),'reader_policy_changed');
   };
   let stage;
   await upload(api,[item],inspect,row=>{
@@ -99,11 +122,13 @@ export async function prepare(env,api) {
   });
   check(stage?.module===built.module && stage.settings===originalPublic.settings,'reader_stage');
   // Archive the exact rollback targets before either live change.
-  const data={stage,prior,previousPage:originalPage,sha:env.GITHUB_SHA,run:env.GITHUB_RUN_ID,expiresAt:built.expiresAt,
+  const data={stage,prior,previousPage:originalPage,sha:env.GITHUB_SHA,run:env.GITHUB_RUN_ID,
+    ui:previous?.ui??{run:env.GITHUB_RUN_ID,sha:env.GITHUB_SHA},roster:rosterDigest(stage,names),
+    previous:previous?{run:previous.run,sha:previous.sha,stage:previous.stage,ui:previous.ui,page:live.page}:null,
     count:built.count,publicRegistration:false,readOnly:true,approval:approval(env)};
   candidateFor(env,data);
   writeFileSync(receipt,JSON.stringify(data),{mode:0o600,flag:'wx'});
-  record({verified:'staged',readers:data.count,expiresAt:data.expiresAt,activation:false});
+  record({verified:'staged',readers:data.count,activation:false});
 }
 
 async function verifyStage(api,info) {
@@ -117,16 +142,19 @@ export async function activate(env,api,info,deps={}) {
   const post=deps.post??deploymentWriter(env);
   const stage=candidateFor(env,info);
   const edge=await boundary(api,env);
-  const parent={closedParent:true,deployment:info.prior};
-  const before=await inspect(api,parent,originalPage);
+  check(info.roster===rosterDigest(stage,edge.names) && info.count===edge.names.length,'reader_roster_changed');
+  const previous=info.previous;
+  const parent=previous?{...previous.stage,sha:previous.sha,run:previous.run,deployment:info.prior}
+    :{closedParent:true,deployment:info.prior};
+  const before=await inspect(api,parent,previous?.page??originalPage);
   await deny(before.hosts,edge.team);
   await auth(env);
   const verify=deps.verify??verifyStage;
   await verify(api,info);
   let id,page;
   try {
-    page=await (deps.publish??publishPage)(env,api,info);
-    check(uuid(page.id) && page.id!==originalPage.id && page.sha===info.sha,'reader_page');
+    page=previous?.page??await (deps.publish??publishPage)(env,api,info);
+    check(uuid(page.id) && page.id!==originalPage.id && page.sha===info.ui.sha,'reader_page');
     const ready=await inspect(api,parent,page);
     await deny(ready.hosts,edge.team);
     check(same(await boundary(api,env),edge),'reader_edge_changed');
@@ -134,7 +162,7 @@ export async function activate(env,api,info,deps={}) {
     await verify(api,info);
     await inspect(api,parent,page);
     candidateFor(env,info);
-    id=await place(post,stage.id,info.run,false);
+    id=await place(post,stage.id,info.run,false,info);
     check(uuid(id),'reader_deployment_uncertain');
     const active={...stage,run:info.run,sha:info.sha,deployment:id};
     const after=await inspect(api,active,page);
@@ -143,10 +171,17 @@ export async function activate(env,api,info,deps={}) {
     await inspect(api,active,page);
   } catch {
     // Even a lost POST response can mean success. Reconcile once by identity.
+    if(previous) {
+      const current=(await api('latest',target)).deployments[0];
+      if(current.id===info.prior) {
+        await inspect(api,parent,previous.page);
+        throw new Refusal('reader_sync_previous_unchanged');
+      }
+    }
     await close(env,api,info,deps);
     throw new Refusal('reader_activation_failed_original_restored');
   }
-  record({verified:'private_reader_deployment',deployment:id,page,readers:info.count,expiresAt:info.expiresAt,
+  record({verified:'private_reader_deployment',deployment:id,page,readers:info.count,untilRevoked:true,
     publicRegistration:false,readOnly:true,liveReaderSignInVerified:false});
 }
 
@@ -160,7 +195,9 @@ export async function priorReceipt(env,read=path=>githubRead(env,path),download=
   const list=await read(root+'/artifacts?per_page=100');
   const matches=list.artifacts.filter(a=>a.name==='private-reader-receipt');
   const a=matches[0];
-  check(list.total_count===list.artifacts.length && matches.length===1 && a.expired===false
+  check(list.total_count===list.artifacts.length,'reader_prior_list');
+  if(matches.length===0 || (matches.length===1 && a.expired===true)) return null;
+  check(matches.length===1 && a.expired===false
     && a.workflow_run?.head_sha===run.head_sha && a.workflow_run.id===run.id,'reader_prior_evidence');
   const bytes=await download({artifactId:String(a.id),runId:env.BETA_OPEN_RUN});
   check(a.digest==='sha256:'+sha256(bytes),'reader_prior_digest');
@@ -169,6 +206,29 @@ export async function priorReceipt(env,read=path=>githubRead(env,path),download=
     && data.publicRegistration===false && data.readOnly===true && uuid(data.stage.id)
     && data.stage.id!==originalPublic.id && data.stage.workerId===originalPublic.workerId,'reader_prior_scope');
   return data;
+}
+
+export async function priorRelease(env,api,receiptReader=priorReceipt) {
+  const saved=await receiptReader(env);
+  if(saved) return saved;
+  // Closed deployments are never inferred. A retained live deployment must
+  // itself commit to this exact run, module hash and Pages revision.
+  const current=(await api('latest',target)).deployments[0];
+  const id=current.versions[0].version_id;
+  const run=env.BETA_OPEN_RUN;
+  check(uuid(id) && id!==originalPublic.id && current.versions.length===1 && current.versions[0].percentage===100,
+    'reader_retained_version');
+  const version=await api('reader_module',account+'/workers/workers/'+pins[0].id+'/versions/'+id+'?include=modules');
+  const meta=(await api('app_page',app)).canonical_deployment?.deployment_trigger?.metadata;
+  const ui={run:/^Lythaus reader beta ([1-9]\d{0,15})$/.exec(meta?.commit_message)?.[1],sha:meta?.commit_hash};
+  const sha=version.annotations?.['workers/tag'];
+  const stage={id,workerId:originalPublic.workerId,settings:originalPublic.settings,
+    module:sha256(Buffer.from(version.modules[0].content_base64,'base64'))};
+  const info={run,sha,ui,stage};
+  check(ui.run && /^[a-f0-9]{40}$/.test(ui.sha) && /^[a-f0-9]{40}$/.test(sha)
+    && current.annotations?.['workers/message']===receiptTag(info),'reader_retained_receipt');
+  verifyModule(0,version,stage,sha,'New-Core restricted '+run,true);
+  return info;
 }
 
 export async function close(env,api,info,deps={}) {
@@ -202,19 +262,19 @@ export async function close(env,api,info,deps={}) {
 async function main(env,mode) {
   if(mode==='comment') return console.log(approval(env));
   if(mode==='bundle') {
-    prepareWorker(bundle(),{BETA_AUDIENCE:'owner',BETA_HOURS:'24',GITHUB_SHA:'a'.repeat(40),
+    prepareWorker(bundle(),{BETA_OPERATION:'activate',GITHUB_SHA:'a'.repeat(40),
       LYTHAUS_NEW_CORE_OWNER_EMAIL:'fixture@example.invalid'},'fixture.cloudflareaccess.com','a'.repeat(64));
     return;
   }
   await authorize(env);
   if(mode==='review') return;
-  if(env.BETA_OPERATION==='activate' && mode==='primary') {
+  if(['activate','sync'].includes(env.BETA_OPERATION) && mode==='primary') {
     await verifyAdminPrimary(env);
     return;
   }
   const api=cloudflare(env.CLOUDFLARE_API_TOKEN);
-  if(env.BETA_OPERATION==='close' && mode==='close') return close(env,api,await priorReceipt(env));
-  check(env.BETA_OPERATION==='activate','reader_operation');
+  if(env.BETA_OPERATION==='close' && mode==='close') return close(env,api,await priorRelease(env,api));
+  check(['activate','sync'].includes(env.BETA_OPERATION),'reader_operation');
   if(mode==='prepare') return prepare(env,api);
   if(mode==='activate') return activate(env,api,JSON.parse(readFileSync(receipt)));
   throw new Refusal('reader_command');

@@ -4,17 +4,16 @@ import test from 'node:test';
 import { SCHEMA_SHA } from '../ci/lythaus-new-core-secret-preflight.mjs';
 import { anonymousDenied } from '../ci/new-core-owner-edge.mjs';
 import { application,approval,authorize,checkAccess,prepareWorker,readers } from '../private-beta/control.mjs';
+import { validPolicy } from '../private-beta/admission.mjs';
 import { verifyDenials } from '../private-beta/edge.mjs';
 
 const owner='owner@example.invalid',reader='reader@example.invalid',names=[owner,reader];
 const hash=list=>createHash('sha256').update(JSON.stringify(list)).digest('hex');
-const roster={LYTHAUS_NEW_CORE_OWNER_EMAIL:owner.toUpperCase(),BETA_INVITES:JSON.stringify([reader.toUpperCase()]),
-  BETA_AUDIENCE:hash(names)};
 const aud='a'.repeat(64),sha='d'.repeat(40),team='fixture.cloudflareaccess.com';
 const path='.github/workflows/private-reader-beta.yml';
 const repo='AsoraKK/Lythaus',actor=repo.split('/')[0];
 const now=Date.parse('2026-12-29T08:00:00Z');
-const env={...roster,BETA_HOURS:'24',BETA_OPERATION:'activate',BETA_OPEN_RUN:'',
+const env={LYTHAUS_NEW_CORE_OWNER_EMAIL:owner.toUpperCase(),BETA_OPERATION:'activate',BETA_OPEN_RUN:'',
   GITHUB_ACTIONS:'true',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_JOB:'release',
   GITHUB_REPOSITORY:repo,GITHUB_REPOSITORY_ID:'1010752912',GITHUB_RUN_ID:'92',
   GITHUB_ACTOR:actor,GITHUB_ACTOR_ID:'211295889',GITHUB_TRIGGERING_ACTOR:actor,
@@ -22,20 +21,28 @@ const env={...roster,BETA_HOURS:'24',BETA_OPERATION:'activate',BETA_OPEN_RUN:'',
   GITHUB_SHA:sha,GITHUB_WORKFLOW_SHA:sha,GITHUB_WORKFLOW_REF:repo+'/'+path+'@refs/heads/main',
   REQUESTED_CONTROL_SHA:sha,REQUESTED_SCHEMA_SHA:SCHEMA_SHA,REQUESTED_TARGET:'lythaus/lythaus-new-core/main'};
 const closing={...env,BETA_OPERATION:'close',BETA_OPEN_RUN:'83'};
+const sync={...env,BETA_OPERATION:'sync',BETA_OPEN_RUN:'83'};
 
-test('owner access is explicit and a cohort binds the exact sorted, lowercased addresses including owner',()=>{
-  assert.deepEqual(readers({...roster,BETA_AUDIENCE:'owner'}),[owner]);
-  assert.deepEqual(readers(roster),names);
+test('activation is owner-only and sync binds exact sorted addresses from the allow rule including owner',()=>{
+  const {apps,policies}=access();
+  assert.deepEqual(readers(env,policies),[owner]);
+  assert.throws(()=>checkAccess(apps,policies,readers(env,policies),aud),/reader_policy/);
+  assert.deepEqual(readers(sync,policies),names);
+  const allow=values=>[{decision:'allow',include:values.map(email=>({email}))}];
+  assert.deepEqual(readers(sync,allow([owner])),[owner]);
   const extra=Array.from({length:49},(_,i)=>'a'+i+'@example.invalid');
   const list=[...extra,owner].sort();
-  assert.deepEqual(readers({...roster,BETA_INVITES:JSON.stringify(extra),BETA_AUDIENCE:hash(list)}),list);
-  for(const values of [[],[reader,reader.toUpperCase()],[owner],[reader+' '],['bad address'],[null],{},[...extra,reader]]) {
-    assert.throws(()=>readers({...roster,BETA_INVITES:JSON.stringify(values)}));
+  assert.deepEqual(readers(sync,allow([owner,...extra])),list);
+  for(const values of [[],[reader],[owner,owner.toUpperCase()],[owner,reader+' '],[owner,'bad address'],[owner,null],
+    [owner,'*@example.invalid'],[owner,'a?@example.invalid'],[owner,'a[ab]@example.invalid'],[...list,reader]]) {
+    assert.throws(()=>readers(sync,allow(values)),/reader_/);
+    assert.throws(()=>prepareWorker('',sync,team,aud,now,values),/reader_(count|list|address)/);
   }
-  for(const delta of [{BETA_INVITES:'{'},{BETA_INVITES:'x'.repeat(15001)},{BETA_AUDIENCE:hash([reader])},
-    {BETA_AUDIENCE:'everyone'},{LYTHAUS_NEW_CORE_OWNER_EMAIL:''}]) {
-    assert.throws(()=>readers({...roster,...delta}));
+  for(const rows of [undefined,[],[...policies,policies[0]],[{decision:'allow',include:[{everyone:{}}]}],
+    [{decision:'allow',include:[{email:owner,group:{}}]}]]) {
+    assert.throws(()=>readers(sync,rows),/reader_/);
   }
+  assert.throws(()=>prepareWorker('',env,team,aud,now,names),/reader_list/);
 });
 
 function access() {
@@ -64,15 +71,16 @@ test('only one exact application with the reviewed human emails and a trailing d
   }
 });
 
-test('production comments pin the release, audience and bounded duration or an earlier opening run',()=>{
-  assert.equal(approval(env),'Open reader beta 92 '+sha+' '+hash(names)+' 24h');
-  assert.equal(approval({...env,BETA_AUDIENCE:'owner',BETA_HOURS:'168'}),'Open reader beta 92 '+sha+' owner 168h');
+test('the review summary and receipt pin the release and audience or an earlier opening run',()=>{
+  assert.equal(approval(env),'Open reader beta 92 '+sha+' owner');
+  assert.equal(approval(sync),'Sync reader beta 92 '+sha+' 83');
   assert.equal(approval(closing),'Close reader beta 92 '+sha+' 83');
-  for(const delta of [{BETA_HOURS:'48'},{BETA_HOURS:'0'},{BETA_OPERATION:'open'},{BETA_OPEN_RUN:'83'},
-    {GITHUB_SHA:'main'},{GITHUB_RUN_ID:'0'},{GITHUB_RUN_ID:'9007199254740993'},{BETA_AUDIENCE:reader}]) {
+  for(const delta of [{BETA_OPERATION:'open'},{BETA_OPEN_RUN:'83'},
+    {GITHUB_SHA:'main'},{GITHUB_RUN_ID:'0'},{GITHUB_RUN_ID:'9007199254740993'}]) {
     assert.throws(()=>approval({...env,...delta}),/reader_/);
   }
-  for(const id of ['','0','92','93','83 ']) assert.throws(()=>approval({...closing,BETA_OPEN_RUN:id}),/reader_previous_run/);
+  for(const action of [sync,closing]) for(const id of ['','0','92','93','83 ','083',83])
+    assert.throws(()=>approval({...action,BETA_OPEN_RUN:id}),/reader_previous_run/);
 });
 
 function review(input=env) {
@@ -97,12 +105,12 @@ function review(input=env) {
   return {main,run,gate,list,checks,calls,decisions,execute:()=>authorize(input,read,verify,now)};
 }
 
-test('activation and emergency closure require exact production review, only activation waits on release checks',async()=>{
-  for(const input of [env,closing]) {
+test('opening, syncing and closing all require production owner review, only closing skips release checks',async()=>{
+  for(const input of [env,sync,closing]) {
     const f=review(input);
     await f.execute();
-    assert.deepEqual(f.decisions,[{env:input,environmentId:18972418184,requireApproval:true,approvalComment:approval(input)}]);
-    assert.equal(f.calls.length,input===env?3:2);
+    assert.deepEqual(f.decisions,[{env:input,environmentId:18972418184,requireApproval:true}]);
+    assert.equal(f.calls.length,input===closing?2:3);
     f.gate.owner_approval_recorded=false;
     await assert.rejects(f.execute(),/reader_approval/);
   }
@@ -111,26 +119,44 @@ test('activation and emergency closure require exact production review, only act
 test('untrusted dispatch context is rejected before any GitHub call',async()=>{
   for(const delta of [{GITHUB_REF_PROTECTED:'false'},{GITHUB_JOB:'check'},{GITHUB_RUN_ATTEMPT:'2'},
     {GITHUB_WORKFLOW_SHA:'c'.repeat(40)},{GITHUB_WORKFLOW_REF:'other'},{GITHUB_EVENT_NAME:'pull_request'},
-    {GITHUB_TRIGGERING_ACTOR:'other'},{REQUESTED_CONTROL_SHA:'f'.repeat(40)},{RUNNER_DEBUG:'1'}]) {
+    {GITHUB_TRIGGERING_ACTOR:'other'},{REQUESTED_CONTROL_SHA:'f'.repeat(40)},{RUNNER_DEBUG:'1'},
+    {BETA_OPERATION:'unsupported'},{BETA_OPERATION:'sync'}]) {
     const f=review({...env,...delta});
     await assert.rejects(f.execute());
     assert.deepEqual([...f.calls,...f.decisions],[]);
   }
 });
 
-test('stale or changed owner context and missing, failed or wrong-SHA release checks fail closed',async()=>{
+test('a delayed review remains valid while the protected dispatch and current main still match',async()=>{
+  for (const input of [env,sync,closing]) {
+    const f=review(input);
+    f.run.created_at=new Date(now-3*86400000).toISOString();
+    await f.execute();
+  }
+});
+
+test('future or changed owner context and missing, failed or wrong-SHA release checks fail closed',async()=>{
   for(const change of [
     f=>{f.main.object.sha='0'.repeat(40);},f=>{f.run.actor.id=1;},f=>{f.run.triggering_actor.id=1;},
     f=>{f.run.run_attempt=2;},f=>{f.run.status='completed';},f=>{f.run.repository.id=1;},
-    f=>{f.run.created_at=new Date(now+1).toISOString();},f=>{f.run.created_at=new Date(now-45*60000).toISOString();},
+    f=>{f.run.created_at=new Date(now+1).toISOString();},f=>{f.run.created_at='invalid';},
     f=>{f.gate.existing_owner_review_gate_verified=false;},f=>{f.list.total_count++;},
     f=>{f.checks[4].event='push';},f=>{f.checks[1].head_sha='b'.repeat(40);},
     ...[0,1,2,3,4].map(i=>f=>{f.checks[i].conclusion='failure';}),
   ]) {
-    const f=review();
-    change(f);
-    await assert.rejects(f.execute(),/reader_/);
+    for(const input of [env,sync]) {
+      const f=review(input);
+      change(f);
+      await assert.rejects(f.execute(),/reader_/);
+    }
   }
+});
+
+test('reader policy requires a launch time and cannot silently accept an earlier time-limited contract',()=>{
+  const policy={scope:'lythaus-reader-v2',team,audience:aud,sha,nonce:'b'.repeat(64),start:now,readers:[hash(names)]};
+  assert.equal(validPolicy(policy),true);
+  for(const delta of [{scope:'lythaus-reader-v1'},{end:now+86400000},{start:undefined},{start:-1},{readers:[]}])
+    assert.equal(validPolicy({...policy,...delta}),false);
 });
 
 test('preparation rejects missing or duplicate policy slots, untrusted issuers and credential-bearing bundles',()=>{
