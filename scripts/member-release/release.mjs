@@ -111,7 +111,14 @@ async function rollback(api,env,state,post) {
   };
   if(attempted.access) await recover('app_access',()=>setAccess(api,env,policy,false));
   if(attempted.cron) await recover('cron',()=>setCron(api,env,false));
-  for(const i of attempted.queues.slice().reverse()) await recover('queue_'+i,()=>setQueue(api,env,queues[i],true));
+  log.restoredQueues={};
+  for(const i of attempted.queues.slice().reverse()) await recover('queue_'+i,async()=>{
+    const q=queues[i];
+    const modified=await setQueue(api,env,q,true);
+    check(typeof modified==='string' && Number.isFinite(Date.parse(modified)),'queue_rollback_revision');
+    log.restoredQueues[q.name]=modified;
+    checkpoint(log);
+  });
   // Only the exact just-published revisions may be restored. Check every
   // immutable database and secret binding first. Never reset database data.
   const live=[];

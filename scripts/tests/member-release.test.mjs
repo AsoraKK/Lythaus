@@ -6,8 +6,9 @@ import {authorize} from '../member-release/control.mjs';
 import {releaseProbe} from '../member-release/release.mjs';
 import {publicationProbe} from '../member-release/publication-probe.mjs';
 import {TEXT_PUBLICATION_POLICY} from '../../packages/authenticity/src/text-publication.ts';
-import {accessUpdate,jobsConsumer,smoke, setQueue, setCron} from '../member-release/edge.mjs';
-import {bundle,pageState,parents,stagedPin,verifyWorkers} from '../member-release/placement.mjs';
+import {accessUpdate,inspectBackground,jobsConsumer,smoke, setQueue, setCron} from '../member-release/edge.mjs';
+import {bundle,pageState,parents,queueParents,stagedPin,verifyWorkers} from '../member-release/placement.mjs';
+import {verifyPausedQueues} from '../ci/new-core-owner-review.mjs';
 import {pins} from '../ci/new-core-candidates.mjs';
 import {verifyVersionCredentials} from '../ci/verify-scoped-worker-secret-bindings.mjs';
 import {SCHEMA_SHA} from '../ci/lythaus-new-core-secret-preflight.mjs';
@@ -156,6 +157,94 @@ test('only the established email and background worker can process empty, unchan
   await assert.rejects(setQueue(async()=>current,{}, {...q,consumer:'other'},false),/queue_changed/);
   await assert.rejects(setQueue(async stage=>stage==='empty'?{backlog_count:1,backlog_bytes:1}:current,{},q,false),/queue_not_empty/);
   await assert.rejects(setCron(async()=>({schedules:[{cron:'0 0 * * *'}]}),{},true),/scheduled_changed/);
+});
+
+function restoredBackground() {
+  const list=queueParents.map(({name,id,modified,consumer})=>({
+    queue_name:name,queue_id:id,modified_on:modified,
+    settings:{delivery_paused:true,delivery_delay:0,message_retention_period:345600},
+    consumers:[{type:'worker',script:pins[2].name,consumer_id:consumer,
+      dead_letter_queue:name.replace(/-dev$/,'-dlq-dev')}],
+  }));
+  const details=list.map(q=>({...q.consumers[0],queue_id:q.queue_id,queue_name:q.queue_name}));
+  const metrics={backlog_count:0,backlog_bytes:0};
+  const cron={schedules:[]},instances=[];
+  const read=async(kind,path)=>{
+    if(kind==='queues') return list;
+    if(kind==='cron') return cron;
+    if(kind==='workflows') return ['account-delete','account-export','appeal-lifecycle','backup-validation','retention-cleanup']
+      .map(name=>({name:'lythaus-'+name+'-dev'}));
+    if(kind==='instances') return instances;
+    if(kind==='consumer') return details.filter(d=>path.endsWith('/'+d.queue_id+'/consumers'));
+    if(kind==='backlog') return metrics;
+    assert.fail('unexpected request '+kind);
+  };
+  return {read,list,details,metrics,cron,instances};
+}
+
+test('member release recognises the reviewed rollback independently of the original isolation fence',async()=>{
+  const {read,list}=restoredBackground();
+  assert.equal(list.length,5);
+  assert.equal(new Set(list.map(q=>q.queue_id)).size,5);
+  assert.equal(new Set(list.map(q=>q.consumers[0].consumer_id)).size,5);
+  assert.ok(list.every(q=>/^2026-12-30T02:38:0[1-4]\.\d{6}Z$/.test(q.modified_on)));
+  assert.throws(()=>verifyPausedQueues(list),/owner_review_consumers/);
+  list.reverse();
+  const checked=await inspectBackground(read);
+  assert.deepEqual(checked,queueParents.map(({id,name,consumer})=>({id,name,consumer})));
+  for (const q of checked) {
+    const current=list.find(row=>row.queue_id===q.id);
+    assert.equal(await setQueue(async()=>current,{},q,true),current.modified_on);
+  }
+});
+
+test('pause readback reports the provider revision and rejects a replaced consumer',async t=>{
+  const q=queueParents[1],{list}=restoredBackground();
+  const before=structuredClone(list[1]),paused=structuredClone(list[1]);
+  before.settings.delivery_paused=false;
+  before.modified_on='2026-12-30T02:37:00.000000Z';
+  const read=async kind=>{
+    if(kind==='queue') return before;
+    if(kind==='queue_verify') return paused;
+    assert.fail('unexpected request '+kind);
+  };
+  const patch=t.mock.method(globalThis,'fetch',async(url,init)=>{
+    assert.ok(url.endsWith('/queues/'+q.id));
+    assert.equal(init.method,'PATCH');
+    assert.deepEqual(JSON.parse(init.body),{settings:{delivery_paused:true}});
+    return Response.json({success:true});
+  });
+  assert.equal(await setQueue(read,{},q,true),q.modified);
+  paused.consumers[0].consumer_id='0'.repeat(32);
+  await assert.rejects(setQueue(read,{},q,true),/queue_state/);
+  assert.equal(patch.mock.callCount(),2);
+});
+
+test('reject changed rollback metadata, a replacement consumer, queued work or active scheduling',async()=>{
+  for(const [change,reason] of [
+    [v=>v.list.pop(),/queue_inventory/],
+    [v=>v.list.push({...v.list[0],queue_name:'lythaus-extra-dev'}),/queue_inventory/],
+    [v=>v.list[0].modified_on='2026-12-18T07:31:35.216517Z',/queue_revision_lythaus-audit-dev/],
+    [v=>v.list[1].modified_on='2026-12-31T02:38:03.873251Z',/queue_revision_lythaus-email-lifecycle-dev/],
+    [v=>v.list[0].settings.delivery_paused=false,/queue_settings/],
+    [v=>v.list[1].settings.delivery_delay=1,/queue_settings/],
+    [v=>v.list[3].settings.message_retention_period=60,/queue_settings/],
+    [v=>v.list[1].queue_id='a'.repeat(32),/queue_identity/],
+    [v=>v.list[4].consumers.push(v.list[4].consumers[0]),/queue_identity/],
+    [v=>v.list[2].consumers[0].consumer_id='b'.repeat(32),/queue_identity/],
+    [v=>v.details[0].consumer_id='d'.repeat(32),/consumer_/],
+    [v=>v.details[1].queue_name=v.details[0].queue_name,/consumer_/],
+    [v=>v.details[2].dead_letter_queue='other',/consumer_/],
+    [v=>v.details[4].script='other',/consumer_/],
+    [v=>v.metrics.backlog_count=1,/outstanding_/],
+    [v=>v.metrics.backlog_bytes=1,/outstanding_/],
+    [v=>v.cron.schedules.push({cron:'*/15 * * * *'}),/cron_inactive/],
+    [v=>v.instances.push({status:'running'}),/workflow_activity/],
+  ]) {
+    const fixture=restoredBackground();
+    change(fixture);
+    await assert.rejects(inspectBackground(fixture.read),reason);
+  }
 });
 
 test('marketing, app and worker publication rejects stale parents or a changed coordinator',async()=>{
