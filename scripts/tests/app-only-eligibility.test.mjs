@@ -70,11 +70,21 @@ test('Coverage, session safeguards and earlier full-stack changes stay outside t
       entries[name][2] = git('rev-parse', `${candidateTree}:${name}`);
       assert.throws(() => assertReviewedEntries(entries), /reviewed app input/, name);
     }
-    // Private decisions, posting and authentication require the matching API.
+    // The generated waitlist API reference changed with the Admin contract.
+    // Reject the new tree above, then restore just that client in this private
+    // index and verify the prior full-stack build is still rejected as well.
+    assert.equal(git('rev-parse', `${candidateTree}:lib`), '6038c5fb5fc8163476bf15d1f22565db42784c40');
+    git('restore', '--staged', '--source=23e7bcce3c24c0b0e8f19280793ec2e21f18d1d5', '--', 'lib/generated/api_client');
+    const beforeWaitlist = git('write-tree');
     for (const [name, expected] of Object.entries({
       lib: '722cc6fcc6dd5059df332cc31ab4064f908bea8d',
       test: '3758640ceab6e81755e85811cbdca730d819b6fc',
-    })) assert.equal(git('rev-parse', `${candidateTree}:${name}`), expected, name);
+    })) {
+      assert.equal(git('rev-parse', `${beforeWaitlist}:${name}`), expected, name);
+      const entries = structuredClone(REVIEWED_APP_INPUTS);
+      entries[name][2] = expected;
+      assert.throws(() => assertReviewedEntries(entries), /reviewed app input/, name);
+    }
     // Keep the previous publishing build ineligible for app-only deployment.
     const publishing = '9e95c17a3e06d99e3b93a15b2dc420f8981da464';
     for (const [name, expected] of Object.entries({

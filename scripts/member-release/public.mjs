@@ -1,5 +1,5 @@
 import application from '../../apps/lythaus-public-api/src/index.ts';
-import { invitationStates, issueInvitation } from '../../apps/lythaus-public-api/src/invitation-codes.ts';
+import { addOwnerWaitlistContact, invitationStates, issueInvitation } from '../../apps/lythaus-public-api/src/invitation-codes.ts';
 import { primaryDatabase } from '../../packages/db/src/restricted-session.ts';
 import { OwnerReports as ExistingReports } from '../owner-check/public.mjs';
 import { publicationProbe } from './publication-probe.mjs';
@@ -21,6 +21,15 @@ function environment(env, signal) {
 }
 
 export class OwnerReports extends ExistingReports {
+  async addWaitlistContact(input,assertion) {
+    const owner = await this.env.OWNER_AUTHORITY.administratorReport(assertion);
+    if (input.actorId !== owner.userId) return {error:'admin_role_required'};
+    try { return await addOwnerWaitlistContact(environment(this.env),input); }
+    catch (error) {
+      const safe = ['admin_role_required','invalid_email','user_email_exists','waitlist_duplicate'];
+      return {error:safe.includes(error.message)?error.message:'waitlist_unavailable'};
+    }
+  }
   async invitationStates(ids, assertion) {
     await this.env.OWNER_AUTHORITY.administratorReport(assertion);
     return invitationStates(environment(this.env),ids);

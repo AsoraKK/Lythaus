@@ -298,7 +298,9 @@ void main() {
       // TODO
     });
 
-    // Add a waitlist signup
+    // Add one waitlist contact without sending an invitation
+    //
+    // In the invitation-only app, the designated owner submits one email address from the Admin origin with reasonCode set to OWNER_WAITLIST_ADD and confirmation set to ADD WAITLIST. The server sets source to owner and rejects the optional legacy source and consentVersion fields. Saving a contact creates no account and sends no email. Confirm the recipient separately with adminWaitlistInvite.
     //
     //Future<WaitlistStatusResponse> adminWaitlistCreate(AdminWaitlistCreate adminWaitlistCreate) async
     test('test adminWaitlistCreate', () async {
@@ -321,7 +323,7 @@ void main() {
       // TODO
     });
 
-    // List private beta waitlist signups
+    // List invitation waitlist contacts
     //
     // Administrator-only PII access. Every successful view is written to the admin audit log.
     //

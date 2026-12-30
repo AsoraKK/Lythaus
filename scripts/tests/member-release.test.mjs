@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import {randomUUID,createHash} from 'node:crypto';
 import {readFileSync,existsSync} from 'node:fs';
 import {authorize} from '../member-release/control.mjs';
-import {releaseProbe} from '../member-release/release.mjs';
+import {checkAdminStage,releaseProbe} from '../member-release/release.mjs';
 import {publicationProbe} from '../member-release/publication-probe.mjs';
 import {TEXT_PUBLICATION_POLICY} from '../../packages/authenticity/src/text-publication.ts';
-import {accessUpdate,inspectBackground,jobsConsumer,smoke, setQueue, setCron} from '../member-release/edge.mjs';
-import {bundle,pageState,parents,queueParents,stagedPin,verifyWorkers} from '../member-release/placement.mjs';
+import {accessUpdate,inspectBackground,inspectLiveBackground,jobsConsumer,smoke,setQueue,setCron} from '../member-release/edge.mjs';
+import {bundle,candidate,liveQueueRevisions,pageState,parents,queueParents,stagedPin,verifyWorkers} from '../member-release/placement.mjs';
 import {verifyPausedQueues} from '../ci/new-core-owner-review.mjs';
 import {pins} from '../ci/new-core-candidates.mjs';
 import {verifyVersionCredentials} from '../ci/verify-scoped-worker-secret-bindings.mjs';
@@ -56,11 +56,8 @@ test('only the current reviewed owner dispatch with successful main checks can p
   const job=readFileSync(workflow,'utf8').split('\n  members:\n')[1];
   assert.match(job,/environment: production/);
   assert.match(job,/release\.mjs inspect[\s\S]+release\.mjs primary[\s\S]+release\.mjs publish/);
-  assert.equal((job.match(/secrets\.OPENAI_API_KEY/g)??[]).length,1);
-  for (const step of job.split(/\n      - /).filter(s=>s.includes('OPENAI_API_KEY'))) {
-    assert.match(step,/run: node --experimental-strip-types scripts\/member-release\/release\.mjs publish\s*$/);
-    assert.doesNotMatch(step,/artifacts?|bundle|npm |env: inherit/);
-  }
+  // The moderation credential stays in Jobs, which this update cannot deploy.
+  assert.doesNotMatch(job,/OPENAI_API_KEY/);
   assert.doesNotMatch(job,/secrets: inherit|: write|ACCESS_SUBJECT_HMAC_KEY|CODEX_TEST/);
   assert.equal(existsSync('.github/workflows/private-reader-beta.yml'),false);
   assert.equal(existsSync('lib/private_beta.dart'),false);
@@ -247,6 +244,47 @@ test('reject changed rollback metadata, a replacement consumer, queued work or a
   }
 });
 
+test('a live update verifies active consumers and schedules without pausing or draining them',async()=>{
+  const fixture=()=>{
+    const f=restoredBackground();
+    f.list.forEach((q,i)=>{q.modified_on=liveQueueRevisions[i];q.settings.delivery_paused=false;});
+    f.cron.schedules.push({cron:'*/15 * * * *'});
+    return f;
+  };
+  const ready=fixture();
+  assert.equal((await inspectLiveBackground(async(stage,path,mutation)=>{
+    assert.equal(mutation,undefined);
+    return ready.read(stage,path);
+  })).length,5);
+  for(const [edit,reason] of [
+    [f=>f.cron.schedules.pop(),/cron_active/],
+    [f=>f.cron.schedules[0].cron='* * * * *',/cron_active/],
+    [f=>f.list[0].settings.delivery_paused=true,/queue_settings_/],
+    [f=>f.list[1].modified_on=queueParents[1].modified,/queue_revision_/],
+    [f=>f.list[2].consumers[0].consumer_id=randomUUID(),/queue_identity_/],
+    [f=>f.details[3].script='other',/consumer_/],
+    [f=>f.instances.push({status:'running'}),/workflow_activity/],
+  ]) {
+    const f=fixture();
+    edit(f);
+    await assert.rejects(inspectLiveBackground(f.read),reason);
+  }
+});
+
+test('only new Public and Admin code with the exact live settings may be placed',async()=>{
+  const stage=parents.slice(0,2).map(parent=>({...parent,id:randomUUID()}));
+  checkAdminStage(stage);
+  for(const invalid of [[stage[0]],stage.toReversed(),[...stage,parents[2]],
+    [stage[0],parents[1]],[stage[0],{...stage[1],id:stage[0].id}],
+    [stage[0],{...stage[1],settings:parents[0].settings}]]) {
+    assert.throws(()=>checkAdminStage(invalid),/incomplete_stage/);
+  }
+  for(const i of [0,1,2,3]) assert.throws(()=>candidate(i,{id:randomUUID()},env),/parent_/);
+  const wrong=[...parents];
+  wrong[2]={...parents[2],id:randomUUID()};
+  await assert.rejects(verifyWorkers(assert.fail,wrong),/worker_set/);
+});
+
 test('marketing, app and worker publication rejects stale parents or a changed coordinator',async()=>{
   const meta={commit_hash:sha,branch:'main',commit_dirty:false};
   const project={name:'lythaus-marketing',id:'d91f8bb3-fd6b-4a9b-b308-f400fdd9e460',production_branch:'main',
@@ -297,9 +335,27 @@ function liveFixture(override=()=>undefined) {
     } else assert.equal(init.method??'GET','GET');
     return override(target.pathname,reports.length+1)??responses[target.pathname]?.()??new Response(markup);
   };
-  const run=()=>smoke(sha,request,{team,bootstrap,report:r=>reports.push(r),wait:async ms=>delays.push(ms)});
+  const run=(updating=false)=>smoke(sha,request,{team,bootstrap,updating,report:r=>reports.push(r),wait:async ms=>delays.push(ms)});
   return {run,reports,delays,posts};
 }
+
+test('an in-place update must converge from the exact prior version with privacy intact',async()=>{
+  const previous={'x-lythaus-source-sha':parents[0].sha};
+  const f=liveFixture((path,round)=>path==='/api/health'&&round===1?new Response(null,{headers:previous}):undefined);
+  await f.run(true);
+  assert.deepEqual(f.reports.map(r=>r.pending),[['health'],[],[]]);
+  assert.deepEqual(f.posts,[3]);
+  for(const [path,response,reason] of [
+    ['/api/feed/discover',new Response(null,{headers:previous}),/live_feed_status_200/],
+    ['/api/waitlist',new Response(null,{headers:previous,status:204}),/live_waitlist_origin/],
+    ['/api/health',new Response(null,{headers:{'x-lythaus-source-sha':'0'.repeat(40)}}),/live_health_version/],
+  ]) {
+    const invalid=liveFixture(url=>url===path?response:undefined);
+    await assert.rejects(invalid.run(true),reason);
+    assert.deepEqual(invalid.delays,[]);
+    assert.deepEqual(invalid.posts,[]);
+  }
+});
 
 test('two complete rounds must agree even when health is green before Access propagation',async()=>{
   // Run 52656742139 saw a protected root and browser preflight alongside 200 responses on login and invite.

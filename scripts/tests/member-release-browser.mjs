@@ -22,7 +22,7 @@ function siteHeaders(root) {
 }
 
 export async function browserJourney({api,email,deliveries,password,getCode,entry}) {
-  assert.ok(entry==='link'||entry==='code');
+  assert.ok(['link','code','manual'].includes(entry));
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE_PATH});
   const responses=[];
   const errors=[];
@@ -51,15 +51,44 @@ export async function browserJourney({api,email,deliveries,password,getCode,entr
     });
     const page=await context.newPage();
     page.on('pageerror',error=>errors.push(error.name));
-    await page.goto('https://lythaus.co/');
-    assert.equal(await page.getByRole('link',{name:'Open app',exact:true}).first().getAttribute('href'),'https://app.lythaus.co/');
-    await page.locator('#waitlist-email').fill(email);
-    await page.locator('[data-waitlist-submit]').click();
-    await page.locator('[data-waitlist-success]').waitFor({state:'visible'});
+    if(entry!=='manual') {
+      await page.goto('https://lythaus.co/');
+      assert.equal(await page.getByRole('link',{name:'Open app',exact:true}).first().getAttribute('href'),'https://app.lythaus.co/');
+      await page.locator('#waitlist-email').fill(email);
+      await page.locator('[data-waitlist-submit]').click();
+      await page.locator('[data-waitlist-success]').waitFor({state:'visible'});
+    }
     assert.equal(deliveries.length,before);
     await page.goto('https://admin.lythaus.co/');
     await page.waitForURL('https://admin.lythaus.co/waitlist');
     assert.equal(await page.getByText(/beta ops|authenticity beta|auth acceptance/i).count(),0);
+    if(entry==='manual') {
+      await page.setViewportSize({width:360,height:780});
+      await page.getByRole('button',{name:'Add person',exact:true}).click();
+      const field=page.getByLabel('Email address',{exact:true});
+      await field.fill(email.toUpperCase());
+      assert.ok(await field.evaluate(node=>node.getBoundingClientRect().right<=innerWidth &&
+        document.documentElement.scrollWidth<=innerWidth));
+      await field.press('Enter');
+      const review=page.getByRole('group',{name:'Confirm invitation'});
+      await review.waitFor();
+      assert.ok(await review.evaluate(node=>node===document.activeElement));
+      assert.ok((await review.innerText()).includes(email));
+      for (const width of [320, 768, 1250]) {
+        await page.setViewportSize({width,height:800});
+        assert.equal(await review.evaluate(group=>{
+          const recipient=group.querySelector('strong');
+          const box=recipient.getBoundingClientRect();
+          const table=group.closest('.waitlist-table-wrap');
+          return box.x>=0 && box.right<=innerWidth && group.scrollWidth<=group.clientWidth
+            && table.scrollWidth<=table.clientWidth && document.documentElement.scrollWidth<=innerWidth;
+        }),true,'Keep the full recipient and invitation actions visible at width '+width);
+      }
+      assert.equal(deliveries.length,before);
+      assert.equal(responses.filter(([method,path,status])=>method==='POST' && path==='/api/admin/waitlist' && status===201).length,1);
+      assert.equal(responses.filter(([,path])=>path==='/api/waitlist'||path.endsWith('/invite')).length,0);
+      await review.getByRole('button',{name:'Cancel'}).click();
+    }
     await page.getByLabel('Search waitlist by exact email').fill(email);
     const loaded=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/admin/waitlist' && new URL(r.url()).search.length>0);
     await page.getByRole('button',{name:'Filter',exact:true}).click();
@@ -88,9 +117,9 @@ export async function browserJourney({api,email,deliveries,password,getCode,entr
       await node.evaluate(x=>x.click());
     };
     const base='https://app.lythaus.co';
-    await page.goto(entry==='code'?base+'/':base+'/invite#token='+token);
+    await page.goto(entry==='link'?base+'/invite#token='+token:base+'/');
     await semantics();
-    if(entry==='code') {
+    if(entry!=='link') {
       await page.getByRole('button',{name:'Sign in with email',exact:true}).waitFor();
       assert.equal(await page.getByText('Continue as guest',{exact:true}).count(),0);
       await page.getByRole('button',{name:'Use an invitation code',exact:true}).click();
@@ -127,7 +156,7 @@ export async function browserJourney({api,email,deliveries,password,getCode,entr
       await waitForValue(field,value);
     };
     await enter(fields.nth(0),email);
-    if(entry==='code') await enter(fields.nth(1),token);
+    if(entry!=='link') await enter(fields.nth(1),token);
     else {
       await fields.nth(1).click();
       await waitForValue(fields.nth(1),token);

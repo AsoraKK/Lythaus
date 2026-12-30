@@ -14,23 +14,32 @@ export const sha=value=>typeof value==='string' && /^[a-f0-9]{40}$/.test(value);
 export const names=['public','admin','jobs'];
 const original=correctedTarget();
 const logical=Object.keys(workers);
-const adminSource='4d5302aa62bb380937d15d782a2c4b2ca54f815b';
-const appSource='92e5bad24c75a1db678ed9cf809fcc196d334081';
-// Run 52656742139 restored these exact prior versions at 100% traffic. A
-// rollback has new deployment IDs even though code and bindings are unchanged.
-// The isolated acceptance coordinator was never moved.
+// Verified production receipt from main application run 52702795316.
+// The existing installation is live. A code update must preserve its settings.
+const appSource='23e7bcce3c24c0b0e8f19280793ec2e21f18d1d5';
+const member={sha:appSource,run:52702795316,member:true};
 export const parents=[
-  {workerId:pins[0].id,id:'fb16e242-ac7a-4355-bb61-18a1aba8648a',deployment:'d71c0b13-3e2c-4e3c-84f6-e4971877d06b',
-    sha:appSource,run:52507905038,settings:'0d3769801757c8c702d92546a09186e80d2dc2fbf01d5b39c6b394b198ec7dad',
-    module:'f14bfff887979b953f2ce72a6bdfb564c2605bb1ef972c9ce0dc544d7d1aff6a'},
-  {...original.candidates[1],id:'00e3f959-df3e-4aea-9f78-66593ab9dc19',deployment:'43f8e912-d2b8-4fa6-b440-16b286886a4a',
-    sha:adminSource,run:51974029362,module:'b3cfbd9e499a5dc7add8656778aedc0e83c59136470ffd18b79a5d19f93ceba6'},
-  ...[2,3].map(i=>({...original.candidates[i],sha:original.executableSha,run:original.restrictedStageRunId,
-    deployment:i===2?'5e1076d0-6e67-45dd-baf6-c896c9d5eb27':original.placement.deployments[i]})),
+  {...member,workerId:pins[0].id,id:'c69cca5d-ae1d-4185-b22d-0eb150bf87c0',deployment:'5ab20dde-6577-406d-8850-c43394445b22',
+    settings:'e7226ebdb083ee4fe0ae553ae89bf4ee23b0042eddbcad49625e1c1fea960b62',
+    module:'3ab2c1a2f6316fecc393bfd251dc245f5ce7ccf8746d9e8f3319448d80c1abb6'},
+  {...member,workerId:pins[1].id,id:'f9571916-fbb6-429f-95b8-fb1d19b92a59',deployment:'c658c84d-7944-4730-80ee-469ad6e8bbe0',
+    settings:'a318d055400a89c638d3c5ecb50fdd638efd601bc9b3786a135e38f4d67e78f3',
+    module:'49adbedaeab41c482d90330b72d0bdd1e68bad9343a638eaf9a7c126c9b81893'},
+  {...member,workerId:pins[2].id,id:'40c47c09-3ec7-42d8-b009-9a05f4844a60',deployment:'4926ee70-33ce-44e2-a1bf-44c35e436fa3',
+    settings:'a022a84336784c908b706b225ce5bd48aae77337fafa7eaf34063426407a5af9',
+    module:'90b5b2a912805bec29163a98cc60981ff72a0f41f0c869aa559050b8a6f869ea'},
+  {...original.candidates[3],sha:original.executableSha,run:original.restrictedStageRunId,
+    deployment:original.placement.deployments[3]},
 ];
-// The same rollback re-paused these five queues. Each PATCH advances
-// modified_on. Pin the exact readback alongside the restored deployments.
-// Older isolation workflows keep their separate original evidence.
+// Queue revisions are evidence only. The Admin release must leave delivery running.
+export const liveQueueRevisions=[
+  '2026-12-30T07:35:51.335124Z', // lythaus-audit-dev
+  '2026-12-30T07:35:53.101375Z', // lythaus-email-lifecycle-dev
+  '2026-12-30T07:35:54.460448Z', // lythaus-feed-dev
+  '2026-12-30T07:35:55.768262Z', // lythaus-moderation-dev
+  '2026-12-30T07:35:57.459184Z', // lythaus-privacy-dev
+];
+// The previous paused revisions remain available for the isolation checks.
 export const queueParents=[
   {name:'lythaus-audit-dev',id:'15a71bfe28b949a18ceddfde1f6dbd8b',
     consumer:'e09c09ff06634674b84c46c938ac2a1d',modified:'2026-12-30T02:38:04.966093Z'},
@@ -45,9 +54,11 @@ export const queueParents=[
 ];
 export const projects=['lythaus-web','lythaus-control-panel','lythaus-marketing'];
 export const originalPages=[
-  {id:'563abb1c-1d5f-4b81-8a10-e04336d72fd3',sha:appSource},
-  {id:'b604246d-9690-4bdb-85a5-05afce214896',sha:adminSource},
+  {id:'8f0c6178-40f1-4906-9695-6e13a824b538',sha:appSource},
+  {id:'3747defb-c2f3-4921-ae31-8f357a88d322',sha:appSource},
+  {id:'ba8edde0-1f1e-4666-8bce-c36cbd94ee73',sha:appSource},
 ];
+export const appBootstrap='flutter_bootstrap.33939d27030a8bb0.js';
 export const versionPath=(i,id)=>account+'/workers/workers/'+pins[i].id+'/versions/'+id+'?include=modules';
 export const pagePath=i=>account+'/pages/projects/'+projects[i];
 export const label=run=>'Lythaus main application '+run;
@@ -67,7 +78,8 @@ export async function verifyVersion(api,i,pin) {
 }
 
 export async function verifyWorkers(api,expected=parents) {
-  check(expected.length===4 && new Set(expected.map(v=>v.id)).size===4 && same(expected[3],parents[3]),'worker_set');
+  check(expected.length===4 && new Set(expected.map(v=>v.id)).size===4 && same(expected[2],parents[2])
+    && same(expected[3],parents[3]),'worker_set');
   return Promise.all(expected.map(async(pin,i)=>{
     const version=await verifyVersion(api,i,pin);
     check(await deployment(api,pins[i],pin.id,false)===pin.deployment,'deployment_'+i);
@@ -99,8 +111,8 @@ export function bundle(i) {
   assertClean(js);
   const required=[
     ['invitation_required','verification_token_invalid','/api/waitlist','/api/posts','/api/feed/discover','/api/auth/email/verify','waitlist-v1',
-      'checkPublicText','lythaus-text-publication-v1','RELEASE_TEXT_CHECK','member-waitlist-v1','member-account-v1'],
-    ['OWNER_REPORTS','/api/admin/waitlist','SEND WAITLIST INVITE','admin_role_required','identity.first_admin_bootstrapped'],
+      'addWaitlistContact','owner-invitation-v1','OWNER_WAITLIST_ADD','checkPublicText','lythaus-text-publication-v1','RELEASE_TEXT_CHECK','member-waitlist-v1','member-account-v1'],
+    ['OWNER_REPORTS','addWaitlistContact','OWNER_WAITLIST_ADD','/api/admin/waitlist','SEND WAITLIST INVITE','admin_role_required','identity.first_admin_bootstrapped'],
     ['OWNER_AUTHORITY','/invite','member-waitlist-v1','member-account-v1','provider_accepted','processMessage','checkPublicText',
       'lythaus-text-traces-v1','https://api.openai.com/v1/moderations'],
   ][i];
@@ -108,55 +120,20 @@ export function bundle(i) {
   return Buffer.from(js).toString('base64');
 }
 
-export function candidate(i,v,env,probeBinding) {
+// This is an in-place code update. Only Public (the existing private
+// OwnerReports RPC) and Admin are eligible. No key, service or binding changes.
+export function candidate(i,v,env) {
   const p=pins[i],pin=parents[i];
-  check(i<3 && pin.id===v.id && same(v.urls,[]) && stagedSettings(v)===pin.settings && sha(env.GITHUB_SHA),'parent_'+i);
-  const config=JSON.parse(readFileSync('apps/'+(i===2?'lythaus-jobs':'lythaus-'+names[i]+'-api')+'/wrangler.jsonc','utf8'));
+  check((i===0 || i===1) && pin.id===v.id && same(v.urls,[]) && stagedSettings(v)===pin.settings
+    && sha(env.GITHUB_SHA) && env.GITHUB_SHA!==pin.sha,'parent_'+i);
+  const config=JSON.parse(readFileSync('apps/lythaus-'+names[i]+'-api/wrangler.jsonc','utf8'));
   check(config.name===logical[i] && v.compatibility_date===config.compatibility_date,'config_'+i);
   const code=bundle(i);
-  const expected=v.bindings.map(b=>({...b}));
-  const ensure=b=>{
-    const existing=expected.find(x=>x.name===b.name);
-    if(existing) check(same(existing,b),'binding_'+i+'_'+b.name);
-    else expected.push(b);
-  };
-  for (const b of config.r2_buckets??[]) ensure({name:b.binding,type:'r2_bucket',bucket_name:b.bucket_name});
-  for (const b of config.kv_namespaces??[]) ensure({name:b.binding,type:'kv_namespace',namespace_id:b.id});
-  for (const b of config.queues?.producers??[]) ensure({name:b.binding,type:'queue',queue_name:b.queue});
-  for (const b of config.workflows??[]) ensure({name:b.binding,type:'workflow',workflow_name:b.name,class_name:b.class_name});
-  // Only Jobs receives the existing GitHub moderation credential. Keep the
-  // value out of the expected bindings, hashes, readbacks and reports.
-  if(i===0) {
-    check(typeof probeBinding==='string' && /^[a-f0-9]{64}\.\d{13}(\.[a-f0-9-]{36}){2}$/.test(probeBinding),'release_probe');
-    ensure({name:'RELEASE_TEXT_CHECK',type:'plain_text',text:probeBinding});
-  }
-  if(i===2) {
-    check(typeof env.OPENAI_API_KEY==='string' && /^\S{20,512}$/.test(env.OPENAI_API_KEY),'moderation_credential');
-    ensure({type:'secret_text',name:'OPENAI_API_KEY'});
-    check(config.ai.binding==='AI' && config.vars.AUTHENTICITY_AI_ENABLED==='true' && config.vars.AI_GATEWAY_ID==='lythaus-ai'
-      && config.vars.AUTHENTICITY_TEXT_MODEL==='@cf/openai/gpt-oss-20b'
-      && config.vars.COST_BUDGET_ENABLED==='true' && config.vars.COST_BUDGET_LIMIT_USD==='10','text_screen_controls');
-    ensure({name:'AI',type:'ai',project:'<catalog>'});
-  }
-  const vars = i===0 ? {WAITLIST_INVITES_REQUIRED:'true',TURNSTILE_REQUIRED:'true',
-    TURNSTILE_EXPECTED_HOSTNAMES:'lythaus.co,www.lythaus.co,app.lythaus.co',
-    CORS_ALLOWED_ORIGINS:'https://app.lythaus.co,https://lythaus.co,https://www.lythaus.co',
-    EXPECTED_HOSTNAMES:'app.lythaus.co',TRANSACTIONAL_EMAIL_DISPATCH_ENABLED:'true',EMAIL_PROVIDER_MODE:'cloudflare'}
-    : i===1 ? {EXPECTED_HOSTNAMES:'admin.lythaus.co',CORS_ALLOWED_ORIGINS:'https://admin.lythaus.co'}
-    : {TRANSACTIONAL_EMAIL_DISPATCH_ENABLED:'true',EMAIL_PROVIDER_MODE:'cloudflare',EMAIL_INVITE_BASE_URL:'https://app.lythaus.co/invite'};
-  if(i===2) for(const name of ['AUTHENTICITY_AI_ENABLED','AI_GATEWAY_ID','AUTHENTICITY_TEXT_MODEL',
-      'COST_BUDGET_ENABLED','COST_BUDGET_LIMIT_USD','COST_BUDGET_WARNING_USD','COST_BUDGET_OPTIONAL_ANALYSIS_USD',
-      'COST_BUDGET_ESSENTIAL_ONLY_USD','COST_BUDGET_DEEP_SCAN_STOP_USD']) vars[name]=config.vars[name];
-  for(const [name,text] of Object.entries(vars)) {
-    const old=expected.find(b=>b.name===name);
-    if(old) {check(old.type==='plain_text','variable_type_'+i);old.text=text;}
-    else expected.push({name,type:'plain_text',text});
-  }
-  bindingsFor(logical[i],{id:v.id,resources:{bindings:expected}},v.id,i===2);
+  const expected=v.bindings;
+  bindingsFor(logical[i],{id:v.id,resources:{bindings:expected}},v.id);
   const bindings=expected.map(b=>{
     if(b.type!=='secret_text') return b;
     check(same(b,{type:'secret_text',name:b.name}),'secret_shape');
-    if(i===2 && b.name==='OPENAI_API_KEY') return {...b,text:env.OPENAI_API_KEY};
     return {name:b.name,type:'inherit',version_id:v.id};
   });
   const {main_module,compatibility_date,compatibility_flags}=v;

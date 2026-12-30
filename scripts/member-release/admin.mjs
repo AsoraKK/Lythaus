@@ -47,6 +47,11 @@ export default {
     scoped.ownerReports = {activity:ids=>read('activity',ids),verification:()=>read('verification'),delivery:()=>read('delivery')};
     scoped.invitationCodes = {
       states:ids=>env.OWNER_REPORTS.invitationStates(ids,assertion),
+      addContact:async input=>{
+        const response = await env.OWNER_REPORTS.addWaitlistContact(input,assertion);
+        if (response.error) throw Error(response.error);
+        return response;
+      },
       issue:async input=>{
         const response = await env.OWNER_REPORTS.invite(input,assertion);
         if (response.error) throw Error(response.error);

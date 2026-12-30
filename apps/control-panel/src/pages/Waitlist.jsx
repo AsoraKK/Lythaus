@@ -7,15 +7,17 @@ import LythInput from '../components/LythInput.jsx';
 import PageLayout from '../components/PageLayout.jsx';
 
 const invitationsOnly = import.meta.env.VITE_INVITATIONS_ONLY === 'true';
+const emptyFilters = { q: '', status: '', source: '', createdAfter: '', createdBefore: '' };
 
 const WAITLIST_GUIDE = {
   title: 'Handling waitlist data',
-  summary: 'This view contains identifiable email addresses submitted for Lythaus invitations.',
+  summary: 'This list contains private email addresses for Lythaus invitations.',
   items: [
     'Email search matches the complete address exactly and checks no more than 1,000 contacts after the selected filters.',
     'Do not copy email addresses into tickets, chat, or operational logs.',
     'Every successful view and mutation is recorded in the administrator audit trail.',
     ...(invitationsOnly ? [
+      'Add person saves one address. Send code is a separate step.',
       'Confirm the selected address to send one code. Nobody else on the list gets an invitation.',
       'A code is tied to the email address and can only be used once. Reissue an expired code from the same row.'
     ] : [
@@ -32,8 +34,12 @@ function Waitlist() {
   const [inviteFeatureEnabled, setInviteFeatureEnabled] = useState(false);
   const [manualStatusEnabled, setManualStatusEnabled] = useState(false);
   const [nextCursor, setNextCursor] = useState(null);
-  const [filters, setFilters] = useState({ q: '', status: '', source: '', createdAfter: '', createdBefore: '' });
-  const [appliedFilters, setAppliedFilters] = useState({ q: '', status: '', source: '', createdAfter: '', createdBefore: '' });
+  const [filters, setFilters] = useState(emptyFilters);
+  const [appliedFilters, setAppliedFilters] = useState(emptyFilters);
+  const [contactEmail, setContactEmail] = useState(null);
+  const [contactError, setContactError] = useState('');
+  const savingContact = useRef(false);
+  const inviteReview = useRef(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState('');
@@ -51,17 +57,32 @@ function Waitlist() {
   const paginationFocusPending = useRef(false);
   const listRef = useRef(null);
 
-  const loadWaitlist = useCallback(async ({ cursor = null, append = false } = {}) => {
+  const clearPrivateState = useCallback((status) => {
+    setPendingAction(null);
+    setContactEmail(null);
+    setContactError('');
+    setActionMessage('');
+    setFilters(emptyFilters);
+    setAppliedFilters(emptyFilters);
+    setLinkedAccounts({});
+    setItems([]);
+    setNextCursor(null);
+    setInviteFeatureEnabled(false);
+    setSummary({ totalWaiting: null, last7Days: null, last24Hours: null });
+    setError(status === 403 ? 'Administrator access is required to view waitlist contacts.' : 'Sign in through approved admin access to view waitlist contacts.');
+  }, []);
+
+  const loadWaitlist = useCallback(async ({ cursor = null, append = false, criteria = filters } = {}) => {
     setPendingAction(null);
     setReasonCode('');
     setConfirmation('');
     const requestId = ++listRequestId.current;
     if (append) setLoadingMore(true);
     else { setLoading(true); setLoadingMore(false); }
-    if (!append) { setLinkedAccounts({}); setAppliedFilters({ ...filters }); }
+    if (!append) { setLinkedAccounts({}); setAppliedFilters({ ...criteria }); }
     setError('');
     try {
-      const response = await adminRequest('waitlist', { query: { ...filters, limit: 50, cursor } });
+      const response = await adminRequest('waitlist', { query: { ...criteria, limit: 50, cursor } });
       if (requestId !== listRequestId.current) return;
       if (!response || !Array.isArray(response.items) || !response.summary) throw new Error('invalid_waitlist_response');
       setItems((current) => append ? [...current, ...response.items] : response.items);
@@ -70,11 +91,11 @@ function Waitlist() {
       setManualStatusEnabled(response.inviteFeatureEnabled !== true && (legacyApi || response.manualStatusEnabled === true));
       setSummary({ totalWaiting: Number(response.summary.totalWaiting ?? 0), last7Days: Number(response.summary.last7Days ?? 0), last24Hours: Number(response.summary.last24Hours ?? 0) });
       setNextCursor(response.nextCursor || null);
+      return response;
     } catch (requestError) {
       if (requestId !== listRequestId.current) return;
       if (requestError.status === 401 || requestError.status === 403) {
-        setItems([]); setNextCursor(null); setInviteFeatureEnabled(false); setSummary({ totalWaiting: null, last7Days: null, last24Hours: null });
-        setError(requestError.status === 403 ? 'Administrator access is required to view waitlist contacts.' : 'Sign in through approved admin access to view waitlist contacts.');
+        clearPrivateState(requestError.status);
       } else if (requestError.payload?.error === 'waitlist_search_limit_exceeded') {
         setItems([]); setNextCursor(null);
         setError('This exact-email search reached the 1,000-contact scan limit. Narrow the status, source, or date filters and try again.');
@@ -88,7 +109,7 @@ function Waitlist() {
         setLoadingMore(false);
       }
     }
-  }, [filters]);
+  }, [filters, clearPrivateState]);
 
   useEffect(() => {
     loadWaitlist();
@@ -100,6 +121,10 @@ function Waitlist() {
     paginationFocusPending.current = false;
     if (!nextCursor) listRef.current?.focus();
   }, [loadingMore, nextCursor]);
+
+  useEffect(() => {
+    if (pendingAction?.requestId) inviteReview.current?.focus();
+  }, [pendingAction]);
 
   useEffect(() => {
     if (invitationsOnly) return;
@@ -133,6 +158,7 @@ function Waitlist() {
   };
 
   const beginAction = (item, operation, expected) => {
+    setContactEmail(null);
     const issuing = invitationsOnly && operation === 'invite';
     setPendingAction({ item, operation, expected, requestId: issuing ? idempotencyKey() : null });
     setReasonCode(issuing ? 'OWNER_INVITATION' : '');
@@ -181,13 +207,9 @@ function Waitlist() {
       setUpdatingId(null);
     } catch (requestError) {
       if (requestError.status === 401 || requestError.status === 403) {
-        setPendingAction(null);
+        clearPrivateState(requestError.status);
         setReasonCode('');
         setConfirmation('');
-        setItems([]);
-        setNextCursor(null);
-        setSummary({ totalWaiting: null, last7Days: null, last24Hours: null });
-        setError(requestError.status === 403 ? 'Administrator access is required to view waitlist contacts.' : 'Sign in through approved admin access to view waitlist contacts.');
         setUpdatingId(null);
         return;
       }
@@ -201,6 +223,45 @@ function Waitlist() {
     setReasonCode('');
     setConfirmation('');
     setFilters((current) => ({ ...current, ...patch }));
+  };
+
+  const addContact = async (event) => {
+    event.preventDefault();
+    if (savingContact.current || updatingId || loading || loadingMore || !contactEmail?.trim()) return;
+    savingContact.current = true;
+    setUpdatingId('add');
+    setContactError('');
+    setActionMessage('');
+    try {
+      const created = await adminRequest('waitlist', {
+        method: 'POST',
+        body: { email: contactEmail.trim(), reasonCode: 'OWNER_WAITLIST_ADD', confirmation: 'ADD WAITLIST' }
+      });
+      if (!created?.id || created.status !== 'waiting' || created.source !== 'owner') throw new Error('unconfirmed');
+      setContactEmail(null);
+      setFilters(emptyFilters);
+      const refreshed = await loadWaitlist({ criteria: emptyFilters });
+      const saved = refreshed?.items.find(item => item.id === created.id);
+      if (refreshed?.inviteFeatureEnabled === true && saved?.status === 'waiting' && saved.source === 'owner' && !saved.retentionHold &&
+          saved.inviteDeliveryState === 'not_invited' &&
+          saved.email === contactEmail.normalize('NFKC').trim().toLowerCase()) {
+        beginAction(saved, 'invite', `SEND WAITLIST INVITE ${saved.id}`);
+      }
+      setActionMessage('Added to the waitlist. No email has been sent.');
+    } catch (requestError) {
+      if (requestError.status === 401 || requestError.status === 403) {
+        clearPrivateState(requestError.status);
+        return;
+      }
+      const code = requestError.payload?.error;
+      setContactError(code === 'waitlist_duplicate' ? 'This address is already on the list. Check its current status before sending a code.'
+        : code === 'user_email_exists' ? 'This address already has an account or invitation. No new entry was added.'
+          : code === 'invalid_email' ? 'Enter one valid email address.'
+            : 'We couldn’t confirm the addition. Refresh and check the list before trying again.');
+    } finally {
+      savingContact.current = false;
+      setUpdatingId(null);
+    }
   };
 
   const submitNewEntry = async (event) => {
@@ -221,7 +282,32 @@ function Waitlist() {
   };
 
   return (
-    <PageLayout title="Waitlist" subtitle="Choose who receives an invitation code. Joining the waitlist never sends one automatically." guide={WAITLIST_GUIDE} className={invitationsOnly ? 'waitlist-page waitlist-invitations' : 'waitlist-page'} headerActions={<LythButton variant="ghost" type="button" onClick={() => loadWaitlist()} disabled={loading}>{error ? 'Retry' : 'Refresh'}</LythButton>}>
+    <PageLayout title="Waitlist" subtitle="Choose who receives an invitation code. Joining the waitlist never sends one automatically." guide={WAITLIST_GUIDE} className={invitationsOnly ? 'waitlist-page waitlist-invitations' : 'waitlist-page'} headerActions={<>
+      <LythButton variant="ghost" onClick={() => loadWaitlist()} disabled={loading || Boolean(updatingId)}>{error ? 'Retry' : 'Refresh'}</LythButton>
+      {invitationsOnly && inviteFeatureEnabled && <LythButton id="waitlist-add-person" onClick={() => {
+        setContactEmail(''); setContactError(''); setActionMessage(''); setPendingAction(null);
+      }} aria-expanded={contactEmail !== null} disabled={contactEmail !== null || loading || loadingMore || Boolean(updatingId)}>Add person</LythButton>}
+    </>}>
+      {invitationsOnly && inviteFeatureEnabled && contactEmail !== null && (
+        <LythCard variant="panel" className="waitlist-add">
+          <form onSubmit={addContact} aria-label="Add a person to the waitlist">
+            <label htmlFor="waitlist-contact">Email address</label>
+            <p id="waitlist-add-help" className="muted">Add someone who wants an invitation. You’ll review the address before sending a code.</p>
+            <div className="form-row">
+              <LythInput id="waitlist-contact" type="email" autoComplete="off" autoCapitalize="none" spellCheck={false}
+                autoFocus required maxLength={320} aria-describedby="waitlist-add-help" value={contactEmail}
+                onChange={event => { setContactEmail(event.target.value); setContactError(''); }} disabled={Boolean(updatingId)} />
+              <LythButton type="submit" disabled={Boolean(updatingId) || loading || loadingMore}>
+                {updatingId === 'add' ? 'Adding…' : 'Add to waitlist'}
+              </LythButton>
+              <LythButton variant="ghost" disabled={Boolean(updatingId)} onClick={() => {
+                setContactEmail(null); setContactError(''); requestAnimationFrame(() => document.getElementById('waitlist-add-person')?.focus());
+              }}>Cancel</LythButton>
+            </div>
+            {contactError && <p role="alert" className="notice error">{contactError}</p>}
+          </form>
+        </LythCard>
+      )}
       <div className="waitlist-summary-grid" aria-label="Waitlist summary">
         <LythCard variant="panel" className="waitlist-summary-card"><span>Waiting</span><strong>{metric(summary.totalWaiting)}</strong></LythCard>
         <LythCard variant="panel" className="waitlist-summary-card"><span>Joined in the last 7 days</span><strong>{metric(summary.last7Days)}</strong></LythCard>
@@ -230,13 +316,13 @@ function Waitlist() {
 
       <LythCard variant="panel">
         <p className="muted">{invitationsOnly ? 'Search by full email address or browse the list. Select Send invite and check the address before you send the code.' : 'Email search is exact. Account-link checks are owner-only, read-only, and never merge identities.'}</p>
-        <form className="form-row" onSubmit={(event) => { event.preventDefault(); loadWaitlist(); }}>
+        <form className="form-row waitlist-filters" onSubmit={(event) => { event.preventDefault(); if (!updatingId) loadWaitlist(); }}>
           <LythInput type="email" aria-label="Search waitlist by exact email" value={filters.q} onChange={(event) => updateFilter({ q: event.target.value })} placeholder="Exact email address" />
-          <select aria-label="Filter waitlist status" value={filters.status} onChange={(event) => updateFilter({ status: event.target.value })}><option value="">All statuses</option><option value="waiting">Waiting</option><option value="invited">Invited</option><option value="converted">Converted</option><option value="unsubscribed">Unsubscribed</option></select>
+          <select className={invitationsOnly ? 'lyth-input' : undefined} aria-label="Filter waitlist status" value={filters.status} onChange={(event) => updateFilter({ status: event.target.value })}><option value="">All statuses</option><option value="waiting">Waiting</option><option value="invited">Invited</option><option value="converted">Converted</option><option value="unsubscribed">Unsubscribed</option></select>
           <LythInput aria-label="Filter waitlist by source" value={filters.source} onChange={(event) => updateFilter({ source: event.target.value })} placeholder="Source" />
           <LythInput type="datetime-local" aria-label="Waitlist created after" value={filters.createdAfter} onChange={(event) => updateFilter({ createdAfter: event.target.value })} />
           <LythInput type="datetime-local" aria-label="Waitlist created before" value={filters.createdBefore} onChange={(event) => updateFilter({ createdBefore: event.target.value })} />
-          <LythButton type="submit" disabled={loading}>Filter</LythButton>
+          <LythButton type="submit" disabled={loading || Boolean(updatingId)}>Filter</LythButton>
         </form>
       </LythCard>
 
@@ -275,7 +361,7 @@ function Waitlist() {
               {['waiting', 'invited'].includes(item.status) && <option value="converted">Converted</option>}
             </select>}
             {pendingAction?.requestId && pendingAction.item.id === item.id
-              ? <div className="waitlist-confirmation-summary" role="group" aria-label="Confirm invitation">
+              ? <div className="waitlist-confirmation-summary" ref={inviteReview} tabIndex={-1} role="group" aria-label="Confirm invitation">
                   <p>Send one code to <strong>{item.email}</strong>?</p>
                   <LythButton type="button" onClick={confirmAction} disabled={Boolean(updatingId)}>
                     {updatingId ? 'Sending…' : 'Send code'}
@@ -286,7 +372,7 @@ function Waitlist() {
                 || (item.status === 'invited' && ['expired', 'failed'].includes(item.inviteDeliveryState))
                 || (invitationsOnly && ['waiting','invited'].includes(item.status) && ['delivery_attention','rejected','bounced'].includes(item.inviteDeliveryState)))
                 && !item.retentionHold && inviteFeatureEnabled
-              ? <LythButton variant="secondary" type="button" onClick={() => beginAction(item, 'invite', `SEND WAITLIST INVITE ${item.id}`)} disabled={loading || loadingMore || Boolean(updatingId)}>{item.inviteDeliveryState === 'not_invited' ? 'Send invite' : 'Reissue invite'}</LythButton>
+              ? <LythButton variant="secondary" type="button" onClick={() => beginAction(item, 'invite', `SEND WAITLIST INVITE ${item.id}`)} disabled={contactEmail !== null || loading || loadingMore || Boolean(updatingId)}>{item.inviteDeliveryState === 'not_invited' ? 'Send invite' : 'Reissue invite'}</LythButton>
               : item.status === 'waiting' && !item.retentionHold && !inviteFeatureEnabled
                 ? <span className="waitlist-invite-state" aria-label="Invite delivery: feature disabled">Invites disabled</span>
               : <span className={`waitlist-invite-state ${String(item.inviteDeliveryState || 'not_invited').replaceAll('_', '-')}`} aria-label={`Invite delivery: ${item.inviteDeliveryState || 'not invited'}`}>
@@ -299,8 +385,8 @@ function Waitlist() {
             </>}
           </div></td>
         </tr>)}</tbody></table></div> : null}
-        {nextCursor && !loading ? <div className="waitlist-pagination"><LythButton variant="secondary" type="button" aria-label="Load more waitlist contacts" aria-disabled={loadingMore} onClick={(event) => {
-          if (loadingMore) return;
+        {nextCursor && !loading ? <div className="waitlist-pagination"><LythButton variant="secondary" type="button" aria-label="Load more waitlist contacts" aria-disabled={loadingMore || Boolean(updatingId)} onClick={(event) => {
+          if (loadingMore || updatingId) return;
           paginationFocusPending.current = document.activeElement === event.currentTarget;
           loadWaitlist({ cursor: nextCursor, append: true });
         }}>{loadingMore ? 'Loading...' : 'Load more'}</LythButton></div> : null}

@@ -1406,7 +1406,9 @@ export default {
       if (request.method === 'GET' && url.pathname === '/api/admin/waitlist') return cors(await listWaitlist(request, env, actor, id));
       if (request.method === 'POST' && url.pathname === '/api/admin/waitlist') {
         assertAdminMutationRequest(request, env.CORS_ALLOWED_ORIGINS);
-        if (env.invitationCodes) return cors(json({ error: 'select_waitlist_contact' }, { status: 403 }));
+        if (env.invitationCodes && (!env.ownerEmailDigest || !env.invitationCodes.addContact)) {
+          return cors(json({ error: 'select_waitlist_contact' }, { status: 403 }));
+        }
         return cors(await createWaitlistEntry(request, keeperEnv, actor, id));
       }
       const waitlistEntry = url.pathname.match(/^\/api\/admin\/waitlist\/([^/]+)$/);

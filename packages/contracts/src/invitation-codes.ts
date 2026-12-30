@@ -15,6 +15,7 @@ export interface InvitationRequest {
 }
 
 export interface InvitationAdmin {
+  addContact?(input: Pick<InvitationRequest, 'actorId' | 'email' | 'correlationId'>): Promise<{ id: string }>;
   issue(input: InvitationRequest): Promise<{ id: string; deliveryState: string; verificationState: 'pending_verification' }>;
   states(ids: string[]): Promise<Record<string, string>>;
 }

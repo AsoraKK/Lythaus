@@ -110,10 +110,10 @@ Class | Method | HTTP request | Description
 [*AdminApi*](doc/AdminApi.md) | [**adminUsersList**](doc/AdminApi.md#adminuserslist) | **GET** /admin/users | List users with keyset pagination
 [*AdminApi*](doc/AdminApi.md) | [**adminUsersStatusUpdate**](doc/AdminApi.md#adminusersstatusupdate) | **POST** /admin/users/{userId}/status | Update account status
 [*AdminApi*](doc/AdminApi.md) | [**adminUsersTierUpdate**](doc/AdminApi.md#adminuserstierupdate) | **POST** /admin/users/{userId}/tier | Update subscription tier
-[*AdminApi*](doc/AdminApi.md) | [**adminWaitlistCreate**](doc/AdminApi.md#adminwaitlistcreate) | **POST** /admin/waitlist | Add a waitlist signup
+[*AdminApi*](doc/AdminApi.md) | [**adminWaitlistCreate**](doc/AdminApi.md#adminwaitlistcreate) | **POST** /admin/waitlist | Add one waitlist contact without sending an invitation
 [*AdminApi*](doc/AdminApi.md) | [**adminWaitlistDelete**](doc/AdminApi.md#adminwaitlistdelete) | **DELETE** /admin/waitlist/{waitlistId} | Retire a waitlist signup
 [*AdminApi*](doc/AdminApi.md) | [**adminWaitlistInvite**](doc/AdminApi.md#adminwaitlistinvite) | **POST** /admin/waitlist/{waitlistId}/invite | Send a one-time signup invitation to a waitlist entry
-[*AdminApi*](doc/AdminApi.md) | [**adminWaitlistList**](doc/AdminApi.md#adminwaitlistlist) | **GET** /admin/waitlist | List private beta waitlist signups
+[*AdminApi*](doc/AdminApi.md) | [**adminWaitlistList**](doc/AdminApi.md#adminwaitlistlist) | **GET** /admin/waitlist | List invitation waitlist contacts
 [*AdminApi*](doc/AdminApi.md) | [**adminWaitlistPatch**](doc/AdminApi.md#adminwaitlistpatch) | **PATCH** /admin/waitlist/{waitlistId} | Edit a waitlist signup
 [*AdminApi*](doc/AdminApi.md) | [**adminWaitlistRetentionHoldUpdate**](doc/AdminApi.md#adminwaitlistretentionholdupdate) | **POST** /admin/waitlist/{waitlistId}/retention-hold | Set a waitlist retention hold
 [*AdminApi*](doc/AdminApi.md) | [**adminWaitlistStatusUpdate**](doc/AdminApi.md#adminwaitliststatusupdate) | **POST** /admin/waitlist/{waitlistId}/status | Update a waitlist signup status
@@ -303,7 +303,7 @@ Class | Method | HTTP request | Description
 [*UsersApi*](doc/UsersApi.md) | [**usersGet**](doc/UsersApi.md#usersget) | **GET** /users/{id} | Get a public user profile
 [*UsersApi*](doc/UsersApi.md) | [**usersMeRegionUpdate**](doc/UsersApi.md#usersmeregionupdate) | **PUT** /users/me/region | Update private region and visibility preferences
 [*UsersApi*](doc/UsersApi.md) | [**usersMeRetentionUpdate**](doc/UsersApi.md#usersmeretentionupdate) | **PUT** /users/me/retention | Update a private content-retention rule
-[*WaitlistApi*](doc/WaitlistApi.md) | [**joinWaitlist**](doc/WaitlistApi.md#joinwaitlist) | **POST** /waitlist | Join the Lythaus private beta waitlist
+[*WaitlistApi*](doc/WaitlistApi.md) | [**joinWaitlist**](doc/WaitlistApi.md#joinwaitlist) | **POST** /waitlist | Join the Lythaus invitation waitlist
 
 
 ## Documentation For Models

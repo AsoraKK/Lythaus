@@ -33,6 +33,37 @@ export async function invitationStates(env: Env, ids: string[]): Promise<Record<
   return Object.fromEntries(result.rows.map(row => [row.id, row.state]));
 }
 
+async function requireInvitationAdmin(client: DatabaseClient, actorId: string) {
+  const admin = await client.query(`SELECT a.user_id FROM identity.admin_memberships a JOIN identity.users u ON u.id=a.user_id
+    WHERE a.user_id=$1 AND a.active AND a.revoked_at IS NULL AND a.role='administrator'
+      AND u.status IN ('active','locked') AND u.deleted_at IS NULL`, [actorId]);
+  if (admin.rowCount !== 1) throw new Error('admin_role_required');
+}
+
+export async function addOwnerWaitlistContact(env: Env, input: Pick<InvitationRequest, 'actorId' | 'email' | 'correlationId'>) {
+  const { actorId, correlationId } = input;
+  if (!invitationId.test(actorId)) throw new Error('admin_role_required');
+  const email = normalizeEmailAddress(input.email);
+  if (/[\p{Cc},;<>]/u.test(email)) throw new Error('invalid_email');
+  const { encryptionKey, hmacKey } = requireAuthSecrets(env);
+  const lookup = hmacLookup(email, hmacKey);
+  const id = uuidv7();
+  const encrypted = await encryptField(email, encryptionKey, 'v1');
+  return transaction(env.DB_APP_FRESH, async client => {
+    await requireInvitationAdmin(client, actorId);
+    if (!await claimRegistrationAddress(client, lookup)) throw new Error('user_email_exists');
+    const created = await client.query(`INSERT INTO marketing.waitlist_signups
+      (id, email_lookup_hmac, email_ciphertext, encryption_key_version, status, source, consent_version)
+      VALUES($1,decode($2,'base64'),convert_to($3,'utf8'),'v1','waiting','owner','owner-invitation-v1')
+      ON CONFLICT DO NOTHING`, [id, lookup, encrypted.ciphertext]);
+    if (created.rowCount !== 1) throw new Error('waitlist_duplicate');
+    await client.query(`INSERT INTO system.audit_events(id,action,reason_code,correlation_id,metadata)
+      VALUES($1,'marketing.waitlist_created','OWNER_WAITLIST_ADD',$2,$3::jsonb)`,
+    [uuidv7(), correlationId, JSON.stringify({ actorId, waitlistId: id, source: 'owner' })]);
+    return { id };
+  });
+}
+
 export async function issueInvitation(env: Env, input: InvitationRequest) {
   const { waitlistId: id, actorId, reasonCode, idempotencyKey } = input;
   if (!invitationId.test(id) || !invitationId.test(actorId) || !/^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/.test(idempotencyKey)
@@ -43,10 +74,7 @@ export async function issueInvitation(env: Env, input: InvitationRequest) {
   const email = normalizeEmailAddress(input.email);
   const lookup = hmacLookup(email, secrets.hmacKey);
   const outboxId = await transaction(env.DB_APP_FRESH, async client => {
-    const admin = await client.query(`SELECT a.user_id FROM identity.admin_memberships a JOIN identity.users u ON u.id=a.user_id
-      WHERE a.user_id=$1 AND a.active AND a.revoked_at IS NULL AND a.role='administrator'
-        AND u.status IN ('active','locked') AND u.deleted_at IS NULL`, [actorId]);
-    if (admin.rowCount !== 1) throw new Error('admin_role_required');
+    await requireInvitationAdmin(client, actorId);
     const claimed = await client.query(`INSERT INTO system.idempotency_keys(scope,key,actor_id,response)
       VALUES($1,$2,$3,'{"deliveryState":"queued"}'::jsonb) ON CONFLICT DO NOTHING`,
     [`admin.waitlist.invite:${id}:${actorId}`, idempotencyKey, actorId]);

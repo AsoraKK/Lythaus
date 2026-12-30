@@ -7,7 +7,7 @@ import {ownerRoutes,anonymousDenied} from '../ci/new-core-owner-edge.mjs';
 import {verifyCanonicalAccess,verifyInactiveWorkflows} from '../ci/new-core-owner-review.mjs';
 import {accessEvidence} from '../ci/lythaus-new-core-isolation-review.mjs';
 import {hash,Refusal,requireCheck as check} from '../owner-check/provider.mjs';
-import {account,queueParents,uuid} from './placement.mjs';
+import {account,liveQueueRevisions,parents,queueParents,uuid} from './placement.mjs';
 import {ownerEmailDigest} from './identity.mjs';
 
 const zone='/zones/7bc572c8b7cd3c00be9c655176c29382';
@@ -109,20 +109,23 @@ export async function setAccess(api,env,policy,open) {
   return boundary(api,env,open,policy);
 }
 
-export async function inspectBackground(api) {
+export const inspectBackground=api=>readBackground(api,false);
+export const inspectLiveBackground=api=>readBackground(api,true);
+async function readBackground(api,live) {
   const [list,cron]=await Promise.all([api('queues',account+'/queues?per_page=100'),api('cron',schedule)]);
   const active=list.filter(q=>q.queue_name.startsWith('lythaus-') && q.consumers.length>0);
   check(same(active.map(q=>q.queue_name).sort(),queueNames)
     && same(queueParents.map(q=>q.name),queueNames),'queue_inventory');
-  check(same(cron.schedules,[]),'cron_inactive');
+  if(live) check(cron.schedules.length===1 && cron.schedules[0].cron==='*/15 * * * *','cron_active');
+  else check(same(cron.schedules,[]),'cron_inactive');
   await verifyInactiveWorkflows(api);
-  return Promise.all(queueParents.map(async ({id,name,consumer,modified})=>{
+  return Promise.all(queueParents.map(async ({id,name,consumer,modified},i)=>{
     const row=active.find(q=>q.queue_name===name);
     check(row.queue_id===id && row.consumers.length===1
       && row.consumers[0].consumer_id===consumer,'queue_identity_'+name);
-    check(row.settings?.delivery_paused===true && row.settings.delivery_delay===0
+    check(row.settings?.delivery_paused===!live && row.settings.delivery_delay===0
       && row.settings.message_retention_period===345600,'queue_settings_'+name);
-    check(row.modified_on===modified,'queue_revision_'+name);
+    check(row.modified_on===(live?liveQueueRevisions[i]:modified),'queue_revision_'+name);
     const path=queuePath(id);
     const [consumers,metrics]=await Promise.all([api('consumer',path+'/consumers'),api('backlog',path+'/metrics')]);
     check(consumers.length===1 && jobsConsumer(consumers[0]) && consumers[0].consumer_id===consumer
@@ -161,6 +164,7 @@ export async function setCron(api,env,enable) {
   check(enable ? result.schedules.length===1 && result.schedules[0].cron===cron : result.schedules.length===0,'cron_state');
 }
 export async function anonymousBoundaries(pages,team,open) {
+  if(open) await anonymousDenied('https://'+restricted,team,true);
   for(const [i,{hosts}] of pages.slice(0,2).entries()) {
     const paths=i ? ['/','/api/admin/health','/api/admin/waitlist'] : ['/','/invite','/api/feed/discover'];
     await Promise.all(hosts.flatMap((origin,j)=>paths.map(path=>
@@ -182,7 +186,7 @@ function accessRedirect(response,team) {
   } catch {return false;}
 }
 
-export async function smoke(sha,request,{team,bootstrap,report=()=>{},wait=delay}) {
+export async function smoke(sha,request,{team,bootstrap,report=()=>{},wait=delay,updating=false}) {
   check(/^[a-f0-9]{40}$/.test(sha) && /^[a-z0-9-]+\.cloudflareaccess\.com$/.test(team)
     && /^flutter_bootstrap\.[0-9a-f]{16}\.js$/.test(bootstrap),'live_inputs');
   const site='https://lythaus.co',base='https://'+host;
@@ -218,7 +222,10 @@ export async function smoke(sha,request,{team,bootstrap,report=()=>{},wait=delay
         const expected={feed:401,user:401,waitlist:204}[name]??200;
         check(status===expected,'live_'+name+'_status_'+status);
         if(routes[name].startsWith('/api/')) {
-          check(stamp(response)===sha,'live_'+name+'_version');
+          // Only the exact last known deployment may be visible temporarily.
+          // Its status and CORS must also pass. Never count it as a success.
+          if(updating && stamp(response)===parents[0].sha && stamp(response)!==sha) pending.push(name);
+          else check(stamp(response)===sha,'live_'+name+'_version');
           if(name==='waitlist') check(response.headers.get('access-control-allow-origin')===site,'live_waitlist_origin');
         } else {
           const body=await response.text();

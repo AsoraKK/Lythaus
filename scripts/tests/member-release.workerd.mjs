@@ -332,8 +332,20 @@ test('real main Worker bundles, Hyperdrive, private RPC, queue and single-use co
   // Use a second genuine invitation in this disposable fixture. No credentials,
   // JWTs, admin roles or production records are copied between members.
   const other='second-'+uuidv7()+'@example.test';
-  await call('/api/waitlist',{email:other,turnstileToken:'waitlist_signup',source:'lythaus.co',consentVersion:'waitlist-v1'},{origin:site});
+  const entry={email:other.toUpperCase(),reasonCode:'OWNER_WAITLIST_ADD',confirmation:'ADD WAITLIST'};
+  const beforeAdd=mail.length;
+  await call(waitlist,entry,{'cf-access-jwt-assertion':''},401);
+  await call(waitlist,entry,{'cf-access-jwt-assertion':await assertion('different@example.test')},403);
+  await call(waitlist,entry,{origin:site},403);
+  await call(waitlist,{...entry,source:'lythaus.co'},{},400);
+  const added=await call(waitlist,entry,{},201);
+  assert.equal(added.status,'waiting');
+  assert.equal(added.source,'owner');
+  assert.equal((await call(waitlist,entry,{},409)).error,'waitlist_duplicate');
+  assert.equal(mail.length,beforeAdd);
   const selected=(await call(waitlist)).items.find(item=>item.email===other);
+  assert.equal(selected.id,added.id);
+  assert.equal(selected.inviteDeliveryState,'not_invited');
   await call(waitlist+'/'+selected.id+'/invite',{reasonCode:'OWNER_INVITATION',confirmation:'SEND WAITLIST INVITE '+selected.id},{},202);
   for(let i=0;i<100;i++) {
     if((await db.query('SELECT status FROM marketing.waitlist_signups WHERE id=$1',[selected.id])).rows[0].status==='invited') break;

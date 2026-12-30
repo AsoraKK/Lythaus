@@ -51,7 +51,7 @@ mock.module('@lythaus/db',{namedExports:{...db,transaction,
 mock.module('@lythaus/observability',{namedExports:{...observability,logEvent:event=>logs.push(event)}});
 const {default:application}=await import('../src/index.ts');
 const {default:control}=await import('../../lythaus-admin-api/src/index.ts');
-const {issueInvitation,invitationStates}=await import('../src/invitation-codes.ts');
+const {addOwnerWaitlistContact,issueInvitation,invitationStates}=await import('../src/invitation-codes.ts');
 const {invitationTransition}=await import('../../lythaus-admin-api/src/invitation-authority.ts');
 const {dispatchTransactionalEmailQueueMessage,relayTransactionalEmailOutbox}=
   await import('../../lythaus-jobs/src/transactional-email-runtime.ts');
@@ -72,7 +72,8 @@ const base={ENVIRONMENT:'production',WORKER_VERSION:{id:uuidv7(),tag:'a'.repeat(
 const admin={...base,EXPECTED_HOSTNAMES:'admin.lythaus.co',CORS_ALLOWED_ORIGINS:adminUrl,
   ownerEmailDigest:createHash('sha256').update(ownerAddress).digest('hex'),DB_ADMIN_FRESH:{role:localAdmin},
   ACCESS_SUBJECT_HMAC_KEY:random(),ACCESS_TEAM_DOMAIN:domain,ACCESS_JWKS_URL:'https://'+domain+'/cdn-cgi/access/certs',ACCESS_AUDIENCES:audience,
-  invitationCodes:{states:ids=>invitationStates(app,ids),issue:input=>issueInvitation(app,input)}};
+  invitationCodes:{states:ids=>invitationStates(app,ids),issue:input=>issueInvitation(app,input),
+    addContact:input=>addOwnerWaitlistContact(app,input)}};
 const invitationCodes={transition:(...args)=>invitationTransition(admin,...args)};
 const moderationKey=random(),screened=[];
 const safety=createOpenAIModerationProvider({apiKey:moderationKey,flaggedResult:'BLOCK',
@@ -276,9 +277,50 @@ test('waitlist, owner selection, delivery, email + code + password, real member 
   assert.equal(preserved.rowCount,held.length);
 });
 
+test('owner entries are distinct, private, atomic and cannot reactivate a contact or send mail',async()=>{
+  const newEmail='manual-'+uuidv7()+'@example.test';
+  const body={email:newEmail,reasonCode:'OWNER_WAITLIST_ADD',confirmation:'ADD WAITLIST'};
+  const post=(changes={},opts={})=>call(waitlist,{...body,...changes},opts);
+  const counts=async()=>Promise.all(['marketing.waitlist_signups','identity.users',
+    'system.transactional_email_outbox','identity.email_verification_tokens'].map(count));
+  const initial=await counts(), sent=deliveries.length;
+  for(const credential of ['',await sign('someone@example.test'),await sign(ownerAddress,uuidv7()),
+    await sign(ownerAddress,ownerSubject,{common_name:'service'})]) {
+    await expect(post({},{credential}),[401,403]);
+  }
+  await expect(post({},{origin:siteUrl}),403);
+  for(const changes of [{email:'invalid'},{email:'a@example.test,b@example.test'},{source:'lythaus.co'},
+    {consentVersion:'waitlist-v1'},{status:'invited'},{send:true},{actorId:ownerId},
+    {confirmation:'SEND CODE'},{reasonCode:'OTHER'}]) await expect(post(changes),400);
+  assert.equal((await expect(post({email}),409)).error,'user_email_exists');
+  assert.deepEqual(await counts(),initial);
+  const pair=await Promise.all([post(),post({email:'  '+newEmail.toUpperCase()+' '})]);
+  assert.deepEqual(pair.map(r=>r.status).sort(),[201,409]);
+  const saved=await expect(pair.find(r=>r.status===201),201);
+  assert.deepEqual(saved,{id:saved.id,status:'waiting',source:'owner'});
+  assert.equal((await expect(pair.find(r=>r.status===409),409)).error,'waitlist_duplicate');
+  await expect(submit(newEmail),200);
+  const row=(await sql('SELECT * FROM marketing.waitlist_signups WHERE id=$1',[saved.id])).rows[0];
+  assert.equal(row.consent_version,'owner-invitation-v1');
+  assert.equal(row.source,'owner');
+  assert.equal(row.status,'waiting');
+  assert.equal(row.email_ciphertext.toString().includes(newEmail),false);
+  const audit=await sql("SELECT metadata FROM system.audit_events WHERE action='marketing.waitlist_created' AND metadata->>'waitlistId'=$1",[saved.id]);
+  assert.deepEqual(audit.rows,[{metadata:{actorId:ownerId,waitlistId:saved.id,source:'owner'}}]);
+  await sql("UPDATE marketing.waitlist_signups SET retention_hold=true, status='unsubscribed' WHERE id=$1",[saved.id]);
+  await expect(post(),409);
+  await expect(send(saved.id),[400,409]);
+  const unchanged=(await sql('SELECT status,retention_hold FROM marketing.waitlist_signups WHERE id=$1',[saved.id])).rows[0];
+  assert.deepEqual(unchanged,{status:'unsubscribed',retention_hold:true});
+  assert.deepEqual(await counts(),[initial[0]+1,...initial.slice(1)]);
+  assert.equal(deliveries.length,sent);
+  assert.ok(!JSON.stringify(logs).toLowerCase().includes(newEmail));
+});
+
 async function renderedSignup(entry) {
   const {browserJourney}=await import('../../../scripts/tests/member-release-browser.mjs');
-  const address='browser-'+uuidv7()+'@example.test';
+  const domain=entry==='manual'?'subdomain-'.repeat(5)+'example.test':'example.test';
+  const address='browser-'+uuidv7()+'@'+domain;
   const api=async request=>{
     const internal=new URL(request.url()).origin===adminUrl;
     // Playwright omits the secure session cookie from the abbreviated header set.
@@ -299,4 +341,5 @@ async function renderedSignup(entry) {
 if (process.env.MEMBER_WEB === 'true') {
   test('rendered waitlist, owner selection and signup by entering a code',()=>renderedSignup('code'));
   test('rendered waitlist, owner selection and signup from the email link',()=>renderedSignup('link'));
+  test('owner adds a recipient on a phone, confirms just one code and the person signs in',()=>renderedSignup('manual'));
 }

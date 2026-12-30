@@ -29,7 +29,7 @@ write(app,'_headers',read('web','_headers').replace('strict-origin-when-cross-or
 
 const adminJs=readdirSync(join(control,'assets')).filter(name=>name.endsWith('.js'))
   .map(name=>read(join(control,'assets'),name)).join('\n');
-verify(adminJs.includes('Send code') && adminJs.includes('/waitlist') && !/Invite account|Beta Ops|Authenticity beta|Owner testing|Auth acceptance|\/production-auth-acceptance/i.test(adminJs),'admin');
+verify(['Add person','Add to waitlist','Send code','OWNER_WAITLIST_ADD'].every(value=>adminJs.includes(value)) && adminJs.includes('/waitlist') && !/Invite account|Beta Ops|Authenticity beta|Owner testing|Auth acceptance|\/production-auth-acceptance/i.test(adminJs),'admin');
 const obsolete=new Map([['signup','/invite'],['sign-in','/login'],['invite','/invite'],
   ['verify-email','/invite'],['resend-verification','/invite'],['check-email','/login']]);
 rmSync(site,{recursive:true,force:true});
