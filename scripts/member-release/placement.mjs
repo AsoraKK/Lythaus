@@ -83,9 +83,9 @@ export function bundle(i) {
   assertClean(js);
   const required=[
     ['invitation_required','verification_token_invalid','/api/waitlist','/api/posts','/api/feed/discover','/api/auth/email/verify','waitlist-v1',
-      'checkPublicText','lythaus-text-publication-v1','RELEASE_TEXT_CHECK'],
+      'checkPublicText','lythaus-text-publication-v1','RELEASE_TEXT_CHECK','member-waitlist-v1','member-account-v1'],
     ['OWNER_REPORTS','/api/admin/waitlist','SEND WAITLIST INVITE','admin_role_required','identity.first_admin_bootstrapped'],
-    ['OWNER_AUTHORITY','/invite','waitlist-v1','provider_accepted','processMessage','checkPublicText',
+    ['OWNER_AUTHORITY','/invite','member-waitlist-v1','member-account-v1','provider_accepted','processMessage','checkPublicText',
       'lythaus-text-traces-v1','https://api.openai.com/v1/moderations'],
   ][i];
   check(required.every(value=>js.includes(value)) && js.includes('xwkb9quljkzd') && !js.includes('/api/beta/session'),'module_contract_'+i);

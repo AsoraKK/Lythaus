@@ -155,8 +155,12 @@ export async function measure(raw,branch,role,decisionRead=false) {
   return inspectTarget(raw,branch,role,db=>facts(db,decisionRead));
 }
 
-export async function measureWrittenPrimary(raw) {
-  return inspectTarget(raw,TARGET.branch,'lythaus_migrations',writtenFacts);
+export async function measureWrittenPrimary(raw,additionalCheck) {
+  return inspectTarget(raw,TARGET.branch,'lythaus_migrations',async db=>{
+    const result=await writtenFacts(db);
+    if(additionalCheck) await additionalCheck(db,result.effects);
+    return result;
+  });
 }
 
 // Both sides of a written restore must run the same integrity and grants checks.

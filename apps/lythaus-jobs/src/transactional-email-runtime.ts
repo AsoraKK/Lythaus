@@ -1,4 +1,5 @@
 import type { EnvBindings } from '@lythaus/cloudflare-env';
+import { deliveryScope, MEMBER_INVITE_TEMPLATE } from '../../../packages/db/src/member-mail.ts';
 import { classifyEmailProviderFailure, lifecycleStateForEmailEvent, nextTransactionalEmailState, renderTransactionalEmail, type TransactionalEmailMessage, type TransactionalEmailPurpose, type TransactionalEmailState } from '@lythaus/contracts';
 import { checkTransactionHealth, lockAuthDelivery, query, transaction, type DatabaseClient, type HyperdriveBinding } from '@lythaus/db';
 import { constantTimeEqual, decryptField } from '@lythaus/security';
@@ -91,6 +92,9 @@ async function messageForRow(env: TransactionalEmailRelayEnv, row: ClaimedEmail)
     ciphertext: row.delivery_envelope_ciphertext,
     encryptionKeyVersion: row.delivery_envelope_encryption_key_version,
   }, env.TRANSACTIONAL_EMAIL_ENCRYPTION_KEY_V1).then((envelope) => {
+    if (env.invitationCodes && envelope.acceptanceContext !== undefined) {
+      throw new EmailProviderFailure(400, 'E_DELIVERY_ENVELOPE_INVALID');
+    }
     const message = renderTransactionalEmail({
       restrictedOwner: env.restrictedMailSince !== undefined,
       purpose: row.purpose,
@@ -98,7 +102,7 @@ async function messageForRow(env: TransactionalEmailRelayEnv, row: ClaimedEmail)
       verificationBaseUrl: env.EMAIL_VERIFICATION_BASE_URL,
       resetBaseUrl: env.EMAIL_PASSWORD_RESET_BASE_URL,
       inviteBaseUrl: env.EMAIL_INVITE_BASE_URL,
-      waitlistInvite: row.template_version === 'waitlist-v1',
+      waitlistInvite: row.template_version === (env.invitationCodes ? MEMBER_INVITE_TEMPLATE : 'waitlist-v1'),
       acceptanceLinkBaseUrl: env.AUTH_ACCEPTANCE_EMAIL_LINK_BASE_URL,
       acceptanceContext: envelope.acceptanceContext,
       environment: env.ENVIRONMENT,
@@ -165,6 +169,8 @@ export async function sendTransactionalEmail(env: TransactionalEmailRelayEnv, me
 
 async function claimTransactionalEmails(env: TransactionalEmailRelayEnv, database: EmailDatabase, outboxId?: string): Promise<ClaimedEmail[]> {
   const restricted = env.restrictedMailSince !== undefined;
+  if (restricted && env.invitationCodes) throw Error('incompatible_mail_scope');
+  const scope = deliveryScope(!!env.invitationCodes);
   if (restricted && (!outboxId || !Number.isFinite(Date.parse(env.restrictedMailSince!)))) throw Error('restricted_mail_scope');
   return database.transaction(env.DB_JOBS_FRESH, async (client) => {
     if (!restricted) await client.query(
@@ -172,13 +178,15 @@ async function claimTransactionalEmails(env: TransactionalEmailRelayEnv, databas
           SET state = 'failed', terminal_at = now(), updated_at = now(),
               delivery_envelope_ciphertext = NULL, delivery_envelope_encryption_key_version = NULL,
               provider_error_code = 'E_DELIVERY_ACCEPTANCE_UNKNOWN', provider_error_category = 'unknown'
-        WHERE state = 'processing' AND updated_at < now() - interval '5 minutes'`,
+        WHERE state = 'processing' AND updated_at < now() - interval '5 minutes'
+          AND ${scope}`,
     );
     const result = await client.query<ClaimedEmail>(
       `WITH claimable AS (
          SELECT id
            FROM system.transactional_email_outbox
           WHERE state = 'queued' AND next_attempt_at <= now()
+          AND ${scope}
           ${outboxId ? 'AND id = $2::uuid' : ''}
           ${restricted ? "AND created_at >= $3::timestamptz AND purpose IN ('verification','password_reset','password_changed')" : ''}
           ORDER BY created_at
@@ -292,7 +300,7 @@ async function deliverClaimedEmail(env: TransactionalEmailRelayEnv, row: Claimed
   try {
     message = await messageForRow(env, row);
     if (env.invitationCodes && row.purpose === 'invite') {
-      if (row.template_version !== 'waitlist-v1'
+      if (row.template_version !== MEMBER_INVITE_TEMPLATE
         || await env.invitationCodes.transition(row.correlation_id, message.to, 'check') !== true) {
         await client.query(`UPDATE system.transactional_email_outbox
           SET state='cancelled',terminal_at=now(),updated_at=now(),
@@ -346,7 +354,7 @@ export async function dispatchTransactionalEmailQueueMessage(env: TransactionalE
   if (row) await deliverClaimedEmail(env, row, database);
   const result = await database.query<{ state: string; retry_after_seconds: number }>(env.DB_JOBS_FRESH,
     `SELECT state,GREATEST(1,CEIL(EXTRACT(EPOCH FROM next_attempt_at-clock_timestamp())))::integer AS retry_after_seconds
-       FROM system.transactional_email_outbox WHERE id=$1`, [message.outboxId]);
+       FROM system.transactional_email_outbox WHERE id=$1 AND ${deliveryScope(!!env.invitationCodes)}`, [message.outboxId]);
   const state = result.rows[0];
   if (state?.state === 'queued') return { retryAfterSeconds: state.retry_after_seconds };
   if (state?.state === 'processing') return { retryAfterSeconds: 60 };

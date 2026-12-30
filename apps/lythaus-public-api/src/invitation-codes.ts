@@ -1,4 +1,5 @@
 import type { EnvBindings } from '@lythaus/cloudflare-env';
+import { MEMBER_INVITE_TEMPLATE, MEMBER_MAIL_SQL } from '../../../packages/db/src/member-mail.ts';
 import { enqueueTransactionalEmailIntent, query, transaction, type DatabaseClient, type HyperdriveBinding } from '@lythaus/db';
 import { encryptField, hashAuthToken, hashPassword, hmacLookup, randomToken, uuidv7 } from '@lythaus/security';
 import { invitationId, type InvitationAuthority, type InvitationRequest } from '../../../packages/contracts/src/invitation-codes.ts';
@@ -22,7 +23,7 @@ const stateProjection = `SELECT DISTINCT ON (o.correlation_id) o.correlation_id 
        ELSE o.state END AS state
   FROM system.transactional_email_outbox o
   JOIN identity.email_verification_tokens t ON t.id=o.challenge_id AND t.user_id=o.user_id
- WHERE o.purpose='invite' AND o.template_version='waitlist-v1' AND o.correlation_id=ANY($1::text[])
+ WHERE o.purpose='invite' AND o.template_version='${MEMBER_INVITE_TEMPLATE}' AND o.correlation_id=ANY($1::text[])
  ORDER BY o.correlation_id, o.created_at DESC, o.id DESC`;
 
 export async function invitationStates(env: Env, ids: string[]): Promise<Record<string, string>> {
@@ -75,7 +76,7 @@ export async function issueInvitation(env: Env, input: InvitationRequest) {
         WHERE user_id=$1 AND consumed_at IS NULL AND superseded_at IS NULL`, [userId]);
       await client.query(`UPDATE system.transactional_email_outbox SET state='cancelled',terminal_at=now(),updated_at=now(),
         delivery_envelope_ciphertext=NULL,delivery_envelope_encryption_key_version=NULL
-        WHERE user_id=$1 AND purpose='invite' AND state IN ('queued','processing','failed')`, [userId]);
+        WHERE user_id=$1 AND purpose='invite' AND state IN ('queued','processing','failed') AND ${MEMBER_MAIL_SQL}`, [userId]);
     }
     const token = randomToken(32);
     const challengeId = uuidv7();
@@ -84,7 +85,7 @@ export async function issueInvitation(env: Env, input: InvitationRequest) {
     await client.query(`INSERT INTO identity.email_verification_tokens(id,user_id,token_hash,expires_at)
       VALUES($1,$2,decode($3,'base64'),clock_timestamp()+interval '7 days')`, [challengeId,userId,hashAuthToken(token,'verification')]);
     await enqueueTransactionalEmailIntent(client, {
-      id: deliveryId, userId, contactEmailUserId: userId, purpose: 'invite', templateVersion: 'waitlist-v1',
+      id: deliveryId, userId, contactEmailUserId: userId, purpose: 'invite', templateVersion: MEMBER_INVITE_TEMPLATE,
       challengeId, deliveryEnvelopeCiphertext: envelope.ciphertext,
       deliveryEnvelopeEncryptionKeyVersion: 'v1', correlationId: id,
     });
@@ -105,7 +106,7 @@ export async function requireDeliveredInvitation(client: DatabaseClient, authori
   if (!pending(account, lookup)) throw new Error('verification_token_invalid');
   const delivery = await client.query<{ id: string }>(`SELECT correlation_id AS id FROM system.transactional_email_outbox
     WHERE challenge_id=$1 AND user_id=$2 AND contact_email_user_id=$2 AND purpose='invite'
-      AND template_version='waitlist-v1' AND state IN ('provider_accepted','delivered') AND accepted_at IS NOT NULL`,
+      AND ${MEMBER_MAIL_SQL} AND state IN ('provider_accepted','delivered') AND accepted_at IS NOT NULL`,
   [challengeId, account.id]);
   const id = delivery.rows[0]?.id;
   if (delivery.rowCount !== 1 || !id || !invitationId.test(id) || await authority.transition(id, email, 'check') !== true) {
