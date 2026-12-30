@@ -134,7 +134,7 @@ paths:
   /waitlist:
     post:
       operationId: joinWaitlist
-      summary: Join the Lythaus private beta waitlist
+      summary: Join the Lythaus invitation waitlist
       description: Returns the same neutral success response for new and duplicate submissions.
       tags: [Waitlist]
       security: []

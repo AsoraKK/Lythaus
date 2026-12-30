@@ -9,13 +9,13 @@ All URIs are relative to *https://api.lythaus.co/api*
 
 Method | HTTP request | Description
 ------------- | ------------- | -------------
-[**joinWaitlist**](WaitlistApi.md#joinwaitlist) | **POST** /waitlist | Join the Lythaus private beta waitlist
+[**joinWaitlist**](WaitlistApi.md#joinwaitlist) | **POST** /waitlist | Join the Lythaus invitation waitlist
 
 
 # **joinWaitlist**
 > WaitlistSuccess joinWaitlist(waitlistSubmission)
 
-Join the Lythaus private beta waitlist
+Join the Lythaus invitation waitlist
 
 Returns the same neutral success response for new and duplicate submissions.
 

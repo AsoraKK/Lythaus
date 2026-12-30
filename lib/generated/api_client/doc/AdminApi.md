@@ -46,10 +46,10 @@ Method | HTTP request | Description
 [**adminUsersList**](AdminApi.md#adminuserslist) | **GET** /admin/users | List users with keyset pagination
 [**adminUsersStatusUpdate**](AdminApi.md#adminusersstatusupdate) | **POST** /admin/users/{userId}/status | Update account status
 [**adminUsersTierUpdate**](AdminApi.md#adminuserstierupdate) | **POST** /admin/users/{userId}/tier | Update subscription tier
-[**adminWaitlistCreate**](AdminApi.md#adminwaitlistcreate) | **POST** /admin/waitlist | Add a waitlist signup
+[**adminWaitlistCreate**](AdminApi.md#adminwaitlistcreate) | **POST** /admin/waitlist | Add one waitlist contact without sending an invitation
 [**adminWaitlistDelete**](AdminApi.md#adminwaitlistdelete) | **DELETE** /admin/waitlist/{waitlistId} | Retire a waitlist signup
 [**adminWaitlistInvite**](AdminApi.md#adminwaitlistinvite) | **POST** /admin/waitlist/{waitlistId}/invite | Send a one-time signup invitation to a waitlist entry
-[**adminWaitlistList**](AdminApi.md#adminwaitlistlist) | **GET** /admin/waitlist | List private beta waitlist signups
+[**adminWaitlistList**](AdminApi.md#adminwaitlistlist) | **GET** /admin/waitlist | List invitation waitlist contacts
 [**adminWaitlistPatch**](AdminApi.md#adminwaitlistpatch) | **PATCH** /admin/waitlist/{waitlistId} | Edit a waitlist signup
 [**adminWaitlistRetentionHoldUpdate**](AdminApi.md#adminwaitlistretentionholdupdate) | **POST** /admin/waitlist/{waitlistId}/retention-hold | Set a waitlist retention hold
 [**adminWaitlistStatusUpdate**](AdminApi.md#adminwaitliststatusupdate) | **POST** /admin/waitlist/{waitlistId}/status | Update a waitlist signup status
@@ -1798,7 +1798,9 @@ Name | Type | Description  | Notes
 # **adminWaitlistCreate**
 > WaitlistStatusResponse adminWaitlistCreate(adminWaitlistCreate)
 
-Add a waitlist signup
+Add one waitlist contact without sending an invitation
+
+In the invitation-only app, the designated owner submits one email address from the Admin origin with reasonCode set to OWNER_WAITLIST_ADD and confirmation set to ADD WAITLIST. The server sets source to owner and rejects the optional legacy source and consentVersion fields. Saving a contact creates no account and sends no email. Confirm the recipient separately with adminWaitlistInvite.
 
 ### Example
 ```dart
@@ -1943,7 +1945,7 @@ Name | Type | Description  | Notes
 # **adminWaitlistList**
 > WaitlistAdminResponse adminWaitlistList(cursor, limit)
 
-List private beta waitlist signups
+List invitation waitlist contacts
 
 Administrator-only PII access. Every successful view is written to the admin audit log.
 

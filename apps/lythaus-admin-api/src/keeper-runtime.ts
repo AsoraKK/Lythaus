@@ -414,6 +414,18 @@ export async function getAdminEmailHealth(_request: Request, env: KeeperEnv, act
 
 export async function createWaitlistEntry(request: Request, env: KeeperEnv, actor: AdminActorLike, correlation: string): Promise<Response> {
   assertWaitlistAdminRole(actor.role);
+  if (env.invitationCodes) {
+    if (!env.invitationCodes.addContact) throw new Error('waitlist_unavailable');
+    const body = objectBody(await readBoundedJson(request));
+    rejectUnknownFields(body, ['email', 'reasonCode', 'confirmation']);
+    requireConfirmation(body.confirmation, 'ADD WAITLIST');
+    if (parseReasonCode(body.reasonCode) !== 'OWNER_WAITLIST_ADD') throw new Error('reason_code_required');
+    const email = normalizeEmail(body.email);
+    if (/[\p{Cc},;<>]/u.test(email)) throw new Error('invalid_email');
+    const result = await env.invitationCodes.addContact({ actorId: actor.userId, email, correlationId: correlation });
+    return json({ id: parseWaitlistId(result.id), status: 'waiting', source: 'owner' },
+      { status: 201, headers: mutationHeaders(correlation) });
+  }
   const encryptionKey = requireWaitlistEncryptionKey(env.PII_ENCRYPTION_KEY_V1);
   const hmacKey = typeof env.PII_HMAC_KEY_V1 === 'string' && env.PII_HMAC_KEY_V1 ? env.PII_HMAC_KEY_V1 : (() => { throw new Error('waitlist_unavailable'); })();
   const input = objectBody(await readBoundedJson(request));

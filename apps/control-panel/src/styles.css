@@ -827,8 +827,77 @@ textarea.lyth-input {
   overflow-wrap: anywhere;
 }
 
+.waitlist-invitations .waitlist-status {
+  white-space: nowrap;
+}
+
+.waitlist-invitations .waitlist-summary-card {
+  min-height: 0;
+  gap: 12px;
+}
+
+@media (min-width: 721px) {
+  .waitlist-invitations .waitlist-summary-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .waitlist-invitations .waitlist-filters {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(110px, 0.6fr);
+  }
+}
+
+.waitlist-add label {
+  color: var(--waitlist-text);
+  font-weight: 600;
+}
+
+.waitlist-add .muted {
+  margin: 6px 0 14px;
+}
+
+.waitlist-add .lyth-input {
+  flex: 1 1 260px;
+}
+
+.waitlist-add .lyth-button {
+  min-height: 44px;
+}
+
+.waitlist-invitations .waitlist-confirmation-summary {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  grid-template-columns: 1fr auto;
+  border-radius: 10px;
+}
+
+.waitlist-invitations .waitlist-confirmation-summary p {
+  grid-column: 1 / -1;
+  line-height: 1.4;
+}
+
+.waitlist-invitations .waitlist-confirmation-summary strong {
+  overflow-wrap: anywhere;
+}
+
+.waitlist-invitations .waitlist-confirmation-summary:focus {
+  outline: 2px solid var(--waitlist-accent);
+  outline-offset: -2px;
+}
+
 .waitlist-invitations .waitlist-table-panel {
   container-type: inline-size;
+}
+
+@container (min-width: 721px) {
+  .waitlist-invitations .waitlist-table :is(th, td) {
+    padding-inline: 8px;
+  }
+
+  .waitlist-invitations .waitlist-table th:last-child {
+    width: 30%;
+  }
 }
 
 @container (max-width: 720px) {
@@ -939,6 +1008,16 @@ textarea.lyth-input {
 
   .waitlist-invitations .form-row > * {
     flex: 1 1 100%;
+  }
+
+  .waitlist-invitations .waitlist-summary-card {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    padding-block: 12px;
+  }
+
+  .waitlist-invitations .waitlist-summary-card strong {
+    font-size: 1.5rem;
   }
 }
 

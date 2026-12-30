@@ -7,7 +7,7 @@ void main() {
   final instance = LythausApiClient().getWaitlistApi();
 
   group(WaitlistApi, () {
-    // Join the Lythaus private beta waitlist
+    // Join the Lythaus invitation waitlist
     //
     // Returns the same neutral success response for new and duplicate submissions.
     //

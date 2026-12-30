@@ -1512,7 +1512,7 @@ paths:
       - url: https://admin.lythaus.co/api
     get:
       operationId: adminWaitlistList
-      summary: List private beta waitlist signups
+      summary: List invitation waitlist contacts
       description: Administrator-only PII access. Every successful view is written to the admin audit log.
       tags: [Admin]
       security:
@@ -1548,7 +1548,14 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
     post:
       operationId: adminWaitlistCreate
-      summary: Add a waitlist signup
+      summary: Add one waitlist contact without sending an invitation
+      description: >-
+        In the invitation-only app, the designated owner submits one email address
+        from the Admin origin with reasonCode set to OWNER_WAITLIST_ADD and
+        confirmation set to ADD WAITLIST. The server sets source to owner and
+        rejects the optional legacy source and consentVersion fields.
+        Saving a contact creates no account and sends no email.
+        Confirm the recipient separately with adminWaitlistInvite.
       tags: [Admin]
       security:
         - cloudflareAccess: []
@@ -1566,7 +1573,16 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '409': { $ref: '#/components/responses/IdempotencyConflict' }
+        '409':
+          description: An existing waitlist contact or account prevents creation. The original record stays unchanged.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+              examples:
+                duplicate:
+                  value: { error: waitlist_duplicate, correlationId: 01900000-0000-7000-8000-000000000001 }
+                account:
+                  value: { error: user_email_exists, correlationId: 01900000-0000-7000-8000-000000000002 }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /admin/waitlist/{waitlistId}:
     servers:

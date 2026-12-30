@@ -19,7 +19,7 @@ class WaitlistApi {
 
   const WaitlistApi(this._dio, this._serializers);
 
-  /// Join the Lythaus private beta waitlist
+  /// Join the Lythaus invitation waitlist
   /// Returns the same neutral success response for new and duplicate submissions.
   ///
   /// Parameters:
