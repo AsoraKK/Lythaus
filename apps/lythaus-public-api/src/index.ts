@@ -1,4 +1,5 @@
 import { readCommentThread, commentThreadErrorStatus } from './comment-thread-reader.ts';
+import { deliveryScope, MEMBER_ACCOUNT_TEMPLATE } from '../../../packages/db/src/member-mail.ts';
 import { changeFeedback, feedbackInput, feedbackTarget, readFeedback } from './contribution-feedback.ts';
 import { lockRelationshipUsers } from './feedback-visibility-locks.ts';
 import { commentReplyTargetQuery, nestedReplyDepth } from '../../../packages/db/src/comment-visibility.ts';
@@ -389,6 +390,7 @@ async function queueTransactionalEmail(
     correlationId: string;
     acceptance?: AcceptanceContext;
     recordAcceptanceEvent?: boolean;
+    memberRecovery?: boolean;
   },
 ): Promise<string> {
   const envelope = await encryptField(JSON.stringify({
@@ -403,7 +405,7 @@ async function queueTransactionalEmail(
     contactEmailUserId: input.userId,
     purpose: input.purpose,
     challengeId: input.challengeId,
-    templateVersion: 'v1',
+    templateVersion: input.memberRecovery && !input.acceptance ? MEMBER_ACCOUNT_TEMPLATE : 'v1',
     deliveryEnvelopeCiphertext: envelope.ciphertext,
     deliveryEnvelopeEncryptionKeyVersion: envelope.encryptionKeyVersion,
     acceptanceRunId: input.acceptance?.runId,
@@ -422,11 +424,12 @@ async function queueTransactionalEmail(
   return outboxId;
 }
 
-async function cancelPendingAuthEmails(client: DatabaseClient, userId: string, purpose: 'verification' | 'password_reset'): Promise<void> {
+async function cancelPendingAuthEmails(client: DatabaseClient, userId: string, purpose: 'verification' | 'password_reset', member: boolean): Promise<void> {
   await client.query(
     `UPDATE system.transactional_email_outbox SET state='cancelled', terminal_at=now(), updated_at=now(),
             delivery_envelope_ciphertext=NULL, delivery_envelope_encryption_key_version=NULL
-      WHERE user_id=$1 AND purpose=$2 AND state IN ('queued','processing','failed')`, [userId, purpose]);
+      WHERE user_id=$1 AND purpose=$2 AND state IN ('queued','processing','failed')
+        AND ${deliveryScope(member)}`, [userId, purpose]);
 }
 
 function requiredTransactionalEmailKey(env: Env): string {
@@ -503,12 +506,13 @@ async function queueRecoveryEmail(request: Request, env: Env, lookup: string, in
     const token = randomToken(32);
     const challengeId = uuidv7();
     await client.query(`UPDATE ${table} SET superseded_at=now() WHERE user_id=$1 AND consumed_at IS NULL AND superseded_at IS NULL`, [account.id]);
-    await cancelPendingAuthEmails(client, account.id, purpose);
+    await cancelPendingAuthEmails(client, account.id, purpose, !!env.invitationCodes);
     await client.query(
       `INSERT INTO ${table}(id,user_id,token_hash,expires_at) VALUES($1,$2,decode($3,'base64'),now()+interval '30 minutes')`,
       [challengeId, account.id, hashAuthToken(token, purpose)]);
     outboxId = await queueTransactionalEmail(client, {
       userId: account.id, purpose, challengeId, token, recipient, deliveryEncryptionKey,
+      memberRecovery: !!env.invitationCodes && purpose === 'password_reset',
       correlationId: acceptance?.runId ?? correlationId(request), acceptance,
     });
     await writeActivity(client, request, { userId: account.id }, uuidv7(), {
@@ -877,7 +881,7 @@ async function verifyEmail(request: Request, env: Env): Promise<Response> {
     await client.query(`UPDATE identity.email_verification_tokens SET consumed_at = now() WHERE id = $1`, [found.rows[0].id]);
     await client.query(`UPDATE identity.email_verification_tokens SET superseded_at = now() WHERE user_id = $1 AND consumed_at IS NULL AND superseded_at IS NULL`, [userId]);
     await establishVerifiedCredential(client, account, passwordHash);
-    await cancelPendingAuthEmails(client, userId, 'verification');
+    await cancelPendingAuthEmails(client, userId, 'verification', !!env.invitationCodes);
     await client.query(`INSERT INTO identity.account_events (id, user_id, event_type, metadata) VALUES ($1, $2, 'email_verified', '{}'::jsonb)`, [uuidv7(), userId]);
     await client.query(
       `INSERT INTO system.outbox_events (id, event_type, aggregate_type, aggregate_id, actor_id, payload)
@@ -1025,11 +1029,12 @@ async function completePasswordReset(request: Request, env: Env): Promise<Respon
       revokeAllRefreshFamilies: async (subjectId) => { await client.query(`UPDATE identity.refresh_token_families SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, [subjectId]); },
       bumpTokenVersion: async (subjectId) => { await client.query(`UPDATE identity.users SET token_version = token_version + 1, updated_at = now() WHERE id = $1`, [subjectId]); },
     }, found.rows[0].user_id);
-    await cancelPendingAuthEmails(client, account.id, 'password_reset');
+    await cancelPendingAuthEmails(client, account.id, 'password_reset', !!env.invitationCodes);
     const recipient = normalizeEmailAddress(await decryptField({ ciphertext: account.contact_ciphertext!, encryptionKeyVersion: account.contact_key_version! }, secrets.encryptionKey));
     if (hmacLookup(recipient, secrets.hmacKey) !== account.contact_lookup) throw new Error('authentication_not_configured');
     const queuedId = await queueTransactionalEmail(client, {
       userId: account.id, purpose: 'password_changed', token: '', recipient,
+      memberRecovery: !!env.invitationCodes,
       deliveryEncryptionKey: requiredTransactionalEmailKey(env), correlationId: correlationId(request),
     });
     await client.query(`INSERT INTO identity.account_events (id, user_id, event_type, metadata) VALUES ($1, $2, 'password_reset_completed', '{}'::jsonb)`, [uuidv7(), found.rows[0].user_id]);

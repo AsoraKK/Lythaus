@@ -424,6 +424,19 @@ test('real main Worker bundles, Hyperdrive, private RPC, queue and single-use co
   await call('/api/auth/email',{mode:'login',email,password},{},401);
   await call('/api/auth/email',{mode:'login',email,password:replacement});
   await call('/api/auth/password/reset/complete',{token:resetToken,password:replacement},{origin:site},[400,401]);
+  const changed=()=>mail.filter(item=>item.subject==='Your Lythaus password changed');
+  const accountMail=async()=> (await db.query(`SELECT purpose,template_version,state FROM system.transactional_email_outbox
+    WHERE user_id=$1 AND purpose IN ('password_changed','password_reset') ORDER BY purpose`,[post.authorId])).rows;
+  for(let i=0;i<150;i++) {
+    const rows=await accountMail();
+    if(rows.length===2 && rows.every(row=>row.state==='provider_accepted')) break;
+    await delay(100);
+  }
+  assert.equal(changed().length,1);
+  assert.equal(changed()[0].to,email);
+  assert.deepEqual(await accountMail(),['password_changed','password_reset'].map(purpose=>({
+    purpose,template_version:'member-account-v1',state:'provider_accepted'
+  })));
   await db.query("UPDATE identity.admin_memberships SET active=false,revoked_at=now() WHERE user_id=$1",[owner]);
   await call(waitlist,null,{},403);
 });

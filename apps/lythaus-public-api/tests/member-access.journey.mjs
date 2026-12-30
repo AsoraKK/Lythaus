@@ -6,6 +6,8 @@ import {exportJWK,exportPKCS8,generateKeyPair,SignJWT} from 'jose';
 import * as db from '@lythaus/db';
 import * as observability from '@lythaus/observability';
 import {uuidv7,hmacLookup} from '@lythaus/security';
+import {createTransactionalEmailDispatchMessage} from '../../../packages/security/src/transactional-email-dispatch.ts';
+import {verifyIsolatedMail} from '../../../scripts/member-release/release.mjs';
 import {textSafetyFixture} from '../../../scripts/tests/member-text-safety.mjs';
 import {checkPublicText} from '../../../packages/authenticity/src/text-publication.ts';
 import {createOpenAIModerationProvider} from '../../../packages/authenticity/src/openai-moderation.ts';
@@ -148,6 +150,33 @@ const auth=(email,mode='login')=>call('/api/auth/email',{email,mode,password});
 const getCode=message=>message.text.match(/Invitation code: ([a-zA-Z0-9_-]{32,128})/)[1];
 const count=async table=>Number((await sql('SELECT COUNT(*) AS value FROM '+table)).rows[0].value);
 
+test('preflight accounts for historical, never attempted mail and rejects any unexplained delivery',async()=>{
+  const client=await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const effects={queued:1,ambiguous:0};
+    const id=uuidv7();
+    await verifyIsolatedMail(client,{queued:0,ambiguous:0});
+    await client.query(`INSERT INTO system.transactional_email_outbox
+      (id,purpose,template_version,correlation_id,created_at)
+      VALUES($1,'password_reset','v1',$2,'2026-12-19T10:00:00Z')`,[id,uuidv7()]);
+    await verifyIsolatedMail(client,effects);
+    for(const invalid of [{queued:0,ambiguous:0},{queued:1,ambiguous:1},{queued:-1,ambiguous:0}])
+      await assert.rejects(verifyIsolatedMail(client,invalid),/pending_mail/);
+    for(const change of [`attempt_count=1`,`last_attempt_at=now()`,`provider_message_id='uncertain'`,
+        `provider_error_category='unknown'`,`created_at='2026-12-30T00:07:07Z'`,
+        `template_version='member-account-v1'`,`template_version='member-waitlist-v1'`,`template_version='member-unknown'`]) {
+      await client.query('SAVEPOINT changed');
+      await client.query('UPDATE system.transactional_email_outbox SET '+change+' WHERE id=$1',[id]);
+      await assert.rejects(verifyIsolatedMail(client,effects),/pending_mail/);
+      await client.query('ROLLBACK TO SAVEPOINT changed');
+    }
+  } finally {
+    await client.query('ROLLBACK');
+    client.release();
+  }
+});
+
 test('waitlist, owner selection, delivery, email + code + password, real member access and safe reissue',async()=>{
   await setup();
   const users=await count('identity.users');
@@ -182,6 +211,26 @@ test('waitlist, owner selection, delivery, email + code + password, real member 
   await expect(auth(email),401);
   await expect(call('/api/auth/password/reset/request',{email,turnstileToken:'password_reset_request'},{headers:{'Idempotency-Key':uuidv7()}}),[200,202]);
   assert.equal(notifications.length,1);
+  // Even a valid, signed dispatch for an old invitation with a working
+  // envelope must neither send, cancel nor place it on an endless retry.
+  const held=[];
+  for(const [version,acceptance] of [['waitlist-v1',false],['v1',false],['member-account-v1',false],
+      ['member-waitlist-v1',true],['member-unknown',false]]) {
+    const cloneId=uuidv7();
+    const inserted=await sql(`INSERT INTO system.transactional_email_outbox
+      (id,user_id,contact_email_user_id,purpose,challenge_id,template_version,correlation_id,
+       delivery_envelope_ciphertext,delivery_envelope_encryption_key_version,created_at,
+       acceptance_context_ciphertext,acceptance_context_encryption_key_version)
+      SELECT $2,user_id,contact_email_user_id,purpose,challenge_id,$3,correlation_id,
+       delivery_envelope_ciphertext,delivery_envelope_encryption_key_version,'2026-12-19T10:00:00Z',
+       CASE WHEN $4 THEN 'fixture' END,CASE WHEN $4 THEN 'v1' END
+      FROM system.transactional_email_outbox WHERE id=$1`,[notifications[0].outboxId,cloneId,version,acceptance]);
+    assert.equal(inserted.rowCount,1);
+    held.push(cloneId);
+    const dispatch=await createTransactionalEmailDispatchMessage(cloneId,jobs.TRANSACTIONAL_EMAIL_ENCRYPTION_KEY_V1);
+    assert.deepEqual(await dispatchTransactionalEmailQueueMessage(jobs,dispatch),{retryAfterSeconds:null});
+  }
+  assert.equal(deliveries.length,0);
   await dispatchTransactionalEmailQueueMessage(jobs,notifications[0]);
   await dispatchTransactionalEmailQueueMessage(jobs,notifications[0]);
   assert.equal(deliveries.length,1);
@@ -221,6 +270,10 @@ test('waitlist, owner selection, delivery, email + code + password, real member 
   await expect(send(otherId),[400,409]);
   assert.ok(![email,other,token,next,old,password].some(value=>JSON.stringify(logs).includes(value)));
   assert.equal(deliveries.length,3);
+  const preserved=await sql(`SELECT id FROM system.transactional_email_outbox
+    WHERE id=ANY($1::uuid[]) AND state='queued' AND attempt_count=0 AND last_attempt_at IS NULL
+      AND provider_message_id IS NULL AND delivery_envelope_ciphertext IS NOT NULL`,[held]);
+  assert.equal(preserved.rowCount,held.length);
 });
 
 async function renderedSignup(entry) {

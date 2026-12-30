@@ -7,6 +7,7 @@ import {isDeepStrictEqual as same} from 'node:util';
 import {Refusal,requireCheck as check,hash} from '../owner-check/provider.mjs';
 import {verifyAdminPrimary} from '../ci/new-core-admin-release.mjs';
 import {measureWrittenPrimary} from '../recovery/native-integrity.mjs';
+import {LEGACY_MAIL_SQL,MEMBER_MAIL_SQL} from '../../packages/db/src/member-mail.ts';
 import {pins,cloudflare,upload} from '../ci/new-core-candidates.mjs';
 import {deploymentWriter} from '../ci/new-core-owner-dispatch.mjs';
 import {deployment} from '../ci/new-core-owner-placement.mjs';
@@ -28,15 +29,25 @@ const fail=(stage,error)=>{
     && /^[a-zA-Z0-9_-]{1,110}$/.test(value)?value:'unconfirmed';
   record({blocked:stage,reason});
 };
+// The protected preflight of run 52639810676 found pre-existing queued mail.
+// Account for every such row in the very same read-only snapshot. Unknown
+// delivery, a new row or anything claimable by member Jobs stops the release.
+// This timestamp bounds historical evidence only. It never limits access or
+// determines whether an invitation may be sent by the running application.
+export async function verifyIsolatedMail(db,effects) {
+  check(Number.isSafeInteger(effects?.queued) && effects.queued>=0 && effects.ambiguous===0,'pending_mail');
+  const held=await db.query(`SELECT count(*)::int AS isolated FROM system.transactional_email_outbox
+    WHERE state='queued' AND ${LEGACY_MAIL_SQL} AND NOT ${MEMBER_MAIL_SQL}
+      AND created_at <= $1::timestamptz AND attempt_count=0 AND last_attempt_at IS NULL
+      AND provider_message_id IS NULL AND accepted_at IS NULL AND delivered_at IS NULL
+      AND provider_error_category IS DISTINCT FROM 'unknown'`,['2026-12-30T00:07:06.000Z']);
+  check(held.rowCount===1 && held.rows[0].isolated===effects.queued,'pending_mail');
+}
+
 export async function primary(env) {
-  const result=await verifyAdminPrimary(env,fetch,undefined,async raw=>{
-    const snapshot=await measureWrittenPrimary(raw);
-    // Never release previously unsent mail or acceptance fixtures.
-    check(snapshot.facts.effects.queued===0 && snapshot.facts.effects.ambiguous===0,'pending_mail');
-    return snapshot;
-  });
+  const result=await verifyAdminPrimary(env,fetch,undefined,raw=>measureWrittenPrimary(raw,verifyIsolatedMail));
   check(result.branch==='xwkb9quljkzd' && !result.restoreClaimed,'primary');
-  record({verified:'written_primary_and_empty_mail_queue',restoreClaimed:false});
+  record({verified:'written_primary_and_isolated_legacy_mail',claimableMessages:0,restoreClaimed:false});
 }
 
 export async function preflight(api,env) {

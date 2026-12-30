@@ -200,7 +200,7 @@ jobs:
         run: |
           node node_modules/playwright/cli.js install --with-deps chromium
           bash scripts/member-release/test.sh
-      - name: Confirm backup, written primary, administrator and empty unsent mail queue without writes
+      - name: Confirm backup, primary, administrator and zero claimable mail without writes
         env:
           GH_TOKEN: ${{ github.token }}
           PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}

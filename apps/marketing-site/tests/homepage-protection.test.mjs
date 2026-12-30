@@ -43,7 +43,7 @@ const allocatedJobsDiagnosticFiles = new Map([
   // Member text checks require the paired private safety RPC and publication audit.
   ['apps/lythaus-jobs/src/index.ts', '0337e856de948e7359fceae1cced24d2565f80b1'],
   // Authenticated invitations, checked publication and revision-bound appeals.
-  ['apps/lythaus-public-api/src/index.ts', 'ee60559f7bb780cfec9307085a13ea2461f070e4'],
+  ['apps/lythaus-public-api/src/index.ts', 'b11b3e8293138e572dff38cd328737273837b075'],
   ['apps/lythaus-jobs/src/reputation-session-diagnostic.ts', '058811914e95c404369a31d696c834b4d43d77f8'],
   ['apps/lythaus-public-api/src/jobs-reputation-session-bridge.ts', 'be480beb3c083c9ce4c7edc9310781c42987db31'],
   ['packages/contracts/src/jobs-reputation-session.ts', 'eb501f6cfa74188b6b3a280507b2f17575893e27'],
@@ -1421,7 +1421,7 @@ test('allocated Jobs pins reject altered historical and unrelated source paths',
         .replace('FROM privacy.retention_rules WHERE user_id = $1 AND content_type = $2`',
           'FROM privacy.retention_rules WHERE user_id = $1 AND content_type = $2 FOR UPDATE`');
       const revertedLockBlob = execFileSync('git', ['hash-object', '--stdin'], { cwd: root, encoding: 'utf8', input: original }).trim();
-      assert.equal(revertedLockBlob, '96cda9c64a32e800feeffb67e03a3900482891e8');
+      assert.equal(revertedLockBlob, '5d58131757ce66f6903a5136513586aaabd98f83');
       for (const previousPublicApiBlob of [
         'fdd3b08c006bd82a1d98a375f4ce609ebae47569',
         '7c6dc8b8b5be42e6aa5c5c35cba3cd5195cdd7f4',
