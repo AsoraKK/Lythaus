@@ -70,11 +70,22 @@ test('Coverage, session safeguards and earlier full-stack changes stay outside t
       entries[name][2] = git('rev-parse', `${candidateTree}:${name}`);
       assert.throws(() => assertReviewedEntries(entries), /reviewed app input/, name);
     }
-    // The publishing client must ship with the moderation and detection checks.
+    // Private decisions, posting and authentication require the matching API.
+    for (const [name, expected] of Object.entries({
+      lib: '722cc6fcc6dd5059df332cc31ab4064f908bea8d',
+      test: '3758640ceab6e81755e85811cbdca730d819b6fc',
+    })) assert.equal(git('rev-parse', `${candidateTree}:${name}`), expected, name);
+    // Keep the previous publishing build ineligible for app-only deployment.
+    const publishing = '9e95c17a3e06d99e3b93a15b2dc420f8981da464';
     for (const [name, expected] of Object.entries({
       lib: '945046adefb28c143777b2c33d6b57c70e1b77c1',
       test: '502a02b023d178612118ed1ff0eee47477d647e7',
-    })) assert.equal(git('rev-parse', `${candidateTree}:${name}`), expected, name);
+    })) {
+      assert.equal(git('rev-parse', `${publishing}:${name}`), expected, name);
+      const entries = structuredClone(REVIEWED_APP_INPUTS);
+      entries[name][2] = expected;
+      assert.throws(() => assertReviewedEntries(entries), /reviewed app input/);
+    }
     // Registration and the API gate must ship together. Neither these trees
     // nor the previous reader is eligible for the historical app-only lane.
     const invitations = '17dd82e997d81c110d263c728352aff519562614';
