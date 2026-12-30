@@ -171,6 +171,11 @@ export async function release(api,env) {
   const {policy,versions,pages,queues,key}=await preflight(api,env);
   check(key===env.PUBLIC_TURNSTILE_SITE_KEY && readFileSync(roots[2]+'/index.html','utf8')
     .includes('data-turnstile-site-key="'+key+'"'),'built_widget');
+  const {bootstrap}=JSON.parse(readFileSync(roots[0]+'/web-release-assets.json','utf8'));
+  check(/^[0-9a-f]{64}$/.test(bootstrap?.sha256)
+    && bootstrap.file==='flutter_bootstrap.'+bootstrap.sha256.slice(0,16)+'.js'
+    && hash(readFileSync(roots[0]+'/'+bootstrap.file))===bootstrap.sha256
+    && readFileSync(roots[0]+'/index.html','utf8').includes('src="'+bootstrap.file+'"'),'built_bootstrap');
   const post=deploymentWriter(env);
   const previousPages=pages.map(p=>p.item),previous=parents.map(p=>p.id);
   const attempted={access:false,cron:false,queues:[],workers:[],pages:[]};
@@ -228,7 +233,11 @@ export async function release(api,env) {
     await setCron(api,env,true);
     attempted.access=true;checkpoint(log);
     await setAccess(api,env,policy,true);
-    await smoke(env.GITHUB_SHA);
+    await smoke(env.GITHUB_SHA,fetch,{team:policy.team,bootstrap:bootstrap.file,report:reading=>{
+      log.liveRoutes=reading;
+      checkpoint(log);
+      record({liveRoutes:reading});
+    }});
     await probe.confirm(env.GITHUB_SHA);
     log.textChecks='synthetic_clear_and_flag';
     checkpoint(log);

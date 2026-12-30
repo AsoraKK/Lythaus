@@ -161,29 +161,82 @@ export async function anonymousBoundaries(pages,team,open) {
     await anonymousDenied(url,team,false);
 }
 
-export async function smoke(sha,request=fetch) {
-  const site='https://lythaus.co',base='https://app.lythaus.co';
-  const probe=(path,options={})=>request(base+path,{redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(12000),...options});
-  // No valid addresses, codes, registration, real accounts or mail in live probes.
-  for(let attempt=0;attempt<12;attempt++){
-    const health=await probe('/api/health');
-    if(health.status===200 && health.headers.get('x-lythaus-source-sha')===sha) {
-      const [index,login,invite,feed,user,registration,preflight]=await Promise.all([
-        probe('/'),probe('/login'),probe('/invite'),probe('/api/feed/discover'),probe('/api/auth/userinfo'),
-        probe('/api/auth/email',{method:'POST',headers:{origin:base,'content-type':'application/json'},body:'{"mode":"register"}'}),
-        probe('/api/waitlist',{method:'OPTIONS',headers:{origin:site,'access-control-request-method':'POST',
-          'access-control-request-headers':'content-type'}}),
-      ]);
-      const html=await index.text();
-      check(index.ok && /flutter_bootstrap\.[a-f0-9]+\.js/.test(html)
-        && login.ok && (await login.text())===html && invite.ok && (await invite.text())===html,'live_application');
-      check(feed.status===401 && user.status===401 && registration.status===403
-        && (await registration.json()).error==='invitation_required','live_membership');
-      check(preflight.status===204 && preflight.headers.get('access-control-allow-origin')===site,'live_preflight');
+// The Access control plane can confirm the new scope while different edge
+// locations still serve the previous rule. Only recognise the established
+// team's sign-in redirect. Never follow a redirect or send Access credentials.
+function accessRedirect(response,team) {
+  if(response.status!==302 || response.headers.has('x-lythaus-source-sha')) return false;
+  try {
+    const url=new URL(response.headers.get('location'));
+    return url.origin==='https://'+team && !url.username && !url.password
+      && url.pathname==='/cdn-cgi/access/login/'+host;
+  } catch {return false;}
+}
+
+export async function smoke(sha,request,{team,bootstrap,report=()=>{},wait=delay}) {
+  check(/^[a-f0-9]{40}$/.test(sha) && /^[a-z0-9-]+\.cloudflareaccess\.com$/.test(team)
+    && /^flutter_bootstrap\.[0-9a-f]{16}\.js$/.test(bootstrap),'live_inputs');
+  const site='https://lythaus.co',base='https://'+host;
+  const routes={root:'/',login:'/login',invite:'/invite',health:'/api/health',
+    feed:'/api/feed/discover',user:'/api/auth/userinfo',waitlist:'/api/waitlist'};
+  const deadline=Date.now()+120000;
+  const probe=async(name,path,options={})=>{
+    try {
+      return await request(base+path,{redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(12000),...options});
+    } catch {throw new Refusal('live_'+name+'_network');}
+  };
+  const stamp=response=>response.headers.get('x-lythaus-source-sha');
+  const options={method:'OPTIONS',headers:{origin:site,'access-control-request-method':'POST',
+    'access-control-request-headers':'content-type'}};
+  // Two consecutive matching rounds. A green health check alone cannot
+  // establish that the homepage, invitations or browser preflight work.
+  let consecutive=0;
+  for(let round=1;round<=24 && Date.now()<deadline;round++){
+    const pages=await Promise.all(Object.entries(routes).map(async([name,path])=>
+      [name,await probe(name,path,name==='waitlist'?options:{})]));
+    const pending=[];
+    let html;
+    try {
+      for(const [name,response] of pages) {
+        const status=response.status;
+        if(accessRedirect(response,team) || (name==='waitlist' && status===403 && stamp(response)===null
+          && /^text\/html(?:;|$)/i.test(response.headers.get('content-type')??''))) {
+          pending.push(name);
+          continue;
+        }
+        // Never suppress a public feed, a mismatched version or a broken
+        // cross-origin policy even if a different route is still protected.
+        const expected={feed:401,user:401,waitlist:204}[name]??200;
+        check(status===expected,'live_'+name+'_status_'+status);
+        if(routes[name].startsWith('/api/')) {
+          check(stamp(response)===sha,'live_'+name+'_version');
+          if(name==='waitlist') check(response.headers.get('access-control-allow-origin')===site,'live_waitlist_origin');
+        } else {
+          const body=await response.text();
+          check(body.includes('src="'+bootstrap+'"'),'live_'+name+'_bootstrap');
+          if(html!==undefined) check(body===html,'live_'+name+'_content');
+          html=body;
+        }
+      }
+    } finally {
+      // Report route names and status codes only. Access locations may
+      // contain signed parameters. Response bodies must remain private.
+      report({round,statuses:Object.fromEntries(pages.map(([k,v])=>[k,v.status])),pending});
+      await Promise.allSettled(pages.map(([,r])=>r.bodyUsed?null:r.body?.cancel()));
+    }
+    consecutive=pending.length?0:consecutive+1;
+    if(consecutive===2) {
+      // This intentionally invalid request is sent once, after convergence.
+      // No valid address, invite code, member content or delivery is involved.
+      const registration=await probe('registration','/api/auth/email',{method:'POST',
+        headers:{origin:base,'content-type':'application/json'},body:'{"mode":"register"}'});
+      check(registration.status===403,'live_registration_status_'+registration.status);
+      check(stamp(registration)===sha,'live_registration_version');
+      const rejection=await registration.json().catch(()=>null);
+      check(rejection?.error==='invitation_required','live_registration_policy');
       return;
     }
-    await health.body?.cancel();
-    await delay(3000);
+    if(round<24 && Date.now()<deadline) await wait(5000);
   }
-  throw new Refusal('app_propagation');
+  throw new Refusal('live_access_propagation');
 }

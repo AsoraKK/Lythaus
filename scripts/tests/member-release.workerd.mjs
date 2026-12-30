@@ -195,9 +195,11 @@ test('real main Worker bundles, Hyperdrive, private RPC, queue and single-use co
     assert.ok([expected].flat().includes(response.status),JSON.stringify({path,expected,status:response.status,error:data.error}));
     return data;
   };
+  const bootstrap='flutter_bootstrap.aedff0aedff0abcd.js';
   await smoke(sha,(url,options)=>new URL(url).pathname.startsWith('/api/')
     ? runtime.dispatchFetch(url,{...options,headers:{'cf-connecting-ip':'192.0.2.10',...options.headers}})
-    : new Response('<script src="flutter_bootstrap.aedff0.js"></script>'));
+    : new Response('<script src="'+bootstrap+'"></script>'),
+    {team,bootstrap,wait:async()=>{}});
   await call('/api/beta/session',null,{},404);
   for (const path of ['/api/authenticity/cases','/api/authenticity/alpha/cases',
     '/api/admin/authenticity/cases','/api/admin/authenticity/alpha/cases','/api/admin/production-auth-acceptance']) {

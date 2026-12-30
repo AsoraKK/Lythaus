@@ -177,21 +177,110 @@ test('marketing, app and worker publication rejects stale parents or a changed c
   }
 });
 
-test('post-release checks reject guest feeds, open signup, stale login pages and broken waitlist CORS',async()=>{
+const team='owner.cloudflareaccess.com',bootstrap='flutter_bootstrap.0123456789abcdef.js';
+const markup='<script src="'+bootstrap+'"></script>';
+const access='https://'+team+'/cdn-cgi/access/login/app.lythaus.co?token=private';
+const protectedPage=()=>new Response(null,{status:302,headers:{location:access}});
+const headers={'x-lythaus-source-sha':sha};
+function liveFixture(override=()=>undefined) {
+  const reports=[],delays=[],posts=[];
   const responses={
-    '/api/health':()=>new Response(null,{headers:{'x-lythaus-source-sha':sha}}),
-    '/api/feed/discover':()=>new Response(null,{status:401}),'/api/auth/userinfo':()=>new Response(null,{status:401}),
-    '/api/auth/email':()=>Response.json({error:'invitation_required'},{status:403}),
-    '/api/waitlist':()=>new Response(null,{status:204,headers:{'access-control-allow-origin':'https://lythaus.co'}}),
+    '/api/health':()=>new Response(null,{headers}),
+    '/api/feed/discover':()=>new Response(null,{status:401,headers}),
+    '/api/auth/userinfo':()=>new Response(null,{status:401,headers}),
+    '/api/auth/email':()=>Response.json({error:'invitation_required'},{status:403,headers}),
+    '/api/waitlist':()=>new Response(null,{status:204,headers:{...headers,'access-control-allow-origin':'https://lythaus.co'}}),
   };
-  const request=(override='')=>async(url,init)=>{
+  const request=async(url,init)=>{
     const target=new URL(url);
     assert.equal(target.origin,'https://app.lythaus.co');
-    if(init.method==='POST') assert.deepEqual(JSON.parse(init.body),{mode:'register'});
-    if(target.pathname===override) return new Response('wrong');
-    return responses[target.pathname]?.()??new Response('<script src="flutter_bootstrap.123456.js"></script>');
+    assert.equal(init.redirect,'manual');
+    assert.equal(init.cache,'no-store');
+    assert.equal(new Headers(init.headers).has('authorization'),false);
+    assert.equal(new Headers(init.headers).has('cookie'),false);
+    if(init.method==='POST') {
+      assert.equal(target.pathname,'/api/auth/email');
+      assert.deepEqual(JSON.parse(init.body),{mode:'register'});
+      posts.push(reports.length);
+    } else if(target.pathname==='/api/waitlist') {
+      assert.equal(init.method,'OPTIONS');
+      assert.equal(init.headers.origin,'https://lythaus.co');
+    } else assert.equal(init.method??'GET','GET');
+    return override(target.pathname,reports.length+1)??responses[target.pathname]?.()??new Response(markup);
   };
-  await smoke(sha,request());
-  for(const path of ['/','/invite','/login','/api/feed/discover','/api/auth/userinfo','/api/auth/email','/api/waitlist'])
-    await assert.rejects(smoke(sha,request(path)),/live_/);
+  const run=()=>smoke(sha,request,{team,bootstrap,report:r=>reports.push(r),wait:async ms=>delays.push(ms)});
+  return {run,reports,delays,posts};
+}
+
+test('two complete rounds must agree even when health is green before Access propagation',async()=>{
+  // Run 52656742139 saw a protected root and browser preflight alongside 200 responses on login and invite.
+  const {run,reports,delays,posts}=liveFixture((path,round)=>{
+    if(round===1 && path==='/') return protectedPage();
+    if(round===1 && path==='/api/waitlist')
+      return new Response('private',{status:403,headers:{'content-type':'text/html; charset=UTF-8'}});
+    if(round===3 && path==='/invite') return protectedPage();
+  });
+  await run();
+  assert.deepEqual(reports[0],{round:1,statuses:{root:302,login:200,invite:200,health:200,feed:401,user:401,waitlist:403},
+    pending:['root','waitlist']});
+  assert.deepEqual(reports.map(r=>r.pending),[['root','waitlist'],[],['invite'],[],[]]);
+  assert.doesNotMatch(JSON.stringify(reports),/private|token|cloudflareaccess/);
+  assert.deepEqual(delays,[5000,5000,5000,5000]);
+  assert.deepEqual(posts,[5]);
+});
+
+test('a permanently protected route fails closed with bounded waits and no registration request',async()=>{
+  const {run,reports,delays,posts}=liveFixture(path=>path==='/login'?protectedPage():undefined);
+  await assert.rejects(run(),/live_access_propagation/);
+  assert.equal(reports.length,24);
+  assert.equal(delays.length,23);
+  assert.deepEqual(posts,[]);
+});
+
+test('fail immediately on guest access, a stale worker or a wrong CORS policy despite another pending page',async()=>{
+  for(const [route,response,reason] of [
+    ['/api/feed/discover',new Response('wrong'),/live_feed_status_200/],
+    ['/api/auth/userinfo',new Response('wrong'),/live_user_status_200/],
+    ['/api/health',new Response(null),/live_health_version/],
+    ['/api/feed/discover',new Response(null,{status:401,headers:{'x-lythaus-source-sha':'a'.repeat(40)}}),/live_feed_version/],
+    ['/api/waitlist',new Response(null,{status:204,headers:{...headers,'access-control-allow-origin':'*'}}),/live_waitlist_origin/],
+    ['/api/waitlist',new Response(null,{status:403,headers:{...headers,'content-type':'text/html'}}),/live_waitlist_status_403/],
+    ['/api/waitlist',Response.json({error:'cors'},{status:403}),/live_waitlist_status_403/],
+  ]) {
+    const {run,delays,posts}=liveFixture(path=>path==='/'?protectedPage():path===route?response:undefined);
+    await assert.rejects(run(),reason);
+    assert.deepEqual(delays,[]);
+    assert.deepEqual(posts,[]);
+  }
+});
+
+test('reject unexpected redirects and mismatched app pages without recording private URLs',async()=>{
+  const redirect=location=>new Response(null,{status:302,headers:{location}});
+  for(const [route,response,reason] of [
+    ['/',redirect(access.replace(team,'other.cloudflareaccess.com')),/live_root_status_302/],
+    ['/invite',redirect(access.replace('app.lythaus','admin.lythaus')),/live_invite_status_302/],
+    ['/login',redirect(access.replace('https:','http:')),/live_login_status_302/],
+    ['/',new Response(markup.replace(bootstrap,'flutter_bootstrap.ffffffffffffffff.js')),/live_root_bootstrap/],
+    ['/login',new Response('wrong'),/live_login_bootstrap/],
+    ['/invite',new Response(markup+'different'),/live_invite_content/],
+  ]) {
+    const {run,reports,delays,posts}=liveFixture(path=>path===route?response:undefined);
+    await assert.rejects(run(),reason);
+    assert.doesNotMatch(JSON.stringify(reports),/private|token|cloudflareaccess/);
+    assert.deepEqual(delays,[]);
+    assert.deepEqual(posts,[]);
+  }
+});
+
+test('registration must be closed on the matching version and is never retried',async()=>{
+  for(const [response,reason] of [
+    [new Response(null,{headers}),/live_registration_status_200/],
+    [protectedPage(),/live_registration_status_302/],
+    [new Response(null,{status:403}),/live_registration_version/],
+    [Response.json({error:'other'},{status:403,headers}),/live_registration_policy/],
+  ]) {
+    const {run,posts}=liveFixture(path=>path==='/api/auth/email'?response:undefined);
+    await assert.rejects(run(),reason);
+    assert.deepEqual(posts,[2]);
+  }
 });

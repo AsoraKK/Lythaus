@@ -16,16 +16,17 @@ const original=correctedTarget();
 const logical=Object.keys(workers);
 const adminSource='4d5302aa62bb380937d15d782a2c4b2ca54f815b';
 const appSource='92e5bad24c75a1db678ed9cf809fcc196d334081';
-// Immutable parent readbacks from production runs 52507905038 and 51974029362.
-// Earlier jobs and the isolated acceptance coordinator retain their exact pins.
+// Run 52656742139 restored these exact prior versions at 100% traffic. A
+// rollback has new deployment IDs even though code and bindings are unchanged.
+// The isolated acceptance coordinator was never moved.
 export const parents=[
-  {workerId:pins[0].id,id:'fb16e242-ac7a-4355-bb61-18a1aba8648a',deployment:'572f00e0-305e-46ac-97e2-0194ecb2181b',
+  {workerId:pins[0].id,id:'fb16e242-ac7a-4355-bb61-18a1aba8648a',deployment:'d71c0b13-3e2c-4e3c-84f6-e4971877d06b',
     sha:appSource,run:52507905038,settings:'0d3769801757c8c702d92546a09186e80d2dc2fbf01d5b39c6b394b198ec7dad',
     module:'f14bfff887979b953f2ce72a6bdfb564c2605bb1ef972c9ce0dc544d7d1aff6a'},
-  {...original.candidates[1],id:'00e3f959-df3e-4aea-9f78-66593ab9dc19',deployment:'84c9f7b7-d582-47bf-a5b5-1f1cd07cc35f',
+  {...original.candidates[1],id:'00e3f959-df3e-4aea-9f78-66593ab9dc19',deployment:'43f8e912-d2b8-4fa6-b440-16b286886a4a',
     sha:adminSource,run:51974029362,module:'b3cfbd9e499a5dc7add8656778aedc0e83c59136470ffd18b79a5d19f93ceba6'},
   ...[2,3].map(i=>({...original.candidates[i],sha:original.executableSha,run:original.restrictedStageRunId,
-    deployment:original.placement.deployments[i]})),
+    deployment:i===2?'5e1076d0-6e67-45dd-baf6-c896c9d5eb27':original.placement.deployments[i]})),
 ];
 export const projects=['lythaus-web','lythaus-control-panel','lythaus-marketing'];
 export const originalPages=[
