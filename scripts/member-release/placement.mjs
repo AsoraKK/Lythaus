@@ -28,6 +28,21 @@ export const parents=[
   ...[2,3].map(i=>({...original.candidates[i],sha:original.executableSha,run:original.restrictedStageRunId,
     deployment:i===2?'5e1076d0-6e67-45dd-baf6-c896c9d5eb27':original.placement.deployments[i]})),
 ];
+// The same rollback re-paused these five queues. Each PATCH advances
+// modified_on. Pin the exact readback alongside the restored deployments.
+// Older isolation workflows keep their separate original evidence.
+export const queueParents=[
+  {name:'lythaus-audit-dev',id:'15a71bfe28b949a18ceddfde1f6dbd8b',
+    consumer:'e09c09ff06634674b84c46c938ac2a1d',modified:'2026-12-30T02:38:04.966093Z'},
+  {name:'lythaus-email-lifecycle-dev',id:'12338c2610214858a141dc308206d9c2',
+    consumer:'a91876ba76e44623888822c6811c09a7',modified:'2026-12-30T02:38:03.873251Z'},
+  {name:'lythaus-feed-dev',id:'307e24e4d70a4d37aa62dd179bf773d5',
+    consumer:'afadc489c20a44e8b0cb65f1258d6586',modified:'2026-12-30T02:38:02.854198Z'},
+  {name:'lythaus-moderation-dev',id:'da66902426c84101b849f47bb0b66ccc',
+    consumer:'184c13e515694d12bf9c95ee45615ca8',modified:'2026-12-30T02:38:01.952005Z'},
+  {name:'lythaus-privacy-dev',id:'246998a495184c5abc7e6272da1272dd',
+    consumer:'dfdd9f28c21947d884dae06b87859215',modified:'2026-12-30T02:38:01.065335Z'},
+];
 export const projects=['lythaus-web','lythaus-control-panel','lythaus-marketing'];
 export const originalPages=[
   {id:'563abb1c-1d5f-4b81-8a10-e04336d72fd3',sha:appSource},

@@ -4,10 +4,10 @@ import {checkOrigin,pools} from '../probes/new-core-private/control.mjs';
 import {pins} from '../ci/new-core-candidates.mjs';
 import {readClosedBytes} from '../ci/new-core-forward-stage.mjs';
 import {ownerRoutes,anonymousDenied} from '../ci/new-core-owner-edge.mjs';
-import {verifyCanonicalAccess,verifyInactiveWorkflows,verifyPausedQueues} from '../ci/new-core-owner-review.mjs';
+import {verifyCanonicalAccess,verifyInactiveWorkflows} from '../ci/new-core-owner-review.mjs';
 import {accessEvidence} from '../ci/lythaus-new-core-isolation-review.mjs';
 import {hash,Refusal,requireCheck as check} from '../owner-check/provider.mjs';
-import {account,uuid} from './placement.mjs';
+import {account,queueParents,uuid} from './placement.mjs';
 import {ownerEmailDigest} from './identity.mjs';
 
 const zone='/zones/7bc572c8b7cd3c00be9c655176c29382';
@@ -111,18 +111,25 @@ export async function setAccess(api,env,policy,open) {
 
 export async function inspectBackground(api) {
   const [list,cron]=await Promise.all([api('queues',account+'/queues?per_page=100'),api('cron',schedule)]);
-  verifyPausedQueues(list);
+  const active=list.filter(q=>q.queue_name.startsWith('lythaus-') && q.consumers.length>0);
+  check(same(active.map(q=>q.queue_name).sort(),queueNames)
+    && same(queueParents.map(q=>q.name),queueNames),'queue_inventory');
   check(same(cron.schedules,[]),'cron_inactive');
   await verifyInactiveWorkflows(api);
-  return Promise.all(queueNames.map(async name=>{
-    const row=list.find(q=>q.queue_name===name);
-    check(/^[0-9a-f]{32}$/.test(row?.queue_id) && row.consumers?.length===1,'queue_identity');
-    const path=queuePath(row.queue_id);
+  return Promise.all(queueParents.map(async ({id,name,consumer,modified})=>{
+    const row=active.find(q=>q.queue_name===name);
+    check(row.queue_id===id && row.consumers.length===1
+      && row.consumers[0].consumer_id===consumer,'queue_identity_'+name);
+    check(row.settings?.delivery_paused===true && row.settings.delivery_delay===0
+      && row.settings.message_retention_period===345600,'queue_settings_'+name);
+    check(row.modified_on===modified,'queue_revision_'+name);
+    const path=queuePath(id);
     const [consumers,metrics]=await Promise.all([api('consumer',path+'/consumers'),api('backlog',path+'/metrics')]);
-    check(consumers.length===1 && jobsConsumer(consumers[0]) && /^[a-f0-9]{32}$/.test(consumers[0].consumer_id)
+    check(consumers.length===1 && jobsConsumer(consumers[0]) && consumers[0].consumer_id===consumer
+      && consumers[0].queue_id===id && consumers[0].queue_name===name
       && consumers[0].dead_letter_queue===name.replace(/-dev$/,'-dlq-dev'),'consumer_'+name);
     check(metrics.backlog_count===0 && metrics.backlog_bytes===0,'outstanding_'+name);
-    return {id:row.queue_id,name,consumer:consumers[0].consumer_id};
+    return {id,name,consumer};
   }));
 }
 export async function setQueue(api,env,q,paused) {
@@ -131,7 +138,7 @@ export async function setQueue(api,env,q,paused) {
   check(queueNames.includes(q.name) && current.queue_id===q.id && current.queue_name===q.name
     && current.consumers.length===1 && current.consumers[0].consumer_id===q.consumer,'queue_changed');
   check(typeof current.settings?.delivery_paused==='boolean','queue_pause_unknown');
-  if(current.settings.delivery_paused===paused) return;
+  if(current.settings.delivery_paused===paused) return current.modified_on;
   if(!paused) {
     const metrics=await api('empty',path+'/metrics');
     check(metrics.backlog_count===0 && metrics.backlog_bytes===0,'queue_not_empty');
@@ -139,8 +146,10 @@ export async function setQueue(api,env,q,paused) {
   await write(env,path,'PATCH',{settings:{delivery_paused:paused}},'queue_delivery');
   const result=await api('queue_verify',path);
   check(result.queue_name===q.name && result.queue_id===q.id && result.settings?.delivery_paused===paused
+    && result.consumers?.length===1 && result.consumers[0].consumer_id===q.consumer
     && result.settings.delivery_delay===current.settings.delivery_delay
     && result.settings.message_retention_period===current.settings.message_retention_period,'queue_state');
+  return result.modified_on;
 }
 export async function setCron(api,env,enable) {
   const current=await api('scheduled',schedule);
