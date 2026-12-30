@@ -11056,13 +11056,13 @@
                   "duplicate": {
                     "value": {
                       "error": "waitlist_duplicate",
-                      "correlationId": "01900000-0000-7000-8000-000000000001"
+                      "correlationId": "synthetic-waitlist-duplicate"
                     }
                   },
                   "account": {
                     "value": {
                       "error": "user_email_exists",
-                      "correlationId": "01900000-0000-7000-8000-000000000002"
+                      "correlationId": "synthetic-waitlist-account"
                     }
                   }
                 }

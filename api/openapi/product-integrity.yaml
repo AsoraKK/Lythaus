@@ -1580,9 +1580,9 @@ paths:
               schema: { $ref: '#/components/schemas/ApiError' }
               examples:
                 duplicate:
-                  value: { error: waitlist_duplicate, correlationId: 01900000-0000-7000-8000-000000000001 }
+                  value: { error: waitlist_duplicate, correlationId: synthetic-waitlist-duplicate }
                 account:
-                  value: { error: user_email_exists, correlationId: 01900000-0000-7000-8000-000000000002 }
+                  value: { error: user_email_exists, correlationId: synthetic-waitlist-account }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /admin/waitlist/{waitlistId}:
     servers:
