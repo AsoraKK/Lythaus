@@ -17,6 +17,9 @@ on:
       - 'packages/db/**'
       - 'packages/contracts/**'
       - 'lib/**'
+      - 'test/features/feed/presentation/member_post_appeal_test.dart'
+      - 'test/features/feed/presentation/create_post_screen_ui_paths_test.dart'
+      - 'test/features/auth/presentation/invite_redeem_layout_test.dart'
   push:
     branches: [main]
   workflow_dispatch:
@@ -51,6 +54,12 @@ jobs:
           node --experimental-strip-types --test scripts/tests/member-release.test.mjs packages/authenticity/tests/text-publication.test.mjs
           bash scripts/member-release/build.sh app
           bash scripts/member-release/build.sh sites
+      - name: Check small screens and private appeals with the publishing app settings
+        run: |
+          flutter test --no-pub --dart-define=INVITATIONS_ONLY=true --dart-define=TEXT_PUBLISHING=true \
+            test/features/auth/presentation/invite_redeem_layout_test.dart \
+            test/features/feed/presentation/create_post_screen_ui_paths_test.dart \
+            test/features/feed/presentation/member_post_appeal_test.dart
       - name: Verify owner selection, captured email and sign-in in Chromium
         run: |
           node node_modules/playwright/cli.js install --with-deps chromium

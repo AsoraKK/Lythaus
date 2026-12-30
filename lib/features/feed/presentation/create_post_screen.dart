@@ -30,6 +30,13 @@ import 'package:lythaus/features/moderation/presentation/screens/community_revie
 import 'package:lythaus/features/media/application/private_image_upload.dart';
 import 'package:lythaus/features/media/presentation/private_image_upload_card.dart';
 
+/// The publishing app opens a decision from the signed-in author's cases.
+/// Older builds use the local dialog when no case page is configured.
+final postAppealPageProvider = Provider<Widget Function(String)?>((ref) {
+  if (!memberAppealsEnabled) return null;
+  return (caseId) => CommunityReviewScreen(initialCaseId: caseId);
+});
+
 /// Screen for creating a new post
 class CreatePostScreen extends ConsumerStatefulWidget {
   const CreatePostScreen({super.key});
@@ -43,6 +50,7 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
 
   final _textController = TextEditingController();
   final _focusNode = FocusNode();
+  final _bodyScroll = ScrollController();
   Object? _memberDialogOwner;
   Object? _appealDialogOwner;
   Object? _appealDialogRouteOwner;
@@ -70,7 +78,7 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       ref.read(postCreationProvider.notifier).refreshDraftOnOpen();
-      _focusNode.requestFocus();
+      if (!ref.read(postCreationProvider).isBlocked) _focusNode.requestFocus();
     });
   }
 
@@ -78,6 +86,7 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
   void dispose() {
     _dismissAppealDialog();
     _textController.dispose();
+    _bodyScroll.dispose();
     _focusNode.dispose();
     super.dispose();
   }
@@ -127,6 +136,10 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
         !state.isSubmitting &&
         state.errorResult?.outcomeUncertain != true;
     final aiText = submissionsEnabled && state.aiLabel == 'assisted';
+    final blocked = state.blockedResult;
+    final caseId = blocked?.appealEligible == true
+        ? blocked?.appealCaseId
+        : null;
     final characterCount = aiText
         ? state.userPerceivedTextLength
         : state.text.length;
@@ -145,6 +158,15 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
           text: next.text,
           selection: TextSelection.collapsed(offset: next.text.length),
         );
+      }
+      // Bring the decision and any action into view, even when the editor
+      // was scrolled to the end of a long post with the keyboard open.
+      if ((next.isBlocked || next.isLimitExceeded || next.hasError) &&
+          next.result != previous?.result) {
+        _focusNode.unfocus();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _bodyScroll.hasClients) _bodyScroll.jumpTo(0);
+        });
       }
       final errorCode = next.errorResult?.code;
       if (errorCode != null &&
@@ -236,39 +258,37 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
             onTap: () => _focusNode.requestFocus(),
             child: Column(
               children: [
-                // Error banner
-                if (state.isBlocked)
-                  _ContentBlockedBanner(
-                    result: state.blockedResult!,
-                    onAppeal:
-                        state.blockedResult!.appealEligible &&
-                            (state.blockedResult!.appealCaseId?.isNotEmpty ??
-                                false)
-                        ? () => _submitBlockedAppeal(
-                            state.blockedResult!.appealCaseId!,
-                          )
-                        : null,
-                  ),
-                if (state.isLimitExceeded)
-                  _LimitExceededBanner(result: state.limitExceededResult!),
-                if (state.hasError &&
-                    state.errorResult?.code !=
-                        ErrorCodes.deviceIntegrityBlocked &&
-                    (submissionsEnabled ||
-                        state.errorResult?.outcomeUncertain != true))
-                  _ErrorBanner(result: state.errorResult!),
-                if (!submissionsEnabled &&
-                    state.errorResult?.outcomeUncertain == true)
-                  const Text(contentSubmissionPendingMessage),
-
-                // Main content
+                // Alerts scroll with the editor so they cannot push it offscreen.
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.all(16),
                     child: SingleChildScrollView(
+                      controller: _bodyScroll,
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          if (blocked != null)
+                            _ContentBlockedBanner(
+                              result: blocked,
+                              onAppeal: caseId != null && caseId.isNotEmpty
+                                  ? () => _submitBlockedAppeal(caseId)
+                                  : null,
+                            ),
+                          if (state.isLimitExceeded)
+                            _LimitExceededBanner(
+                              result: state.limitExceededResult!,
+                            ),
+                          if (state.hasError &&
+                              state.errorResult?.code !=
+                                  ErrorCodes.deviceIntegrityBlocked &&
+                              (submissionsEnabled ||
+                                  state.errorResult?.outcomeUncertain != true))
+                            _ErrorBanner(result: state.errorResult!),
+                          if (!submissionsEnabled &&
+                              state.errorResult?.outcomeUncertain == true)
+                            const Text(contentSubmissionPendingMessage),
                           // Auth required message
                           if (!canCreate) _AuthRequiredCard(theme: theme),
                           if (state.isRestoring) const Text('Restoring draft…'),
@@ -663,14 +683,6 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
       return;
     }
 
-    if (memberAppealsEnabled) {
-      await Navigator.of(context).push<void>(
-        MaterialPageRoute(
-          builder: (_) => CommunityReviewScreen(initialCaseId: caseId),
-        ),
-      );
-      return;
-    }
     final owner = _claimMemberDialog();
     if (owner == null) return;
     _appealDialogOwner = owner;
@@ -678,16 +690,33 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
     final reloadBlockKey = 'post-appeal:${identityHashCode(owner)}';
     registry.setReloadBlocked(reloadBlockKey, true);
     final sessionEpoch = registry.sessionEpoch;
-    var statementValue = '';
+    bool active() =>
+        mounted &&
+        identical(_appealDialogOwner, owner) &&
+        sessionEpoch == registry.sessionEpoch;
+    Future<T?> present<T>(NavigatorState navigator, Route<T> route) {
+      _appealDialogRouteOwner = owner;
+      _appealDialogNavigator = navigator;
+      _appealDialogRoute = route;
+      return navigator.push<T>(route);
+    }
+
     try {
+      final page = ref.read(postAppealPageProvider);
+      if (page != null) {
+        final navigator = Navigator.of(context);
+        final route = MaterialPageRoute<void>(
+          builder: (_) => active() ? page(caseId) : const SizedBox.shrink(),
+        );
+        await present(navigator, route);
+        return;
+      }
+      var statementValue = '';
       final navigator = Navigator.of(context, rootNavigator: true);
       final route = DialogRoute<String>(
         context: context,
         builder: (dialogContext) {
-          if (!identical(_appealDialogOwner, owner) ||
-              sessionEpoch != registry.sessionEpoch) {
-            return const SizedBox.shrink();
-          }
+          if (!active()) return const SizedBox.shrink();
           return AlertDialog(
             scrollable: true,
             title: Text(
@@ -731,10 +760,7 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
         themes: InheritedTheme.capture(from: context, to: navigator.context),
         traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
       );
-      _appealDialogRouteOwner = owner;
-      _appealDialogNavigator = navigator;
-      _appealDialogRoute = route;
-      final statement = await navigator.push<String>(route);
+      final statement = await present(navigator, route);
       if (identical(_appealDialogRouteOwner, owner)) {
         _appealDialogRouteOwner = null;
         _appealDialogNavigator = null;

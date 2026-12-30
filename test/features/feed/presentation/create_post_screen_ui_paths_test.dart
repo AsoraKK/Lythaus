@@ -91,6 +91,9 @@ void main() {
     final canCreate = user != null;
     return ProviderScope(
       overrides: [
+        // This fixture supplies the legacy dialog's submitter. The publishing
+        // app's case page has its own service and tests in member_post_appeal_test.
+        postAppealPageProvider.overrideWithValue(null),
         contentRecoveryStorageProvider.overrideWithValue(
           MemoryContentRecoveryStorage(),
         ),
@@ -936,9 +939,18 @@ void main() {
     expect(find.text('Edit history hash'), findsNothing);
     expect(find.text('Source attestation'), findsNothing);
     expect(find.text('Photos are not available yet'), findsOneWidget);
+    const publishing = bool.fromEnvironment('TEXT_PUBLISHING');
     expect(
       find.textContaining('Posting and edits are unavailable'),
-      findsOneWidget,
+      publishing ? findsNothing : findsOneWidget,
+    );
+    expect(
+      find.textContaining('Once published, your text is visible'),
+      publishing ? findsOneWidget : findsNothing,
+    );
+    expect(
+      find.text('My own words'),
+      publishing ? findsOneWidget : findsNothing,
     );
     await tester.ensureVisible(find.text('Posting policy'));
     await tester.tap(find.text('Posting policy'));
