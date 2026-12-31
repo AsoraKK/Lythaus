@@ -235,7 +235,7 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
         });
       }
 
-      await t.test('the member benefits and waitlist link work without scripts', async () => {
+      await t.test('the member benefits and waitlist link work without scripts', async (navigation) => {
         const { context, page, errors } = await open({
           viewport: { width: 320, height: 720 },
           javaScriptEnabled: false,
@@ -255,8 +255,13 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
           assert.equal(await join.getAttribute('href'), '#waitlist');
           await join.press('Enter');
           await page.waitForURL('**/#waitlist');
-          const email = await page.locator('#waitlist-email').boundingBox();
-          assert.ok(email && email.y >= 0 && email.y + email.height <= 720, 'The jump brings the email field into view');
+          // Native fragment navigation can publish the URL before the next layout.
+          // Poll from the test runner because page scripts are disabled here.
+          await navigation.waitFor(async () => {
+            const email = await page.locator('#waitlist-email').boundingBox();
+            assert.ok(email && email.y >= 0 && email.y + email.height <= page.viewportSize().height,
+              'The jump brings the email field into view');
+          }, { timeout: 3000, interval: 50 });
           const invite = page.locator('.home-waitlist-copy a');
           assert.equal(await invite.getAttribute('href'), 'https://app.lythaus.co/invite');
           assert.equal(await invite.evaluate(link => getComputedStyle(link).textDecorationLine), 'underline');
