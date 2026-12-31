@@ -211,7 +211,7 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
             assert.ok(wordmarkGeometry.centerDelta < 0.1, 'The hero wordmark stays centered');
             assert.deepEqual(wordmarkGeometry.clip, [-600, -500, 2300, 1150],
               'The SVG clip contains the full moving beam and its glow');
-            assert.equal(await page.locator('.pitch-section').count(), 4);
+            assert.equal(await page.locator('.pitch-section').count(), 2);
             assert.equal(await page.locator('.pitch-section-meta, .home-eyebrow').count(), 0);
             await page.waitForFunction(() => document.documentElement.dataset.opening === 'resolved');
             const elapsed = await page.evaluate(() => window.openingTimes.resolved - window.openingTimes.playing);
@@ -219,7 +219,8 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
             await finished(page);
             const outsideViewport = await page.evaluate(() => {
               const selectors = ['.brand', '.header-actions', '.header-cta', '.mobile-nav-toggle',
-                '.pitch-wordmark', '.pitch-intro-statement', '.pitch-intro-support .button', '#platform-title'];
+                '.pitch-wordmark', '.pitch-intro-statement', '.pitch-intro-support .button', '#reputation-title',
+                '#discovery-title', '#waitlist-title'];
               return selectors.flatMap(selector => {
                 const element = document.querySelector(selector);
                 if (!element || getComputedStyle(element).display === 'none') return [];
@@ -234,10 +235,11 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
         });
       }
 
-      await t.test('a text-led story and independent example controls work without scripts', async () => {
+      await t.test('the member benefits and waitlist link work without scripts', async () => {
         const { context, page, errors } = await open({
           viewport: { width: 320, height: 720 },
           javaScriptEnabled: false,
+          reducedMotion: 'reduce',
         });
         try {
           const requests = [];
@@ -245,18 +247,19 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
             if (request.method() !== 'GET' || request.url().includes('/api/')) requests.push(request.url());
           });
           assert.equal(await page.locator('.reading img').count(), 0);
-          assert.match(await page.locator('#platform-title').textContent(), /A sanctuary for human expression/);
-          const example = page.locator('.post-example');
-          assert.equal(await example.getByRole('radio').count(), 7);
-          assert.ok(await example.locator('input').evaluateAll(inputs => inputs.every(input => input.form === null)));
-          await example.getByText('Like', { exact: true }).click();
-          await example.getByText('Sad', { exact: true }).click();
-          const selected = () => example.locator('input:checked').evaluateAll(inputs => inputs.map(input => input.value));
-          assert.deepEqual(await selected(), ['Like', 'Sad']);
-          await example.getByRole('radio', { name: 'Sad', exact: true }).press('ArrowRight');
-          assert.deepEqual(await selected(), ['Like', 'Angry']);
-          await example.getByText('Dislike', { exact: true }).click();
-          assert.deepEqual(await selected(), ['Dislike', 'Angry']);
+          assert.equal(await page.locator('#reputation-title').textContent(), 'Membership that gives back.');
+          assert.equal(await page.locator('#discovery-title').textContent(), 'Your attention belongs to you.');
+          assert.equal(await page.locator('#waitlist-title').textContent(), 'A sanctuary for human expression.');
+          assert.equal(await page.locator('.post-example, input[type="radio"]').count(), 0);
+          const join = page.locator('.pitch-intro-support .button');
+          assert.equal(await join.getAttribute('href'), '#waitlist');
+          await join.press('Enter');
+          await page.waitForURL('**/#waitlist');
+          const email = await page.locator('#waitlist-email').boundingBox();
+          assert.ok(email && email.y >= 0 && email.y + email.height <= 720, 'The jump brings the email field into view');
+          const invite = page.locator('.home-waitlist-copy a');
+          assert.equal(await invite.getAttribute('href'), 'https://app.lythaus.co/invite');
+          assert.equal(await invite.evaluate(link => getComputedStyle(link).textDecorationLine), 'underline');
           assert.equal(await page.locator('.discovery-mix, .share-bar').count(), 0);
           assert.doesNotMatch(await page.locator('main').innerText(), /target share|%|exposure by level/i);
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
@@ -485,7 +488,7 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
                   return { origin: matrix.m41, extent: matrix.m11 };
                 })(),
                 copy: Number(getComputedStyle(document.querySelector('.pitch-intro-statement')).opacity),
-                supportCopy: [...document.querySelectorAll('.pitch-intro-support p')].map(element => {
+                supportCopy: [...document.querySelectorAll('.pitch-intro-support p, .pitch-intro-support .button')].map(element => {
                   let opacity = 1;
                   for (let ancestor = element; ancestor; ancestor = ancestor.parentElement) opacity *= Number(getComputedStyle(ancestor).opacity);
                   return opacity;
@@ -500,7 +503,7 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
               previousX = state.positions[0];
               assert.equal(state.copy, 1, 'Reading content stays visible throughout the opening');
               assert.equal(state.supportCopy.length, 2);
-              assert.deepEqual(state.supportCopy, [1, 1], 'Tagline and supporting text are always readable');
+              assert.deepEqual(state.supportCopy, [1, 1], 'Supporting text and waitlist link are always readable');
               if (at >= 1380) assert.equal(state.energy, 0);
               if (at === 1180) assert.ok(state.positions[0] > 1000, 'Beam continues beyond S');
               assert.equal(state.overflow, false);

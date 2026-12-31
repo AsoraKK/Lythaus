@@ -87,7 +87,9 @@ test('marketing distinguishes plans, authorship, safety and peer appeals without
     const source = read('src/pages/' + file);
     assert.match(source, /Join the waitlist/);
     if (file === 'index.astro') {
-      assert.match(source, /a personal code if you’re selected\./);
+      assert.match(source, /Lythaus is open by invitation\./);
+      assert.match(source, /If selected, you’ll receive a code at the email address you entered\./);
+      assert.match(read('src/layouts/BaseLayout.astro'), /href="\/ai-moderation">Authorship/);
       assert.match(source, /Joining the waitlist doesn’t create an account\./);
       assert.match(source, /href="https:\/\/app\.lythaus\.co\/invite"/);
     } else {
@@ -97,11 +99,12 @@ test('marketing distinguishes plans, authorship, safety and peer appeals without
   }
   for (const file of pages.slice(0, 3)) {
     const source = read('src/pages/' + file);
+    assert.doesNotMatch(source, /discovery-mix|share-bar|target share|earned reputation helps balance|\d+%/i);
+    if (file === 'index.astro') continue; // The homepage links to the detailed policy through the shared menus.
     assert.match(source, /appeal/i);
     assert.match(source, /rollout|development/);
     assert.match(source, /authorship/i);
     assert.match(source, /href="\/ai-moderation/);
-    assert.doesNotMatch(source, /discovery-mix|share-bar|target share|earned reputation helps balance|\d+%/i);
   }
   for (const file of ['guidelines', 'terms', 'ai-moderation']) {
     const source = read('src/pages/' + file + '/index.astro');

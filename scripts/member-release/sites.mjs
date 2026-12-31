@@ -1,5 +1,6 @@
-import {cpSync,mkdirSync,readFileSync,writeFileSync,readdirSync,statSync,rmSync} from 'node:fs';
+import {cpSync,readFileSync,writeFileSync,readdirSync,statSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
+import {packageMemberMarketing} from './marketing.mjs';
 import {versionWebEntrypoints} from '../ci/version-web-entrypoints.mjs';
 
 const app='build/member-web';
@@ -30,31 +31,8 @@ write(app,'_headers',read('web','_headers').replace('strict-origin-when-cross-or
 const adminJs=readdirSync(join(control,'assets')).filter(name=>name.endsWith('.js'))
   .map(name=>read(join(control,'assets'),name)).join('\n');
 verify(['Add person','Add to waitlist','Send code','OWNER_WAITLIST_ADD'].every(value=>adminJs.includes(value)) && adminJs.includes('/waitlist') && !/Invite account|Beta Ops|Authenticity beta|Owner testing|Auth acceptance|\/production-auth-acceptance/i.test(adminJs),'admin');
-const obsolete=new Map([['signup','/invite'],['sign-in','/login'],['invite','/invite'],
-  ['verify-email','/invite'],['resend-verification','/invite'],['check-email','/login']]);
 rmSync(site,{recursive:true,force:true});
-mkdirSync(site);
-for(const entry of readdirSync('apps/marketing-site/dist')) {
-  if(!obsolete.has(entry)) cpSync(join('apps/marketing-site/dist',entry),join(site,entry),{recursive:true});
-}
-const home=read(site,'index.html');
-const siteKey=process.env.PUBLIC_TURNSTILE_SITE_KEY;
-verify(/^[a-zA-Z0-9_-]{20,64}$/.test(siteKey) && home.includes('data-turnstile-site-key="'+siteKey+'"')
-  && home.includes('data-api-base-url="https://app.lythaus.co"') && home.includes('https://app.lythaus.co/invite')
-  && !home.includes('api.lythaus.co') && !/private beta/i.test(home),'waitlist');
-verify(!/\b(?:alpha|beta|guest access)\b/i.test(read(site,'terms/index.html').replace(/<[^>]*>/g,' ')),'terms');
-for (const page of ['forgot-password','reset-password']) {
-  const html=read(site,page+'/index.html');
-  verify(html.includes('data-api-base-url="https://app.lythaus.co"'),'recovery');
-  write(site,page+'/index.html',html.replaceAll('href="/sign-in"','href="https://app.lythaus.co/login"'));
-}
-const redirects=read(site,'_redirects').split('\n').filter(line=>!line.startsWith('/invite/'));
-for (const [page,path] of obsolete) {
-  for (const suffix of ['','/','/index.html']) redirects.push('/'+page+suffix+' https://app.lythaus.co'+path+' 302');
-}
-redirects.push('/invite/* https://app.lythaus.co/invite/:splat 302');
-write(site,'_redirects',redirects.join('\n')+'\n');
-write(site,'_headers',read(site,'_headers').replaceAll(' https://api.lythaus.co',''));
+packageMemberMarketing('apps/marketing-site/dist',site,process.env.PUBLIC_TURNSTILE_SITE_KEY);
 for (const base of [app,site,control]) {
   for(const file of readdirSync(base,{recursive:true})) {
     const stat=statSync(join(base,file));

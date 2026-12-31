@@ -10,7 +10,7 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY ?? '';
 ---
 <BaseLayout
   title="Lythaus | People and their stories."
-  description="We’re building a social platform where you can follow independent journalists, discover original art and share what you know."
+  description="A new generation of social blogging for independent journalism, original creativity and shared knowledge."
   canonicalPath="/"
   absoluteTitle={true}
   homePage={true}
@@ -21,8 +21,7 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY ?? '';
       <p class="pitch-intro-statement">People and their stories.</p>
       <div class="pitch-intro-support">
         <div class="pitch-lede">
-          <p>We’re building a social platform for independent journalism, original art and first-hand accounts.</p>
-          <p>Follow the people behind the work. Share your own.</p>
+          <p>A new generation of social blogging for independent journalism, original creativity and shared knowledge.</p>
         </div>
         <a class="button primary" href="#waitlist">Join the waitlist</a>
       </div>
@@ -30,119 +29,33 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY ?? '';
   </section>
 
   <div class="reading">
-    <section class="pitch-section pitch-platform" id="platform" aria-labelledby="platform-title">
-      <span id="problem"></span><span id="public-interest"></span>
-      <div class="pitch-platform-grid">
-        <h2 id="platform-title">A sanctuary for human expression.</h2>
-        <div class="pitch-story-copy">
-          <p class="pitch-lede">Imagine your local library is about to close.</p>
-          <p>A reporter checks the council’s figures. A photographer documents the final week. A student writes about the table by the window where she learned to read.</p>
-          <p>Each tells you something the others can’t. We want you to be able to ask questions, follow the evidence and draw your own conclusions.</p>
-          <a class="reading-link" href="/about">Why we’re building Lythaus</a>
-        </div>
+    <section class="pitch-section pitch-reputation pitch-section--compact" id="reputation" aria-labelledby="reputation-title">
+      <span id="editorial"></span>
+      <div class="pitch-reputation-grid">
+        <h2 id="reputation-title">Membership that gives back.</h2>
+        <p class="pitch-lede">Take part in our member rewards programme and earn both recognition and rewards for meaningful contributions on Lythaus.</p>
       </div>
     </section>
 
     <section class="pitch-section pitch-discovery" id="discovery" aria-labelledby="discovery-title">
       <div class="pitch-discovery-grid">
+        <h2 id="discovery-title">Your attention belongs to you.</h2>
         <div class="pitch-story-copy">
-          <h2 id="discovery-title">Follow a story your way.</h2>
-          <p class="pitch-lede">We’re building Discovery around the subjects you choose.</p>
-          <p>Give local news priority, leave out topics you’d rather skip or read the newest posts first. Follow a reporter to see what they uncover next.</p>
-          <p>You can value the reporting and still feel angry about the closure. We’re designing two ways to respond so you can say both.</p>
-          <a class="reading-link" href="/features">Explore planned features</a>
+          <p class="pitch-lede">Choose what interests you, who you follow and what shapes your feed.</p>
+          <p>Our ambition is complete transparency and personal control over your algorithm.</p>
         </div>
-        <article class="post-example" aria-labelledby="example-title">
-          <div class="post-heading">
-            <span>Illustrative post</span>
-            <span>Local news</span>
-          </div>
-          <h3 id="example-title">Why our library is closing</h3>
-          <p class="example-summary">I spent a week reading council minutes and comparing budgets. Here’s how the decision was made.</p>
-          <div class="post-controls">
-            <fieldset>
-              <legend>How do you rate the reporting?</legend>
-              <div class="post-options">
-                {['Like', 'Dislike'].map(choice => (
-                  <label>
-                    <input type="radio" class="sr-only" name="sample-rating" value={choice} />
-                    <span>
-                      <svg class:list={['thumb', { down: choice === 'Dislike' }]} viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">
-                        <path d="M3 10h4v11H3zM7 10l5-8c2 0 3 1 3 3l-1 4h5a2 2 0 0 1 2 2.5l-2 8a2 2 0 0 1-2 1.5H7z" />
-                      </svg>
-                      {choice}
-                    </span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-            <fieldset>
-              <legend>How does the news make you feel?</legend>
-              <div class="post-options">
-                {['Sad', 'Angry', 'Surprised', 'Appreciative', 'Amused'].map(feeling => (
-                  <label>
-                    <input type="radio" class="sr-only" name="sample-feeling" value={feeling} />
-                    <span>{feeling}</span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-            <small>Try both responses. Your choices stay on this page.</small>
-          </div>
-        </article>
-      </div>
-    </section>
-  </div>
-
-  <section class="pitch-section pitch-reputation pitch-section--compact" id="reputation" aria-labelledby="reputation-title">
-    <span id="editorial"></span>
-    <div class="pitch-reputation-grid">
-      <div class="pitch-story-copy">
-        <h2 id="reputation-title">The Fellowship</h2>
-        <p>We’re developing a way for journalists, artists and specialists to earn recognition through a review of their work by peers in their field.</p>
-      </div>
-      <div class="pitch-story-copy">
-        <h3>Room for everyone</h3>
-        <p>You don’t need a professional title to share what you’ve seen or made. Paid membership doesn’t buy Fellowship or reputation. Our rewards programme is still in development.</p>
-        <a class="reading-link" href="/pricing">About membership</a>
-      </div>
-    </div>
-  </section>
-
-  <div class="reading">
-    <section class="pitch-section pitch-human-first" id="authorship" aria-labelledby="authorship-title">
-      <span id="human-first"></span><span id="accountability"></span><span id="why-lythaus"></span>
-      <div class="pitch-platform-grid">
-        <div class="pitch-story-copy">
-          <h2 id="authorship-title">How the work was made</h2>
-          <p class="pitch-lede">Knowing who made something is a starting point. Evidence, questions and corrections help us judge what’s true.</p>
-          <p>Our rules prohibit AI-generated or AI-edited images and videos. For text of 250 characters or more, the writing must be your own.</p>
-          <a class="reading-link" href="/ai-moderation">Read the authorship and appeal rules</a>
-        </div>
-        <dl class="pitch-authorship-list">
-          <div>
-            <dt>Human-authored</dt>
-            <dd>Your own work. Spelling, grammar, formatting and transcription of your own speech are welcome.</dd>
-          </div>
-          <div>
-            <dt>AI-assisted</dt>
-            <dd>Text under 250 characters may include AI-generated writing when disclosed.</dd>
-          </div>
-          <div>
-            <dt>Under review</dt>
-            <dd>A decision is pending. If the authorship check flags your work by mistake, you can appeal.</dd>
-          </div>
-        </dl>
       </div>
     </section>
   </div>
 
   <section class="home-waitlist pitch-waitlist" id="waitlist" aria-labelledby="waitlist-title">
-    <div class="home-waitlist-copy">
-      <h2 id="waitlist-title">Join the waitlist.</h2>
+    <div class="home-waitlist-copy" id="platform">
+      <span id="problem"></span><span id="public-interest"></span><span id="authorship"></span>
+      <span id="human-first"></span><span id="accountability"></span><span id="why-lythaus"></span>
+      <h2 id="waitlist-title">A sanctuary for human expression.</h2>
       <div class="pitch-story-copy">
-        <p>Lythaus is open by invitation. Leave your email and we’ll send you a personal code if you’re selected.</p>
-        <p>Already have a code? <a class="reading-link" href="https://app.lythaus.co/invite">Create your account</a> with the same email address.</p>
+        <p>Join Lythaus, a sanctuary from the growing tide of misinformation, artificial participation and AI-generated content.</p>
+        <p class="home-consent-note">Lythaus is open by invitation. Already have a code? <a href="https://app.lythaus.co/invite">Create your account</a> with the same email address.</p>
       </div>
     </div>
     <form class="home-waitlist-form" data-waitlist data-api-base-url={publicApiBaseUrl} data-turnstile-site-key={turnstileSiteKey} novalidate>

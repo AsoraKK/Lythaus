@@ -5,10 +5,10 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { classifyLighthouseChanges, LIGHTHOUSE_RELEASE, classifyPresentationChanges, classifyStaticToolchainChanges, parseRawChanges, STATIC_TOOLCHAIN_RELEASE,
+import { classifyHomepageChanges, HOMEPAGE_RELEASE, classifyLighthouseChanges, LIGHTHOUSE_RELEASE, classifyPresentationChanges, classifyStaticToolchainChanges, parseRawChanges, STATIC_TOOLCHAIN_RELEASE,
   verifyMarketingArtifact, verifyPresentationScope } from '../ci/marketing-presentation-scope.mjs';
 import { artifactDigest, assembleLighthousePresentation, assertCandidateBound, assertCleanBuildInputs, assertSnapshotUnchanged, canonicalMarketingProject,
-  readPublicSurfaces, rollbackMarketing, verifyRestoredPublicSurfaces, verifyServedSignupBundle } from '../ci/marketing-presentation-deployment.mjs';
+  readPublicSurfaces, rollbackMarketing, verifyRestoredPublicSurfaces, verifyServedMemberSite, verifyServedSignupBundle } from '../ci/marketing-presentation-deployment.mjs';
 import { verifyMarketingReleaseEvidence } from '../ci/marketing-presentation-evidence.mjs';
 
 const base = '2961ad91f9ad62ff3276f87195b0a7a821b559e1';
@@ -22,6 +22,49 @@ const project = (commitSha, deploymentId) => ({ success: true, result: { id: pro
     url: `https://${deploymentId.slice(0, 8)}.lythaus-marketing.pages.dev`, latest_stage: { status: 'success' },
     deployment_trigger: { metadata: { branch: 'main', commit_dirty: false, commit_hash: commitSha } } } } });
 const before = canonicalMarketingProject(project(base, beforeId)), next = canonicalMarketingProject(project(candidate, newId));
+
+test('the invitation homepage requires the reviewed build and exact active Pages deployment', () => {
+  const release = HOMEPAGE_RELEASE;
+  const current = { commitSha: release.baseSha, deploymentId: release.baselineDeploymentId };
+  const scope = { status: 'MEMBER_HOMEPAGE_ONLY' };
+  const inventory = { sha256: release.artifactSha256, fileCount: release.fileCount };
+  verifyMarketingArtifact(scope, current, inventory);
+  for (const [claim, deployment, files] of [
+    [scope, before, inventory], [scope, { ...current, deploymentId: newId }, inventory],
+    [{ status: 'PRESENTATION_ONLY' }, current, inventory],
+    [scope, current, { ...inventory, sha256: '0'.repeat(64) }],
+    [scope, current, { ...inventory, fileCount: release.fileCount + 1 }],
+  ]) assert.throws(() => verifyMarketingArtifact(claim, deployment, files), /marketing_qualified_artifact_mismatch/);
+  const change = { name: 'apps/marketing-site/src/pages/index.astro', status: 'M', oldMode: '100644', newMode: '100644' };
+  assert.throws(() => classifyHomepageChanges([change], () => Buffer.from('altered')), /marketing_homepage_inputs_changed/);
+});
+
+test('a stale homepage, missing invitation redirect or third-party redirect blocks release', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'member-home-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, 'index.html'), 'new homepage');
+  for (const mode of ['ok', 'wrong home', 'open signup', 'external']) {
+    const visited = new Set();
+    const verify = () => verifyServedMemberSite(next, root, {
+      assertCurrent: async () => {}, sleep: async () => {},
+      fetchImpl: async (value, options) => {
+        const url = new URL(value);
+        assert.equal(options.redirect, 'manual');
+        assert.notEqual(url.hostname, 'app.lythaus.co');
+        visited.add(url.origin);
+        if (url.hostname === 'www.lythaus.co')
+          return Response.redirect((mode === 'external' ? 'https://other.invalid' : 'https://lythaus.co') + url.pathname, 301);
+        if (url.pathname === '/') return new Response(mode === 'wrong home' ? 'other' : 'new homepage');
+        if (mode === 'open signup' && url.pathname === '/signup') return new Response('register');
+        return Response.redirect('https://app.lythaus.co' + (url.pathname === '/sign-in' ? '/login' : '/invite'), 302);
+      },
+    });
+    if (mode === 'ok') {
+      await verify();
+      assert.deepEqual(visited, new Set([next.deploymentUrl, 'https://lythaus.co', 'https://www.lythaus.co']));
+    } else await assert.rejects(verify, /marketing_(served_homepage_unverified|public_route_invalid|invitation_redirect_invalid)/);
+  }
+});
 
 test('the static toolchain exception accepts only the reviewed Astro manifests', () => {
   const approved = {
@@ -343,6 +386,10 @@ test('separate workflow preserves full-stack recovery and has no skip input', ()
   assert.match(standalone, /environment: production/); assert.match(standalone, /marketing-presentation-evidence/);
   assert.match(standalone, /marketing-presentation-deployment\.mjs scope/); assert.match(standalone, /databaseRecovery:\"NOT_APPLICABLE\"/);
   assert.doesNotMatch(standalone, /workflow_call:|skip_recovery|OWNER_TESTING_RECOVERY_EXCEPTION|PLANETSCALE_API_TOKEN/);
+  assert.match(standalone, /PUBLIC_API_BASE_URL: https:\/\/app\.lythaus\.co/);
+  assert.ok(standalone.indexOf('package-member') > standalone.indexOf('validate-marketing-output'));
+  assert.ok(standalone.indexOf('MARKETING_FIXTURE_DIR') < standalone.indexOf('pages deploy'));
+  assert.match(standalone, /marketing-presentation-deployment\.mjs verify-served/);
   assert.match(original, /Require fresh recovery before production Pages activation/);
   assert.match(original, /verify-production-recovery-readiness\.mjs/);
 });

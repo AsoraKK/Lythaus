@@ -5,7 +5,9 @@ import test from 'node:test';
 import { chromium, firefox, webkit } from 'playwright';
 import sharp from 'sharp';
 
-const origin = process.env.MARKETING_LIVE_ORIGIN;
+const fixture = process.env.MARKETING_FIXTURE_DIR && path.resolve(process.env.MARKETING_FIXTURE_DIR);
+if (fixture && process.env.MARKETING_LIVE_ORIGIN) throw new Error('live_origin_must_not_use_a_fixture');
+const origin = fixture ? 'https://lythaus.co' : process.env.MARKETING_LIVE_ORIGIN;
 const evidence = process.env.MARKETING_LIVE_QA_DIR;
 if (!['https://lythaus.co', 'https://www.lythaus.co'].includes(origin)) throw new Error('canonical_marketing_origin_required');
 if (evidence) await mkdir(evidence, { recursive: true });
@@ -49,9 +51,16 @@ for (const [name, engine] of Object.entries({ chromium, firefox, webkit })) {
     const open = async (options = {}, form = false, setup = null) => {
       const context = await browser.newContext({ serviceWorkers: 'block', ...options });
       const calls = [];
-      await context.route('https://api.lythaus.co/**', async route => {
+      if (fixture) await context.route('**/*', route => {
+        const url = new URL(route.request().url());
+        const file = path.resolve(fixture, '.' + (url.pathname === '/' ? '/index.html' : url.pathname));
+        if (url.origin !== origin || !file.startsWith(fixture + path.sep)) return route.abort();
+        return route.fulfill({ path: file });
+      });
+      // Intercept all submissions, including a regression to the old API. Never send real mail.
+      await context.route('**/api/**', async route => {
         const request = route.request(); calls.push({ url: request.url(), method: request.method(), body: request.postData() });
-        if (form && request.method() === 'POST' && new URL(request.url()).pathname === '/api/waitlist')
+        if (form && request.method() === 'POST' && request.url() === 'https://app.lythaus.co/api/waitlist')
           await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
         else await route.abort();
       });
@@ -124,7 +133,12 @@ for (const [name, engine] of Object.entries({ chromium, firefox, webkit })) {
       try {
         const form = page.locator('[data-waitlist]');
         assert.match(await form.getAttribute('data-turnstile-site-key'), /^[A-Za-z0-9_-]{20,}$/);
-        assert.equal(await form.getAttribute('data-api-base-url'), 'https://api.lythaus.co');
+        assert.equal(await form.getAttribute('data-api-base-url'), 'https://app.lythaus.co');
+        assert.equal(await page.locator('.pitch-intro-support p').textContent(), 'A new generation of social blogging for independent journalism, original creativity and shared knowledge.');
+        assert.equal(await page.locator('#reputation p').textContent(), 'Take part in our member rewards programme and earn both recognition and rewards for meaningful contributions on Lythaus.');
+        assert.equal(await page.locator('.home-waitlist-copy a').getAttribute('href'), 'https://app.lythaus.co/invite');
+        await page.locator('.pitch-intro-support .button').click();
+        await page.waitForURL('**/#waitlist');
         await page.locator('#waitlist-email').fill('synthetic@example.invalid');
         await page.locator('[data-waitlist-submit]').click();
         await page.locator('[data-waitlist-success]').waitFor({ state: 'visible' });
