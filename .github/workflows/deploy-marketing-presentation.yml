@@ -145,7 +145,7 @@ jobs:
           test "$(git rev-parse origin/main)" = "$RELEASE_SHA"
           node scripts/ci/marketing-presentation-deployment.mjs predeploy
           printf '%s\n' 'deployment submitted' > "$MARKETING_RELEASE_DIR/deploy-attempted"
-          if ! npx --yes wrangler@4.123.0 pages deploy apps/marketing-site/dist \
+          if ! node node_modules/wrangler/bin/wrangler.js pages deploy apps/marketing-site/dist \
             --project-name "$PAGES_PROJECT" --branch "$PAGES_BRANCH" \
             --commit-hash "$RELEASE_SHA" --commit-dirty=false | tee "$RUNNER_TEMP/marketing-wrangler-output.txt"; then
             touch "$MARKETING_RELEASE_DIR/provider-outcome-unverified"

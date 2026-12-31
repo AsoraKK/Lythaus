@@ -388,7 +388,7 @@ test('separate workflow preserves full-stack recovery and has no skip input', ()
   assert.doesNotMatch(standalone, /workflow_call:|skip_recovery|OWNER_TESTING_RECOVERY_EXCEPTION|PLANETSCALE_API_TOKEN/);
   assert.match(standalone, /PUBLIC_API_BASE_URL: https:\/\/app\.lythaus\.co/);
   assert.ok(standalone.indexOf('package-member') > standalone.indexOf('validate-marketing-output'));
-  assert.ok(standalone.indexOf('MARKETING_FIXTURE_DIR') < standalone.indexOf('pages deploy'));
+  assert.match(standalone, /MARKETING_FIXTURE_DIR:[\s\S]*node node_modules\/wrangler\/bin\/wrangler\.js pages deploy/);
   assert.match(standalone, /marketing-presentation-deployment\.mjs verify-served/);
   assert.match(original, /Require fresh recovery before production Pages activation/);
   assert.match(original, /verify-production-recovery-readiness\.mjs/);

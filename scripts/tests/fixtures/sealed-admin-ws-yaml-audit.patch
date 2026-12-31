@@ -1,0 +1,49 @@
+diff --git a/apps/control-panel/package-lock.json b/apps/control-panel/package-lock.json
+index a3b01a11..7832d732 100644
+--- a/apps/control-panel/package-lock.json
++++ b/apps/control-panel/package-lock.json
+@@ -4188,3 +4188,3 @@
+-      "version": "8.23.0",
+-      "resolved": "https://registry.npmjs.org/ws/-/ws-8.23.0.tgz",
+-      "integrity": "sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==",
++      "version": "8.23.4",
++      "resolved": "https://registry.npmjs.org/ws/-/ws-8.23.4.tgz",
++      "integrity": "sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==",
+diff --git a/package-lock.json b/package-lock.json
+index 272a7d37..66805c39 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -1935,3 +1935,3 @@
+-      "version": "3.15.2",
+-      "resolved": "https://registry.npmjs.org/js-yaml/-/js-yaml-3.15.2.tgz",
+-      "integrity": "sha512-6EuL879VkRA+1Cz578mKMiKvjPNEuk6+r1JaFzoSWejZmtf7xWbIyw1e3KkxlkzTIt9Taw6JBhEppG7utc1P+w==",
++      "version": "3.15.3",
++      "resolved": "https://registry.npmjs.org/js-yaml/-/js-yaml-3.15.3.tgz",
++      "integrity": "sha512-QsPdBRWuIiRWy9ig+QjZEKaDTc89F1q8fvfiT2ZKPEm0iZbIxsL3zeivFQY0qyGNIartbFz2UEm8RGgMU5mVBQ==",
+@@ -7088,3 +7088,3 @@
+-      "version": "4.3.2",
+-      "resolved": "https://registry.npmjs.org/js-yaml/-/js-yaml-4.3.2.tgz",
+-      "integrity": "sha512-SFNOvSJ+Dgf/9An904Yx+CgSlIPCkIpao4qo51lpee25TIRejdH3rhR4EZMGoNx3/TP3O+wzWuiTFl4sqbltzA==",
++      "version": "4.3.3",
++      "resolved": "https://registry.npmjs.org/js-yaml/-/js-yaml-4.3.3.tgz",
++      "integrity": "sha512-Ba8qCsNXxvfnGJyExbqwstn5IFwq8XC2HkzWmJasttDy0B+wDPhZ6CfwcSpSUcgjChic8VBPQG0yumFhofT0rQ==",
+@@ -9875,3 +9875,3 @@
+-      "version": "8.23.0",
+-      "resolved": "https://registry.npmjs.org/ws/-/ws-8.23.0.tgz",
+-      "integrity": "sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==",
++      "version": "8.23.4",
++      "resolved": "https://registry.npmjs.org/ws/-/ws-8.23.4.tgz",
++      "integrity": "sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==",
+diff --git a/package.json b/package.json
+index 71766c27..0360c687 100644
+--- a/package.json
++++ b/package.json
+@@ -187 +187 @@
+-    "js-yaml": "4.3.2",
++    "js-yaml": "4.3.3",
+@@ -189 +189 @@
+-      "js-yaml": "3.15.2"
++      "js-yaml": "3.15.3"
+@@ -194 +194 @@
+-      "ws": "8.23.0"
++      "ws": "8.23.4"

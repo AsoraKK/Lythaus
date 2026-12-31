@@ -319,11 +319,21 @@ function assertRootToolingLockOnlyHasSecurityPatches(current = JSON.parse(readFi
   const previousWs = JSON.parse(git('show', '12f1aad8e8318a9581d4eb511ccb7509ff4ea594:package-lock.json')).packages['node_modules/ws'];
   assert.deepEqual(current.packages['node_modules/ws'], {
     ...previousWs,
-    version: '8.23.0',
-    resolved: 'https://registry.npmjs.org/ws/-/ws-8.23.0.tgz',
-    integrity: 'sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==',
+    version: '8.23.4',
+    resolved: 'https://registry.npmjs.org/ws/-/ws-8.23.4.tgz',
+    integrity: 'sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==',
   }, 'Miniflare ws must retain the exact reviewed security patch metadata');
   current.packages['node_modules/ws'] = previousWs;
+  const priorYaml = JSON.parse(git('show', '92d71c7a2520a6ba7798daf2bfa8845a70dd8be5:package-lock.json')).packages;
+  for (const [key, version, integrity] of [
+    ['node_modules/js-yaml', '4.3.3', 'sha512-Ba8qCsNXxvfnGJyExbqwstn5IFwq8XC2HkzWmJasttDy0B+wDPhZ6CfwcSpSUcgjChic8VBPQG0yumFhofT0rQ=='],
+    ['node_modules/@istanbuljs/load-nyc-config/node_modules/js-yaml', '3.15.3', 'sha512-QsPdBRWuIiRWy9ig+QjZEKaDTc89F1q8fvfiT2ZKPEm0iZbIxsL3zeivFQY0qyGNIartbFz2UEm8RGgMU5mVBQ=='],
+  ]) {
+    assert.deepEqual(current.packages[key], {
+      ...priorYaml[key], version, integrity, resolved: `https://registry.npmjs.org/js-yaml/-/js-yaml-${version}.tgz`,
+    }, 'js-yaml must use the exact reviewed security patch metadata');
+    current.packages[key] = priorYaml[key];
+  }
   for (const [name, version] of [['brace-expansion', '5.0.12'], ['basic-ftp', '6.2.1']]) {
     const packagePath = `node_modules/${name}`;
     const patched = current.packages[packagePath];
@@ -1257,7 +1267,9 @@ export class AuthEmailEnvelope extends WorkerEntrypoint<EnvBindings> {
       before.overrides['brace-expansion'] = '5.0.12';
       before.overrides.undici = '7.30.1';
       before.overrides.miniflare.undici = '7.30.1';
-      before.overrides.miniflare.ws = '8.23.0';
+      before.overrides.miniflare.ws = '8.23.4';
+      before.overrides['js-yaml'] = '4.3.3';
+      before.overrides['@istanbuljs/load-nyc-config']['js-yaml'] = '3.15.3';
       before.overrides['get-uri@8.0.1'] = { 'basic-ftp': '6.2.1' };
       before.overrides['fast-uri'] = '3.1.8';
       before.overrides['ip-address'] = '10.7.1';
