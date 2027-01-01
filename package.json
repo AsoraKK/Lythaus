@@ -126,8 +126,8 @@
     "test:planetscale-production-migrations": "node --test scripts/tests/planetscale-production-migrations.test.mjs scripts/tests/planetscale-schema-verifier-views.test.mjs"
   },
   "devDependencies": {
-    "@openapitools/openapi-generator-cli": "^2.41.0",
-    "@redocly/cli": "^2.84.0",
+    "@openapitools/openapi-generator-cli": "^2.45.0",
+    "@redocly/cli": "^2.99.0",
     "@stoplight/spectral-cli": "6.17.1",
     "@types/jest": "^30.0.0",
     "@types/pg": "^8.23.1",
@@ -141,8 +141,8 @@
     "jest": "^30.5.2",
     "jsonpointer": "^5.0.1",
     "oasdiff": "file:tools/openapi/oasdiff",
-    "openapi-client-axios": "^7.7.0",
-    "playwright": "^1.64.0",
+    "openapi-client-axios": "^7.9.1",
+    "playwright": "^1.66.1",
     "tesseract.js": "^7.0.0",
     "ts-jest": "^29.4.15",
     "ts-node": "^10.9.2",
