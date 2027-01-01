@@ -165,7 +165,9 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
     } finally { await browser.close(); }
   });
 
-  test(engineName + ' homepage opening', { timeout: 120000 }, async (t) => {
+  // Isolate the responsive, interaction and frame checks so browser startup
+  // across dozens of contexts cannot consume the next group's timeout.
+  const openingGroup = run => async t => {
     const launchOptions = engineName === 'chromium' && process.env.CHROMIUM_PATH
       ? { executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] }
       : {};
@@ -187,7 +189,12 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
       await page.goto(origin, { waitUntil: 'load' });
       return { context, page, errors };
     };
-    try {
+    try { await run(t, open, browser); }
+    finally { await browser.close(); }
+  };
+
+  test(engineName + ' homepage opening: layout and fallbacks', { timeout: 120000 },
+    openingGroup(async (t, open) => {
       for (const [width, height] of [[1440, 900], [1280, 800], [768, 1024], [390, 844], [320, 720]]) {
         await t.test(`readable, stable completion at ${width}px`, async () => {
           const { context, page, errors } = await open({ viewport: { width, height } });
@@ -343,7 +350,10 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
           assert.equal(await page.locator('.wordmark-bloom').evaluate(element => getComputedStyle(element).filter), 'none');
         } finally { await context.close(); }
       });
+    }));
 
+  test(engineName + ' homepage opening: reader interactions', { timeout: 120000 },
+    openingGroup(async (t, open, browser) => {
       for (const event of ['pointerdown', 'keydown', 'scroll', 'touchstart', 'focusin']) {
         for (const at of [180, 680, 1180]) {
           await t.test(`${event} resolves at ${at}ms`, async () => {
@@ -415,7 +425,10 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
           assert.equal(await page.locator('[data-mobile-nav-toggle]').evaluate((element) => element === document.activeElement), true);
         } finally { await context.close(); }
       });
+    }));
 
+  test(engineName + ' homepage opening: animation frames and recovery', { timeout: 120000 },
+    openingGroup(async (t, open) => {
       await t.test('normal motion progressively reveals the approved wordmark with an intense amber beam', async () => {
         for (const width of [1440, 390]) {
           const frames = [];
@@ -598,8 +611,7 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
           assert.equal(after.width, before.width);
         } finally { await context.close(); }
       });
-    } finally { await browser.close(); }
-  });
+    }));
 }
 
 test('marketing brand assets render responsively with correct theme and MIME', { timeout: 60000 }, async () => {
