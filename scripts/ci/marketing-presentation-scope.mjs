@@ -80,8 +80,8 @@ export const HOMEPAGE_RELEASE = Object.freeze({
   baseSha: '18758d29d9544cc00af1b852a05999a7bdacc65e',
   baselineDeploymentId: '24961d83-b3b8-4074-9d12-503f290fc51d',
   baselineHomepageSha256: '7bd147827036b21177ff64164a4b93d7a5d1b1cb3b48a143223ace7b71995938',
-  inputsSha256: 'de07126041fe6403333cada631f70ee6ccda69e6c12b0fcc17f5f3e25387f60a',
-  artifactSha256: '25254407bcb4d38fc3d2830f878162426a111ca11b2e0f5a5c64637278c990a9',
+  inputsSha256: '8a7d1774b2790d6bc7208e23d03f5c9edc766196d4f6fa763064f4f7c07fa07d',
+  artifactSha256: 'c1a92d2a738693a348ba91ae619e05a472d01caf580efa91ff52e4e124cada87',
   fileCount: 58,
 });
 

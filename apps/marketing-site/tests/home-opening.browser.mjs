@@ -229,6 +229,7 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
                 tagline: typography(main.querySelector('.pitch-intro-statement')),
                 intro: typography(main.querySelector('.pitch-lede p')),
                 invitation: typography(main.querySelector('#waitlist-title')),
+                body: typography(main.querySelector('.home-waitlist-copy p')),
                 chapters: sections.map(section => {
                   const title = section.querySelector('h2'), body = section.querySelector('p');
                   const a = title.getBoundingClientRect(), b = body.getBoundingClientRect();
@@ -239,9 +240,14 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
             assert.deepEqual(story.order, ['top', 'platform', 'discovery', 'reputation', 'waitlist']);
             assert.equal(story.chapters.length, 3);
             assert.ok(parseFloat(story.tagline[1]) > parseFloat(story.invitation[1]));
+            const [family, size, weight] = story.intro;
+            assert.equal(family, story.body[0]);
+            assert.equal(weight, story.body[2]);
+            assert.ok(Math.abs(parseFloat(size) - parseFloat(story.body[1]) - 1) < 0.01,
+              'The hero introduction is one pixel larger than body copy at the default text size');
             for (const chapter of story.chapters) {
               assert.deepEqual(chapter.title, story.invitation);
-              assert.deepEqual(chapter.body, story.intro);
+              assert.deepEqual(chapter.body, story.body);
               if (width <= 900) {
                 assert.ok(Math.abs(chapter.inset) < 1, 'Mobile headings and paragraphs share a left edge');
                 assert.ok(chapter.gap >= 8 && chapter.gap <= 20, 'Keep mobile headings close to the copy');
