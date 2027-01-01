@@ -69,6 +69,22 @@ do not by themselves require keeping an isolated, unusable rollback source.
 This changes no opening, application acceptance, security, recovery or public
 release gate. Never use the source for fallback.
 
+### Read-only retirement evidence
+
+Run `retirement-readback.yml` manually against the exact reviewed main SHA
+with `confirm_read_only` enabled. Approve the protected production job after
+checking the commit. It uses the existing New-Core release checks for the
+latest successful finite backup, enrolled administrator, migration ledger,
+permissions, effects and current primary inventory. A snapshot taken after
+backup completion cannot prove that the checkpoint includes later writes.
+Reconcile changes and dependent objects separately. No restore is performed.
+
+The separate source step receives only provider and GitHub API credentials.
+It checks the database and branch IDs and pinned isolation rule with three
+GETs. It cannot run the [hold query](retirement/hold-counts.sql). Keep
+counts and records decisions out of public logs. A successful run supplies
+metadata only. No run authorizes removal or a change to quarantine.
+
 ## Clean cutover proposal for review
 
 **8 December 2026 · NO-GO.** The proposed read-only assessment covers one clean traffic switch from `lythaus-core/main` (`hzhe0cbn6rxi/vqa2g2xc9wsl`) to `lythaus-new-core/main` (`87dbkhprjh30/xwkb9quljkzd/postgres`). Both restores use real new-core state. Old-core records, pending work and credentials stay on old-core with its legal hold and dependent objects. The executable proposal rejects the withdrawn import template. Protected main's existing release decision continues to govern. [Protected verifier](https://github.com/AsoraKK/Lythaus/blob/b45aba74405bf76276c7ec32fce0054ecfa6e287/scripts/ci/verify-production-recovery-readiness.mjs) · [Six-binding cutover plan](https://github.com/AsoraKK/Lythaus/blob/c005e0fafe1efd1c0ca28c68bd98062f194d3f95/docs/runbooks/new-core-clean-production-cutover.md)
