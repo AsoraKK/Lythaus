@@ -74,15 +74,14 @@ export const LIGHTHOUSE_RELEASE = Object.freeze({
     'art/eddystone.svg', 'art/stormy-petrel.svg', '_astro/index.B6K0oU0y.css']),
 });
 
-// The member release already serves the invitation-only site. These inputs
-// include the intervening owner-contact contract and the shared packager.
-// The 58-file packaged inventory changes only index.html.
+// The homepage layout changes index.html and its fingerprinted stylesheet.
+// Keep the invitation redirects and all 56 other packaged files identical.
 export const HOMEPAGE_RELEASE = Object.freeze({
-  baseSha: '23e7bcce3c24c0b0e8f19280793ec2e21f18d1d5',
-  baselineDeploymentId: 'ba8edde0-1f1e-4666-8bce-c36cbd94ee73',
-  baselineHomepageSha256: '18b3dd58c3395510b49ec7a831e0afc2e1bac11e647b132e6911f5204fdb5733',
-  inputsSha256: '13b31529846c7c639669c6fa91b6b293b770323959d59af240315b440e178557',
-  artifactSha256: '8dbb0842c1ed857b86225e80fdd66f478a4976f7b2f852587f5feb8bbbdec081',
+  baseSha: '18758d29d9544cc00af1b852a05999a7bdacc65e',
+  baselineDeploymentId: '24961d83-b3b8-4074-9d12-503f290fc51d',
+  baselineHomepageSha256: '7bd147827036b21177ff64164a4b93d7a5d1b1cb3b48a143223ace7b71995938',
+  inputsSha256: '8a7d1774b2790d6bc7208e23d03f5c9edc766196d4f6fa763064f4f7c07fa07d',
+  artifactSha256: 'c1a92d2a738693a348ba91ae619e05a472d01caf580efa91ff52e4e124cada87',
   fileCount: 58,
 });
 

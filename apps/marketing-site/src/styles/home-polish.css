@@ -1,316 +1,64 @@
-.home-page {
-  --pitch-max: 1160px;
-  --pitch-title: clamp(41px, 4.6vw, 62px);
-  --pitch-body: 17px;
-  --pitch-lede-size: clamp(20px, 1.6vw, 23px);
-  --display-face: Georgia, "Times New Roman", serif;
-}
-
-/* The fixed masthead stays readable over both the charcoal and paper sections. */
-.home-page .site-header {
-  min-height: 70px;
-}
-.home-page .site-header::before {
-  content: "";
-  position: absolute;
-  inset-block: 0;
-  left: 50%;
-  width: 100vw;
-  transform: translateX(-50%);
-  background: var(--ds-canvas);
-  pointer-events: none;
-}
-
-.home-page .brand {
-  gap: 8px;
-  font-size: 14px;
-  font-weight: 600;
-}
-.home-page .brand img { width: 26px; height: 26px; }
-.home-page .site-nav { gap: clamp(18px, 2vw, 26px); font-size: 13px; }
-.home-page .header-cta { min-height: 44px; padding-inline: 14px; font-size: 13px; }
-.home-page .button { min-height: 46px; padding-inline: 22px; font-size: 14px; }
-.home-page .pitch-intro {
-  min-height: clamp(600px, 79svh, 880px);
-  /* Keep the sweep anchored as web fonts load and the supporting lines wrap. */
-  padding-block: clamp(118px, 18svh, 210px) 84px;
-}
-.home-page .pitch-intro-inner { gap: clamp(24px, 3.3vh, 34px); }
-.home-page .pitch-intro-statement {
-  color: var(--ds-accent);
-  font: normal clamp(34px, 3.9vw, 54px)/1.12 var(--display-face);
-  text-wrap: balance;
-  letter-spacing: -0.03em;
-}
-.home-page .pitch-intro-support { gap: 26px; }
-.home-page .pitch-intro-support .pitch-lede {
-  font-size: clamp(17px, 1.4vw, 20px);
-  line-height: 1.48;
-  text-wrap: balance;
-}
-.home-page .pitch-intro-support .pitch-lede p,
-.home-page figure { margin: 0; }
-
-/* Use the same four colours with the foreground and canvas reversed. */
-.reading {
-  --pitch-text: var(--ds-canvas);
-  --pitch-text-soft: var(--ds-surface);
-  --pitch-line: color-mix(in srgb, var(--ds-canvas) 16%, transparent);
-  --pitch-line-strong: color-mix(in srgb, var(--ds-canvas) 30%, transparent);
-  color: var(--pitch-text);
-  background: var(--ds-text);
-  color-scheme: light;
-}
-.reading a:focus-visible { outline-color: currentColor; }
-.reading > :first-child { border-top: 0; }
-.home-page .pitch-section,
-.home-page .pitch-section--compact { padding: clamp(74px, 7.5vw, 110px) 0; }
-.home-page .pitch-section h2,
-.home-page .pitch-waitlist h2 {
-  max-width: 18ch;
-  font: normal var(--pitch-title)/1.04 var(--display-face);
-  letter-spacing: -0.035em;
-  text-wrap: balance;
-}
-.home-page .pitch-section h3 {
-  font-size: clamp(20px, 1.6vw, 24px);
-  font-weight: 600;
-  letter-spacing: -0.025em;
-  line-height: 1.32;
-  text-wrap: balance;
-}
-.pitch-story-copy h3 { margin-top: 32px; }
-.pitch-story-copy h3 + p { margin-top: 8px; }
-.home-page .pitch-section p,
-.home-page .pitch-waitlist p,
-.home-page .pitch-clean-list li {
-  font-size: var(--pitch-body);
-  line-height: 1.64;
-  text-wrap: pretty;
-}
-.home-page .pitch-section .pitch-lede {
-  font-size: var(--pitch-lede-size);
-  line-height: 1.48;
-}
-.home-page .pitch-platform-grid,
-.home-page .pitch-discovery-grid,
-.home-page .pitch-section--compact .pitch-reputation-grid {
-  gap: clamp(48px, 7vw, 108px);
-  align-items: center;
-  margin-top: 0;
-}
-.pitch-section a {
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-  text-decoration-thickness: 1px;
-}
-.pitch-section a:hover { text-decoration-thickness: 2px; }
-.pitch-section .reading-link {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  gap: 12px;
-  font-weight: 600;
-  color: var(--ds-accent);
-}
-.reading .reading-link { color: var(--pitch-text); }
-.home-page .pitch-section small {
-  font-size: 13px;
-  line-height: 1.5;
-  text-wrap: pretty;
-}
-.home-page .pitch-platform-grid > h2 { margin: 0; max-width: 14ch; }
-.home-page .pitch-platform .pitch-story-copy > p:first-child { margin-top: 0; }
-.home-page .pitch-reputation .pitch-story-copy > h3:first-child { margin-top: 0; }
-.home-page .post-example .example-summary {
-  margin: 12px 0 22px;
-  color: var(--ds-text);
-  font-size: 16px;
-  line-height: 1.55;
-}
-
-/* Native radio groups let readers try both responses without sending data. */
-.post-example {
-  --pitch-text: var(--ds-text);
-  --inset: clamp(16px, 2.4vw, 30px);
-  width: min(100%, 530px);
-  min-width: 0;
-  justify-self: center;
-  padding: var(--inset);
-  background: var(--ds-surface);
-  color: var(--pitch-text);
-  border-radius: 14px;
-  box-shadow: 0 12px 36px color-mix(in srgb, var(--ds-canvas) 14%, transparent);
-}
-.post-heading {
-  display: flex;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 16px;
-  color: var(--ds-accent);
-  font-size: 13px;
-  font-weight: 600;
-}
-.home-page .post-example h3 { font: normal clamp(25px, 2.4vw, 32px)/1.16 var(--display-face); }
-.post-controls {
-  display: grid;
-  gap: 15px;
-  border-top: 1px solid color-mix(in srgb, var(--ds-text) 20%, transparent);
-  padding-top: 18px;
-}
-.post-controls fieldset { min-width: 0; border: 0; margin: 0; padding: 0; }
-.post-controls legend { font-size: 14px; font-weight: 600; margin-bottom: 6px; padding: 0; }
-.post-options { display: flex; flex-wrap: wrap; column-gap: 7px; }
-.post-options label {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  position: relative;
-  cursor: pointer;
-}
-.post-options span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 13px;
-  border: 1px solid color-mix(in srgb, var(--ds-text) 50%, transparent);
-  border-radius: 22px;
-  font-size: 14px;
-  line-height: 1.25;
-}
-.post-options label:hover span { border-color: var(--ds-accent); }
-.post-options input:focus-visible + span { outline: 2px solid var(--ds-accent); outline-offset: 3px; }
-.post-options input:checked + span {
-  background: var(--ds-accent);
-  border-color: var(--ds-accent);
-  color: var(--ds-canvas);
-}
-.post-options .thumb { width: 18px; height: 18px; }
-.post-options .down { transform: rotate(180deg); }
-.post-options input:checked + span { box-shadow: inset 0 0 0 2px var(--ds-canvas); }
-.home-page .pitch-authorship-list { margin-top: 0; grid-template-columns: 1fr; }
-.home-page .pitch-authorship-list > div { padding: 24px 0; }
-.home-page .pitch-authorship-list dt { font-size: 17px; }
-.home-page .pitch-authorship-list dd { font-size: 16px; }
-
-/* Remove the old boxed homepage treatment at the bottom. The waitlist is part of the editorial page, not a floating card. */
 .home-page .home-waitlist.pitch-waitlist {
-  position: static;
   min-width: 0;
-  margin-bottom: 56px;
-  padding: clamp(64px, 7vw, 88px) 0;
-  transform: none !important;
-  background: transparent !important;
-  border: 0 !important;
-  border-top: 1px solid var(--pitch-line) !important;
-  border-bottom: 1px solid var(--pitch-line) !important;
-  border-radius: 0 !important;
-  box-shadow: none !important;
+  margin-bottom: 0;
+  padding-inline: 0;
+  background: transparent;
+  border: 0;
 }
-
-.home-page .pitch-waitlist .home-waitlist-copy h2 {
-  margin-top: 20px;
+.home-page .home-waitlist-copy {
+  display: grid;
+  gap: 0.875rem;
+  max-width: 38ch;
 }
-
-.home-page .pitch-waitlist .home-waitlist-form {
-  gap: 12px;
+.home-page .home-waitlist-copy h2 { color: var(--ds-accent); }
+.home-waitlist-copy a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
-
-.home-page .pitch-waitlist .home-waitlist-fields input {
-  height: 48px;
+.home-waitlist-copy a:hover,
+.home-footer a:hover { color: var(--ds-accent); }
+.pitch-waitlist .home-waitlist-form {
+  gap: 0.75rem;
+  min-width: 0;
 }
-
-.home-page .pitch-waitlist-signoff {
-  font-size: clamp(20px, 2vw, 27px) !important;
-  line-height: 1.34 !important;
+.pitch-waitlist .home-waitlist-fields input {
+  height: auto;
+  min-height: 48px;
+  background: var(--ds-canvas);
+  border: 1px solid color-mix(in srgb, var(--ds-text) 50%, transparent);
+  border-radius: 3px;
+  font-size: 1rem;
 }
-
-.home-page .home-turnstile-shell:empty {
-  display: none;
-}
-
-.home-page .home-form-status[data-state="error"] {
-  min-height: 20px;
-  color: var(--ds-accent);
-}
-
-.home-page .home-waitlist-fields button:disabled {
-  cursor: wait;
-  opacity: 1;
-  border-style: dashed;
-}
-
-.home-page .home-waitlist-form[data-state="success"] .home-waitlist-fields,
-.home-page .home-waitlist-form[data-state="success"] .home-turnstile-shell,
-.home-page .home-waitlist-form[data-state="success"] .home-consent-note {
-  display: none;
-}
-
+.pitch-waitlist .home-consent-note,
+.pitch-waitlist .home-form-status,
 .home-page .home-footer {
-  min-height: 100px;
-  grid-template-columns: 1fr auto;
+  font-size: var(--pitch-label);
+  line-height: 1.5;
 }
-
-.home-page .home-footer .footer-links {
-  justify-self: end;
+.home-page .home-waitlist-success p { margin-top: 0.875rem; }
+.home-page .home-footer {
+  min-height: 0;
+  padding-block: 1.5rem;
+  border-color: var(--pitch-line);
+  gap: 0.75rem;
 }
-
+.home-footer p span {
+  padding-inline-start: 1rem;
+  margin-inline-start: 0.75rem;
+  border-inline-start: 1px solid var(--pitch-line);
+}
+.home-footer a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
 @media (max-width: 900px) {
-  .home-page .site-header,
-  .home-page .pitch-intro,
-  .home-page .pitch-section,
-  .home-page .pitch-waitlist,
-  .home-page .site-footer {
-    width: min(calc(100% - 40px), var(--pitch-max));
-  }
-  .home-page .pitch-section { max-width: 640px; }
-  .home-page .pitch-platform-grid,
-  .home-page .pitch-discovery-grid,
-  .home-page .pitch-section--compact .pitch-reputation-grid {
-    gap: 38px;
-    grid-template-columns: minmax(0, 1fr);
-  }
+  .home-page .home-waitlist.pitch-waitlist { gap: 1.5rem; }
+  .home-page .home-footer { max-width: 38rem; }
 }
-
 @media (max-width: 700px) {
-  .home-page {
-    --pitch-title: clamp(36px, 10vw, 48px);
-    --pitch-body: 16px;
-  }
-  .home-page .site-header { min-height: 66px; }
-  .home-page .pitch-intro {
-    min-height: clamp(560px, 83svh, 740px);
-    padding-block: clamp(135px, 24svh, 218px) 68px;
-  }
-  .home-page .pitch-intro-statement {
-    max-width: 21ch;
-    font-size: clamp(29px, 8vw, 38px);
-  }
-  .home-page .pitch-intro-support .pitch-lede { font-size: 16px; }
-  .home-page .pitch-section,
-  .home-page .pitch-section--compact { padding: 58px 0; }
-  .home-page .pitch-authorship-list > div { padding: 18px 0; }
-  .home-page .pitch-waitlist .home-waitlist-copy h2 { font-size: var(--pitch-title); }
-  .home-page .home-waitlist.pitch-waitlist {
-    margin-bottom: 42px;
-    padding: 58px 0;
-  }
-
-  .home-page .home-footer {
-    grid-template-columns: 1fr;
-    gap: 18px;
-    padding: 26px 0;
-  }
-
-  .home-page .home-footer .footer-links {
-    justify-self: start;
-  }
-
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .home-page .wordmark-settled {
-    fill: var(--ds-accent);
-  }
+  .pitch-waitlist .home-waitlist-fields { grid-template-columns: 1fr; }
+  .pitch-waitlist .home-waitlist-fields .button { width: 100%; }
+  .home-page .home-footer { grid-template-columns: 1fr; }
+  .home-page .home-footer .footer-links { justify-self: start; }
 }

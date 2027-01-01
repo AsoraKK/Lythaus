@@ -165,7 +165,9 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
     } finally { await browser.close(); }
   });
 
-  test(engineName + ' homepage opening', { timeout: 120000 }, async (t) => {
+  // Isolate the responsive, interaction and frame checks so browser startup
+  // across dozens of contexts cannot consume the next group's timeout.
+  const openingGroup = run => async t => {
     const launchOptions = engineName === 'chromium' && process.env.CHROMIUM_PATH
       ? { executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] }
       : {};
@@ -187,7 +189,12 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
       await page.goto(origin, { waitUntil: 'load' });
       return { context, page, errors };
     };
-    try {
+    try { await run(t, open, browser); }
+    finally { await browser.close(); }
+  };
+
+  test(engineName + ' homepage opening: layout and fallbacks', { timeout: 120000 },
+    openingGroup(async (t, open) => {
       for (const [width, height] of [[1440, 900], [1280, 800], [768, 1024], [390, 844], [320, 720]]) {
         await t.test(`readable, stable completion at ${width}px`, async () => {
           const { context, page, errors } = await open({ viewport: { width, height } });
@@ -211,7 +218,41 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
             assert.ok(wordmarkGeometry.centerDelta < 0.1, 'The hero wordmark stays centered');
             assert.deepEqual(wordmarkGeometry.clip, [-600, -500, 2300, 1150],
               'The SVG clip contains the full moving beam and its glow');
-            assert.equal(await page.locator('.pitch-section').count(), 2);
+            const story = await page.locator('main').evaluate(main => {
+              const typography = element => {
+                const style = getComputedStyle(element);
+                return [style.fontFamily, style.fontSize, style.fontWeight, style.lineHeight];
+              };
+              const sections = [...main.querySelectorAll('.pitch-section')];
+              return {
+                order: [...main.querySelectorAll('section')].map(s => s.id),
+                tagline: typography(main.querySelector('.pitch-intro-statement')),
+                intro: typography(main.querySelector('.pitch-lede p')),
+                invitation: typography(main.querySelector('#waitlist-title')),
+                body: typography(main.querySelector('.home-waitlist-copy p')),
+                chapters: sections.map(section => {
+                  const title = section.querySelector('h2'), body = section.querySelector('p');
+                  const a = title.getBoundingClientRect(), b = body.getBoundingClientRect();
+                  return { title: typography(title), body: typography(body), gap: b.top - a.bottom, inset: b.left - a.left };
+                }),
+              };
+            });
+            assert.deepEqual(story.order, ['top', 'platform', 'discovery', 'reputation', 'waitlist']);
+            assert.equal(story.chapters.length, 3);
+            assert.ok(parseFloat(story.tagline[1]) > parseFloat(story.invitation[1]));
+            const [family, size, weight] = story.intro;
+            assert.equal(family, story.body[0]);
+            assert.equal(weight, story.body[2]);
+            assert.ok(Math.abs(parseFloat(size) - parseFloat(story.body[1]) - 1) < 0.01,
+              'The hero introduction is one pixel larger than body copy at the default text size');
+            for (const chapter of story.chapters) {
+              assert.deepEqual(chapter.title, story.invitation);
+              assert.deepEqual(chapter.body, story.body);
+              if (width <= 900) {
+                assert.ok(Math.abs(chapter.inset) < 1, 'Mobile headings and paragraphs share a left edge');
+                assert.ok(chapter.gap >= 8 && chapter.gap <= 20, 'Keep mobile headings close to the copy');
+              }
+            }
             assert.equal(await page.locator('.pitch-section-meta, .home-eyebrow').count(), 0);
             await page.waitForFunction(() => document.documentElement.dataset.opening === 'resolved');
             const elapsed = await page.evaluate(() => window.openingTimes.resolved - window.openingTimes.playing);
@@ -220,7 +261,7 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
             const outsideViewport = await page.evaluate(() => {
               const selectors = ['.brand', '.header-actions', '.header-cta', '.mobile-nav-toggle',
                 '.pitch-wordmark', '.pitch-intro-statement', '.pitch-intro-support .button', '#reputation-title',
-                '#discovery-title', '#waitlist-title'];
+                '#platform-title', '#discovery-title', '#waitlist-title'];
               return selectors.flatMap(selector => {
                 const element = document.querySelector(selector);
                 if (!element || getComputedStyle(element).display === 'none') return [];
@@ -249,7 +290,8 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
           assert.equal(await page.locator('.reading img').count(), 0);
           assert.equal(await page.locator('#reputation-title').textContent(), 'Membership that gives back.');
           assert.equal(await page.locator('#discovery-title').textContent(), 'Your attention belongs to you.');
-          assert.equal(await page.locator('#waitlist-title').textContent(), 'A sanctuary for human expression.');
+          assert.equal(await page.locator('#platform-title').textContent(), 'A sanctuary for human expression.');
+          assert.equal(await page.locator('#waitlist-title').textContent(), 'Join Lythaus.');
           assert.equal(await page.locator('.post-example, input[type="radio"]').count(), 0);
           const join = page.locator('.pitch-intro-support .button');
           assert.equal(await join.getAttribute('href'), '#waitlist');
@@ -314,7 +356,10 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
           assert.equal(await page.locator('.wordmark-bloom').evaluate(element => getComputedStyle(element).filter), 'none');
         } finally { await context.close(); }
       });
+    }));
 
+  test(engineName + ' homepage opening: reader interactions', { timeout: 120000 },
+    openingGroup(async (t, open, browser) => {
       for (const event of ['pointerdown', 'keydown', 'scroll', 'touchstart', 'focusin']) {
         for (const at of [180, 680, 1180]) {
           await t.test(`${event} resolves at ${at}ms`, async () => {
@@ -386,7 +431,10 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
           assert.equal(await page.locator('[data-mobile-nav-toggle]').evaluate((element) => element === document.activeElement), true);
         } finally { await context.close(); }
       });
+    }));
 
+  test(engineName + ' homepage opening: animation frames and recovery', { timeout: 120000 },
+    openingGroup(async (t, open) => {
       await t.test('normal motion progressively reveals the approved wordmark with an intense amber beam', async () => {
         for (const width of [1440, 390]) {
           const frames = [];
@@ -569,8 +617,7 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
           assert.equal(after.width, before.width);
         } finally { await context.close(); }
       });
-    } finally { await browser.close(); }
-  });
+    }));
 }
 
 test('marketing brand assets render responsively with correct theme and MIME', { timeout: 60000 }, async () => {

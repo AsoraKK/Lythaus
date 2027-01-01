@@ -14,6 +14,7 @@ const wordmark = fs.readFileSync(path.join(root, 'src/components/OpeningWordmark
 const openingStyles = fs.readFileSync(path.join(root, 'src/styles/home-opening.css'), 'utf8');
 const openingScript = fs.readFileSync(path.join(root, 'src/scripts/home-opening.js'), 'utf8');
 const homePitchCompactStyles = fs.readFileSync(path.join(root, 'src/styles/home-pitch-compact.css'), 'utf8');
+const homeFormStyles = fs.readFileSync(path.join(root, 'src/styles/home-polish.css'), 'utf8');
 const headers = fs.readFileSync(path.join(root, 'public/_headers'), 'utf8');
 const manifest = fs.readFileSync(path.join(root, 'public/site.webmanifest'), 'utf8');
 
@@ -50,13 +51,14 @@ test('homepage public copy leads with people and stays launch safe', () => {
     'People and their stories.',
     'A new generation of social blogging for independent journalism, original creativity and shared knowledge.',
     'Join the waitlist',
-    'Membership that gives back.',
-    'Take part in our member rewards programme and earn both recognition and rewards for meaningful contributions on Lythaus.',
+    'A sanctuary for human expression.',
+    'Read and share original work away from the growing tide of misinformation, artificial participation and AI-generated content.',
     'Your attention belongs to you.',
     'Choose what interests you, who you follow and what shapes your feed.',
     'Our ambition is complete transparency and personal control over your algorithm.',
-    'A sanctuary for human expression.',
-    'Join Lythaus, a sanctuary from the growing tide of misinformation, artificial participation and AI-generated content.',
+    'Membership that gives back.',
+    'Take part in our member rewards programme and earn both recognition and rewards for meaningful contributions on Lythaus.',
+    'Join Lythaus.',
   ]) {
     const index = content.indexOf(phrase);
     assert.ok(index > position, `Expected homepage copy in order: ${phrase}`);
@@ -81,18 +83,21 @@ test('homepage story sections keep their descriptive headings and anchors withou
     assert.match(homepage, new RegExp(`id="${anchor}"`));
   }
   assert.doesNotMatch(homepage, /class="(?:pitch-section-meta|home-eyebrow)"/);
-  assert.equal((homepage.match(/class="pitch-section /g) ?? []).length, 2);
+  assert.deepEqual([...homepage.matchAll(/class="pitch-section" id="([^"]+)"/g)].map(match => match[1]),
+    ['platform', 'discovery', 'reputation']);
   assert.doesNotMatch(homepage, /story-section|story-section--tint/);
 });
 
 test('both homepage menus link to the benefits and the waitlist is the only form', () => {
-  for (const [anchor, label] of [['reputation', 'Rewards'], ['discovery', 'Discovery']]) {
+  for (const [anchor, label] of [['platform', 'Why Lythaus'], ['discovery', 'Discovery'], ['reputation', 'Rewards']]) {
     assert.equal(layout.split(`href="#${anchor}" data-nav-link="${anchor}">${label}</a>`).length - 1, 2);
     assert.ok(homepage.includes(`id="${anchor}" aria-labelledby="${anchor}-title"`));
   }
   const homeMenus = [...layout.matchAll(/<nav[^>]*>\s*\{homePage \? \(\s*<>([\s\S]*?)<\/>/g)];
   assert.equal(homeMenus.length, 2);
   for (const [, menu] of homeMenus) {
+    assert.deepEqual([...menu.matchAll(/data-nav-link="([^"]+)"/g)].map(match => match[1]),
+      ['platform', 'discovery', 'reputation']);
     assert.ok(menu.includes('href="/features">Features'));
     assert.ok(menu.includes('href="/ai-moderation">Authorship'));
   }
@@ -155,7 +160,7 @@ test('opening uses progressive enhancement without a new animation dependency', 
 
 test('homepage avoids blanket privacy and reward guarantees and wraps copy naturally', () => {
   assert.doesNotMatch(homepage, /we (?:never|don’t|don't) track|guaranteed rewards|100% transparent/i);
-  assert.match(homepage, /class="home-waitlist-copy"[\s\S]*id="waitlist-title">A sanctuary for human expression\./);
+  assert.match(homepage, /class="home-waitlist-copy"[\s\S]*id="waitlist-title">Join Lythaus\./);
   assert.doesNotMatch(homePitchStyles, /\.label-card|\.hero-card--signal|--story-line/);
   assert.doesNotMatch(homepage, /<br\s*\/?\s*>/i);
 });
@@ -168,11 +173,11 @@ test('homepage navigation has stable cross-browser hit areas', () => {
   assert.match(homePitchStyles, /\.home-page \.site-nav a[\s\S]*display: inline-flex[\s\S]*min-height: 44px/);
 });
 
-test('secondary story sections use tighter pacing without flattening the primary chapters', () => {
-  assert.match(homepage, /pitch-reputation pitch-section--compact/);
-  assert.match(homePitchCompactStyles, /\.pitch-section--compact \{[\s\S]*padding: clamp\(68px, 7vw, 104px\) 0/);
-  assert.match(homePitchCompactStyles, /\.pitch-section--compact h2/);
-  assert.match(homePitchCompactStyles, /@media \(max-width: 700px\)/);
+test('story and invitation share the heading scale and use one column on narrow screens', () => {
+  assert.match(homePitchCompactStyles, /\.pitch-section h2,[\s\S]*\.pitch-waitlist h2,[\s\S]*var\(--pitch-title\)/);
+  assert.match(homePitchCompactStyles, /@media \(max-width: 900px\) [\s\S]*grid-template-columns: minmax\(0, 1fr\)/);
+  assert.match(homePitchStyles, /\.pitch-lede p,[\s\S]*\.pitch-section p,[\s\S]*var\(--pitch-body\)/);
+  assert.doesNotMatch(homepage, /pitch-section--compact/);
 });
 
 test('shared layout declares Lythaus browser and home-screen assets', () => {
@@ -217,13 +222,12 @@ test('Turnstile CSP is narrowly allowlisted', () => {
 });
 
 test('homepage layout remains bounded at desktop and 390 pixel widths', () => {
-  assert.match(homePitchStyles, /\.pitch-waitlist \{[\s\S]*grid-template-columns: minmax\(0, 0\.9fr\) minmax\(380px, 0\.75fr\)/);
-  assert.match(homePitchStyles, /\.pitch-waitlist \{[\s\S]*min-width: 0/);
-  assert.match(homePitchStyles, /@media \(max-width: 700px\) \{[\s\S]*?\.pitch-waitlist \.home-waitlist-fields \{[\s\S]*?grid-template-columns: 1fr/);
-  assert.match(homePitchStyles, /@media \(max-width: 700px\) \{[\s\S]*?\.pitch-waitlist \.home-waitlist-fields \.button \{[\s\S]*?width: 100%/);
-  assert.match(homePitchStyles, /padding: clamp\(90px, 10vw, 145px\) 0/);
-  assert.match(homePitchStyles, /\.pitch-section \{\s*padding: 78px 0/);
-  assert.doesNotMatch(homePitchStyles, /font-size: 9px/);
+  assert.match(homePitchCompactStyles, /\.pitch-waitlist \{[\s\S]*grid-template-columns: minmax\(0, 4fr\) minmax\(0, 5fr\)/);
+  assert.match(homeFormStyles, /\.pitch-waitlist \{[\s\S]*min-width: 0/);
+  assert.match(homeFormStyles, /@media \(max-width: 700px\) \{[\s\S]*?\.pitch-waitlist \.home-waitlist-fields \{[\s\S]*?grid-template-columns: 1fr/);
+  assert.match(homeFormStyles, /@media \(max-width: 700px\) \{[\s\S]*?\.pitch-waitlist \.home-waitlist-fields \.button \{[\s\S]*?width: 100%/);
+  assert.match(homePitchCompactStyles, /padding-block: var\(--pitch-flow\)/);
+  assert.doesNotMatch(homePitchStyles + homePitchCompactStyles + homeFormStyles, /font-size: 9px/);
 });
 
 test('Privacy Policy states the approved waitlist retention policy', () => {
