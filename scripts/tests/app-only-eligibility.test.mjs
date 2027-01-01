@@ -181,7 +181,7 @@ test('the archived app-only lock changes only follow-redirects and the full-stac
   // Pin the indexed blob even on Git checkouts that expand LF to CRLF. Verify
   // the working copy separately so neither staged nor local edits are hidden.
   const currentBlob = execFileSync('git', ['rev-parse', ':package-lock.json'], { encoding: 'utf8' }).trim();
-  assert.equal(currentBlob, 'cf5e604ef2643190f0db52304bf5059027f5bcdd', 'exact reviewed full-stack lock');
+  assert.equal(currentBlob, '7af53e3a7bc87a2dde2483e5ecde78582e41e0e3', 'exact reviewed full-stack lock');
   const checkout = execFileSync('git', ['cat-file', '--filters', ':package-lock.json'], { encoding: 'utf8' });
   assert.ok(current === checkout, 'working lock must match the exact Git checkout');
   const canonical = execFileSync('git', ['hash-object', '--stdin'], {
@@ -203,9 +203,9 @@ test('the full-stack security fixes preserve both locks apart from audited devel
     assert.equal(ws.dev, true);
     assert.equal(ws.version, '8.21.0');
     Object.assign(ws, {
-      version: '8.23.0',
-      resolved: 'https://registry.npmjs.org/ws/-/ws-8.23.0.tgz',
-      integrity: 'sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==',
+      version: '8.23.4',
+      resolved: 'https://registry.npmjs.org/ws/-/ws-8.23.4.tgz',
+      integrity: 'sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==',
     });
     if (file === 'apps/control-panel/package-lock.json') {
       const vite = expected.packages['node_modules/vite'];
@@ -232,6 +232,14 @@ test('the full-stack security fixes preserve both locks apart from audited devel
         engines: {node: '>=20.19.0'},
       });
     } else {
+      for (const [key, version, integrity] of [
+        ['node_modules/js-yaml', '4.3.3', 'sha512-Ba8qCsNXxvfnGJyExbqwstn5IFwq8XC2HkzWmJasttDy0B+wDPhZ6CfwcSpSUcgjChic8VBPQG0yumFhofT0rQ=='],
+        ['node_modules/@istanbuljs/load-nyc-config/node_modules/js-yaml', '3.15.3', 'sha512-QsPdBRWuIiRWy9ig+QjZEKaDTc89F1q8fvfiT2ZKPEm0iZbIxsL3zeivFQY0qyGNIartbFz2UEm8RGgMU5mVBQ=='],
+      ]) {
+        const yaml = expected.packages[key];
+        assert.equal(yaml.dev, true);
+        Object.assign(yaml, { version, integrity, resolved: `https://registry.npmjs.org/js-yaml/-/js-yaml-${version}.tgz` });
+      }
       const axios = expected.packages['node_modules/axios'];
       assert.deepEqual([axios.dev, axios.version], [true, '1.20.0']);
       Object.assign(axios, {
@@ -243,7 +251,9 @@ test('the full-stack security fixes preserve both locks apart from audited devel
     assert.deepEqual(JSON.parse(readFileSync(file,'utf8')),expected,file);
   }
   const manifest = JSON.parse(readFileSync('package.json','utf8'));
-  assert.deepEqual(manifest.overrides.miniflare, {undici:'7.30.1', ws:'8.23.0'});
+  assert.deepEqual(manifest.overrides.miniflare, {undici:'7.30.1', ws:'8.23.4'});
+  assert.equal(manifest.overrides['js-yaml'], '4.3.3');
+  assert.equal(manifest.overrides['@istanbuljs/load-nyc-config']['js-yaml'], '3.15.3');
   assert.equal(manifest.overrides.ws, undefined);
 });
 

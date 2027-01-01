@@ -3,7 +3,8 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { LIGHTHOUSE_RELEASE, STATIC_TOOLCHAIN_RELEASE, verifyMarketingArtifact, verifyPresentationScope } from './marketing-presentation-scope.mjs';
+import { packageMemberMarketing } from '../member-release/marketing.mjs';
+import { HOMEPAGE_RELEASE, LIGHTHOUSE_RELEASE, STATIC_TOOLCHAIN_RELEASE, verifyMarketingArtifact, verifyPresentationScope } from './marketing-presentation-scope.mjs';
 
 const ACCOUNT = 'e5b7ae46e04698f507b7e4b3d4ef1af0';
 const PROJECT = 'lythaus-marketing';
@@ -75,7 +76,7 @@ export function assertCleanBuildInputs(cwd = process.cwd()) {
     execFileSync('git', ['diff', '--quiet', 'HEAD', '--'], { cwd });
     execFileSync('git', ['diff', '--cached', '--quiet', 'HEAD', '--'], { cwd });
   } catch { throw new Error('marketing_tracked_build_input_modified'); }
-  const paths = ['apps/marketing-site', 'design', 'assets/brand', 'assets/fonts', 'tools/marketing',
+  const paths = ['apps/marketing-site', 'scripts/member-release/marketing.mjs', 'design', 'assets/brand', 'assets/fonts', 'tools/marketing',
     'packages/contracts/src', 'web/wordmark-light.js', 'web/wordmark-scene.svg',
     '.env', '.env.local', '.env.production', '.env.production.local', '.npmrc'];
   const untracked = execFileSync('git', ['ls-files', '--others', '-z', '--', ...paths], { cwd, maxBuffer: 8 * 1024 * 1024 })
@@ -245,6 +246,49 @@ export async function verifyServedSignupBundle(candidate, artifactDir, {
   throw new Error('marketing_served_bundle_unverified');
 }
 
+// The invitation site has no marketing signup bundle. Verify the actual
+// published documents and redirects without following any link into the app.
+export async function verifyServedMemberSite(candidate, artifactDir, {
+  assertCurrent, record = () => {}, fetchImpl = fetch,
+  sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
+}) {
+  assertStoredDeployment(candidate);
+  const expected = digest(fs.readFileSync(path.join(artifactDir, 'index.html')));
+  const hosts = [candidate.deploymentUrl, 'https://lythaus.co', 'https://www.lythaus.co'];
+  const attempts = [];
+  async function get(origin, route) {
+    const options = { redirect: 'manual', signal: AbortSignal.timeout(15000) };
+    const response = await fetchImpl(origin + route, options);
+    if (origin !== hosts[2]) return response;
+    if (![301, 308].includes(response.status) || response.headers.get('location') !== hosts[1] + route)
+      throw new Error('marketing_public_route_invalid');
+    return fetchImpl(hosts[1] + route, options);
+  }
+  async function observe(origin) {
+    const home = await get(origin, '/');
+    if (home.status !== 200) throw new Error('marketing_public_route_invalid');
+    const sha256 = digest(Buffer.from(await home.arrayBuffer()));
+    for (const [route, target] of [['/signup', '/invite'], ['/invite', '/invite'], ['/sign-in', '/login']]) {
+      const response = await get(origin, route);
+      if (response.status !== 302 || response.headers.get('location') !== 'https://app.lythaus.co' + target)
+        throw new Error('marketing_invitation_redirect_invalid');
+    }
+    return { origin, sha256, accountRedirects: 'PASS' };
+  }
+  for (const delay of [0, 5000, 15000, 30000]) {
+    if (delay) await sleep(delay);
+    await assertCurrent();
+    const observations = await Promise.all(hosts.map(observe));
+    await assertCurrent();
+    attempts.push(observations);
+    record({ expected, attempts });
+    if (observations.every(row => row.sha256 === expected)) return;
+    if (observations[0].sha256 !== expected || observations.some(row =>
+      row.sha256 !== expected && row.sha256 !== HOMEPAGE_RELEASE.baselineHomepageSha256)) break;
+  }
+  throw new Error('marketing_served_homepage_unverified');
+}
+
 export async function rollbackMarketing({ before, candidate, releaseSha, token, account = ACCOUNT, fetchImpl = fetch,
   sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds)) }) {
   if (!candidate) throw new Error('marketing_candidate_unbound_no_rollback');
@@ -288,6 +332,12 @@ async function main() {
     assertCleanBuildInputs();
     const before = read('before'), scope = verifyPresentationScope(before.commitSha, releaseSha);
     write('scope', { ...scope, baselineDeploymentId: before.deploymentId });
+  } else if (operation === 'package-member') {
+    const before = read('before'), scope = read('scope');
+    if (scope.status !== 'MEMBER_HOMEPAGE_ONLY' || scope.candidateSha !== releaseSha
+      || before.commitSha !== HOMEPAGE_RELEASE.baseSha || before.deploymentId !== HOMEPAGE_RELEASE.baselineDeploymentId)
+      throw new Error('marketing_scope_binding_invalid');
+    packageMemberMarketing(process.argv[3], artifact, process.env.PUBLIC_TURNSTILE_SITE_KEY);
   } else if (operation === 'assemble') {
     const before = read('before'), scope = read('scope');
     if (scope.status !== 'LIGHTHOUSE_PRESENTATION_ONLY' || scope.candidateSha !== releaseSha
@@ -319,9 +369,11 @@ async function main() {
       || candidate.deploymentUrl !== process.env.MARKETING_DEPLOYMENT_URL) throw new Error('marketing_candidate_binding_invalid');
     write('candidate', candidate);
   } else if (operation === 'verify-served') {
-    if (['STATIC_TOOLCHAIN_ONLY', 'LIGHTHOUSE_PRESENTATION_ONLY'].includes(read('scope').status)) {
+    const { status } = read('scope');
+    if (['MEMBER_HOMEPAGE_ONLY', 'STATIC_TOOLCHAIN_ONLY', 'LIGHTHOUSE_PRESENTATION_ONLY'].includes(status)) {
       const before = read('before'), candidate = read('candidate');
-      await verifyServedSignupBundle(candidate, artifact, {
+      const verify = status === 'MEMBER_HOMEPAGE_ONLY' ? verifyServedMemberSite : verifyServedSignupBundle;
+      await verify(candidate, artifact, {
         assertCurrent: async () => assertCandidateBound(before, candidate, await readCanonical({ token, account }), releaseSha),
         record: receipt => write('served-bundle', receipt),
       });

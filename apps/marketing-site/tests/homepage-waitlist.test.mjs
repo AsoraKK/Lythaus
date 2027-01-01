@@ -44,19 +44,26 @@ test('homepage public copy leads with people and stays launch safe', () => {
   const visibleCopy = publicSource.replace(/<script[\s\S]*?<\/script>/giu, '');
   assert.doesNotMatch(visibleCopy, /\u2014/u);
   assert.doesNotMatch(visibleCopy, /lime|neon green|purple gradient|PlanetScale|Hyperdrive|Cloudflare|C2PA|stylometric|policy engine|appeal threshold|moderation weight/i);
+  const content = homepage.slice(homepage.indexOf('<section class="pitch-intro"'), homepage.indexOf('<form'));
+  let position = -1;
   for (const phrase of [
     'People and their stories.',
-    'A sanctuary for human expression.',
-    'Follow a story your way.',
-    'The Fellowship',
-    'How the work was made',
-    'Human-authored',
-    'AI-assisted',
-    'AI-generated',
-    'Text under 250 characters',
-    'Under review',
+    'A new generation of social blogging for independent journalism, original creativity and shared knowledge.',
     'Join the waitlist',
-  ]) assert.match(homepage, new RegExp(phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    'Membership that gives back.',
+    'Take part in our member rewards programme and earn both recognition and rewards for meaningful contributions on Lythaus.',
+    'Your attention belongs to you.',
+    'Choose what interests you, who you follow and what shapes your feed.',
+    'Our ambition is complete transparency and personal control over your algorithm.',
+    'A sanctuary for human expression.',
+    'Join Lythaus, a sanctuary from the growing tide of misinformation, artificial participation and AI-generated content.',
+  ]) {
+    const index = content.indexOf(phrase);
+    assert.ok(index > position, `Expected homepage copy in order: ${phrase}`);
+    assert.equal(index, content.lastIndexOf(phrase), `Duplicate homepage copy: ${phrase}`);
+    position = index;
+  }
+  assert.ok(homepage.includes('description="A new generation of social blogging for independent journalism, original creativity and shared knowledge."'));
   assert.doesNotMatch(homepage, /The human internet is worth protecting\./);
   assert.doesNotMatch(homepage, /Not permitted as public content\. Blocked from public publication\./);
   assert.ok(layout.includes('href="https://app.lythaus.co/">Open app'));
@@ -74,23 +81,24 @@ test('homepage story sections keep their descriptive headings and anchors withou
     assert.match(homepage, new RegExp(`id="${anchor}"`));
   }
   assert.doesNotMatch(homepage, /class="(?:pitch-section-meta|home-eyebrow)"/);
-  assert.equal((homepage.match(/class="pitch-section /g) ?? []).length, 4);
+  assert.equal((homepage.match(/class="pitch-section /g) ?? []).length, 2);
   assert.doesNotMatch(homepage, /story-section|story-section--tint/);
 });
 
-test('homepage describes the planned feeds and limits its example to local controls', () => {
+test('both homepage menus link to the benefits and the waitlist is the only form', () => {
+  for (const [anchor, label] of [['reputation', 'Rewards'], ['discovery', 'Discovery']]) {
+    assert.equal(layout.split(`href="#${anchor}" data-nav-link="${anchor}">${label}</a>`).length - 1, 2);
+    assert.ok(homepage.includes(`id="${anchor}" aria-labelledby="${anchor}-title"`));
+  }
+  const homeMenus = [...layout.matchAll(/<nav[^>]*>\s*\{homePage \? \(\s*<>([\s\S]*?)<\/>/g)];
+  assert.equal(homeMenus.length, 2);
+  for (const [, menu] of homeMenus) {
+    assert.ok(menu.includes('href="/features">Features'));
+    assert.ok(menu.includes('href="/ai-moderation">Authorship'));
+  }
   assert.match(homepage, /class="pitch-intro"/);
-  assert.match(homepage, /class="pitch-section pitch-platform"/);
-  assert.match(homepage, /building Discovery around the subjects you choose/);
-  assert.match(homepage, /read the newest posts first/);
-  assert.match(homepage, /Paid membership doesn’t buy Fellowship or reputation/);
-  assert.match(homepage, /rewards programme is still in development/);
-  const example = homepage.match(/<article class="post-example"[\s\S]*?<\/article>/)[0];
-  assert.match(example, /Illustrative post/);
-  assert.match(example, /Your choices stay on this page/);
-  assert.match(example, /name="sample-rating"/);
-  assert.match(example, /name="sample-feeling"/);
-  assert.doesNotMatch(example, /<form|<script|\sform=|\son\w+=/);
+  assert.match(homepage, /href="#waitlist">Join the waitlist<\/a>/);
+  assert.doesNotMatch(homepage, /post-example|sample-rating|sample-feeling|Illustrative post/);
   assert.equal((homepage.match(/<form\b/g) ?? []).length, 1);
   assert.doesNotMatch(homepage, /Experience Lythaus|Preview how Lythaus works|pitch-preview-shell|data-preview/);
   assert.deepEqual([...homepage.matchAll(/href="(https?:\/\/app\.lythaus\.co[^"]*)"/g)].map(m => m[1]),
@@ -123,14 +131,14 @@ test('shared layout provides an accessible mobile navigation fallback', () => {
 });
 
 test('homepage hero has a single named heading and decorative vector lighting', () => {
-  assert.match(homepage, /<div class="pitch-lede">\s*<p>We’re building a social platform/);
+  assert.match(homepage, /<div class="pitch-lede">\s*<p>A new generation of social blogging/);
   assert.equal((wordmark.match(/<h1\b/g) ?? []).length, 1);
   assert.match(wordmark, /aria-label="Lythaus"/);
   assert.match(wordmark, /<svg[^>]*aria-hidden="true"[^>]*focusable="false"/);
   assert.match(homepage, /<OpeningWordmark \/>/);
   assert.doesNotMatch(wordmark + openingScript, /pitch-letter|letter-index|letter-delay/);
   assert.doesNotMatch(homePitchStyles + openingStyles, /pitchSweep|pitch-presence|pitch-beam/);
-  assert.ok(homepage.includes('follow the evidence and draw your own conclusions'));
+  assert.equal((homepage.match(/class="pitch-intro-statement"/g) ?? []).length, 1);
   assert.doesNotMatch(homepage, /hero-card--signal|label-card|signal-mark/);
 });
 
@@ -145,12 +153,9 @@ test('opening uses progressive enhancement without a new animation dependency', 
   }
 });
 
-test('homepage uses restrained authorship rows and natural copy wrapping', () => {
-  assert.match(homepage, /<dl class="pitch-authorship-list">/);
-  for (const label of ['Human-authored', 'AI-assisted', 'Under review']) {
-    assert.match(homepage, new RegExp(`<dt>${label}<\\/dt>`));
-  }
-  assert.match(homePitchStyles, /\.pitch-authorship-list/);
+test('homepage avoids blanket privacy and reward guarantees and wraps copy naturally', () => {
+  assert.doesNotMatch(homepage, /we (?:never|don’t|don't) track|guaranteed rewards|100% transparent/i);
+  assert.match(homepage, /class="home-waitlist-copy"[\s\S]*id="waitlist-title">A sanctuary for human expression\./);
   assert.doesNotMatch(homePitchStyles, /\.label-card|\.hero-card--signal|--story-line/);
   assert.doesNotMatch(homepage, /<br\s*\/?\s*>/i);
 });

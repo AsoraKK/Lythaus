@@ -41,7 +41,7 @@ jobs:
       RELEASE_SHA: ${{ inputs.release_sha }}
       PAGES_PROJECT: lythaus-marketing
       PAGES_BRANCH: main
-      PUBLIC_API_BASE_URL: https://api.lythaus.co
+      PUBLIC_API_BASE_URL: https://app.lythaus.co
       PUBLIC_TURNSTILE_SITE_KEY: ''
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -83,6 +83,7 @@ jobs:
           set -euo pipefail
           node scripts/ci/marketing-presentation-deployment.mjs snapshot
           node scripts/ci/marketing-presentation-deployment.mjs scope
+          test "$(jq -r .status "$MARKETING_RELEASE_DIR/scope.json")" = MEMBER_HOMEPAGE_ONLY
           node scripts/ci/marketing-presentation-deployment.mjs snapshot-surface
       - name: Preserve prior marketing deployment before activation
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -108,26 +109,21 @@ jobs:
       - name: Build and validate exact marketing artifact
         run: |
           set -euo pipefail
-          node -e "const u=new URL(process.env.PUBLIC_API_BASE_URL);if(u.protocol!=='https:'||u.hostname!=='api.lythaus.co'||u.pathname!=='/')throw Error('invalid API base');if(!/^[A-Za-z0-9_-]{20,}$/.test(process.env.PUBLIC_TURNSTILE_SITE_KEY))throw Error('invalid Turnstile key')"
+          node -e "const u=new URL(process.env.PUBLIC_API_BASE_URL);if(u.protocol!=='https:'||u.hostname!=='app.lythaus.co'||u.pathname!=='/')throw Error('invalid API base');if(!/^[A-Za-z0-9_-]{20,}$/.test(process.env.PUBLIC_TURNSTILE_SITE_KEY))throw Error('invalid Turnstile key')"
           npm --prefix apps/marketing-site run build
-          if [[ "$(jq -r .status "$MARKETING_RELEASE_DIR/scope.json")" == LIGHTHOUSE_PRESENTATION_ONLY ]]; then
-            baseline="$RUNNER_TEMP/marketing-presentation-baseline"
-            git worktree add --detach "$baseline" 152ac6f1d5d0d8176a30c156740079636c0e6e56
-            npm ci --prefix "$baseline/apps/marketing-site" --no-audit --no-fund
-            npm --prefix "$baseline/apps/marketing-site" run build
-            mv apps/marketing-site/dist "$RUNNER_TEMP/marketing-presentation-candidate"
-            node scripts/ci/marketing-presentation-deployment.mjs assemble \
-              "$baseline/apps/marketing-site/dist" "$RUNNER_TEMP/marketing-presentation-candidate"
-          fi
           git diff --ignore-space-at-eol --exit-code HEAD -- apps/marketing-site/.astro/content.d.ts
           git restore --source HEAD --worktree -- apps/marketing-site/.astro/content.d.ts
           node scripts/cloudflare/validate-marketing-output.mjs apps/marketing-site/dist
           if rg -n -i 'TURNSTILE_SECRET|PII_ENCRYPTION_KEY|PII_HMAC_KEY' apps/marketing-site/dist; then exit 1; fi
-          rg -F 'challenges.cloudflare.com/turnstile/v0/api.js' apps/marketing-site/dist/index.html
-          rg -F 'waitlist_signup' apps/marketing-site/dist/index.html
+          rg -qF 'challenges.cloudflare.com/turnstile/v0/api.js' apps/marketing-site/dist/index.html
+          rg -qF 'waitlist_signup' apps/marketing-site/dist/index.html
+          mv apps/marketing-site/dist "$RUNNER_TEMP/marketing-raw"
+          node scripts/ci/marketing-presentation-deployment.mjs package-member "$RUNNER_TEMP/marketing-raw"
           node scripts/ci/marketing-presentation-deployment.mjs artifact
-      - name: Exercise the compiled signup, verification and session handoff in a local fixture
-        run: node --test --test-name-pattern='single password journey retains mailbox setup and explicit sign-in' apps/marketing-site/tests/auth-journey.browser.mjs
+      - name: Check the packaged invitation site and synthetic waitlist before deployment
+        env:
+          MARKETING_FIXTURE_DIR: apps/marketing-site/dist
+        run: node --test scripts/tests/marketing-presentation-live.browser.mjs
       - name: Recheck main, artifact and active deployment
         id: predeploy
         env:
@@ -149,7 +145,7 @@ jobs:
           test "$(git rev-parse origin/main)" = "$RELEASE_SHA"
           node scripts/ci/marketing-presentation-deployment.mjs predeploy
           printf '%s\n' 'deployment submitted' > "$MARKETING_RELEASE_DIR/deploy-attempted"
-          if ! npx --yes wrangler@4.123.0 pages deploy apps/marketing-site/dist \
+          if ! node node_modules/wrangler/bin/wrangler.js pages deploy apps/marketing-site/dist \
             --project-name "$PAGES_PROJECT" --branch "$PAGES_BRANCH" \
             --commit-hash "$RELEASE_SHA" --commit-dirty=false | tee "$RUNNER_TEMP/marketing-wrangler-output.txt"; then
             touch "$MARKETING_RELEASE_DIR/provider-outcome-unverified"
@@ -180,7 +176,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/marketing-pages"
-          routes=(/ /about /ai-moderation /contact /features /guidelines /invite /pricing /privacy /signup /terms)
+          routes=(/ /about /ai-moderation /contact /features /guidelines /help /forgot-password /pricing /privacy /reset-password /terms)
           for route in "${routes[@]}"; do
             name="${route//\//_}"; test -n "$name" || name="_root"
             response="$(curl --location --silent --show-error --max-time 20 --output "$RUNNER_TEMP/marketing-pages/${name}.html" --write-out '%{http_code}|%{url_effective}' "${PREVIEW_URL}${route}")"
@@ -197,19 +193,19 @@ jobs:
           for header in 'X-Content-Type-Options: nosniff' 'Referrer-Policy: strict-origin-when-cross-origin' 'X-Frame-Options: DENY' 'Strict-Transport-Security: max-age=300' 'Content-Security-Policy:'; do
             rg -F -i "$header" "$RUNNER_TEMP/marketing-headers.txt"
           done
-          rg -F 'challenges.cloudflare.com/turnstile/v0/api.js' "$RUNNER_TEMP/marketing-pages/_.html"
-          rg -F 'waitlist_signup' "$RUNNER_TEMP/marketing-pages/_.html"
+          rg -qF 'challenges.cloudflare.com/turnstile/v0/api.js' "$RUNNER_TEMP/marketing-pages/_.html"
+          rg -qF 'waitlist_signup' "$RUNNER_TEMP/marketing-pages/_.html"
           node -e "import('./scripts/ci/marketing-presentation-deployment.mjs').then(x=>x.readPublicSurfaces())"
+      - name: Verify exact homepage and invitation redirects on the immutable URL and both public hosts
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/ci/marketing-presentation-deployment.mjs verify-served
       - name: Verify live animation, responsive fallback and synthetic form flow
         env:
           MARKETING_LIVE_ORIGIN: https://lythaus.co
           MARKETING_LIVE_QA_DIR: ${{ runner.temp }}/marketing-presentation-release/browser
         run: node --test scripts/tests/marketing-presentation-live.browser.mjs
-      - name: Verify compiled signup bundle on the immutable URL and both public hosts
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: node scripts/ci/marketing-presentation-deployment.mjs verify-served
       - name: Verify live deployment and artifact binding again
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
