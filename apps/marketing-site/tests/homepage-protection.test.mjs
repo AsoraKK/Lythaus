@@ -562,9 +562,9 @@ const approvedHomepageVisualEdits = new Map([
   ['apps/marketing-site/public/_redirects', '4e149be2b99fa2c650fd5c619d27b3152bb4db6f'],
   ['apps/marketing-site/src/styles/global.css', '4b7d4a19e57394162c6787eeb1d2340ad71f227e'],
   ['apps/marketing-site/src/styles/home-opening.css', '860afd6c4871bee393886965964f238cbc416f4e'],
-  ['apps/marketing-site/src/styles/home-pitch.css', 'fb6558c20c73daee20e1bf0d250031a5662bc2a1'],
-  ['apps/marketing-site/src/styles/home-pitch-compact.css', 'bad9f0e9aa17860340f2bccb0fe169c68ee41da6'],
-  ['apps/marketing-site/src/styles/home-polish.css', '8a77d2378a312b98b656d84d18c5a7a57b392a09'],
+  ['apps/marketing-site/src/styles/home-pitch.css', 'f3d01dce2cb8ae3e66640b5ea02197b4e1db8703'],
+  ['apps/marketing-site/src/styles/home-pitch-compact.css', '05dc4786f7e0f7da96b1136fbcfa0a2897e5809c'],
+  ['apps/marketing-site/src/styles/home-polish.css', 'a9f6231401d8b958a2845bcfea3a708e74cc162a'],
   ['apps/marketing-site/src/scripts/home-opening.js', '567c61b2f7bd3e72b35807668679d2ad16eaea55'],
 ]);
 const approvedMarketingBrandAssets = new Map([

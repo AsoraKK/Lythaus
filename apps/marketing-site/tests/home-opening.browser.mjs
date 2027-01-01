@@ -211,7 +211,35 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
             assert.ok(wordmarkGeometry.centerDelta < 0.1, 'The hero wordmark stays centered');
             assert.deepEqual(wordmarkGeometry.clip, [-600, -500, 2300, 1150],
               'The SVG clip contains the full moving beam and its glow');
-            assert.equal(await page.locator('.pitch-section').count(), 2);
+            const story = await page.locator('main').evaluate(main => {
+              const typography = element => {
+                const style = getComputedStyle(element);
+                return [style.fontFamily, style.fontSize, style.fontWeight, style.lineHeight];
+              };
+              const sections = [...main.querySelectorAll('.pitch-section')];
+              return {
+                order: [...main.querySelectorAll('section')].map(s => s.id),
+                tagline: typography(main.querySelector('.pitch-intro-statement')),
+                intro: typography(main.querySelector('.pitch-lede p')),
+                invitation: typography(main.querySelector('#waitlist-title')),
+                chapters: sections.map(section => {
+                  const title = section.querySelector('h2'), body = section.querySelector('p');
+                  const a = title.getBoundingClientRect(), b = body.getBoundingClientRect();
+                  return { title: typography(title), body: typography(body), gap: b.top - a.bottom, inset: b.left - a.left };
+                }),
+              };
+            });
+            assert.deepEqual(story.order, ['top', 'platform', 'discovery', 'reputation', 'waitlist']);
+            assert.equal(story.chapters.length, 3);
+            assert.ok(parseFloat(story.tagline[1]) > parseFloat(story.invitation[1]));
+            for (const chapter of story.chapters) {
+              assert.deepEqual(chapter.title, story.invitation);
+              assert.deepEqual(chapter.body, story.intro);
+              if (width <= 900) {
+                assert.ok(Math.abs(chapter.inset) < 1, 'Mobile headings and paragraphs share a left edge');
+                assert.ok(chapter.gap >= 8 && chapter.gap <= 20, 'Keep mobile headings close to the copy');
+              }
+            }
             assert.equal(await page.locator('.pitch-section-meta, .home-eyebrow').count(), 0);
             await page.waitForFunction(() => document.documentElement.dataset.opening === 'resolved');
             const elapsed = await page.evaluate(() => window.openingTimes.resolved - window.openingTimes.playing);
@@ -220,7 +248,7 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
             const outsideViewport = await page.evaluate(() => {
               const selectors = ['.brand', '.header-actions', '.header-cta', '.mobile-nav-toggle',
                 '.pitch-wordmark', '.pitch-intro-statement', '.pitch-intro-support .button', '#reputation-title',
-                '#discovery-title', '#waitlist-title'];
+                '#platform-title', '#discovery-title', '#waitlist-title'];
               return selectors.flatMap(selector => {
                 const element = document.querySelector(selector);
                 if (!element || getComputedStyle(element).display === 'none') return [];
@@ -249,7 +277,8 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
           assert.equal(await page.locator('.reading img').count(), 0);
           assert.equal(await page.locator('#reputation-title').textContent(), 'Membership that gives back.');
           assert.equal(await page.locator('#discovery-title').textContent(), 'Your attention belongs to you.');
-          assert.equal(await page.locator('#waitlist-title').textContent(), 'A sanctuary for human expression.');
+          assert.equal(await page.locator('#platform-title').textContent(), 'A sanctuary for human expression.');
+          assert.equal(await page.locator('#waitlist-title').textContent(), 'Join Lythaus.');
           assert.equal(await page.locator('.post-example, input[type="radio"]').count(), 0);
           const join = page.locator('.pitch-intro-support .button');
           assert.equal(await join.getAttribute('href'), '#waitlist');

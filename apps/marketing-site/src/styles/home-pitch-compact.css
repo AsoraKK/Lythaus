@@ -1,43 +1,44 @@
-.pitch-section--compact {
-  padding: clamp(68px, 7vw, 104px) 0;
+/* Each part of the story uses the same measure, including the invitation. */
+.reading {
+  color: var(--ds-canvas);
+  background: var(--ds-text);
+  color-scheme: light;
 }
 
-.pitch-section--compact .pitch-section-meta {
-  margin-bottom: clamp(34px, 4vw, 52px);
+.pitch-section,
+.home-page .pitch-waitlist {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 5fr);
+  column-gap: clamp(2.5rem, 6vw, 5rem);
+  align-items: baseline;
+  padding-block: var(--pitch-flow);
 }
 
-.pitch-section--compact h2 {
-  font-size: clamp(40px, 5vw, 68px);
+.pitch-section { position: relative; }
+.pitch-section + .pitch-section { border-top: 1px solid var(--pitch-line); }
+
+/* Keep old deep links at the start of the section without creating grid rows. */
+.pitch-section > span[id] { position: absolute; inset: 0 auto auto 0; }
+.home-page main [id] { scroll-margin-top: calc(var(--masthead) + 1rem); }
+
+.home-page .pitch-section h2,
+.home-page .pitch-waitlist h2,
+.home-page .home-waitlist-success h3 {
+  margin: 0;
+  color: inherit;
+  font: normal var(--pitch-title)/1.14 var(--display-face);
+  letter-spacing: -0.03em;
+  text-wrap: balance;
 }
 
-.pitch-section--compact .pitch-reputation-grid {
-  margin-top: clamp(44px, 5.5vw, 72px);
+@media (min-width: 901px) {
+  .pitch-section h2 { max-inline-size: 10em; }
 }
-
-.pitch-section--compact .pitch-four-lines {
-  margin-top: clamp(36px, 4.5vw, 60px);
-}
-
-.pitch-section--compact .pitch-emphasis {
-  margin-top: 26px;
-}
-
-@media (max-width: 700px) {
-  .pitch-section--compact {
-    padding: 60px 0;
-  }
-
-  .pitch-section--compact .pitch-section-meta {
-    margin-bottom: 34px;
-  }
-
-  .pitch-section--compact h2,
-  .pitch-section--compact.pitch-reputation h2 {
-    font-size: clamp(38px, 10.8vw, 58px);
-  }
-
-  .pitch-section--compact .pitch-reputation-grid,
-  .pitch-section--compact .pitch-four-lines {
-    margin-top: 38px;
+@media (max-width: 900px) {
+  .pitch-section,
+  .home-page .pitch-waitlist {
+    max-width: 38rem;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.875rem;
   }
 }

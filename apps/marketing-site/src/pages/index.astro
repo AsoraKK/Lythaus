@@ -29,34 +29,29 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY ?? '';
   </section>
 
   <div class="reading">
-    <section class="pitch-section pitch-reputation pitch-section--compact" id="reputation" aria-labelledby="reputation-title">
-      <span id="editorial"></span>
-      <div class="pitch-reputation-grid">
-        <h2 id="reputation-title">Membership that gives back.</h2>
-        <p class="pitch-lede">Take part in our member rewards programme and earn both recognition and rewards for meaningful contributions on Lythaus.</p>
-      </div>
+    <section class="pitch-section" id="platform" aria-labelledby="platform-title">
+      <span id="problem"></span><span id="public-interest"></span><span id="authorship"></span>
+      <span id="human-first"></span><span id="accountability"></span><span id="why-lythaus"></span>
+      <h2 id="platform-title">A sanctuary for human expression.</h2>
+      <p>Read and share original work away from the growing tide of misinformation, artificial participation and AI-generated content.</p>
     </section>
 
-    <section class="pitch-section pitch-discovery" id="discovery" aria-labelledby="discovery-title">
-      <div class="pitch-discovery-grid">
-        <h2 id="discovery-title">Your attention belongs to you.</h2>
-        <div class="pitch-story-copy">
-          <p class="pitch-lede">Choose what interests you, who you follow and what shapes your feed.</p>
-          <p>Our ambition is complete transparency and personal control over your algorithm.</p>
-        </div>
-      </div>
+    <section class="pitch-section" id="discovery" aria-labelledby="discovery-title">
+      <h2 id="discovery-title">Your attention belongs to you.</h2>
+      <p>Choose what interests you, who you follow and what shapes your feed. Our ambition is complete transparency and personal control over your algorithm.</p>
+    </section>
+
+    <section class="pitch-section" id="reputation" aria-labelledby="reputation-title">
+      <span id="editorial"></span>
+      <h2 id="reputation-title">Membership that gives back.</h2>
+      <p>Take part in our member rewards programme and earn both recognition and rewards for meaningful contributions on Lythaus.</p>
     </section>
   </div>
 
   <section class="home-waitlist pitch-waitlist" id="waitlist" aria-labelledby="waitlist-title">
-    <div class="home-waitlist-copy" id="platform">
-      <span id="problem"></span><span id="public-interest"></span><span id="authorship"></span>
-      <span id="human-first"></span><span id="accountability"></span><span id="why-lythaus"></span>
-      <h2 id="waitlist-title">A sanctuary for human expression.</h2>
-      <div class="pitch-story-copy">
-        <p>Join Lythaus, a sanctuary from the growing tide of misinformation, artificial participation and AI-generated content.</p>
-        <p class="home-consent-note">Lythaus is open by invitation. Already have a code? <a href="https://app.lythaus.co/invite">Create your account</a> with the same email address.</p>
-      </div>
+    <div class="home-waitlist-copy">
+      <h2 id="waitlist-title">Join Lythaus.</h2>
+      <p>Lythaus is open by invitation. Already have a code? <a href="https://app.lythaus.co/invite">Create your account</a> with the same email address.</p>
     </div>
     <form class="home-waitlist-form" data-waitlist data-api-base-url={publicApiBaseUrl} data-turnstile-site-key={turnstileSiteKey} novalidate>
       <label class="sr-only" for="waitlist-email">Email address</label>
@@ -72,7 +67,6 @@ const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY ?? '';
       </div>
       <p class="home-form-status" id="waitlist-status" data-waitlist-status aria-live="polite" role="status">Joining the waitlist doesn’t create an account.</p>
     </form>
-    <p class="pitch-waitlist-signoff">For the living internet.</p>
   </section>
 
   {turnstileSiteKey && <script is:inline src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>}
