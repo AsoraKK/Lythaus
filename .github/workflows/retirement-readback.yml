@@ -1,0 +1,71 @@
+name: Source retirement readback
+run-name: Read retirement metadata and New-Core coverage at ${{ inputs.control_sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      control_sha:
+        description: Exact reviewed protected main commit
+        required: true
+        type: string
+      confirm_read_only:
+        description: Provider GETs and read-only New-Core verification. No source SQL or removal.
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  actions: read
+  deployments: read
+
+concurrency:
+  group: lythaus-new-core-schema-only
+  cancel-in-progress: false
+
+jobs:
+  readback:
+    if: >-
+      inputs.confirm_read_only && inputs.control_sha == github.sha && github.run_attempt == 1 &&
+      github.actor_id == '211295889' && github.repository_id == '1010752912' &&
+      github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: production
+    env:
+      REQUESTED_CONTROL_SHA: ${{ inputs.control_sha }}
+      REQUESTED_SCHEMA_SHA: '050b1d1a3e973b367c28eae9617840e5d4816573'
+      REQUESTED_TARGET: lythaus/lythaus-new-core/main
+      CONFIRM_READ_ONLY: ${{ inputs.confirm_read_only }}
+      NODE_DEBUG: ''
+      NODE_OPTIONS: ''
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22.23.4'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node --experimental-strip-types --test scripts/tests/retirement-readback.test.mjs
+      - name: Verify the current commit and founder production review
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --experimental-strip-types scripts/ci/retirement-readback.mjs gate
+      - name: Verify the current destination checkpoint and written primary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
+          ADMIN_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_PRODUCTION_ADMIN_DATABASE_URL }}
+          LEDGER_DATABASE_URL: ${{ secrets.LYTHAUS_NEW_CORE_MIGRATION_DATABASE_URL }}
+        run: node --experimental-strip-types scripts/ci/retirement-readback.mjs destination
+      - name: Check isolated source metadata without a database connection
+        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
+        run: node --experimental-strip-types scripts/ci/retirement-readback.mjs source

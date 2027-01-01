@@ -32,7 +32,7 @@
     { "binding": "MEDIA_QUARANTINE", "bucket_name": "lythaus-media-quarantine-dev" }
   ],
   "hyperdrive": [
-    { "binding": "DB_JOBS_FRESH", "id": "442bb04b99004cb38c6974ec031d65ee" }
+    { "binding": "DB_JOBS_FRESH", "id": "REPLACE_WITH_APPROVED_ISOLATED_HYPERDRIVE_ID" }
   ],
   // Queue consumer binding is intentionally omitted. Existing queues contain
   // mixed application events; a second consumer could consume unrelated jobs.
