@@ -11,12 +11,12 @@ before resuming. Previous application code requires fresh binding verification
 under the [release guard](new-core-release-guard.md). Treat earlier source
 rollback instructions as historical evidence only.
 
-## Proposed Old-Core retirement decision
+## Old-Core retirement decision
 
-This amendment concerns removal of the isolated source only. Until accepted
-through protected review and an explicit founder decision, the existing
-post-switch recovery requirements remain in force. No merge grants evidence
-access, credential changes, provider removal or deletion authority.
+The founder adopted [PR #1311](https://github.com/AsoraKK/Lythaus/pull/1311)
+for this retirement. The [source was removed](retirement/edge-removal.md)
+on 2 January 2027. The following requirements document that decision and
+grant no further access, changes or deletion authority.
 
 1. Finish the fenced correction before changing provider resources. Verify
    all six New-Core bindings on the actual four serving versions, canonical
@@ -71,9 +71,11 @@ release gate. Never use the source for fallback.
 
 ### Read-only retirement evidence
 
-Run `retirement-readback.yml` manually against the exact reviewed main SHA
-with `confirm_read_only` enabled. Approve the protected production job after
-checking the commit. It uses the existing New-Core release checks for the
+[Run 53328536615](https://github.com/AsoraKK/Lythaus/actions/runs/53328536615)
+captured the pre-removal evidence. The source step requires the former
+database to exist. A missing source is now expected. Do not dispatch
+`retirement-readback.yml` as a production health check.
+The destination step used the existing New-Core release checks for the
 latest successful finite backup, enrolled administrator, migration ledger,
 permissions, effects and current primary inventory. A snapshot taken after
 backup completion cannot prove that the checkpoint includes later writes.

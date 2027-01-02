@@ -1,7 +1,27 @@
 # Former Admin Worker and source pools
 
-This is the one-time, owner-authorized manual exception for step 5 of the
-[retirement decision](../one-cutover-recovery-policy.md#proposed-old-core-retirement-decision).
+**Completed 2 January 2027. The exception has expired.**
+The operator removed the six Cloudflare resources below under
+[PR #1355](https://github.com/AsoraKK/Lythaus/pull/1355). The account audit
+recorded six successful deletions. Each removal was followed by a 404 for
+the retired resource and a fresh check of all six New-Core bindings, live
+deployment weights, routes and access controls. The enrolled Admin Worker,
+the separate isolated New-Core pool and shared storage were preserved.
+
+After separate founder approval, PlanetScale recorded deletion of the
+source database, its only branch and its roles. The organization list
+excluded the source. The source database, branch and backup endpoints
+returned 404. New-Core remained ready with its original protected main
+branch. No public access or recovery authorization changed.
+
+Use the [New-Core release guard](../new-core-release-guard.md) for future
+releases. Do not rerun the source inspection, recreate removed resources or
+use any identifiers below for deployment.
+
+## Historical procedure
+
+This was the one-time, owner-authorized manual exception for step 5 of the
+[retirement decision](../one-cutover-recovery-policy.md#old-core-retirement-decision).
 It applies to the six identities below in Cloudflare account
 `e5b7ae46e04698f507b7e4b3d4ef1af0` only. The registry continues to prohibit
 general deletion. This document alone grants no authority. Confirm the

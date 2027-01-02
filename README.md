@@ -5,15 +5,16 @@ Lythaus is a human-first, public-interest social platform built for genuine huma
 ## Runtime
 
 Production releases must follow the [New-Core release guard](docs/runbooks/new-core-release-guard.md).
-The restricted database crossover is complete. The owner window has closed and public release remains blocked.
+New-Core is the only production and recovery database. [Source retirement](docs/runbooks/retirement/edge-removal.md) completed on 2 January 2027. Public release remains blocked.
 Use [corrective staging](docs/runbooks/new-core-release-guard.md#corrective-staging) for code changes on the populated primary.
 Keep database traffic fenced until destination qualification and independent acceptance are complete.
 
-The canonical backend is three Cloudflare Workers backed by PlanetScale PostgreSQL through Hyperdrive:
+Four Cloudflare Workers use six database bindings across five production Hyperdrive pools on New-Core.
 
 - `apps/lythaus-public-api` — public and authenticated product API
 - `apps/lythaus-admin-api` — protected administration API
 - `apps/lythaus-jobs` — queue consumers and durable background workflows
+- `apps/lythaus-auth-acceptance-coordinator` — protected authentication acceptance with a dedicated database identity
 
 Cloudflare R2 stores media, Queues and Workflows run asynchronous work, and Workers AI supports provider-neutral Lythaus Authenticity AI evaluation. Azure was fully deleted on 6 August 2026 and is not a runtime, deployment, recovery, or authentication fallback.
 
