@@ -189,13 +189,13 @@
       "environment": "isolated",
       "region": "global",
       "purpose": "Retirement inventory only",
-      "workerBinding": "Two retired database bindings pending removal",
+      "workerBinding": "Historical Admin and Privacy bindings only",
       "authoritativeOwner": "Lythaus runtime",
-      "currentStatus": "Deployed without a serving route pending reviewed retirement",
+      "currentStatus": "Excluded from service. Last observed on 2 January 2027 without routes or callers.",
       "expectedCostClass": "existing Worker usage",
       "temporary": true,
       "deletionAllowed": false,
-      "replacementPolicy": "Never route, deploy or roll back to this Worker"
+      "replacementPolicy": "Never route, deploy, recreate or roll back to this Worker. Only the single manual retirement in docs/runbooks/retirement/edge-removal.md may remove deployment 620ceda7-a4d8-4c20-99cb-b3f58ff18e20 on this exact Worker ID."
     },
     {
       "provider": "cloudflare",
