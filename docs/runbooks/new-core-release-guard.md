@@ -66,12 +66,11 @@ The 21 December 2026 owner interval closed at 14:20 UTC. Public activation remai
 Use the physical Worker IDs in the reviewed parent and the registry.
 Preserve the enrolled Admin Worker even though its provider name ends in
 `new-core-test`. Reject snapshots that would route Admin to its predecessor.
-Before retiring the predecessor, recheck all service callers, routes, domains,
-previews, schedules, queues, Workflows and external probes. Preserve sanitized
-deployment and module receipts. Require explicit removal approval and re-read
-the canonical routes and all six immutable bindings immediately afterwards.
-Retire each obsolete connector only after its last required reference and
-session is gone. Treat the separate ten-slot New-Core pool independently.
+The predecessor, its five source pools and the source database were
+[removed on 2 January 2027](retirement/edge-removal.md). Never recreate
+them for rollback, tests or evidence checks. Verify all six bindings on
+the actual serving versions. Treat the separate ten-slot New-Core pool
+independently.
 
 Apply the [post-switch recovery and retirement requirements](one-cutover-recovery-policy.md)
 to acknowledged writes and pending work. A table fingerprint alone cannot

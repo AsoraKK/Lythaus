@@ -1,7 +1,7 @@
 {
   "schemaVersion": "lythaus-resource-registry-v1",
   "generatedAt": "2026-08-24T10:52:44Z",
-  "inventoryStatus": "Restricted placement at d01e10179a2274c4fbef0dc5a40e51ed0fd0ffc9 verified in run 50800971310. Owner interval 50804611346 expired. Public release blocked. Original inventory identifiers below are historical.",
+  "inventoryStatus": "New-Core only. Source database, predecessor Worker and five source pools removed on 2 January 2027. See docs/runbooks/retirement/edge-removal.md. Restricted placement at d01e10179a2274c4fbef0dc5a40e51ed0fd0ffc9 verified in run 50800971310. Owner interval 50804611346 expired. Public release blocked. Original inventory identifiers below are historical.",
   "reviewedSha": "3b4edba9fbf789531452ecbf7b5bf188775bfbbf",
   "inventoryEvidence": "Actions runs 32718983059 (Cloudflare), 32718986116 (PlanetScale), 32718989058 (historical reconciliation), and 32718991525 (Cloudflare token control), all for the reviewed SHA",
   "liveInventory": {
@@ -180,22 +180,6 @@
       "temporary": true,
       "deletionAllowed": false,
       "replacementPolicy": "Retire only after production Admin acceptance and consumer and session review"
-    },
-    {
-      "provider": "cloudflare",
-      "accountOrOrganisationId": "e5b7ae46e04698f507b7e4b3d4ef1af0",
-      "resourceName": "lythaus-admin-api-development",
-      "sanitisedResourceId": "worker:c8cf659212be4915a78ec7f861e8ad81",
-      "environment": "isolated",
-      "region": "global",
-      "purpose": "Retirement inventory only",
-      "workerBinding": "Historical Admin and Privacy bindings only",
-      "authoritativeOwner": "Lythaus runtime",
-      "currentStatus": "Excluded from service. Last observed on 2 January 2027 without routes or callers.",
-      "expectedCostClass": "existing Worker usage",
-      "temporary": true,
-      "deletionAllowed": false,
-      "replacementPolicy": "Never route, deploy, recreate or roll back to this Worker. Only the single manual retirement in docs/runbooks/retirement/edge-removal.md may remove deployment 620ceda7-a4d8-4c20-99cb-b3f58ff18e20 on this exact Worker ID."
     },
     {
       "provider": "cloudflare",
